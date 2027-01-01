@@ -42,6 +42,12 @@ export type Page = { id: string; label: string; level: Level; says: string; file
 
 /** A project of one's own has its one workspace, never the sample's. */
 export const ownWs = { is: null as string | null };
+/** ONE STATE OF A PROJECT: what an opened project brings and where it is. The page before opening, Settings, the title bar and Publish
+ *  all read it; none has facts of its own. `null`: the invented team project, which brings everything. */
+export type Facts = { at: string; makers: readonly string[]; hosts: readonly string[]; runs: readonly string[]; /** It brings settings of its own. */ own: boolean; commits: number };
+export const factsOf = { is: null as Facts | null };
+/** Every chat reaches these, whatever the project says: purlis's own list. */
+export const presets = () => settingOf("egress").options!.map((one) => one.label);
 export const workspacesHere = (): readonly string[] => (ownWs.is === null ? WORKSPACES : [ownWs.is]);
 const some = (names: readonly string[]): Option[] => names.map((one) => ({ value: one, label: one }));
 const NOT_SET: Option = { value: "", label: "Not set" };
@@ -90,7 +96,7 @@ export const SETTINGS: readonly Setting[] = [
     id: "level", key: "sandbox.level", label: "Your level", kind: "select", options: LEVELS,
     help: "Your level for every chat of this project, unless its persona has its own below.",
     more: "On this machine only, never in a committed file. Full sandbox is the project's hosts, folders and Allow asks. Basic sandbox reaches every host and folder, but never a vault's files or a file a program runs later. No sandbox holds nothing: a chat can read any file on disk.",
-    beneath: "on", from: "project", beneathSays: "Full sandbox",
+    beneath: "on", get from() { return factsOf.is && !factsOf.is.own ? undefined : "project" as const; }, beneathSays: "Full sandbox",
   },
   {
     id: "level-devops", key: "sandbox.personas.devops", label: "As devops", kind: "select", options: LEVELS,
@@ -107,7 +113,7 @@ export const SETTINGS: readonly Setting[] = [
     id: "certificates", key: "sandbox.certificate_checks", label: "Certificate checks", kind: "switch",
     help: "Lets tools such as gh, glab and other Go programs verify a host's certificate through the system's certificate service on macOS.",
     more: "That service makes its own requests, for revoked certificates and the certificates a certificate names, and those do not go through the sandbox's proxy. Off, those tools fail in a sandboxed chat with a certificate error.",
-    beneath: false, policy: "Locked by policy, set by the platform team in policy.toml.",
+    beneath: false, beneathSays: "off", get policy() { return factsOf.is ? undefined : "Locked by policy, set by the platform team in policy.toml."; },
   },
   {
     id: "terminals", key: "sandbox.stricter_terminals", label: "Stricter terminals", kind: "switch",
@@ -176,7 +182,7 @@ export const LEVEL_SAYS: Record<Level, { name: string; whose: string }> = {
 export type Limit = { word: string; label: string; short: string; help: string; unset: number | null; persona?: boolean; ceiling?: number };
 export const LIMITS: readonly Limit[] = [
   { word: "running-per-chat", label: "Running per chat", short: "Running", help: "The tasks one chat may have running at once.", unset: 6 },
-  { word: "live-per-lineage", label: "Live per lineage", short: "Live", help: "The chats that may be live at once below one chat you started, itself included.", unset: 16, ceiling: 20 },
+  { word: "live-per-lineage", label: "Live per lineage", short: "Live", help: "The chats that may be live at once below one chat you started, itself included.", unset: 16, get ceiling() { return factsOf.is ? undefined : 20; } },
   { word: "depth", label: "Depth", short: "Depth", help: "How many dispatches deep a chain may go. Never above 8.", unset: 3 },
   { word: "messages-per-minute", label: "Messages per minute", short: "Messages", help: "The messages one chat may send another in a minute.", unset: 10 },
   { word: "may-dispatch", label: "May dispatch", short: "Dispatch", help: "The tasks the chats running as this persona may have running at once, in the project.", unset: null, persona: true },

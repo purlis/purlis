@@ -66,8 +66,8 @@ await step("versions", async () => {
 await step("rows", async () => {
   const rows = await run(() => { const s = window.whole.get(); window.whole.set({ chats: { ...s.chats, "0:9102": { ...s.chats["0:9102"], state: "ended", news: false, committed: false } } }); return true; }); await wait(300);
   const list = await page.locator('[data-view="chats"]').boundingBox(); await page.mouse.move(list.x + 100, list.y + 200);
-  let says = ""; for (let n = 0; n < 14 && !/unsaved work/i.test(says); n++) { const row = page.locator('[data-view="chats"] [data-row="0:9102"]'); if (await row.count()) says = await row.innerText(); await page.mouse.wheel(0, 100); await wait(90); }
-  ok("a read row with work that is nowhere else says Unsaved work", rows && /unsaved work/i.test(says), says);
+  let says = ""; for (let n = 0; n < 14 && !/not committed/i.test(says); n++) { const row = page.locator('[data-view="chats"] [data-row="0:9102"]'); if (await row.count()) says = await row.innerText(); await page.mouse.wheel(0, 100); await wait(90); }
+  ok("a read row with work that is nowhere else says Not committed", rows && /not committed/i.test(says), says);
   const row = page.locator('[data-view="chats"] [data-row="0:9105"]'); if (await row.count()) ok("the row of a text has no second line", !/tests/i.test(await row.innerText()), await row.innerText());
 });
 await step("who waits elsewhere", async () => {

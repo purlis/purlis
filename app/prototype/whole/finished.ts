@@ -194,13 +194,13 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (t.gone === "only") return { says: "Lost with its runner", warn: true };
   if (t.merged === "all" && t.doubt) return { says: `${t.proof.short}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
-  const says = t.doubt ? [t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "unsaved work"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
+  const says = t.doubt ? [t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
   return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
 }
 /** Finished, with something on its branch that is in no main. */
 export const notMerged = (s: S) => s.order.filter((id) => { const chat = s.chats[id]; if (!chat || chat.project !== s.project || chat.state !== "ended" || chat.from !== undefined || id.startsWith("page:")) return false; const t = truthOf(s, id); return t.branch !== undefined && t.merged !== "all" && t.piece.files.length > 0; });
 /** The branches of the pieces that stand ready, as Repos says them. */
-export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost with its runner" : t.discarded ? "folder gone" : t.loose.length ? `${t.loose.length} not committed` : t.merged === "some" ? `${t.later.length} not in main` : t.merged === "all" ? "merged" : "not merged" }; });
+export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost" : t.discarded ? "discarded" : t.loose.length ? `${t.loose.length} new` : t.merged === "some" ? `${t.later.length} ahead` : t.merged === "all" ? "" : "1 ahead" }; });
 /** Read from its row, without going on. */
 export function readHere(id: string) {
   const s = get(), t = truthOf(s, id);

@@ -8,7 +8,10 @@ import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/da
 import { get, under, wsOf } from "../whole/store";
 import { changedIn } from "../whole/pages";
 import { PROJECTS } from "../world";
+import { factsOf } from "../settings/data";
 
+/** What the question to publish says at this moment: its yes writes exactly that down. */
+export const going = { on: "GitHub", open: false, at: "" };
 export type Of = { name?: string; chat?: string };
 const SAYS: Record<string, string> = { working: "working", needs: "needs you", stuck: "stuck?", waiting: "waits on a chat", idle: "idle", ended: "finished", failed: "failed", hibernated: "hibernated", "cant-tell": "state not known" };
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -45,7 +48,16 @@ const READS = ["public", "private", "internal"];
 export function real(one: Modal, of: Of): Modal {
   const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
   // The question that sends everything out names the project that is open (the first hour, S5).
-  if (one.row === 16) { const turn = one.turn; return { ...swap(one, "lantern's", `${project}'s`), ...(turn ? { turn: (chosen) => swap(turn(chosen), "lantern's", `${project}'s`) } : {}) }; }
+  if (one.row === 16) {
+    if (s.published) return nothing(one, `${s.published.open ? "Public" : "Private"} on ${s.published.on}`, `${project} is at ${s.published.at}. Saves push there.`, s.published.open ? "Everyone can read it." : "Only you and those you invite can read it.");
+    const turn = one.turn, short = project.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), n = factsOf.is?.commits ?? 42;
+    const goes = isFolder(s) ? "All files in this folder, as they are now. Earlier versions stay on this Mac" : `All ${n} commits of this project, from the first to ${headOf(project).slice(0, 7)}`;
+    const mine = <T,>(what: T): T => swap(what, "lantern's", `${project}'s`);
+    return { ...mine(one), fields: one.fields.map((each) => (each.label === "Name" ? { ...each, sample: short } : each)), secondStep: undefined, ...(turn ? { turn: (chosen: Record<string, string>) => {
+      going.on = chosen["Where it goes"]; going.open = chosen["Who can see it"] === "Public"; going.at = `${going.on.toLowerCase()}.com/${chosen.Owner.split(" ")[0]}/${chosen.Name}`;
+      const face = mine(turn(chosen)); return { ...face, ...(isFolder(s) ? { title: `Publish ${project} to ${going.on}?` } : {}), facts: face?.facts?.map(([what, says]): [string, string] => [what, what === "What goes" ? goes : says]) };
+    } } : {}) };
+  }
   if (one.row === 17) {
     const mine = people(), places = [...new Set(mine.map((each) => each.ws))], n = mine.length;
     if (n === 0) return { ...one, title: `Close project ${project}?`, lines: ["No chat is open in it. Nothing of it on disk goes."], lists: [], answers: last(one, "Close project") };

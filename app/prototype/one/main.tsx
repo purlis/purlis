@@ -56,7 +56,7 @@ import { terms, type Program } from "../notices/Term";
 import { Drawn as DrawnAs } from "../settings/parts";
 import { Round } from "../settings/two/Round";
 import { now, put as putSettings, useSettings } from "../settings/state";
-import { GRANTS, ownWs, ROWS } from "../settings/data";
+import { factsOf, GRANTS, ownWs, ROWS } from "../settings/data";
 import { choicesOf as settingsChoices } from "../settings/versions";
 import { drawLook, joined, look as lookNow, openSettings, start, turnSettings } from "./joint";
 import { Bar } from "./Bar";
@@ -101,6 +101,8 @@ function Saved() {
   const s = useAll();
   const stuck = useQ().asks.find((one) => one.kind === "save" && one.project === s.project);
   // A folder without a repo is saved nowhere either: the same words as for a new project (the first hour, S4).
+  // Once it went out the title bar says where, and a press shows it: never Publish again (the first hour, fourth time, 1).
+  if (s.published) return <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 16 })}>{s.published.open ? "Public" : "Private"} on {s.published.on}</Button>;
   if (s.local || isFolder(s)) return <OnlyHere />;
   if (stuck) {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
@@ -182,7 +184,7 @@ function App() {
       {asked.get("bar") !== "off" && (
         <Bar
           look={look} onLook={drawLook}
-          onScene={(size) => { forgetWorlds(); nameThem(); ownWs.is = null; putSettings({ rows: ROWS, limits: ROWS, grants: GRANTS }); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
+          onScene={(size) => { forgetWorlds(); nameThem(); ownWs.is = null; factsOf.is = null; putSettings({ rows: ROWS, limits: ROWS, grants: GRANTS }); opened.clear(); start(size); oneElsewhere(); fiveFinished(); setRun(run + 1); }}
         />
       )}
     </Look.Provider>

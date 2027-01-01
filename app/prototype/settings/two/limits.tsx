@@ -8,13 +8,13 @@ import { Select } from "../../../src/ui/select/Select";
 import { get } from "../../whole/store";
 import { useAll } from "../../whole/ui";
 import { PERSONAS } from "../../world";
-import { workspacesHere } from "../data";
+import { factsOf, workspacesHere } from "../data";
 import { LIMITS as ALL, type Limit, type Row as Level } from "../data";
 import { now, put, save, useSettings, type S } from "../state";
 import { Changed, Counted, forget, Row, stand, Typed } from "./rows";
 
 /** One ceiling more than A and B have, so a policy is seen to win over the project's own number. */
-export const LIMITS: readonly Limit[] = ALL.map((one) => (one.word === "minutes-per-task" ? { ...one, ceiling: 60 } : one));
+export const LIMITS: readonly Limit[] = ALL.map((one) => (one.word === "minutes-per-task" ? { ...one, get ceiling() { return factsOf.is ? undefined : 60; } } : one));
 export const BY = "the platform team";
 const said = (n: number | null) => (n === null ? "no cap" : n.toLocaleString("en-US"));
 const levelOf = (s: S, id: string): Level => s.limits.find((one) => one.id === id) ?? { id, scope: id.split(":")[0] as "workspace", name: id.split(":")[1], values: {} };

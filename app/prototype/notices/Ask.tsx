@@ -3,7 +3,7 @@
 // yes, no, then what else. What has to be read first is the first answer until it was read, so every
 // grave yes is two presses. It needs `queue`, `place` and `ask.css`, and nothing of a page.
 import { askerOf, Dot, placeOf } from "../whole/place";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, GitMerge, Globe, KeyRound, LogIn, MessageCircle, Package, Pause, Save, Send, Server, Shield, Tag, Terminal, Upload, X, type LucideIcon } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -27,8 +27,23 @@ import { switches } from "./switches";
 const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, loosen: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
 /** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
 export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
-  return look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />;
+  const gone = useAll().chats[rest.ask.chat ?? ""] === undefined && rest.ask.chat !== null;
+  const plain = <NotDrawn ask={rest.ask} why={gone ? "Its chat is gone" : "It can't be shown"} />;
+  return gone ? plain : <Alone instead={plain}>{look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />}</Alone>;
 }
+/** One broken ask never takes the list away: it is a row that says so, with No, and the others stand. */
+class Alone extends Component<{ instead: ReactNode; children: ReactNode }, { broke: boolean }> {
+  state = { broke: false };
+  static getDerivedStateFromError() { return { broke: true }; }
+  render() { return this.state.broke ? this.props.instead : this.props.children; }
+}
+const NotDrawn = ({ ask, why }: { ask: Ask; why: string }) => (
+  <article className="n-ask n-one" data-look="a" data-kind={ask.kind} data-ask={ask.id} data-lost="" data-rest="" tabIndex={-1}>
+    <header><h3>{ask.short.replace(/`/g, "")}</h3></header>
+    <p className="n-more">{why}. It can only be answered with No.</p>
+    <footer className="w-answers"><Button data-no="" onPress={() => answerNo(ask)}>{ask.no?.says ?? "No"}</Button></footer>
+  </article>
+);
 
 /** What a merge, a tag or a release would act on is read again at the first press, and its No waits as its yes does (180). */
 const READ_AGAIN = ["merge", "tag", "release"];

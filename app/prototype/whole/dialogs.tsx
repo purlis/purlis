@@ -5,7 +5,7 @@ import { mainWent, discardOf, isFive, looseSays, mergeOf, putFin, truthOf } from
 import { branchOf, cutFor } from "./data";
 import { ChevronDown } from "lucide-react";
 import { HandTo, Help, Versions } from "./moves";
-import { real } from "../one/real";
+import { going, real } from "../one/real";
 import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
 import type { StartsAt } from "./data";
 import { useRef, useState, type ReactNode } from "react";
@@ -393,9 +393,11 @@ export function Dialogs() {
       if (row === 73 && dialog.name === "main") { mainWent(); receipt("Pushed `main`", chat ?? frontOf(get()) ?? null); return undefined; }
       if (row === 73) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it) putFin(it.id, { out: true }); }
       if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return undefined; }
+      // The project's state, and no word about a chat.
+      if (row === 16) { set({ published: { ...going }, local: false }); return say(`${PROJECTS[get().project]} is ${going.open ? "public" : "private"} on ${going.on} now, at ${going.at}`, undefined, "foot"); }
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
-      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
+      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
   return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;

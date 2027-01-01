@@ -8,7 +8,7 @@ import { Select } from "../../../src/ui/select/Select";
 import { ControlBody, ControlCell, ControlColumn, ControlGroupHeading, ControlHead, ControlRow, ControlRowHeading, ControlTable } from "../../../src/ui/table/ControlTable";
 import { PERSONAS } from "../../world";
 import { workspacesHere } from "../data";
-import { EXPECTED, PAGES, settingOf, WHY, type Grant, type Level } from "../data";
+import { EXPECTED, factsOf, PAGES, settingOf, WHY, type Grant, type Level } from "../data";
 import { EXPECTS_SAYS, ExpectedLines } from "../blocks";
 import { Why } from "../parts";
 import { allowExpected, isSet, now, put, save, goTo, takeBack, useSettings, type Allowed, type S } from "../state";
@@ -45,15 +45,15 @@ const levelsOf = (s: S, word: string) => s.limits.filter((one) => one.values[wor
 
 const OWN: Record<string, (s: S) => RowDef[]> = {
   status: () => [{ id: "status", words: "Sandbox On for everyone in this project level", draw: () => <Row id="status" name="Sandbox" help="On for everyone in this project. Your own level turns it down for your chats alone."><span className="sf-said">On</span></Row> }],
-  expects: (s) => [{ id: "expects", words: `This project expects ${EXPECTS_SAYS} ${EXPECTED.map((one) => `${one.kind} ${one.target}`).join(" ")}`, set: () => s.expects === "allowed", draw: () => <Expects /> }],
-  devops: (s) => [{ id: "devops", words: "devops's hosts changed after you allowed them persona status.example.com", set: () => s.devops === "allowed", draw: () => <Devops /> }],
+  expects: (s) => factsOf.is ? [] : [{ id: "expects", words: `This project expects ${EXPECTS_SAYS} ${EXPECTED.map((one) => `${one.kind} ${one.target}`).join(" ")}`, set: () => s.expects === "allowed", draw: () => <Expects /> }],
+  devops: (s) => factsOf.is ? [] : [{ id: "devops", words: "devops's hosts changed after you allowed them persona status.example.com", set: () => s.devops === "allowed", draw: () => <Devops /> }],
   hosts: (s) => [{ id: "hosts", words: `The project's own hosts name port network ${s.hosts.join(" ")}`, set: () => s.hosts.length > 0, draw: () => <Hosts /> }],
   limits: () => [
     { id: "limits-for", words: "In force for whom project workspace persona chat", draw: () => <ForWhom /> },
     ...LIMITS.map((one): RowDef => ({ id: `limits-${one.word}`, words: `${one.label} ${one.help} dispatch.limits.${one.word} ${one.ceiling ? `At most ${one.ceiling}. Locked by policy, set by ${BY}.` : ""}`, set: (all) => levelsOf(all, one.word).length > 0, draw: () => <LimitRow limit={one} /> })),
   ],
   grants: (s) => s.grants.filter((one) => !one.gone || s.undo?.id === `grants:${one.id}`).map((one): RowDef => ({ id: `grants:${one.id}`, table: "grants", words: `${one.from} may dispatch to ${one.to} ${one.where} ${comes(one)} grant`, set: () => true, draw: () => null })),
-  profiles: () => [["devops", "claude"], ["writer", "claude or evenings"]].map(([who, on]): RowDef => ({ id: `profiles:${who}`, words: `${who} harness profiles starts on ${on}`, set: () => true, draw: () => <Row id={`profiles:${who}`} name={who} help={`A chat dispatched to ${who} starts on ${on}, or not at all.`}><span className="sf-said">{on}</span></Row> })),
+  profiles: () => factsOf.is ? [] : [["devops", "claude"], ["writer", "claude or evenings"]].map(([who, on]): RowDef => ({ id: `profiles:${who}`, words: `${who} harness profiles starts on ${on}`, set: () => true, draw: () => <Row id={`profiles:${who}`} name={who} help={`A chat dispatched to ${who} starts on ${on}, or not at all.`}><span className="sf-said">{on}</span></Row> })),
   why: () => WHY.map((one): RowDef => ({ id: `why:${one.title}`, words: `${one.title} write ${one.rows.flat().join(" ")}`, draw: () => <Written title={one.title} rows={one.rows} /> })),
 };
 const looser: RowDef = { id: "looser", words: "looser rules policy sandbox merge release accept loosen before", set: (s) => s.loosened, draw: () => <Looser /> };
@@ -84,9 +84,9 @@ const drawn = PAGES.map((page): Page2 => ({
   // Every ceiling is on its own limit's row, so a list of them again says nothing.
   sheets: (s) => [...page.sections.filter((one) => !one.blocks.some((block) => block.kind === "locks")).map((one) => ({
     title: one.title, says: one.says,
-    rows: one.blocks.flatMap((block) => (block.kind === "setting" ? [setting(block.id)] : OWN[block.kind](s))),
+    rows: one.blocks.flatMap((block) => (block.kind === "setting" ? (block.id === "level-devops" && factsOf.is ? [] : [setting(block.id)]) : OWN[block.kind](s))),
     foot: one.blocks.some((block) => block.kind === "grants") ? () => <AddGrant /> : undefined,
-  })), ...(page.id === "project.general" ? [{ title: "Versions", rows: [versionsRow] }] : []), ...(page.id === "project.sandbox" ? [{ title: "Looser rules this project asks for", rows: [looser] }, { title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])],
+  })), ...(page.id === "project.general" ? [{ title: "Versions", rows: [versionsRow] }] : []), ...(page.id === "project.sandbox" ? [...(factsOf.is && !factsOf.is.own ? [] : [{ title: "Looser rules this project asks for", rows: [looser] }]), { title: "Allowed by you", rows: [toAllowed("rules", "For a task, and for you on this machine", ["task", "you"])] }] : [])].filter((one: Sheet) => one.rows.length > 0 || one.foot !== undefined),
 }));
 /** One list, one Revoke. A revoked row stays until Settings closes or its Undo, so nothing under the pointer moves. */
 const allowedRow = (one: Allowed): RowDef => ({ id: `allowed:${one.id}`, words: `${one.name} ${one.what} allowed approved revoke command task children rule`, set: () => true, draw: () => (
@@ -115,7 +115,7 @@ const PLACED: readonly Page2[] = [
   ALLOWED_PAGE,
   { id: "you.accounts", label: "Accounts", level: "you", sheets: () => [{ title: "An application of your organization's own", says: "Made by an owner of your organization or group, pinned on this machine. No application yet? An owner makes it once for everyone.", rows: [{ id: "application", words: "application forge host client id owner github gitlab", draw: () => <Row id="application" name="Its forge, and who owns it" across={<Placed row={82} more said="Pinned on this machine. Your next sign-in uses it." />}>{null}</Row> }] }] },
   { id: "project.extensions", label: "Extensions", level: "project", sheets: () => [
-    { title: "Installed", rows: [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => way.go(120)}>Add an extension…</Button></div> },
+    { title: "Installed", rows: factsOf.is && !factsOf.is.own ? [] : [{ id: "extension:harbour", words: "harbour theme extension installed review remove", draw: () => <Extension /> }], foot: () => <div className="r2-add"><Button size="sm" onPress={() => way.go(120)}>Add an extension…</Button></div> },
     { title: "purlis's own themes", rows: ["Purlis Dark", "Purlis Light"].map((one) => ({ id: `own:${one}`, words: `${one} theme`, draw: () => <Row id={`own:${one}`} name={one}><span className="sf-said">Comes with purlis</span></Row> })) },
   ] },
   { id: "workspace.about", label: "About", level: "workspace", sheets: () => [{ title: "What it is for", says: "Its chats read it, and a fork inherits it.", rows: [{ id: "vision", words: "vision what it is for workspace.md charter", draw: () => <Row id="vision" name="The vision of checkout-flow" across={<Placed row={65} said="Saved in workspace.md. New chats read it." />}>{null}</Row> }] }] },
@@ -261,7 +261,7 @@ function Hosts() {
         </>
       }
     >
-      <span className="sf-said">{undone ? `${gone} removed` : `${s.hosts.length} hosts`}</span>
+      <span className="sf-said">{undone ? `${gone} removed` : s.hosts.length === 0 ? "None" : s.hosts.length === 1 ? "1 host" : `${s.hosts.length} hosts`}</span>
     </Row>
   );
 }

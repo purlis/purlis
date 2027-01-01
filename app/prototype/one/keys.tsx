@@ -84,6 +84,8 @@ export function useWindowKeys() {
       const low = key.toLowerCase();
       const cmd = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       const s = get();
+      // On the way in there is no window yet: none of its keys does anything, and no typed word goes astray.
+      if (s.way) { if (cmd && /^[kntpjbsiw,1-9]$/.test(low) || key === "F6" || key === "F2") { event.preventDefault(); event.stopImmediatePropagation(); } return undefined; }
       const dialog = $('[role="dialog"], .w-scrim') !== null;
       const done = (act: () => void) => { event.preventDefault(); event.stopImmediatePropagation(); act(); };
       const view = (id: string, which: Side) => done(() => { showEnd(which, id); into(id); });

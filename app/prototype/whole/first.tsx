@@ -4,7 +4,7 @@
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
 import { arrives, goOpen, isOpen } from "../one/worlds";
 import { keepVersion, textsOf } from "./folder";
-import { ownWs, ROWS } from "../settings/data";
+import { factsOf, ownWs, presets, ROWS, type Facts } from "../settings/data";
 import { put as putSettings } from "../settings/state";
 import { askFor } from "./dialogs";
 import { Goes, modalOf, TO_END } from "../one/shapes";
@@ -40,6 +40,10 @@ const FOLDERS: Found[] = [
   { name: "notes", at: "~/Documents/notes", repos: [], files: [{ name: "drafts", under: [{ name: "opening.md" }] }, { name: "essay.md" }, { name: "reading-list.md" }] },
 ];
 let chosen: Found = FOLDERS[0];
+/** What the page before opening says is what Settings has after it: one place. */
+const factsFrom = (one: Found): Facts => ({ at: one.at, makers: one.makers ?? ["Claude"], hosts: one.hosts ?? [], runs: one.runs ?? [], own: (one.runs ?? []).length + (one.hosts ?? []).length > 0, commits: one.repos.length ? 42 : 0 });
+/** The copy of a clone that was not opened: it is said, and can go. */
+let copy: string | null = null;
 /** Set by a clone that needs a sign-in: it goes on by itself. */
 let after: "clone" | null = null;
 /** How the program for the chats stands on this Mac, for the Try menu. */
@@ -85,9 +89,9 @@ function Reopen() {
   const n = mine?.length ?? 7, chats = `${n} ${n === 1 ? "chat" : "chats"}`;
   return (
     // It starts programs, so Escape does nothing here, and it starts on its title.
-    <Step title={mine ? `Reopen ${chats} from last time?` : of.title} says={(mine ? [`${chats} ${n === 1 ? "was" : "were"} open when purlis last quit.`, ...of.lines.slice(1)] : of.lines).join(" ")}>
+    <Step title={mine ? `Reopen ${chats} from last time?` : of.title} says={(mine ? [`${chats} ${n === 1 ? "was" : "were"} open when purlis last quit.`, ...of.lines.slice(1)] : of.lines).filter((one) => !/^Start fresh/.test(one)).concat("Start fresh opens none of them: your chats stay in Sessions, and your files as they are.").join(" ")}>
       <Goes {...of.lists[0]} {...(mine ? { rows: mine.map((one) => ({ text: one.name.trim() || "No name", says: PROJECTS[one.project] })) } : {})} />
-      <footer data-apart=""><Button variant="danger" onPress={() => { go(); say("Started fresh: nothing was reopened"); }}>Start fresh</Button><Button variant="primary" onPress={go}>Reopen {chats}</Button></footer>
+      <footer data-apart=""><Button variant="danger" onPress={() => { set((s) => { const closed = new Set(Object.values(s.chats).filter((one) => one.project === s.project && !one.id.startsWith("page:")).map((one) => one.id)); return { order: s.order.filter((id) => !closed.has(id)), tabs: s.tabs.filter((one) => one.project !== s.project) }; }); go(); say("Started fresh. Your chats are in Sessions", undefined, "foot"); }}>Start fresh</Button><Button variant="primary" onPress={go}>Reopen {chats}</Button></footer>
     </Step>
   );
 }
@@ -99,7 +103,7 @@ function Launch() {
   return <div className="wi-launch" role="status">{slow && <><Working alone />Opening your projects…</>}</div>;
 }
 
-type In = (first: Omit<First, "chat" | "harness">, names: { project: string; workspace: string }, local: boolean) => void;
+type In = (first: Omit<First, "chat" | "harness">, names: { project: string; workspace: string }, local: boolean, facts: Facts) => void;
 const LATER = "First workspace";
 function Create({ enter }: { enter: In }) {
   const name = useDraft("project");
@@ -110,7 +114,7 @@ function Create({ enter }: { enter: In }) {
     if (!to) return refuse("Its folder needs a letter or a digit, a to z or 0 to 9.");
     if (to === "harbour" || isOpen(`~/Projects/${to}`)) return refuse("There is a folder ~/Projects/harbour already. Open it, or choose another name.");
     name.done();
-    enter({ code: "folder", repos: [], files: [], folder: `~/Projects/${to}` }, { project: name.value.trim(), workspace: LATER }, true);
+    enter({ code: "folder", repos: [], files: [], folder: `~/Projects/${to}` }, { project: name.value.trim(), workspace: LATER }, true, { at: `~/Projects/${to}`, makers: ["Claude"], hosts: [], runs: [], own: false, commits: 0 });
   };
   return (
     <form onSubmit={(event) => { event.preventDefault(); make(); }}>
@@ -122,6 +126,9 @@ function Create({ enter }: { enter: In }) {
     </form>
   );
 }
+/** The host and the name in an address, as git reads them. */
+const hostIn = (address: string) => /^(?:https:\/\/|ssh:\/\/)?(?:[\w.-]+@)?([\w-]+(?:\.[\w-]+)+)(?::\d+)?[/:][\w./-]+$/.exec(address.trim())?.[1].toLowerCase();
+const nameIn = (address: string) => folderOf(address.trim().replace(/\/$/, "").replace(/\.git$/, "").split(/[/:]/).at(-1) ?? "") ?? "lantern";
 function Clone() {
   const from = useDraft("clone");
   const [error, refuse] = useState<string>();
@@ -137,7 +144,7 @@ function Clone() {
   useEffect(() => {
     if (works === "") return undefined;
     const at = setTimeout(() => {
-      const name = folderOf(from.value.trim().replace(/\.git$/, "").split(/[/:]/).at(-1) ?? "") ?? "lantern";
+      const name = nameIn(from.value);
       chosen = { ...FOLDERS[0], name, at: `~/code/${name}`, repos: [name], cloned: true };
       from.done(); after = null; wayTo("trust");
     }, works === "signed" ? 2600 : 1600);
@@ -147,19 +154,20 @@ function Clone() {
   return (
     <form onSubmit={(event) => { event.preventDefault(); go(); }}>
       <Step title="Clone a project" back={["Back", () => { after = null; backFrom("clone")(); }]} main={<Button type="submit" variant="primary" pending={works !== ""} pendingSays="Cloning">Clone</Button>}>
-        <TextField label="Address" value={from.value} error={error} placeholder="example.com/team/project" spellCheck={false} onChange={(to) => { from.set(to); refuse(undefined); }} />
+        <TextField label="Address" value={from.value} error={error} placeholder="example.com/team/project" help={hostIn(from.value) ? `The copy goes to ~/code/${nameIn(from.value)}` : undefined} spellCheck={false} onChange={(to) => { from.set(to); refuse(undefined); }} />
         {works === "signed" ? <p role="status">Signed in. Cloning {from.value.trim()}</p>
-          : <p className="wi-quiet">A private one asks you to sign in. <Button inline variant="ghost" className="wi-link" onPress={() => { after = "clone"; wayTo("signin"); }}>Sign in first</Button></p>}
+          : <p className="wi-quiet">A private one asks you to sign in. <Button inline variant="ghost" className="wi-link" onPress={() => { if (!hostIn(from.value)) return refuse("Write the address first. The sign-in is with its host."); after = "clone"; wayTo("signin"); }}>Sign in first</Button></p>}
       </Step>
     </form>
   );
 }
 function SignIn() {
+  const host = hostIn(useDraft("clone").value) ?? "the host of the address";
   const [waits, setWaits] = useState(false);
   useEffect(() => { if (!waits) return undefined; const at = setTimeout(() => { say("Signed in"); wayTo("clone"); }, 3000); return () => clearTimeout(at); }, [waits]);
   return (
     <Step
-      title="Sign in to example.com" says="Your browser asks for this code. purlis never sees your password." back={["Back", () => { after = null; wayTo("clone"); }]}
+      title={`Sign in to ${host}`} says="Your browser asks for this code. purlis never sees your password." back={["Back", () => { after = null; wayTo("clone"); }]}
       main={<Button variant="primary" pending={waits} pendingSays="Waiting for the browser" onPress={() => setWaits(true)}>Open the browser</Button>}
     >
       <p className="wi-code" aria-label="Code: W D J B, 4 8 2 0">WDJB-4820</p>
@@ -176,18 +184,18 @@ const Pick = () => (
 );
 /** Everything the yes is for, whole: a yes never covers something that is not there to be read. */
 function Trust({ enter }: { enter: In }) {
-  const { name, at, repos, isRepo, cloned, runs = [], hosts = [] } = chosen;
-  const own = runs.length + hosts.length > 0;
+  const { name, at, repos, isRepo, cloned } = chosen, facts_ = factsFrom(chosen), { runs, hosts, own } = facts_;
   const small = (says: string) => <small><code>{says}</code></small>;
   const facts: [string, ReactNode][] = [
     ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac.` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself."],
     ...(isRepo || repos.length ? [] : [["Versions", "Versions are kept on this Mac. purlis sends them nowhere."] as [string, ReactNode]]),
     // In sight, on every one of these pages: the text itself does leave (the first hour, third time, M1).
-    ["Leaves this Mac", leaves(chosen.makers ?? ["Claude"])],
+    ["Leaves this Mac", leaves([...facts_.makers])],
+    // Purlis's own list is named too: Settings shows it, so the yes has to (the first hour, fourth time, 2).
+    ["Chats may reach", <><span>{presets().slice(0, -1).join(", ")} and {presets().at(-1)!.toLowerCase()}, as in every project</span>{hosts.map((one) => <code key={one}>{one}</code>)}</>],
     // What a yes lets happen, in plain words; the file's own words small below.
     ...(!own ? [] : [
       ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],
-      ["Chats may reach", hosts.map((one) => <code key={one}>{one}</code>)],
       ["Changes for every chat", <><span>Its own programs come before yours {small("PATH=/work/lantern/bin:/usr/local/bin:/usr/bin:/bin")}</span><span>They run as in development {small("NODE_ENV=development")}</span></>],
       ["Adds to every chat", <span>The plugin review-kit {small("review-kit@lantern-tools")}</span>],
       ["May run without asking you", <><span>Chats as builder {small("npm test, git status")}</span><span>Chats as reviewer {small("git diff, git log")}</span><span>Your first chat is a steward, so it asks you.</span></>],
@@ -196,7 +204,7 @@ function Trust({ enter }: { enter: In }) {
       ["Asks for looser rules", <span>Not given: chats with no sandbox, merges without your yes, pushes to release branches. You can read them in Settings, Project.</span>],
     ] as [string, ReactNode][]),
   ];
-  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "folder", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, files: chosen.files, folder: at, cloned }, { project: name, workspace: isRepo ? name : LATER }, false);
+  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "folder", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, files: chosen.files, folder: at, cloned }, { project: name, workspace: isRepo ? name : LATER }, false, facts_);
   // It opens at its top, on its title. Its yes waits until the end was in sight, and what is below is said beside it (161.4).
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -213,31 +221,40 @@ function Trust({ enter }: { enter: In }) {
   return (
     <Step
       title={`Open ${name}?`} says={own ? "It brings settings of its own. They come into force when you open it." : "It brings no settings of its own."}
-      back={["Don't open", () => (left ? stay() : wayTo("welcome"))]} note={<span id="wi-more" className="wi-quiet" role="status">{seen ? "" : TO_END}</span>} main={<Button variant="grants" unavailable={!seen} aria-describedby={seen ? undefined : "wi-more"} onPress={yes}>Open project</Button>}
+      back={["Don't open", () => { if (cloned) { copy = at; if (left) left = "welcome"; return wayTo("welcome"); } return left ? stay() : wayTo("welcome"); }]} note={<span id="wi-more" className="wi-quiet" role="status">{seen ? "" : TO_END}</span>} main={<Button variant="grants" unavailable={!seen} aria-describedby={seen ? undefined : "wi-more"} onPress={yes}>Open project</Button>}
     >
       <dl className="pg-sheet wi-facts">{facts.map(([label, says]) => <div key={label} className="pg-fact"><dt>{label}</dt><dd>{says}</dd></div>)}</dl>
-      {!own && <details className="wi-none"><summary>What was looked for</summary><p>Programs it starts, sites it reaches, plugins, settings for every chat, what its personas may run, and fonts. It has none.</p></details>}
+      {!own && <details className="wi-none"><summary>What was looked for</summary><p>Programs it starts, sites of its own, plugins, settings for every chat, what its personas may run, and fonts. It has none.</p></details>}
       {own && <p className="wi-judge">{modalOf(11)?.after?.[0]}</p>}
       <p className="wi-quiet">From {at}</p>
     </Step>
   );
 }
 
+function Copy() {
+  const [at, setAt] = useState(copy), [gone, setGone] = useState(false);
+  if (at === null) return null;
+  return <p className="wi-quiet" role="status">{gone ? `Moved ${at} to the Trash. ` : `The copy stays in ${at}. `}{gone ? null : <Button inline variant="ghost" className="wi-link" onPress={() => { copy = null; setGone(true); setAt(at); }}>Move it to the Trash</Button>}</p>;
+}
 export function WayIn({ begin }: { begin: () => void }) {
   const { way, bad } = useAll(), offline = bad?.how === "offline";
   // The window behind it is not there yet, for the keyboard and a reader too.
   useLayoutEffect(() => { const window = document.querySelector<HTMLElement>(".w-window"); if (window) window.inert = way !== null; }, [way]);
   if (!way) return null;
-  const enter: In = (first, names, local) => {
+  const enter: In = (first, names, local, facts) => {
     const beside = left !== null;
     arrives(first.folder ?? names.project, beside);
     left = null;
     nameThem(names.project, names.workspace);
-    ownWs.is = names.workspace; putSettings({ rows: ROWS.filter((one) => one.scope !== "workspace"), limits: ROWS.filter((one) => one.scope !== "workspace"), grants: [] });
+    ownWs.is = names.workspace; factsOf.is = facts;
     // What stays open keeps what its terminals were told.
     if (!beside) forget();
     begin();
-    set({ way: null, local, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], out: [], versions: [], keeps: true });
+    // After it, for it puts Settings back to the invented team's.
+    // An empty project has empty Settings: nobody set, allowed or granted anything yet.
+    const none = ROWS.filter((one) => one.scope === "project" || one.scope === "mine").map((one) => ({ ...one, values: {} }));
+    putSettings({ rows: none, limits: none, grants: [], set: {}, allowed: [], hosts: facts.hosts, loosened: false, expects: "not-now", devops: "allowed" });
+    set({ way: null, local, published: null, bad: { how: "empty", at: Date.now() }, texts: textsOf(first.files), edits: [], out: [], versions: [], keeps: true });
     if (first.code === "folder") keepVersion("When you opened it");
     startChat();
     const chat = tabOf(get())!.focus;
@@ -255,6 +272,7 @@ export function WayIn({ begin }: { begin: () => void }) {
               <Go icon={<CloudDownload aria-hidden="true" />} name="Clone a project" says={offline ? "Needs the network, and there is none now" : "One your team has already"} act={() => wayTo("clone")} />
               <Go icon={<FolderPlus aria-hidden="true" />} name="New project" says="Starts empty, on this Mac" act={() => wayTo("create")} />
             </div>
+            <Copy />
           </Step>
         )}
       </div>

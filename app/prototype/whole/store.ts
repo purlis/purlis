@@ -64,7 +64,7 @@ export type S = {
   fin: Record<string, Fin>; walk: string | null; ticks: boolean; /** Under Try: the button says "Read" in place of "Done". */ saysRead: boolean;
   /** The changes of a diff that were thrown away, until Undo. */
   discarded: string[];
-  /** What a folder holds beside its files (Try); files of the project that are not saved; the theme draft of a chat, by its id. */ holds: Holds; toSave: string[]; themes: Record<string, string>;
+  /** What a folder holds beside its files (Try); files of the project that are not saved; the theme draft of a chat, by its id. */ /** Where the project was published, and for whom. */ published: { on: string; open: boolean; at: string } | null; holds: Holds; toSave: string[]; themes: Record<string, string>;
   /** Pages with words that are not saved; what is asked to close with such words in it. */
   unsaved: string[]; leaving: { ids: string[]; go: () => void } | null;
   /** What the file, the vault, the browser and the shell know. */
@@ -142,7 +142,7 @@ export function begin(size: Size) {
     unfold: null, pins: {}, allWs: false, past: [], made: {}, gone: {}, hidden: [], reports: false, size, project: 0, ws, chats, order, tabs, front, asks, scope: "chat", openAsk: null, peeked: [],
     left: { top: "chats", low: null }, right: { top: "asks", low: null }, lastTop: { left: "chats", right: "asks" }, lastLow: { left: "repos", right: "memory" },
     wide: { left: 0, right: 0 }, low: { left: 0.34, right: 0.34 }, lowAt: {}, lows: remembered(), shut: { left: false, right: false }, byHand: { left: null, right: null }, result: null, typed: {}, said: {}, covered: false, cleared: false, noRail: false, heard: [], bell: null, answered: null, refused: null, quiet: false, stopped: null,
-    saved: false, holds: (new URLSearchParams(location.search).get("holds") ?? "sample") as Holds, toSave: [], themes: {}, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, saysRead: false, texts: {}, edits: [], out: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
+    saved: false, published: null, holds: (new URLSearchParams(location.search).get("holds") ?? "sample") as Holds, toSave: [], themes: {}, branch: null, palette: false, hops: 0, stoppedHere: null, stoppedWs: null, away: null, looked: [], wrote: {}, find: null, sawFiles: [], fin: {}, walk: null, ticks: false, saysRead: false, texts: {}, edits: [], out: [], versions: [], keeps: true, discarded: [], unsaved: [], leaving: null, it: FRESH, words: {}, toMove: null, second: {}, broke: null, among: null, rest: {}, bad: null, drop: null, dialog: null, finds: null, way: null, first: null, local: false, kept: null,
   };
   set({ scope: narrowest(state) });
 }
@@ -270,6 +270,8 @@ export function openChat(id: string) {
   const page = id.startsWith("page:"), front = state.ws[chat.project] ?? WORKSPACES[0];
   const had = state.tabs.find((one) => one.project === chat.project && (!page || one.ws === chat.ws) && panesOf(one.tree).includes(id));
   const ws = had?.ws ?? (!page && state.project === chat.project && listedIn(state, front, id) ? front : chat.ws);
+  // A chat that was closed stands in Chats again (8).
+  if (!page && !state.order.includes(id)) set({ order: [id, ...state.order] });
   const at = `${chat.project}/${ws}`, name = state.tabs.some((one) => one.id === `tab-${id}`) ? `tab-${id}-${++made}` : `tab-${id}`;
   const tabs = had ? putTab(had.id, { focus: id }) : [...state.tabs, { id: name, project: chat.project, ws, tree: { kind: "chat", id }, focus: id } as Tab];
   set({ ...read, project: chat.project, ws: { ...state.ws, [chat.project]: ws }, tabs, front: { ...state.front, [at]: had?.id ?? name } });

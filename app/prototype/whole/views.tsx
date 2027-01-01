@@ -100,7 +100,7 @@ function ViewInside({ side, id, low }: { side: Side; id: string; low: boolean })
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "explorer" ? "No files yet. Chats write them here." : "No repo. Chats work in the folder itself."}</p>{id === "repos" && <Button size="sm" onPress={() => askFor({ is: "versions" })}>Versions</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={id === "repos" ? "Versions" : viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "explorer" ? "No files yet. Chats write them here." : s.versions.length === 0 ? "No version yet." : `${s.versions.length} ${s.versions.length === 1 ? "version" : "versions"} of this folder, kept on this Mac.`}</p>{id === "repos" && <Button size="sm" onPress={() => askFor({ is: "versions" })}>Show versions</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
       {listOf(s, s.result) === id && <Result />}
     </section>
   );
@@ -417,9 +417,11 @@ function Memory({ groups }: Props) {
   const s = useAll();
   return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={(id) => openPage("note", memoriesIn(s.size).find((one) => one.id === id)!.text)} add={() => openPage("note", "New note", "Memory, not saved yet")} />;
 }
+/** A chat that was closed is here until it is opened again. */
+const closedOf = (s: ReturnType<typeof get>) => Object.values(s.chats).filter((one) => one.project === s.project && !one.id.startsWith("page:") && !s.order.includes(one.id)).map((one) => ({ id: one.id, text: one.name.trim() || "No name", who: one.who, when: "closed" }));
 function Sessions({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Sessions" groups={groups} rows={s.first ? [] : sessionsIn(s.size)} find act={(id) => { const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
+  return <Plain name="Sessions" groups={groups} rows={[...closedOf(s), ...(s.first ? [] : sessionsIn(s.size))]} find act={(id) => { if (s.chats[id]) return openChat(id); const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
 }
 const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={(useAll().first ? ["steward"] : PERSONAS).map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} />;
 const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={(useAll().first ? [] : SKILLS).map((one) => ({ id: one, text: one }))} act={() => openPage("skills", "all")} add={() => way.go(122)} />;
