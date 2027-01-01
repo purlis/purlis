@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798829024943,
+  "lastUpdate": 1798829740911,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96768,6 +96768,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1563715,
             "unit": "ms",
             "extra": "median of 5 runs: 100.810, 101.046, 101.156, 102.583, 102.588 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a7283403e705a8db7c76f56a2079878b44add81f",
+          "message": "Pool setup is tested to the end for every kind of pool, and still says a pool is being made when Settings is reopened (#11242)\n\n* test(operator): Pool setup's kind cluster gives every container the runtime's seccomp profile\n\nkind.sh's second cluster sets the kubelet's seccompDefault, as a hardened cluster does, and asks\nthe kubelet that it took. Upstream's controller names no profile, so it runs under the default one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(operator): every image the install runs names its registry\n\ncri-o may refuse a short image name that containerd, and so kind, completes to Docker Hub. The\nplain manifest, upstream's release and its kustomization are held to whole names. None was short.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): an older published cluster operator is updated while its runner runs\n\nkind.sh installs the manifests and the image main published at a6f40e483 on a cluster of its own,\nmakes a runner with them, and has Pool setup update the operator. The runner's pod stays the same\none, not started again, and the updated operator makes another. An older image that can't be\npulled fails the test by name. It is not run on a push to main.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a pool being made is still said to be when Settings is left and opened again\n\nLeaving Settings took the page away with what it knew of the make, so coming back showed the\nempty step with Create to press again, and nothing read it again once the pool was made. What is\nbeing made is now held with the pools, which outlive the page.\n\nThe Docker walk leaves Settings while its pool is being made and opens it again. Its registry is\nheld meanwhile, so the page is looked at while the make is under way however fast the machine is.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(ci): a change to what Pool setup's run imports runs it on its pull request\n\nThe gate named the run's config and its specs, and not the files of app/e2e they import, so a\nchange that breaks the walks through one was first seen in the merge queue. The gate's test now\nfollows those imports itself (#9620).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(ci): the two files Pool setup's config is about to import run it too\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): a refused step is put right in the window, and the pool is then made\n\nAn image its registry doesn't have, a daemon certificate from another authority and an account that\ncan't use Docker are each refused first, in the real window, and the second try works.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): two chats at once on each kind of pool each run a typed command there\n\nDocker here, Docker elsewhere over SSH and over TLS, rootless Podman and the kind cluster. What the\ncommand wrote is read on the runner itself. The stand-in claude runs each line typed to it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): each kind of pool is removed in Settings, and nothing of it is left where it ran\n\nAsked of the engine or the cluster itself: no container, volume, claim, pod or volume claim of the\npool's. A failed try's pool is taken away, so the next try starts without it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): a cluster is uninstalled by the commands purlis shows, with nothing of purlis's left\n\nThey are read from Install's Uninstalling and run as shown, on the job's kind cluster alone. A try\nthat failed part way leaves the cluster bare, so the next one can pass. Add a pool begins anew on\nits own now, so the press of Start over, which no page has any more, goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* TEMPORARY, to be reverted: the older operator's test without its update, to see it fail\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs(changes): a pool being made is still said to be when Settings is opened again\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): Settings is never called a tab in the removal's message\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a pool for a machine reached over TLS is made on that machine, not on this one\n\nCreate named the machine only where a host key was trusted. Over Docker's TLS API what is trusted is\nthe CA, so the pool was asked for with no machine and made with this machine's Docker, silently. The\nmachine is now always named, and the core refuses one that isn't trusted.\n\nFound by the TLS walk once it looked for the pool's runner on the machine itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs(changes): how to tell a pool over TLS that was made on this computer, and what to do\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): updating the operator goes on when the cluster writes to its Deployment meanwhile\n\nTaking the image back from kubectl set image holds only for the Deployment as it was read, and the\ncluster writes its status there as its pods come and go: the patch was then refused with a Conflict\nand the update stopped. It is read and judged again, at most five times, and the last refusal is\nsaid. Seen in the kind job.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): an operator that became somebody else's while it was taken back is left alone\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): the older operator's update is back, after the test was seen failing without it\n\nReverts cb8551aa7. Without the update the test failed on the older image still running and its update\nstill offered.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a refusal goes with its page, and with the place it was about\n\nWhat a Create says is held with the pools, so it outlived the page that showed it: a refusal read\nonce stood there again when Settings was opened again. It now goes with the page; only what a make\nsays while the page is gone waits for the next one. And a refusal no longer stands once another\nkind, cluster or machine is chosen in the same setup.\n\nEach Pool setup story starts without what the one before it left.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T17:30:43Z",
+          "tree_id": "3c287abc032e4e653c51667757e0caf86104950e",
+          "url": "https://github.com/purlis/purlis/commit/a7283403e705a8db7c76f56a2079878b44add81f"
+        },
+        "date": 1798829715444,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5330595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.519, 0.525, 0.533, 0.544, 0.544 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.220073499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.175, 16.213, 16.220, 16.327, 16.372 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2550665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.797, 101.000, 101.255, 101.729, 102.184 ms"
           }
         ]
       }
