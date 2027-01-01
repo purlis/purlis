@@ -30,8 +30,9 @@ import type { Ask } from "../notices/cards";
 import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
+import { naming } from "./things";
 
-export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt; picked?: { who: string; harness: string; where: string } } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt; picked?: { who: string; harness: string; where: string } } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace"; from?: string } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -320,7 +321,7 @@ function DiscardThere({ id, at, file }: { id: string; at: string; file: string }
     main={{ children: "Discard anyway", variant: "danger", onPress: () => { close(); set({ discarded: [...discarded, at] }); say(`Discarded a change in ${file.split("/").at(-1)}`); } }} />;
 }
 
-function NewWorkspace() {
+function NewWorkspace({ from }: { from?: string }) {
   const s = useAll();
   const name = useDraft("workspace");
   const to = folderOf(name.value);
@@ -333,7 +334,7 @@ function NewWorkspace() {
     say(`Made the workspace ${to}, only on this Mac`, undefined, "foot");
   };
   return (
-    <Dialog title="New workspace" subtitle="Chats with their own copies of your repos." onClose={close} summary={no} main={{ children: "Make it", unavailable: no !== undefined, onPress: make }}>
+    <Dialog title={from ? `Fork ${from}` : "New workspace"} subtitle={from ? "A new workspace with the same repos and the same words on what it is for. Its chats stay where they are." : "Chats with their own copies of your repos."} onClose={close} summary={no} main={{ children: "Make it", unavailable: no !== undefined, onPress: make }}>
       <div className="dg-form">
         <TextField label="Name" value={name.value} help={folderSays(name.value) ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={name.set} />
       </div>
@@ -380,7 +381,8 @@ export function Dialogs() {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
       const next = nextOf(row, answer);
-      if (next) { setTimeout(() => way.go(next), 250); return; }
+      if (next) { setTimeout(() => way.go(next, { name: dialog.name, chat }), 250); return; }
+      if (row === 50 && dialog.name) { const { name } = dialog; setTimeout(() => naming.file(name), 250); return; }
       if (row === 2) return set({ way: "reopen" });
       if (row === 14 && ask && answer === "Loosen 3 rules") {
         finish(ask, "3 rules are loosened");
@@ -404,7 +406,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} picked={dialog.picked} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} picked={dialog.picked} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace from={"from" in dialog ? dialog.from : undefined} />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

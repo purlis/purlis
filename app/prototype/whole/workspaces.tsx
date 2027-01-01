@@ -65,7 +65,7 @@ export function Workspaces() {
               label={`More for ${one}`} className="w-ws-menu" tab={false}
               groups={[
                 { rows: [{ id: "pin", says: dashed ? "Pin" : "Unpin", act: () => pinWs(one) }, ...(at > 0 ? [{ id: "left", says: "Move left", act: () => movePin(one, -1) }] : []), ...(at >= 0 && at < pins.length - 1 ? [{ id: "right", says: "Move right", act: () => movePin(one, 1) }] : [])] },
-                { rows: [{ id: "colour", says: "Its look, in Settings", act: () => goTo("workspace.appearance") }, { id: "fork", says: "Fork…", act: () => askFor({ is: "workspace" }) }] },
+                { rows: [{ id: "colour", says: "Its look, in Settings", act: () => goTo("workspace.appearance") }, { id: "fork", says: `Fork ${one}…`, act: () => askFor({ is: "workspace", from: one }) }] },
                 ...groupsOf("workspace", { name: one }),
               ]}
             />

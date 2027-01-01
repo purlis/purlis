@@ -533,7 +533,7 @@ function Repos({ groups, low }: Props) {
   ), [nodes, open, chosen, theme, choices.pick, pinned]);
   return (
     <>
-      <Head name="Repos" groups={[{ rows: [{ id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
+      <Head name="Repos" groups={[{ rows: [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }, { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
       <div className="w-scroll">
         {tree}
       </div>

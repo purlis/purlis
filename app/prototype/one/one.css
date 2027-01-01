@@ -332,7 +332,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .wi-step > h1 { margin: 0; font-size: var(--t18); line-height: var(--d24); font-weight: var(--w6); outline: none; }
 .wi-step > p { margin: 0; color: var(--text-secondary); }
 .wi-step > .wi-quiet { font-size: var(--t12); line-height: var(--l16); color: var(--text-muted); }
-.wi-step > .wi-code { font: var(--w6) var(--t18)/var(--d24) var(--font-mono); color: var(--text-primary); user-select: text; }
+:is(.wi-step, .dg-field) > .wi-code { margin: 0; font: var(--w6) var(--t18)/var(--d24) var(--font-mono); color: var(--text-primary); user-select: text; }
 .wi-step > footer { display: flex; justify-content: flex-end; gap: var(--d8); margin-block-start: var(--d8); }
 .wi-goes { display: grid; }
 .wi-go { display: flex; align-items: center; gap: var(--d12); min-block-size: var(--h52); margin-inline: calc(-1 * var(--d12)); padding: var(--d4) var(--d12); border: 0; border-radius: var(--r8); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }

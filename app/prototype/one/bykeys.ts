@@ -27,6 +27,22 @@ export function ByKeys() {
     // The ring of a page is for a hand on the keys: a page that was opened by a press has the keyboard and says nothing of it.
     const press = () => document.documentElement.removeAttribute("data-keys");
     addEventListener("pointerdown", press, true);
+    // What has the keyboard is in sight, in every dialog and at every size of text (attack 57). By keys only: under the hand nothing moves.
+    const sight = (event: FocusEvent) => {
+      const on = event.target as HTMLElement;
+      if (!on.closest?.(`${DIALOG}, .wi, .sf-settings`) || !document.documentElement.hasAttribute("data-keys") || on.matches(DIALOG)) return;
+      const it = on.matches('input[type="radio"], input[type="checkbox"]') ? on.closest("label") ?? on : on;
+      const show = () => {
+        if (document.activeElement !== on) return;
+        for (let box = it.parentElement; box && !box.matches("body"); box = box.parentElement) {
+          if (box.scrollHeight <= box.clientHeight + 2 || !/auto|scroll/.test(getComputedStyle(box).overflowY)) continue;
+          const a = it.getBoundingClientRect(), b = box.getBoundingClientRect(), low = a.bottom + 8 - b.bottom, high = a.top - 8 - b.top;
+          if (high < 0 || a.height > b.height) box.scrollTop += high; else if (low > 0) box.scrollTop += Math.min(low, high);
+        }
+      };
+      show(); requestAnimationFrame(show);
+    };
+    addEventListener("focusin", sight, true);
     const key = (event: KeyboardEvent) => {
       if (["Tab", "F6", "Enter"].includes(event.key) || event.key.startsWith("Arrow")) document.documentElement.setAttribute("data-keys", "");
       const on = event.target as HTMLElement, dialog = on.closest?.(DIALOG);
@@ -45,7 +61,7 @@ export function ByKeys() {
       box.scrollBy({ top: turn(box) });
     };
     addEventListener("keydown", key, true);
-    return () => { seen.disconnect(); removeEventListener("resize", look); removeEventListener("pointerdown", press, true); removeEventListener("keydown", key, true); };
+    return () => { seen.disconnect(); removeEventListener("resize", look); removeEventListener("pointerdown", press, true); removeEventListener("focusin", sight, true); removeEventListener("keydown", key, true); };
   }, []);
   return null;
 }

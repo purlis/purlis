@@ -71,6 +71,7 @@ export function Palette() {
     ["Text larger", "⌘+", () => stepText(1)], ["Text smaller", "⌘-", () => stepText(-1)],
     ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
     ...(isFolder(s) ? [["Versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
+    ...(isFolder(s) ? [] : [["Add a repo…", `To ${wsOf(s)}`, () => askFor({ is: "repo" })] as [string, string, () => void]]),
     ["New workspace…", "", () => askFor({ is: "workspace" })], ["New project…", "", () => leaveFor("create")],
     ["Publish the project…", "", () => way.go(16)], [`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })],
     ...LISTED.map((one): [string, string, () => void] => [`Settings: ${one.label}`, one.level === "project" ? "This project" : "You", () => goTo(one.id)]),

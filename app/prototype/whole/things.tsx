@@ -13,7 +13,7 @@ import { Icon, More, useAll, useLook } from "./ui";
 import { groupsOf, way } from "../one/ways";
 
 /** Typed in its row: `one/homes.tsx` puts itself here, as it reads this window's state and not the other way round. */
-export const naming = { secret: (_id: string, _name: string, _beside: string[]) => {} };
+export const naming = { file: (_name: string) => {}, secret: (_id: string, _name: string, _beside: string[]) => {} };
 export type It = {
   /** A secret's new name, by its first. */
   names?: Record<string, string>;

@@ -18,7 +18,14 @@ import { formOf, keepForm } from "../whole/drafts";
 import { ChevronRight, Upload } from "lucide-react";
 
 /** The words were written for one name each; from its real place a modal has the name of what was pressed. */
-const NAMED: Record<number, string> = { 14: "lantern", 16: "lantern", 66: "checkout-flow", 42: "Make the basket survive a reload", 67: "search-rewrite" };
+const SKILL = "release-notes", SECRET = "LANTERN_API_KEY", POOL = "harbour", VAULT = "lantern-keys";
+/** The sample's name in each question that is asked from a row: it gives way to the row's own. Each question of a menu that is on a row stands here. */
+const NAMED: Record<number, string> = {
+  14: "lantern", 16: "lantern", 17: "lantern", 66: "checkout-flow", 42: "Make the basket survive a reload", 67: "search-rewrite", 65: "checkout-flow",
+  89: VAULT, 91: VAULT, 93: SECRET, 94: SECRET, 95: SECRET, 96: "APP_PASSWORD", 97: SECRET, 117: "reviewer", 118: "writer",
+  100: POOL, 101: POOL, 102: POOL, 103: POOL, 104: POOL, 105: POOL, 106: POOL, 107: POOL, 108: POOL, 110: POOL, 111: POOL,
+  124: "purlis-tidy-memory", 125: SKILL, 126: SKILL, 127: SKILL, 128: SKILL, 129: SKILL, 130: SKILL, 131: SKILL, 136: SKILL,
+};
 const called = <T,>(what: T, was: string, name: string): T => (typeof what === "string" ? what.replaceAll(was, name) : Array.isArray(what) ? what.map((one) => called(one, was, name)) : what !== null && typeof what === "object" ? Object.fromEntries(Object.entries(what).map(([key, one]) => [key, called(one, was, name)])) : what) as T;
 export const modalOf = (row: number, name?: string): Modal | undefined => {
   const one = MODALS.find((one) => one.row === row);
@@ -65,6 +72,8 @@ export const Allows = ({ lists }: { lists: Listed[] }) => (
 
 export function OneField({ of, value, to, held, refused }: { of: Field; value: string; to: (value: string) => void; held: boolean; refused?: string }) {
   const help = of.help || undefined;
+  // A code is given by somebody else: it is read and copied, never typed over.
+  if (of.kind === "code") return <div className="dg-field"><span aria-hidden="true">{of.label}</span><p className="wi-code" aria-label={`${of.label}: ${[...value].join(" ")}`}>{value}</p>{help && <p className="sh-help">{help}</p>}</div>;
   if (of.kind === "tick") return <Checkbox isSelected={value === "on"} isDisabled={held} description={help} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Checkbox>;
   if (of.kind === "switch") return <div><Switch isSelected={value === "on"} isDisabled={held} onChange={(on) => to(on ? "on" : "off")}>{of.label}</Switch>{help && <p className="sh-help">{help}</p>}</div>;
   if (of.kind === "select") return <div className="dg-field"><span aria-hidden="true">{of.label}</span><Select aria-label={of.label} value={value} isDisabled={held} options={(of.choices ?? [{ label: value }]).map((one) => ({ value: one.label, label: one.label }))} onValueChange={to} />{help && <p className="sh-help">{help}</p>}</div>;
@@ -105,7 +114,7 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   const act = (one: Answer) => {
     if (held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind))) return;
     // The same name is no rename: the form goes, and nothing was done.
-    if (one === main && /^Rename /.test(face.title) && face.fields.every((two) => (values[two.label] ?? two.sample).trim() === two.sample)) return onDone(face.escape);
+    if (one === main && /^Rename /.test(face.title) && face.fields.length > 0 && face.fields.every((two) => (values[two.label] ?? two.sample).trim() === two.sample)) return onDone(face.escape);
     const then = () => {
       if (one === main && keeps) keepForm(about, null);
       setWorks(false);

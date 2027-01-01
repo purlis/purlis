@@ -214,7 +214,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
         </div>
       )}
       {card && (
-        <Over from={open} close={shut}>
+        <Over from={open} close={shut} again={() => setOpen(open)}>
           <AskList from="pane" label="Asked in this chat" few={1} asks={mine} overs={all.ended.filter((one) => one.how === "over" && one.ask.chat === id)} onEmpty={() => shut(true)} shut={() => shut()} />
         </Over>
       )}
@@ -256,7 +256,7 @@ export function Result() {
 
 /** The whole ask, from the line or from a pane too small for one: it may reach past the pane. It is
  *  placed once. What comes later comes at its end, and its beginning stays where it is. */
-export function Over({ from, close, children }: { from: DOMRect; close: () => void; children: ReactNode }) {
+export function Over({ from, close, again, children }: { from: DOMRect; close: () => void; again?: () => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current!;
@@ -268,7 +268,8 @@ export function Over({ from, close, children }: { from: DOMRect; close: () => vo
     el.style.insetBlockStart = `${top}px`;
     el.style.maxBlockSize = `${end - top}px`;
     // Pressed, so the keyboard may go in: to the ask itself, so a second Enter answers nothing.
-    keyTo(() => el.querySelector<HTMLElement>("[data-ask], [data-ghost]"));
+    // A question that gives a choice starts on the first one: a choice presses nothing by itself before it was in sight.
+    keyTo(() => el.querySelector<HTMLElement>("[data-choices] button") ?? el.querySelector<HTMLElement>("[data-ask], [data-ghost]"));
   }, [from]);
   useEffect(() => {
     const out = (event: PointerEvent) => { if (!(event.target as Element).closest(".n-over, [role='menu'], [data-opens]")) close(); };
@@ -276,7 +277,16 @@ export function Over({ from, close, children }: { from: DOMRect; close: () => vo
     return () => removeEventListener("pointerdown", out, true);
   });
   return createPortal(
-    <div ref={box} className="n-over" role="dialog" aria-label="The ask" onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); close(); } }}>{children}</div>,
+    <div ref={box} className="n-over" role="dialog" aria-label="The ask" onKeyDown={(event) => {
+      // Past its last stop, and back past its first, the card folds to its line and the keyboard goes on into the pane. What was written is kept, and Shift-Tab brings it back.
+      if (event.key === "Tab") {
+        const all = [...box.current!.querySelectorAll<HTMLElement>('button, a[href], input, textarea, [tabindex="0"]')].filter((one) => one.tabIndex >= 0 && one.getClientRects().length > 0), on = event.target as HTMLElement;
+        const more = event.shiftKey ? all.some((one) => one !== on && (on.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING) !== 0) : all.some((one) => one !== on && (on.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+        if (more) return;
+        event.preventDefault(); event.stopPropagation(); close();
+        if (!event.shiftKey && again) setTimeout(() => addEventListener("keydown", (next) => { if (next.key === "Shift") { addEventListener("keydown", (then) => { if (then.key === "Tab" && then.shiftKey) { then.preventDefault(); then.stopImmediatePropagation(); again(); } }, { once: true, capture: true }); } }, { once: true, capture: true }));
+        return;
+      } if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); close(); } }}>{children}</div>,
     document.querySelector(".w-window")!,
   );
 }

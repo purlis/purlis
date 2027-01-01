@@ -29,6 +29,12 @@ export function TypedIn() {
   const now = useSyncExternalStore(listen, () => typed);
   return now && <Field key={now.css + now.label} {...now} />;
 }
+const STOPS = 'button, a[href], input, textarea, [tabindex="0"]';
+function stepFrom(from: HTMLElement, up: boolean) {
+  const all = [...document.querySelectorAll<HTMLElement>(STOPS)].filter((one) => one.tabIndex >= 0 && one.getClientRects().length > 0 && !one.closest("[inert]")), own = from.tabIndex >= 0 ? from : all.find((one) => from.contains(one));
+  const after = all.find((one) => !from.contains(one) && (from.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  (up ? own : after ?? own)?.focus();
+}
 function Field({ css, label, value, taken = [], done }: Typed) {
   const [words, setWords] = useState(value), [wrong, setWrong] = useState("");
   const [at, setAt] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -63,7 +69,10 @@ function Field({ css, label, value, taken = [], done }: Typed) {
       <input ref={box} aria-label={label} aria-invalid={wrong !== "" || undefined} aria-describedby={wrong ? "hm-wrong" : undefined} value={words} spellCheck={false} dir="auto"
         onChange={(event) => { setWords(event.target.value); setWrong(""); }}
         onBlur={(event) => { const box = event.currentTarget; if (performance.now() - since.current < 1000 && !box.matches(":active") && words === value) return void setTimeout(() => box.focus()); if (wrong) { over.current = true; type(null); } else end(words.trim() !== ""); }}
-        onKeyDown={(event) => { event.stopPropagation(); if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(back, 60); }} />
+        onKeyDown={(event) => { event.stopPropagation();
+          // Tab keeps the name and goes on from where the name stands, not from the end of the window, where this field is drawn.
+          if (event.key === "Tab") { event.preventDefault(); const from = document.querySelector<HTMLElement>(css)?.closest<HTMLElement>('[role="tab"], [role="row"], .w-tab, tr'); end(words.trim() !== ""); if (over.current && from) setTimeout(() => stepFrom(from, event.shiftKey), 60); return; }
+          if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(back, 60); }} />
       {wrong && <p id="hm-wrong" role="alert">{wrong}</p>}
     </div>
   );
@@ -88,6 +97,7 @@ export const renameSecret = (id: string, name: string, beside: string[]) => type
   done: (to) => { const { it } = get(); set({ it: { ...it, names: { ...it.names, [id]: to } } }); say(`Renamed to ${to}`, { it }); },
 });
 naming.secret = renameSecret;
+naming.file = (name) => { const on = [...document.querySelectorAll<HTMLElement>('[data-view="explorer"] [data-row]')].find((one) => one.dataset.row!.split("/").at(-1) === name); if (on) renameFile(on.dataset.row!, name, ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx"]); };
 const NEW = "src/basket/ ";
 /** A new row comes in the folder, and its name is typed there; no name, no row. */
 export function newFile() {

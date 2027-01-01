@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. What makes one window of three: how a scene begins, the two
 // warnings that stand both in Settings and in Asks, and Settings as a page over the work.
+import { holds, onLostEscape, topLayer } from "./layers";
 import { SCENES } from "../scenes";
 import { PERSONAS } from "../world";
 import type { Size } from "../world";
@@ -147,8 +148,12 @@ export function joined() {
   addEventListener("keydown", (event) => {
     if (!(event.metaKey || event.ctrlKey) || event.key !== ",") return;
     event.preventDefault();
+    // One rule for every quick key: never under a question, over a page of the way in, or out of a menu.
+    if (holds(topLayer())) return;
+    if (get().palette) set({ palette: false });
     turnSettings();
   }, true);
+  onLostEscape(() => put({ open: false }));
   // Enter on an option picks it, and the focus is back on the Select's button before the browser is done
   // with the key: it would press that button, and the list would open again. So the key ends here.
   let picking = false;

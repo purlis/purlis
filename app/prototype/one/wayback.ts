@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway. One way back for the keyboard (attack 46): an act, a menu and a dialog give it back where it came from. The row; if it is
 // gone, the next row; if the list is gone, the tab in front. Never to an agent's prompt, unless it came from there. And a menu has the keys from its press on.
+import { homeInSettings } from "./layers";
 const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]:not(.w-view *), .w-palette, .hm-typed, .one-bar, .wi, .w-result, .sf-settings';
 const LIST = ':is([role="treegrid"], [role="grid"], [role="tree"], [role="listbox"])';
 type Stood = { el: HTMLElement; view?: string; rows: string[]; /** The pane of finished work it stood in, and whether main was ahead then. */ work?: string; ahead?: boolean };
@@ -18,6 +19,9 @@ addEventListener("contextmenu", (event) => remember(event.target as Element, tru
 const there = (one: HTMLElement | null | undefined) => (one?.isConnected && one.getClientRects().length > 0 && !one.closest("[inert]") ? one : null);
 /** Where the keyboard goes back to now. */
 export function home(): HTMLElement | null {
+  // Settings lies over the window: what closes over it goes back into it (attack 57).
+  const settings = homeInSettings();
+  if (settings) return settings;
   const on = stood;
   if (on) {
     // A merge made the next step: Push has just come, and that is where one goes on. After it, the page's own next button.

@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway. The window's keys: the app's own map (app/src/keys/registry.ts), in one place. On a
 // Mac only ⌘ is the window's, so ⌃K and ⌃J stay the terminal's. And one Tab stop in each bar, head, list and
 // strip, with the arrows inside it.
+import { holds, topLayer } from "./layers";
 import { SIGHT } from "./times";
 import { hasBoth } from "../whole/finished";
 import { doneByKey } from "../whole/Brought";
@@ -81,9 +82,11 @@ export function useWindowKeys() {
         if (key === "F6" || (key === "Tab" && event.ctrlKey) || ((mac ? event.metaKey : event.ctrlKey) && /^[kntpjbs,1-9]$/i.test(key))) { event.preventDefault(); event.stopImmediatePropagation(); }
         return undefined;
       }
-      const low = key.toLowerCase();
+      const low = key.toLowerCase(), top = topLayer();
       const cmd = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       const s = get();
+      // A menu or a question that is no dialog of ours has the keys: no quick key opens a layer over it or changes what lies under it.
+      if (holds(top) && top !== "way" && cmd && !/^[acvxz]$/.test(low)) { event.preventDefault(); event.stopImmediatePropagation(); return undefined; }
       // On the way in there is no window yet: none of its keys does anything, and no typed word goes astray.
       if (s.way) { if (cmd && /^[kntpjbsiw,1-9]$/.test(low) || key === "F6" || key === "F2") { event.preventDefault(); event.stopImmediatePropagation(); } return undefined; }
       const dialog = $('[role="dialog"], .w-scrim') !== null;
@@ -148,7 +151,7 @@ function arrange() {
     const list = group.matches(".n-area");
     const kept = last.get(group);
     const now = all.find((one) => one === document.activeElement) ?? all.find((one) => one === kept)
-      ?? (list ? all.find((one) => one.matches("[data-ask]")) : all.find((one) => one.matches('[aria-selected="true"], [aria-current], [aria-pressed="true"]'))) ?? all[0];
+      ?? (list ? all.find((one) => one.matches("[data-ask]")) : all.find((one) => one.matches('[aria-selected="true"], [aria-current], [aria-pressed="true"]')) ?? /* A question's harmless answer first, in the view as on the card. */ all.find((one) => one.closest("[data-no]"))) ?? all[0];
     for (const one of all) { const to = one === now || (one.matches("button") && one.closest("[data-ghost]")) ? 0 : -1; if (one.tabIndex !== to || !one.hasAttribute("tabindex")) one.tabIndex = to; }
   }
 }
