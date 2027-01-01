@@ -313,6 +313,16 @@ export async function addAndTryARemoteDockerPool(of: {
   await press("Another machine with Docker");
   await press("Set up Docker on another machine");
 
+  await connectAndTryARemoteDockerPool(of);
+}
+
+/** {@link addAndTryARemoteDockerPool} from Connect on, with no machine kept there yet. */
+export async function connectAndTryARemoteDockerPool(of: {
+  pool: string;
+  image: string;
+  address: string;
+  trusting?: Trusting;
+}): Promise<void> {
   // Connect: the address typed, the key read, then trusted on the merged page (the pool named there).
   await on("Connect");
   await typeTheMachinesAddress(of.address, "127.0.0.1");

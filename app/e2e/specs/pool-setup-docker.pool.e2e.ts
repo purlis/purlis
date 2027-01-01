@@ -35,8 +35,9 @@ import { ask } from "../switching.js";
  * reaches, so it is skipped, as a project with no repo skips it (ruling C on #4469). Its skip is
  * what makes the last screen read "works, except for this".
  *
- * On the way, Settings is left while the pool is being made and opened again, as a person who looks
- * at something else meanwhile does.
+ * On the way, an image that isn't in its registry is refused and another given. Settings is left
+ * while the pool is being made and opened again, as a person who looks at something else meanwhile
+ * does.
  *
  * **A run of its own** (`wdio.pool.conf.ts`), on Linux's scenario job alone, which has Docker.
  */
@@ -45,6 +46,9 @@ import { ask } from "../switching.js";
 const POOL = `scenario-pool-${process.pid}`;
 /** The runner image, by digest, in the job's own registry (`wdio.pool.conf.ts`). */
 const IMAGE = process.env.PURLIS_E2E_POOL_IMAGE ?? "";
+/** The same image's name, by a digest its registry doesn't have. */
+const NO_SUCH_IMAGE = IMAGE.replace(/[0-9a-f]{64}$/, "0".repeat(64));
+
 describe("Pool setup on Docker", () => {
   let wereOpen: string[] | null = null;
   const runner = onAnEngine(DOCKER, POOL);
@@ -78,6 +82,15 @@ describe("Pool setup on Docker", () => {
     const name = await $("aria/Name");
     await name.waitForDisplayed();
     await name.setValue(POOL);
+
+    // Refused: no registry has an image of this digest. purlis says so and makes nothing, and the
+    // step is there to try again on.
+    await typeTheTeamsImage(NO_SUCH_IMAGE);
+    await press("Create the pool");
+    await untilTheStepSays(["The pool wasn't made"], MAKING);
+    expect(runner.holds()).toEqual([]);
+
+    // The second try, of an image that is there.
     await typeTheTeamsImage(download.image);
 
     // Settings is left while the pool is being made, and opened again: the same setup, which still
