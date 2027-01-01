@@ -266,7 +266,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       >
         {next.length === 0 && from === "asks" && !(rest === 0 && backs.length > 0) && <NoAsk every={rest} />}
         {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
-          : isOpen(one) ? <AskCard ask={one.ask} twins={one.twins} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
+          : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Row ask={one.ask} twins={one.twins} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
         {backs.map((one) => <button key={one.id} type="button" className="w-rest" data-back={one.id} onClick={() => { hold(); openChat(one.id); toTerminal(); }}><Shape state="needs" alone /> {one.name}: {one.doing}<span aria-hidden="true">›</span></button>)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{restSays ?? `${rest} waiting in this project`}<span aria-hidden="true">›</span></button>}

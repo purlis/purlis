@@ -63,7 +63,7 @@ await on("", 1440, 900, async (page, wait) => {
   check("opened and in view, it counts", await t() === had - 1, await t());
   await page.screenshot({ path: `${dir}/lock.png` });
   const says = await page.evaluate(() => document.querySelector(".fw-foot")?.innerText);
-  check("the foot or the button says how many were not opened", /30 (generated )?files not opened/.test(says ?? "") || /not read yet/.test(says ?? ""), says);
+  check("the foot or the button says how many were not opened", /\d+ of 41 files not read/.test(says ?? ""), says);
 });
 // 5. One state of a chat through Stop, an answer and no Undo.
 await on("", 1440, 900, async (page, wait) => {

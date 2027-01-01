@@ -3,6 +3,10 @@
 import { useState } from "react";
 
 const kept = new Map<string, string>();
+/** The fields of one form, by what it is for. Never a secret, and never a name typed to confirm a loss. */
+const forms = new Map<string, Record<string, string>>();
+export const formOf = (key: string) => forms.get(key) ?? {};
+export const keepForm = (key: string, to: Record<string, string> | null) => { if (to === null) forms.delete(key); else forms.set(key, to); };
 export function useDraft(key: string, first = "") {
   const [value, setValue] = useState(() => kept.get(key) ?? first);
   // Said only where it came back.

@@ -374,7 +374,7 @@ export function Dialogs() {
     // Opened from its ask: leaving it answers nothing, and the ask stays in the hand.
     // Nobody accepted anything before: purlis's own rules hold (152 M1).
     const of = read && row === 14 && !ask ? { ...read, lines: ["You have not given these. purlis's strict rules hold until you do."] } : read && ask ? { ...read, subtitle: total > 1 ? `${at} of ${total} projects whose policy changed` : read.subtitle, startsOn: "the title", escape: LATER, answers: read.answers.map((each) => (each.kind === "way out" ? { ...each, words: LATER } : each)) } : read;
-    return of ? <Shaped key={`${row}${ask ?? ""}`} of={of} onDone={(answer) => {
+    return of ? <Shaped key={`${row}${ask ?? ""}`} about={`${row} ${of.title} ${chat ?? dialog.name ?? ""}`} of={of} onDone={(answer) => {
       close();
       if (answer === of.escape || of.answers[0].words === answer) return;
       const next = nextOf(row, answer);

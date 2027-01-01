@@ -10,7 +10,7 @@ import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
 import { useRead } from "../notices/sight";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unopenedSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -96,9 +96,9 @@ export function FinishedWork({ id }: { id: string }) {
             : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
   // A second press within a double press goes nowhere: the button says something else by then.
   const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says !== "" && !sameSpot(says)) setNote("Not counted. It came just now. Press again."); else onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
-  const hands = since ? files.length : t.many, unseen = t.unseen.length, closed = unopenedSays(t), waits = notMerged(s);
+  const hands = since ? files.length : t.many, unread = unreadSays(t), waits = notMerged(s);
   const last = !next && state !== "new" && state !== "failed" && state !== "asks";
-  const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(t.many, "file")} not read yet.`, fresh && closed && `${closed}.`].filter(Boolean).join(" "));
+  const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unread && `${unread}.`].filter(Boolean).join(" "));
   void seen;
   // A line about the last press goes with what it spoke of.
   const had = useRef(state);
@@ -136,13 +136,13 @@ export function FinishedWork({ id }: { id: string }) {
   // Beside the verdict, never in its place: every line of these is one fact more.
   const facts: { says: string; warn?: boolean }[] = [
     ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
-    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} not read` : ""}${closed ? `, ${closed}` : ""}.` }] : []),
+    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unread ? `, ${unread}` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
     ...(!fin.gone ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
     ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
   // The tick says that nothing is doubtful, and that what is read was in sight.
-  const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && (unseen > 0 || closed !== ""));
+  const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unread !== "");
   const hide = t.plant === "read" && !fresh && t.read, head = hide ? { says: `You read this at ${t.read}`, warn: false } : t.proof;
   const leaves = main[0].startsWith("Done");
   const more = [

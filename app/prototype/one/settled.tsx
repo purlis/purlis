@@ -177,6 +177,7 @@ why: (on) => {
         if (!way) return { says: JUST };
         const gap = card ? gaps.get(card) : undefined;
         if (card && gap?.over) return { says: `Not counted. Something lies over ${gap.part === "middle" ? "some of its lines" : `its ${gap.part} lines`}` };
+        if (card && gap && now - (seen.get(way)?.born ?? 0) < SETTLE_MS) return { says: `Not counted. It came just now. ${AGAIN}` };
         if (card && gap) return { says: `Not counted. ${gap.part === "middle" ? "Some" : gap.part === "first" ? "First" : "Last"} lines not seen.`, go: () => {
           const list = card.closest<HTMLElement>(".n-asks");
           if (list && card.offsetHeight > list.clientHeight - 8) list.scrollBy({ top: card.getBoundingClientRect().top + gap.top - list.getBoundingClientRect().top - 24 });

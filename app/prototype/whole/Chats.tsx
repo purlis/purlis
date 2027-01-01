@@ -29,6 +29,8 @@ const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "
 const places = new Map<string, { folds: Set<string> | null; top: number }>();
 /** The bar at the foot, as in one.css. */
 const BAR = 36;
+/** The list fades over this much at its foot while more stands below: the row in front stands whole above it. */
+const FADE = 36;
 /** From here on only the rows in sight are drawn. */
 const MANY = 100;
 
@@ -248,7 +250,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       const row = chief && box.querySelector<HTMLElement>(`[data-row="${CSS.escape(chief)}"]`), at = chief ? flat.findIndex((one) => one.id === chief) : -1;
       if (!row) { if (at >= 0 && inPart) to.scrollTop = (at / flat.length) * to.scrollHeight - to.clientHeight / 2; return; }
       const own = row.getBoundingClientRect(), its = box.getBoundingClientRect();
-      if (own.bottom > its.bottom - BAR) to.scrollTop += own.bottom - its.bottom + BAR; else if (own.top < its.top) to.scrollTop -= its.top - own.top;
+      if (own.bottom > its.bottom - BAR - FADE) to.scrollTop += own.bottom - its.bottom + BAR + FADE; else if (own.top < its.top) to.scrollTop -= its.top - own.top;
     };
     stand();
     const seen = sized(stand), to = scrolls();

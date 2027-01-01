@@ -48,6 +48,9 @@ const DEEP_NAMES = [
   "List the call sites", "Run the suite on the older runtime", "Read the vendor's changelog since March",
   "Second reading of the ledger diff", "Take the before and after pictures", "Bisect the slow commit",
 ];
+/** What a repeated name becomes: another act on another thing, so that two chats never begin alike. */
+const VERBS = ["Trace", "Split", "Document", "Speed up", "Simplify", "Test", "Sketch", "Replace", "Join", "Time", "Unify", "Describe", "Shorten", "Harden", "Count", "Explain", "Sort"];
+const THINGS = ["the login redirects", "the price rules", "the export job", "the address parser", "the print layout", "the tax table", "the image cache", "the refund emails", "the shipping zones", "the coupon codes", "the stock counter", "the search filters", "the parcel labels", "the webhook retries", "the audit log", "the date formats", "the error pages", "the help texts", "the seed data"];
 const HARNESS = ["Claude Code", "Codex", "opencode"];
 
 /** One invented chat: the core's own row, and where it is in its workspace. */
@@ -62,12 +65,14 @@ function made(project: number, size: Size): Made[] {
   const out: Made[] = [];
   let session = 0;
   const named = new Map<string, number>();
+  let again = 0;
   const add = (workspace: string, plain: string, depth: number, from: Made | null): Made => {
     session += 1;
     // No two have one name: an ask says whose it is by it.
     const had = named.get(plain) ?? 0;
     named.set(plain, had + 1);
-    const name = had === 0 ? plain : `${plain}, ${REPOS[(had - 1) % REPOS.length]}${had > REPOS.length ? ` ${Math.ceil(had / REPOS.length)}` : ""}`;
+    const name = had === 0 ? plain : `${VERBS[again % VERBS.length]} ${THINGS[(again * 7 + Math.floor(again / VERBS.length)) % THINGS.length]}`;
+    if (had > 0) again += 1;
     const persona = pick(PERSONAS, session * 5 + depth);
     const one: Made = {
       workspace,

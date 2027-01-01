@@ -14,6 +14,7 @@ import { Switch } from "../../src/ui/choice/Switch";
 import { List, ListRow } from "../../src/ui/list/List";
 import { RowLabel, RowTrail } from "../../src/ui/list/Row";
 import { MODALS, type Answer, type Face, type Field, type Listed, type Modal, type Shape } from "./mends";
+import { formOf, keepForm } from "../whole/drafts";
 import { ChevronRight, Upload } from "lucide-react";
 
 /** The words were written for one name each; from its real place a modal has the name of what was pressed. */
@@ -70,17 +71,19 @@ export function OneField({ of, value, to, held, refused }: { of: Field; value: s
   if (of.kind === "choice") return <RadioGroup aria-label={of.label} value={value} isDisabled={held} onChange={to} className="dg-radios"><span className="dg-label" aria-hidden="true">{of.label}</span>{help && <p className="sh-help">{help}</p>}{(of.choices ?? []).map((one) => <Radio key={one.label} value={one.label} description={one.says}>{one.label}</Radio>)}</RadioGroup>;
   if (of.kind === "long text") return <TextArea label={of.label} rows={4} value={value} isDisabled={held} help={help} {...(refused === undefined ? {} : { error: refused })} onChange={to} />;
   // A secret is never drawn back, nor held: the box alone has it.
-  if (of.kind === "secret") return <TextField type="password" label={of.label} isDisabled={held} help={help} error={refused} autoComplete="off" />;
+  if (of.kind === "secret") return <TextField type="password" label={of.label} isDisabled={held} help={[help, "It is not kept if you close this."].filter(Boolean).join(" ")} error={refused} autoComplete="off" />;
   return <TextField label={of.label} value={value} isDisabled={held} help={help} {...(refused === undefined ? {} : { error: refused })} spellCheck={false} onChange={to} />;
 }
 
 const LOOK: Record<Answer["kind"], "secondary" | "primary" | "danger" | "grants"> = { leaves: "secondary", "way out": "secondary", plain: "secondary", main: "primary", red: "danger", grant: "grants" };
 const START: Record<Shape, boolean> = { "Question, two answers": true, "Destructive, with what is lost": true, "Trust page": true, "It leaves this Mac": true, Form: false, "Steps and sign-ins": false, "Pick from a list": false, "Read only": false };
 /** Over the window it holds everything; in its place it is a picture that can be pressed. */
-export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false }: { of: Modal; onDone: (answer: string, says?: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
+export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false, about = "" }: { /** What the form is for: its words wait there. */ about?: string; of: Modal; onDone: (answer: string, says?: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
   const [at, setAt] = useState(step), [works, setWorks] = useState(false), [more, setMore] = useState(false);
   const [fixed, setFixed] = useState<string[]>([]);
-  const [values, setValues] = useState<Record<string, string>>({});
+  const keeps = about !== "" && !place && !START[of.shape];
+  const [values, setAll] = useState<Record<string, string>>(() => (keeps ? formOf(about) : {}));
+  const setValues = (to: Record<string, string>) => { setAll(to); if (keeps) keepForm(about, Object.values(to).some((one) => one.trim() !== "") ? to : null); };
   const read: Face = at > 0 && of.secondStep ? of.secondStep : of;
   const turned = read.turn?.(Object.fromEntries(read.fields.map((one) => [one.label, values[one.label] ?? one.sample])));
   const face: Face = turned ? { ...read, ...turned } : read;
@@ -97,7 +100,10 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   const main = rest.at(-1), between = rest.slice(0, -1);
   const act = (one: Answer) => {
     if (held || (one === main && lacks) || (!seen && ["red", "grant", "leaves"].includes(one.kind))) return;
+    // The same name is no rename: the form goes, and nothing was done.
+    if (one === main && /^Rename /.test(face.title) && face.fields.every((two) => (values[two.label] ?? two.sample).trim() === two.sample)) return onDone(face.escape);
     const then = () => {
+      if (one === main && keeps) keepForm(about, null);
       setWorks(false);
       if (page && at === 1) { setAt(0); if (one === main) { setFixed([...fixed, of.lists.flatMap((list) => list.rows).find((row) => row.says === "Fix")?.text ?? ""]); onDone(one.words, `${face.title} is set`); } return; }
       if (page && one.kind === "plain") return onDone(one.words);

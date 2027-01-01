@@ -81,7 +81,7 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
   hush = window.setTimeout(() => { word!.textContent = ""; }, go ? 6000 : 2500);
 }
 type Why = { says: string; go?: () => void };
-const tellAt = (is: string | Why, el: Element) => {
+export const tellAt = (is: string | Why, el: Element) => {
   const at = el.getBoundingClientRect(), { says, go } = typeof is === "string" ? { says: is, go: undefined } : is;
   tell(says, at.left + Math.min(at.width / 2, 160), Math.max(at.top, 8), el, go);
   // By key nobody can press the note: what is missing comes into sight by itself.

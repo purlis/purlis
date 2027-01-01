@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Work can be moved (160 M5): what a branch, a repo and a file let you do where they stand, and
 // "Hand to…", which gives a chat's branch and a summary you can change to another persona. And what a turn used (160 M4).
+import { useDraft } from "./drafts";
 import { KEYLIST } from "../one/keylist";
 import { alsoHere, clockOf, differs, goBack, linesOf, type Version } from "./folder";
 import { useState } from "react";
@@ -114,10 +115,11 @@ export function HandTo({ id, close }: { id: string; close: () => void }) {
   const chat = get().chats[id], place = worksOn(chat);
   const others = PERSONAS.filter((one) => one !== chat.who);
   const [who, setWho] = useState(others[0]);
-  const [says, setSays] = useState(() => summaryOf(chat));
+  const words = useDraft(`hand:${id}`, summaryOf(chat)), says = words.value, setSays = words.set;
   const at: StartsAt = place ? { repo: place[0], from: place[1], own: false } : { repo: "storefront", from: "main", own: true };
   const start = () => {
     if (says.trim() === "") return;
+    words.done();
     close();
     startWith(says, chat.name, at, who);
   };

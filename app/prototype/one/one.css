@@ -180,7 +180,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .pg { flex: 1 1 0; min-block-size: 0; overflow: auto; padding: var(--d4) 0 var(--d24); outline: none; user-select: text; font-size: var(--t13); line-height: var(--l20); }
 .w-window .n-term-box:has(> .pg) { margin-inline: 0; }
 /* No line between the front tab and its pane, ever (200 A1): a page that has the keyboard has a bar at its left. */
-.w-window .w-pane:has(.pg:focus-visible)::after { content: ""; position: absolute; inset: var(--d8) auto var(--d8) 1px; z-index: 2; inline-size: 3px; border-radius: 2px; background: var(--focus-ring); pointer-events: none; }
+[data-keys] .w-window .w-pane:has(.pg:focus-visible)::after { content: ""; position: absolute; inset: 0; z-index: 2; border: 2px solid var(--focus-ring); border-radius: inherit; pointer-events: none; }
 .w-window .w-pane[data-page] .w-who { display: grid; place-items: center; }
 .pg-code { margin: 0; padding: 0; list-style: none; font: var(--t13)/var(--l18) var(--font-mono); min-inline-size: max-content; }
 .pg-code > li { display: flex; padding-inline-end: var(--d16); white-space: pre; }

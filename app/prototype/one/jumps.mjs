@@ -38,7 +38,7 @@ await on(1440, 900, "", async (page, wait) => {
   const before = await read();
   await page.evaluate(() => { const q = window.notices.q(), first = document.querySelector('[data-view="asks"] .n-one').dataset.ask, ask = q.asks.find((one) => one.id === first), chat = Object.values(window.whole.get().chats).find((one) => one.project === ask.project && one.id !== ask.chat && one.state === "working"); window.notices.put((was) => ({ asks: [...was.asks, { ...ask, id: "twin-1", chat: chat.id }] })); }); await wait(500);
   check("an ask in the same words changes no title under the hand", await read() === before, [before, await read()]);
-  await page.mouse.move(700, 500); await wait(2600); check("left, the two are told apart (so the check can fail)", await read() !== before, await read());
+  await page.mouse.move(700, 500); await wait(2600); check("each of the two says who asks, once", await card.evaluate((one) => { const name = one.querySelector(".n-asker-name")?.textContent ?? "-"; return one.innerText.split(name).length === 2; }), await card.innerText());
   // 7. A list that was scrolled keeps its first card where it is.
   await page.evaluate(() => { document.querySelector('[data-view="asks"] .n-asks').scrollTop = 260; }); await wait(300);
   const first = () => page.evaluate(() => { const box = document.querySelector('[data-view="asks"] .n-asks'), top = box.getBoundingClientRect().top, one = [...box.querySelectorAll("[data-ask]")].find((two) => two.getBoundingClientRect().top >= top - 1); return [one.dataset.ask, Math.round(one.getBoundingClientRect().top)]; });

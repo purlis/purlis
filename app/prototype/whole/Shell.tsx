@@ -173,6 +173,7 @@ function useKeys() {
     return () => { removeEventListener("keydown", down); removeEventListener("contextmenu", right); };
   }, []);
 }
+let back = new AbortController();
 /** A row's own menu, by its ⋯: the calm tree has no context menu of its own. */
 function menuOf(on: EventTarget | null) {
   const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
@@ -187,9 +188,12 @@ function menuOf(on: EventTarget | null) {
     return true;
   }
   const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
+  // A way back that was never used, for the menu ended in a dialog, would take the keyboard out of the menu that opens now.
+  back.abort(); back = new AbortController();
+  const { signal } = back;
   button?.click();
   // Closed again, the keyboard is back on the row it came from, not on its button.
-  setTimeout(() => button?.addEventListener("focus", () => (row ?? icon?.querySelector("button") ?? chip?.querySelector<HTMLElement>(".w-ws"))?.focus(), { once: true }), 150);
+  setTimeout(() => !signal.aborted && button?.addEventListener("focus", () => (row ?? icon?.querySelector("button") ?? chip?.querySelector<HTMLElement>(".w-ws"))?.focus(), { once: true, signal }), 150);
   return button != null;
 }
 

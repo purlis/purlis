@@ -149,7 +149,7 @@ function arrange() {
     const kept = last.get(group);
     const now = all.find((one) => one === document.activeElement) ?? all.find((one) => one === kept)
       ?? (list ? all.find((one) => one.matches("[data-ask]")) : all.find((one) => one.matches('[aria-selected="true"], [aria-current], [aria-pressed="true"]'))) ?? all[0];
-    for (const one of all) { const to = one === now ? 0 : -1; if (one.tabIndex !== to || !one.hasAttribute("tabindex")) one.tabIndex = to; }
+    for (const one of all) { const to = one === now || (one.matches("button") && one.closest("[data-ghost]")) ? 0 : -1; if (one.tabIndex !== to || !one.hasAttribute("tabindex")) one.tabIndex = to; }
   }
 }
 /** Every pane's edge, tree and list keeps React Aria's own arrows; → on an open row goes to what is under it. */

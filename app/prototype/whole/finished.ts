@@ -178,14 +178,17 @@ export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/")
 /** Every doubt a merge would take with it: said in its question, and in short on its button. */
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
-  const n = t.piece.proof.n ?? 1, unseen = t.unseen.length, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
-  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", unseen ? `${some(unseen, "file")} not read` : "", t.unopened.length ? `${some(t.unopened.length, "file")} not opened` : ""].filter(Boolean);
-  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unseen ? `${unseen} of ${some(t.many, "file")} not read` : "", unopenedSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
+  const n = t.piece.proof.n ?? 1, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
+  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not read` : ""].filter(Boolean);
+  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
 }
 export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
-export function unopenedSays(t: Truth): string {
-  const locks = t.unopened.filter(isLock), n = t.unopened.length - locks.length;
-  return t.unopened.length ? `${[...locks, ...(n ? [some(n, "generated file")] : [])].join(" and ")} not opened` : "";
+const notRead = (t: Truth) => t.unseen.length + t.unopened.length;
+/** One word and one count for all that was not read, in the line, in Merge's question and on its button. */
+export function unreadSays(t: Truth): string {
+  const all = notRead(t), n = t.unopened.length, locks = t.unopened.filter(isLock).length;
+  const kind = locks === 0 ? "generated" : locks === n ? (n === 1 ? "a lock file" : "lock files") : "generated or lock files";
+  return all ? `${all} of ${some(t.many, "file")} not read${n ? `, ${n === all ? (n === 1 ? "" : "all ") : `${n} of them `}${kind}` : ""}` : "";
 }
 /** What exists nowhere else, first and by name, before a question that destroys it or puts it out of sight. */
 export const looseSays = (t: Pick<Truth, "loose">, then: string) => (t.loose.length ? `${some(t.loose.length, "file")} not committed ${then.replace(/^(goes|stays)/, (one) => (t.loose.length === 1 ? one : one === "goes" ? "go" : "stay"))}: ${names(t.loose)}.` : "");

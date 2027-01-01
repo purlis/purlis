@@ -156,7 +156,6 @@ export function useKept(box: React.RefObject<HTMLElement | null>) {
 }
 
 export type CardProps = {
-  /** Another asks the same in the same words; said by the list, which holds it. */ twins?: boolean;
   ask: Ask;
   from: "asks" | "pane";
   /** Its head is a row it closes by. */
