@@ -199,6 +199,9 @@ impl Supervisor {
             }
             Answer::Connected { fd, at, cloexec } => {
                 notify::add_fd(listener, id, fd.as_fd(), Some(at), cloexec, false)?;
+                // Let go before the answer, which lets the chat run on: a server it closes at once
+                // would listen for as long as this copy of its socket is open (#11237).
+                drop(fd);
                 notify::respond(listener, id, 0, 0)
             }
             // Answered all the same: a call that is gone refuses the answer, and one that is not
@@ -1650,5 +1653,114 @@ mod tests {
         for other in ["/sys/fs/cgroups", "/srv/sys/fs/cgroup/x", "/sys/fs"] {
             assert!(!ends_or_moves_processes(Path::new(other)), "{other}");
         }
+    }
+
+    /// A filter that hands `getppid` to its listener and lets every other call through: a call
+    /// the chat's thread below can make safely, whose answer is the test's to send.
+    fn getppid_supervised() -> [libc::sock_filter; 4] {
+        let step = |code: u32, jt: u8, jf: u8, k: u32| libc::sock_filter {
+            code: u16::try_from(code).expect("a code"),
+            jt,
+            jf,
+            k,
+        };
+        [
+            // The call's number, the first word of `seccomp_data`.
+            step(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 0),
+            step(
+                libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K,
+                0,
+                1,
+                u32::try_from(libc::SYS_getppid).expect("a number"),
+            ),
+            step(
+                libc::BPF_RET | libc::BPF_K,
+                0,
+                0,
+                libc::SECCOMP_RET_USER_NOTIF,
+            ),
+            step(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ALLOW),
+        ]
+    }
+
+    /// #11237: once the call that put a server's socket in the chat is answered, the chat's copy
+    /// is the only one, so a port whose server it then closes refuses at once.
+    ///
+    /// The thread that answers shares one CPU with the chat's thread, at the idle policy: the
+    /// answer wakes the chat's thread, which takes the CPU there and then, so whatever the
+    /// supervisor leaves for after its answer is not done yet when the chat closes and dials.
+    #[test]
+    fn a_server_the_chat_closes_right_after_its_bind_is_answered_no_longer_listens() {
+        use nix::sched::{CpuSet, sched_getaffinity, sched_setaffinity};
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::mpsc::channel;
+
+        const ROUNDS: usize = 20;
+
+        let this_thread = Pid::from_raw(0);
+        let allowed = sched_getaffinity(this_thread).expect("the CPUs this test may use");
+        let cpu = (0..CpuSet::count())
+            .find(|cpu| allowed.is_set(*cpu) == Ok(true))
+            .expect("a CPU");
+        let mut one = CpuSet::new();
+        one.set(cpu).expect("that CPU");
+        // The chat's thread starts with it.
+        sched_setaffinity(this_thread, &one).expect("one CPU");
+
+        let (hand_over, handed_over) = channel();
+        let (place, places) = channel();
+        let chat = std::thread::spawn(move || {
+            nix::sys::prctl::set_no_new_privs().expect("no new privileges");
+            let listener = notify::install(&getppid_supervised()).expect("a supervised filter");
+            hand_over.send(listener).expect("the supervisor waits");
+            (0..ROUNDS)
+                .map(|_| {
+                    let server = TcpListener::bind("127.0.0.1:0").expect("a server");
+                    let port = server.local_addr().expect("its address").port();
+                    // What the supervisor puts the server in place of, as it does at a bind.
+                    let at = std::fs::File::open("/dev/null").expect("a descriptor");
+                    let number = u32::try_from(at.as_raw_fd()).expect("its number");
+                    place.send((server, number)).expect("the supervisor waits");
+                    nix::unistd::getppid();
+                    drop(at);
+                    TcpStream::connect(("127.0.0.1", port))
+                        .map(drop)
+                        .map_err(|why| why.kind())
+                })
+                .collect::<Vec<_>>()
+        });
+
+        let listener = handed_over.recv().expect("the chat's listener");
+        let supervisor = Supervisor::new(
+            listener,
+            Profile::parse("(version 1)(deny default)").expect("a profile"),
+            None,
+            Picked::new(Vec::new()),
+            crate::MIN_ABI,
+        )
+        .expect("a supervisor");
+        let idle = std::process::Command::new("chrt")
+            .args(["--idle", "--pid", "0"])
+            .arg(nix::unistd::gettid().to_string())
+            .status()
+            .expect("chrt");
+        assert!(idle.success(), "chrt: {idle}");
+        for _ in 0..ROUNDS {
+            let call = notify::receive(supervisor.listener.as_fd()).expect("the chat's call");
+            let (server, at) = places.recv().expect("its server");
+            let answer = Answer::Connected {
+                fd: server.into(),
+                at,
+                cloexec: true,
+            };
+            supervisor
+                .send(supervisor.listener.as_fd(), call.id, answer)
+                .expect("answered");
+        }
+
+        assert_eq!(
+            chat.join().expect("the chat's thread"),
+            vec![Err(std::io::ErrorKind::ConnectionRefused); ROUNDS],
+        );
     }
 }

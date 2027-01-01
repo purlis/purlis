@@ -4807,6 +4807,8 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// The commits writes move now in each project, kept across its holds (#11229).
+    moving_heads: Mutex<HashMap<PlaneId, crate::mergeholds::MovingHeads>>,
     /// What this process does not know of the values each project's chats read, kept across its holds
     /// (#10619).
     not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
@@ -5345,6 +5347,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            moving_heads: Mutex::default(),
             not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
@@ -5816,6 +5819,18 @@ impl Planes {
     /// Where each project's requests in a merge queue are kept.
     pub fn queued_merges(&self) -> Option<&purlis_core::mergequeued::Store> {
         self.queued_merges.as_ref()
+    }
+
+    /// **The commits writes move now in the project at `root`**, open or not (#11229): the same ones
+    /// for the app's whole life, by the spelling [`Self::open`] settles on.
+    pub(crate) fn moving_heads(&self, root: &Path) -> crate::mergeholds::MovingHeads {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        self.moving_heads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(PlaneId::of(&root))
+            .or_default()
+            .clone()
     }
 
     /// Tells `told` each plane's whole list of prerequisites, after it is kept, each time it
@@ -8549,7 +8564,7 @@ impl Planes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(id.clone())
-                .or_default(),
+                .or_insert_with(|| Arc::new(crate::vaults::NotKnown::of(&root))),
         );
         chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
@@ -8602,7 +8617,11 @@ impl Planes {
                 .entry(id.clone())
                 .or_default(),
         );
-        let merge_holds = crate::mergeholds::MergeHolds::kept(self.queued_merges.clone(), &root);
+        let merge_holds = crate::mergeholds::MergeHolds::kept(
+            self.queued_merges.clone(),
+            &root,
+            self.moving_heads(&root),
+        );
         Held {
             id,
             root,

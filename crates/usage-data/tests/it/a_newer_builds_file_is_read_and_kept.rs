@@ -28,7 +28,7 @@ fn after_a_newer_build() -> (Rig, Vec<Value>) {
         kind["chats"] = json!("2-5");
         kind["event_id"] = json!("newer-kind");
         let mut field = ours;
-        field["internal"] = json!(true);
+        field["of_the_event"] = json!(true);
         field["event_id"] = json!("00000000-0000-4000-8000-0000000000ff");
         newer = vec![kind, field];
         kept["waiting"]
@@ -60,7 +60,7 @@ fn what_it_does_not_know_is_not_sent_and_is_kept_when_it_writes() {
     assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 1);
     let sent = &rig.recording.received()[0].body;
     assert_eq!(*sent, shown);
-    for unknown in ["weekly_summary", "internal", "newer-kind"] {
+    for unknown in ["weekly_summary", "of_the_event", "newer-kind"] {
         assert!(!sent.contains(unknown), "{sent}");
     }
     let kept = rig.json(FILE);
@@ -87,7 +87,7 @@ fn a_no_deletes_what_it_does_not_know_too() {
     let (rig, _) = after_a_newer_build();
     rig.device().say_no(at(DAY_ONE)).unwrap();
     let kept = rig.on_disk();
-    for unknown in ["weekly_summary", "internal", "of_the_file", "of_the_id"] {
+    for unknown in ["weekly_summary", "of_the_event", "of_the_file", "of_the_id"] {
         assert!(!kept.contains(unknown), "{unknown}: {kept}");
     }
 }

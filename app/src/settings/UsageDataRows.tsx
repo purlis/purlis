@@ -27,12 +27,10 @@ import { useUsageDataHere } from "./usageDataHere";
  */
 const DELETION_ADDRESS = "To be completed: the address to write to";
 
-/** Whether `DO_NOT_TRACK` is why nothing is sent: over a yes, or before an answer is asked for. */
-export function heldByDoNotTrack({ sends, question }: UsageDataStanding): boolean {
-  return (
-    sends === "do_not_track" ||
-    ((sends === "not_answered" || sends === "other_terms") && question?.asks === false)
-  );
+/** Whether `DO_NOT_TRACK` stops usage data here, whatever was answered (#11057): not in a build
+ *  that could send none without it. */
+export function heldByDoNotTrack({ sends, do_not_track }: UsageDataStanding): boolean {
+  return do_not_track && sends !== "no_recipient";
 }
 
 export const DO_NOT_TRACK_SAYS =

@@ -175,6 +175,7 @@ pub mod hostedchats;
 pub mod hostlog;
 pub mod hostsocket;
 pub mod hoststart;
+mod httpspost;
 pub mod humanedit;
 pub mod inboxupdates;
 pub mod instructions;

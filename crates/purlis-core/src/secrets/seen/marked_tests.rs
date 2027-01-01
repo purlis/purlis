@@ -102,7 +102,7 @@ fn a_mark_is_on_the_disk_at_once_and_no_other_chat_has_one() {
 
 #[test]
 fn a_file_that_cannot_be_read_marks_every_chat_but_those_that_begin_after() {
-    let another = serde_json::json!({ "v": V + 1, "chats": [] }).to_string();
+    let another = serde_json::json!({ "v": V_REFUSED_IN + 1, "chats": [] }).to_string();
     for bad in ["", "{", "[]", another.as_str()] {
         let dir = tempfile::tempdir().unwrap();
         started(dir.path()).marks(&id(1));
@@ -785,4 +785,301 @@ fn a_write_that_fails_leaves_a_file_the_next_start_cannot_read() {
     may_change(0o700);
     let marks = started(dir.path());
     assert!(marks.has(&id(1)) && marks.has(&id(2)));
+}
+
+/// The person, at `at`.
+fn a_person(at: u64) -> GoneOn {
+    GoneOn {
+        at,
+        by: Some("sam".to_owned()),
+    }
+}
+
+fn number(kept: &Kept) -> u64 {
+    let marks = kept.held();
+    marks.what_is_in_doubt().expect("some is in doubt").number
+}
+
+/// The app, as one of those there may be at once.
+fn an_app(dir: &Path) -> Kept {
+    let kept = Kept::default();
+    kept.starts(Some(dir.to_path_buf()));
+    kept
+}
+
+/// A folder of what the app remembers in one of its own, as the app has it.
+fn a_folder() -> (tempfile::TempDir, PathBuf) {
+    let above = tempfile::tempdir().unwrap();
+    let dir = above.path().join("remembered");
+    std::fs::create_dir(&dir).unwrap();
+    (above, dir)
+}
+
+#[test]
+fn a_refused_project_stays_marked_until_the_person_goes_on() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    kept.with(|marks| marks.is_refused_in("one"));
+    drop(kept);
+
+    let kept = started(&dir);
+    let in_doubt = kept.held().what_is_in_doubt().expect("it is kept");
+    assert_eq!(in_doubt.projects, BTreeSet::from(["one".to_owned()]));
+    assert!(!in_doubt.every_project && !in_doubt.chats);
+    // No chat is kept from a phone by it.
+    assert!(!kept.has(&id(1)));
+
+    assert_eq!(kept.goes_on(Some(in_doubt.number), &a_person(5)), Ok(()));
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    drop(kept);
+    let kept = started(&dir);
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    assert_eq!(kept.held().file.gone_on, [a_person(5)]);
+}
+
+#[test]
+fn the_person_goes_on_and_a_chat_marked_by_its_id_stays_so() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    kept.with(Marks::some_are_missing);
+    assert!(kept.has(&id(2)));
+    // Which of them the press is for is known before it.
+    kept.with(|marks| assert!(marks.has_by_id(&id(1)) && !marks.has_by_id(&id(2))));
+
+    assert_eq!(kept.goes_on(Some(number(&kept)), &a_person(5)), Ok(()));
+
+    assert!(!kept.has(&id(2)));
+    assert!(kept.has(&id(1)));
+    drop(kept);
+    let kept = started(&dir);
+    assert!(kept.has(&id(1)) && !kept.has(&id(2)));
+}
+
+#[test]
+fn a_press_for_what_was_unknown_before_ends_nothing_that_became_so_since() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.with(Marks::some_are_missing);
+    let shown = number(&kept);
+    kept.with(|marks| marks.is_refused_in("one"));
+
+    assert_eq!(
+        kept.goes_on(Some(shown), &a_person(5)),
+        Err(NotGoneOn::IsAnotherOne)
+    );
+    assert!(kept.has(&id(2)));
+    assert_eq!(kept.goes_on(Some(number(&kept)), &a_person(6)), Ok(()));
+    // Nothing is in doubt any more, so nothing is written of a press.
+    assert_eq!(
+        kept.goes_on(Some(shown), &a_person(7)),
+        Err(NotGoneOn::IsAnotherOne)
+    );
+    assert_eq!(kept.held().file.gone_on, [a_person(6)]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_leaves_every_project_in_doubt_too() {
+    let (_above, dir) = a_folder();
+    std::fs::write(dir.join(FILE), "no json").unwrap();
+
+    let kept = started(&dir);
+
+    let in_doubt = kept.held().what_is_in_doubt().expect("nothing is known");
+    assert!(in_doubt.every_project && in_doubt.chats);
+}
+
+/// An app from before `refused_in` takes the file as another version's, and says so in what it writes.
+#[test]
+fn an_app_that_does_not_know_a_refused_project_reads_none_of_its_file() {
+    let (_above, dir) = a_folder();
+    let v = |dir: &Path| {
+        let text = std::fs::read(dir.join(FILE)).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        file["v"].clone()
+    };
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    assert_eq!(v(&dir), 1);
+    kept.with(|marks| marks.is_refused_in("one"));
+    assert_eq!(v(&dir), 2);
+    assert_eq!(kept.goes_on(Some(number(&kept)), &a_person(5)), Ok(()));
+    assert_eq!(v(&dir), 1);
+}
+
+/// Only where a file's rights hold for whoever runs this.
+#[cfg(unix)]
+#[test]
+fn what_can_be_neither_written_nor_emptied_is_told_of_beside_its_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    let may = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(&dir.join(FILE), 0o400);
+    may(&dir, 0o500);
+    if std::fs::write(dir.join("a-file"), "").is_ok() {
+        may(&dir, 0o700);
+        return;
+    }
+
+    kept.marks(&id(2));
+    drop(kept);
+    may(&dir, 0o700);
+    may(&dir.join(FILE), 0o600);
+
+    assert!(lost_in(&dir).exists());
+    let kept = started(&dir);
+    assert!(kept.has(&id(2)) && kept.has(&id(3)));
+    // The file says so itself from now on.
+    assert!(!lost_in(&dir).exists());
+    drop(kept);
+    assert!(started(&dir).has(&id(3)));
+}
+
+#[test]
+fn an_app_that_finds_another_at_the_file_writes_nothing_and_knows_no_mark() {
+    let (_above, dir) = a_folder();
+    let first = an_app(&dir);
+    first.marks(&id(1));
+    let before = std::fs::read(dir.join(FILE)).unwrap();
+
+    let second = an_app(&dir);
+
+    assert!(second.has(&id(2)));
+    second.marks(&id(3));
+    assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+    assert_eq!(
+        second.goes_on(Some(number(&second)), &a_person(5)),
+        Err(NotGoneOn::IsAnotherS)
+    );
+    assert!(second.has(&id(2)));
+    // The first goes on as before.
+    first.marks(&id(4));
+    drop((first, second));
+    let next = an_app(&dir);
+    assert!(next.has(&id(4)) && !next.has(&id(3)));
+}
+
+#[test]
+fn what_is_held_from_chats_is_the_file_beside_the_folder_the_app_remembers_in() {
+    let data = Path::new("a-data-home");
+    let beside = lost_in(&data.join(super::super::DIR));
+    assert_eq!(beside, data.join(LOST_BESIDE));
+}
+
+/// 1 read the value of list 1, which every chat then counts as marked by. After the press the list is there
+/// still, and nobody knows who read it.
+#[test]
+fn a_list_from_before_the_press_marks_every_chat_there_is_as_it_is_let_go_of() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.is_told(1, Some(1), true);
+    kept.with(Marks::some_are_missing);
+    assert_eq!(kept.goes_on(Some(number(&kept)), &a_person(5)), Ok(()));
+    assert!(!kept.has(&id(1)));
+    // One that came after the press is known whole, and marks its own alone.
+    kept.is_told(2, Some(2), true);
+    kept.lets_go(&[], &[2]);
+    assert!(kept.has(&id(2)) && !kept.has(&id(1)));
+
+    kept.lets_go(&[], &[1]);
+
+    assert!(kept.has(&id(1)));
+}
+
+/// Of a press for a project alone each list is known as before.
+#[test]
+fn a_press_for_a_refused_project_leaves_each_list_known() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.is_told(1, Some(1), true);
+    kept.with(|marks| marks.is_refused_in("one"));
+    assert_eq!(kept.goes_on(Some(number(&kept)), &a_person(5)), Ok(()));
+
+    kept.lets_go(&[], &[1]);
+
+    assert!(kept.has(&id(1)) && !kept.has(&id(2)));
+}
+
+#[test]
+fn nothing_is_shown_by_a_press_until_the_disk_has_it() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.with(Marks::some_are_missing);
+    let shown = number(&kept);
+    let slow = kept.writing.lock().unwrap();
+    std::thread::scope(|scope| {
+        let pressed = scope.spawn(|| kept.goes_on(Some(shown), &a_person(5)));
+        let by = Instant::now() + Duration::from_secs(20);
+        while kept.held().file.gone_on.is_empty() {
+            assert!(Instant::now() < by, "the press is taken");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(kept.has(&id(1)));
+
+        drop(slow);
+        assert_eq!(pressed.join().unwrap(), Ok(()));
+    });
+    assert!(!kept.has(&id(1)));
+}
+
+/// More becomes unknown as the press is on its way to the disk.
+#[test]
+fn a_press_ends_nothing_that_became_unknown_as_it_was_written() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.with(Marks::some_are_missing);
+    let shown = number(&kept);
+    let slow = kept.writing.lock().unwrap();
+    std::thread::scope(|scope| {
+        let pressed = scope.spawn(|| kept.goes_on(Some(shown), &a_person(5)));
+        let by = Instant::now() + Duration::from_secs(20);
+        while kept.held().file.gone_on.is_empty() {
+            assert!(Instant::now() < by, "the press is taken");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        kept.held().is_refused_in("one");
+        drop(slow);
+        assert_eq!(pressed.join().unwrap(), Err(NotGoneOn::IsAnotherOne));
+    });
+    assert!(kept.has(&id(1)));
+    drop(kept);
+    // Nor is it kept that they went on.
+    let kept = started(&dir);
+    assert!(kept.held().file.gone_on.is_empty() && kept.has(&id(1)));
+}
+
+#[test]
+fn a_press_that_can_not_be_written_shows_nothing() {
+    let kept = starting(None);
+    assert!(kept.has(&id(1)));
+
+    let pressed = kept.goes_on(Some(number(&kept)), &a_person(5));
+
+    assert_eq!(pressed, Err(NotGoneOn::NotWritten));
+    assert!(kept.has(&id(1)));
+}
+
+/// A project that is named already, and one where every project is.
+#[test]
+fn a_press_ends_no_refusal_that_came_after_it_was_shown_whatever_was_named_already() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    for refused in [&["one"][..], &[EVERY, "one"]] {
+        for one in refused {
+            kept.with(|marks| marks.is_refused_in(one));
+        }
+        let shown = number(&kept);
+        kept.with(|marks| marks.is_refused_in("one"));
+
+        let pressed = kept.goes_on(Some(shown), &a_person(5));
+
+        assert_eq!(pressed, Err(NotGoneOn::IsAnotherOne));
+        assert!(kept.held().what_is_in_doubt().is_some());
+    }
 }

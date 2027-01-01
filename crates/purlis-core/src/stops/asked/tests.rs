@@ -265,15 +265,102 @@ fn the_person_is_told_once_of_a_press_that_goes_unanswered() {
     let mut asked = Asked::default();
     asked.asks(press("one", Way::Report, &[TASK]), at);
     let _ = asked.tells(Some(HOME), at);
-    assert_eq!(asked.looks(after(at, 9), true), vec![]);
+    assert_eq!(asked.looks(after(at, 9), Home::Answers), vec![]);
     assert_eq!(
-        asked.looks(after(at, 10), true),
+        asked.looks(after(at, 10), Home::Answers),
         vec![Next::Unanswered { chat: TASK }]
     );
-    assert_eq!(asked.looks(after(at, 11), true), vec![]);
+    assert_eq!(asked.looks(after(at, 11), Home::Answers), vec![]);
     // It is still the home's, which may have it: only an answer, or its end, changes that.
     assert!(asked.holds(TASK));
-    assert_eq!(taken(at).looks(after(at, 60), true), vec![]);
+    assert_eq!(taken(at).looks(after(at, 60), Home::Answers), vec![]);
+}
+
+#[test]
+fn a_stop_whose_home_took_it_and_went_is_said_to_go_unanswered_where_none_comes_after() {
+    let at = Instant::now();
+    let mut asked = taken(at);
+    assert_eq!(asked.looks(after(at, 60), Home::Answers), vec![]);
+    assert_eq!(asked.looks(after(at, 61), Home::Gone), vec![]);
+    assert_eq!(asked.looks(after(at, 70), Home::Gone), vec![]);
+    assert!(!asked.said_unanswered(TASK));
+    let next = asked.looks(after(at, 71), Home::Gone);
+    assert_eq!(next.len(), 2);
+    assert!(next.contains(&Next::Unanswered { chat: TASK }));
+    assert!(next.contains(&Next::Unanswered { chat: PARENT }));
+    assert!(asked.said_unanswered(TASK));
+    assert_eq!(asked.looks(after(at, 72), Home::Gone), vec![]);
+    // That home may have typed its line all the same, so it is not this window's yet.
+    assert!(asked.holds(TASK));
+}
+
+#[test]
+fn a_home_that_comes_and_never_answers_is_as_none() {
+    let at = Instant::now();
+    let mut asked = taken(at);
+    assert_eq!(asked.looks(at, Home::Gone), vec![]);
+    assert_eq!(asked.looks(after(at, 5), Home::NotHeard), vec![]);
+    assert_eq!(asked.looks(after(at, 10), Home::NotHeard).len(), 2);
+}
+
+#[test]
+fn a_stop_whose_home_went_goes_on_with_nothing_said_where_another_comes_in_time() {
+    let at = Instant::now();
+    let mut asked = taken(at);
+    assert_eq!(asked.looks(at, Home::Gone), vec![]);
+    let said = says(NEXT_HOME, &[], &[TASK, PARENT]);
+    assert_eq!(asked.answered(&[], Some(&said), after(at, 9)), vec![]);
+    assert_eq!(asked.looks(after(at, 9), Home::Answers), vec![]);
+    // It goes too: its own time begins then.
+    assert_eq!(asked.looks(after(at, 15), Home::Gone), vec![]);
+    assert_eq!(asked.looks(after(at, 24), Home::Gone), vec![]);
+    assert_eq!(asked.looks(after(at, 25), Home::Gone).len(), 2);
+}
+
+#[test]
+fn a_home_that_comes_late_has_its_stops_drawn_again() {
+    let at = Instant::now();
+    let mut asked = taken(at);
+    let _ = asked.looks(at, Home::Gone);
+    assert_eq!(asked.looks(after(at, 10), Home::Gone).len(), 2);
+    // It goes on with one, and is asked of the other.
+    let said = says(NEXT_HOME, &[], &[PARENT]);
+    assert_eq!(
+        asked.answered(&[], Some(&said), after(at, 20)),
+        vec![Next::Taken { chat: PARENT }]
+    );
+    assert!(!asked.said_unanswered(PARENT));
+    assert!(asked.said_unanswered(TASK));
+    let told = asked.tells(Some(NEXT_HOME), after(at, 20));
+    let said = says(
+        NEXT_HOME,
+        &[("one", &[(TASK, Taken::Here)])],
+        &[PARENT, TASK],
+    );
+    assert_eq!(
+        asked.answered(&told, Some(&said), after(at, 20)),
+        vec![Next::Taken { chat: TASK }]
+    );
+    assert!(!asked.said_unanswered(TASK));
+}
+
+#[test]
+fn an_end_pressed_after_that_ends_the_run_once_its_program_has() {
+    let at = Instant::now();
+    let mut asked = taken(at);
+    let _ = asked.looks(at, Home::Gone);
+    assert_eq!(asked.looks(after(at, 10), Home::Gone).len(), 2);
+    asked.asks(press("two", Way::Now, &[TASK]), after(at, 11));
+    assert!(asked.said_unanswered(TASK));
+    assert_eq!(asked.looks(after(at, 12), Home::Gone), vec![]);
+    asked.ended(TASK, after(at, 12));
+    assert_eq!(
+        asked.looks(after(at, 14), Home::Gone),
+        vec![Next::ToTheWindow {
+            chats: vec![TASK],
+            way: Way::Now
+        }]
+    );
 }
 
 #[test]
@@ -282,10 +369,10 @@ fn a_chat_whose_program_ended_is_the_window_s_once_the_home_says_nothing_of_it()
     let mut asked = taken(at);
     asked.ended(PARENT, at);
     asked.ended(TASK, at);
-    assert_eq!(asked.looks(after(at, 1), true), vec![]);
+    assert_eq!(asked.looks(after(at, 1), Home::Answers), vec![]);
     // Deepest first, as they were pressed.
     assert_eq!(
-        asked.looks(after(at, 2), true),
+        asked.looks(after(at, 2), Home::Answers),
         vec![Next::ToTheWindow {
             chats: vec![TASK, PARENT],
             way: Way::Now
@@ -351,7 +438,7 @@ fn an_end_waits_for_its_press_until_that_is_answered_and_not_after_one_that_was_
     assert!(asked.waits_for("one"));
     assert!(!asked.said_unanswered(TASK));
 
-    asked.looks(after(at, 10), true);
+    asked.looks(after(at, 10), Home::Answers);
     assert!(asked.said_unanswered(TASK));
     assert!(!asked.said_unanswered(PARENT));
 
@@ -431,12 +518,12 @@ fn a_press_no_home_was_ever_heard_to_answer_is_the_window_s_after_ten_seconds() 
     let mut asked = Asked::default();
     asked.asks(press("one", Way::Report, &[TASK, PARENT]), at);
     let _ = asked.tells(None, at);
-    assert_eq!(asked.looks(after(at, 9), false), vec![]);
+    assert_eq!(asked.looks(after(at, 9), Home::NotHeard), vec![]);
 
     // The home was told, and may have typed its line: the window types none.
     let left = LAST_TURN - Duration::from_secs(10);
     assert_eq!(
-        asked.looks(after(at, 10), false),
+        asked.looks(after(at, 10), Home::NotHeard),
         vec![
             Next::GoesOn { chat: TASK, left },
             Next::GoesOn { chat: PARENT, left },
@@ -451,7 +538,7 @@ fn a_press_no_home_was_ever_heard_to_answer_is_the_window_s_after_ten_seconds() 
             let _ = asked.tells(None, at);
         }
         assert_eq!(
-            asked.looks(after(at, 10), false),
+            asked.looks(after(at, 10), Home::NotHeard),
             vec![Next::ToTheWindow {
                 chats: vec![TASK, PARENT],
                 way,
@@ -463,7 +550,7 @@ fn a_press_no_home_was_ever_heard_to_answer_is_the_window_s_after_ten_seconds() 
     // Of a home that was heard, the person is told.
     asked.asks(press("two", Way::Report, &[TASK]), at);
     assert_eq!(
-        asked.looks(after(at, 10), true),
+        asked.looks(after(at, 10), Home::Answers),
         vec![Next::Unanswered { chat: TASK }]
     );
     assert!(asked.said_unanswered(TASK));

@@ -3,6 +3,7 @@
 
 import { createContext, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { HOLDS_NOTHING, type BandHolds } from "./paneNotices";
+import { pressBegan } from "./pressBegan";
 import { useWayPlaces, type WayPlace } from "./wayPlaces";
 
 /**
@@ -19,6 +20,10 @@ export const SETTLE_MS = 1500;
 /** What a press on a granting Notice drawn or moved just now says: nothing was done. */
 export const NOTICE_MOVED_JUST_NOW =
   "That Notice was drawn or moved just now, so nothing was done. Read it and press again.";
+
+/** What a press that did nothing says, and which one said it: the same words said again are put in
+ *  anew, so a screen reader says them again (#11023). */
+export type PressSaid = { words: string; nth: number };
 
 /**
  * **Whether a Notice grants something** (#1695): its ways out allow a host for a persona or a
@@ -49,9 +54,32 @@ export const grantsByLook = (way: Element) => way.closest('[data-variant="grants
  */
 export const NoticeWayGuard = createContext<(way: Element) => boolean>(() => true);
 
-/** **Whether a way out of the Notice whose cause is `cause` waits to settle**: it grants by its
- *  look, or its Notice grants by its cause. */
-const waits = (way: Element, cause: string) => grantsByLook(way) || grants(cause);
+/** What a way out opened, as the notice family draws it: beside the Notice's line. */
+const UNDER = '[data-scope="notice"][data-part="under"]';
+/** A Notice's own box, which holds its line, a card's ways, and what a way out opened. */
+const BOX = '[data-scope="notice"][data-part="root"]';
+
+/**
+ * **The line of the Notice `way` is an answer of** (#11192), which names its cause: the one it is
+ * on, or the one it stands beside, in what a way out opened or among a card's ways. The Notices
+ * view draws no box of its own around the two, so what was opened is found by where it stands.
+ */
+function lineOf(way: Element): Element | null {
+  const at = way.closest(`[data-cause], ${UNDER}, ${BOX}`);
+  if (at === null || at.hasAttribute("data-cause")) return at;
+  const around = at.matches(UNDER) ? at.parentElement : at;
+  return around?.querySelector(":scope > [data-cause]") ?? null;
+}
+
+/**
+ * **Whether `way`, an answer of the Notice whose line is `line`, waits to settle.** On the line, or
+ * among a card's ways, every answer of a Notice that grants by its cause does. In what a way out
+ * opened only an answer that grants by its look does: a Notice's own form stands there too, and
+ * what grants nothing in it never waited.
+ */
+const waitsOn = (way: Element, line: Element) =>
+  grantsByLook(way) ||
+  (way.closest(UNDER) === null && grants(line.getAttribute("data-cause") ?? ""));
 
 /** **What a pane's band remembers past its own drawing** (#3167, D-3167-6): whether its last read
  *  found a Notice, when it last went empty, and where each of its answers that grant was. */
@@ -167,6 +195,9 @@ export function carryPaneBand(from: string, to: string) {
  * grants something is drawn among others that come and go, so a press on one of its ways out
  * within {@link SETTLE_MS} of that way out moving does nothing, and says why.
  *
+ * **Every answer in the Notice's box is read** (#11192): on its line, among a card's ways, and in
+ * what a way out opened under it, where one just opened is drawn into a Notice already standing.
+ *
  * **What is read is each granting way out's own box on screen** (#3167, `useWayPlaces`), never
  * its line's: the line can keep its top while a way out in it moves (its words wrap again at a
  * new width), and the band that scrolls the line can be made to scroll back (what is below it
@@ -196,7 +227,7 @@ export function useNoticeSettle<T extends HTMLElement>(
   drawn?: (root: T) => boolean,
 ) {
   const at = useRef<T>(null);
-  const [said, setSaid] = useState<string>();
+  const [said, setSaid] = useState<PressSaid>();
   // The band's memory: the pane's, read on from wherever it was drawn before, or this
   // drawing's own.
   const own = useRef<BandMemory>(undefined);
@@ -237,23 +268,23 @@ export function useNoticeSettle<T extends HTMLElement>(
       if (all.length === 0 && kept.hadAny) kept.emptiedAt = now;
       kept.hadAny = all.length > 0;
       sawAny.current = all.length > 0;
-      for (const line of all) {
-        const known = lines.current.has(line);
-        lines.current.add(line);
+      const known = new Set(all.filter((line) => lines.current.has(line)));
+      for (const line of all) lines.current.add(line);
+      const counted = new Map<Element, number>();
+      for (const way of root.querySelectorAll("button")) {
+        const line = lineOf(way);
+        if (line === null || !waitsOn(way, line)) continue;
+        if (!later.current.has(way)) later.current.set(way, known.has(line) || held);
+        // **Named by what its Notice says**, as well as its cause, label and order: a cause
+        // can be one Notice's for several grants that differ only in what they name.
+        const nth = counted.get(line) ?? 0;
+        counted.set(line, nth + 1);
         const cause = line.getAttribute("data-cause") ?? "";
-        let nth = 0;
-        for (const way of line.querySelectorAll("button")) {
-          if (!waits(way, cause)) continue;
-          if (!later.current.has(way)) later.current.set(way, known || held);
-          // **Named by what its Notice says**, as well as its cause, label and order: a cause
-          // can be one Notice's for several grants that differ only in what they name.
-          names.current.set(
-            way,
-            `${cause}\u0000${line.textContent ?? ""}\u0000${way.textContent ?? ""}\u0000${nth}`,
-          );
-          nth += 1;
-          yield way;
-        }
+        names.current.set(
+          way,
+          `${cause}\u0000${line.textContent ?? ""}\u0000${way.textContent ?? ""}\u0000${nth}`,
+        );
+        yield way;
       }
     },
     [memory, firstDrawn],
@@ -298,15 +329,14 @@ export function useNoticeSettle<T extends HTMLElement>(
     drawnNow,
   );
   const allows = (way: Element): boolean => {
-    const notice = way.closest("[data-cause]");
-    const cause = notice?.getAttribute("data-cause");
-    if (!notice || cause === null || cause === undefined) return true;
+    const line = lineOf(way);
+    if (line === null) return true;
     // **Any answer that grants waits**, whatever Notice it is on (#3142): the button family's
     // grants variant (a way out with `allows`) is the one rule, and the causes above add the
     // answers that grant without it.
-    if (!waits(way, cause)) return true;
-    if (performance.now() - movedAt(way) < SETTLE_MS) {
-      setSaid(NOTICE_MOVED_JUST_NOW);
+    if (!waitsOn(way, line)) return true;
+    if (pressBegan() - movedAt(way) < SETTLE_MS) {
+      setSaid((was) => ({ words: NOTICE_MOVED_JUST_NOW, nth: (was?.nth ?? 0) + 1 }));
       return false;
     }
     setSaid(undefined);

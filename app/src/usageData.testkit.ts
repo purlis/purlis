@@ -8,6 +8,7 @@ import type {
   UsageDataSends,
   UsageDataSent,
   UsageDataStanding,
+  WeeklyCount,
 } from "./bindings";
 import { forgetReportConsent, UNANSWERED } from "./reportAnswers";
 import { forgetUsageData } from "./usageDataAnswers";
@@ -66,6 +67,7 @@ export function standing(
   const yes = sends === "yes" || sends === "do_not_track" || sends === "other_terms";
   return {
     sends,
+    do_not_track: doNotTrack || sends === "do_not_track",
     answer: yes || sends === "said_no" ? { yes, day: "2026-12-20", terms: TERMS } : null,
     id: yes ? ID : null,
     previous_ids: yes ? [OLD_ID] : [],
@@ -87,6 +89,12 @@ export function standing(
 export type Core = {
   reports: ReportConsent;
   usage: UsageDataStanding;
+  /** The updater's weekly count, which is no part of Usage data (#10709). */
+  weekly: WeeklyCount;
+  /** Why it keeps no change of the weekly count, while it does not. */
+  weeklyFails?: string;
+  /** Why it cannot say whether the weekly count is on, while it cannot. */
+  weeklyUnread?: string;
   /** Each answer about Usage data it was given, in order. */
   answers: boolean[];
   /** Why it keeps no answer about Usage data, while it does not. */
@@ -106,6 +114,7 @@ export function standIn(held: Partial<Core> = {}): Core {
   const core: Core = {
     reports: UNANSWERED,
     usage: standing("not_answered"),
+    weekly: { on: true, do_not_track: false },
     answers: [],
     ...held,
   };
@@ -126,15 +135,30 @@ export function standIn(held: Partial<Core> = {}): Core {
       if (core.unreadAfter !== undefined && core.answers.length > 0) throw core.unreadAfter;
       return core.usage;
     }
+    if (cmd === "weekly_count") {
+      if (core.weeklyUnread !== undefined) throw core.weeklyUnread;
+      // One variable stops both.
+      return {
+        ...core.weekly,
+        do_not_track: core.weekly.do_not_track || core.usage.do_not_track,
+      };
+    }
+    if (cmd === "set_weekly_count") {
+      if (core.weeklyFails !== undefined) throw core.weeklyFails;
+      core.weekly = { ...core.weekly, on: (args as { on: boolean }).on };
+      return null;
+    }
     if (cmd === "answer_usage_data") {
       // A command's own refusal arrives as its words (`typedError`).
       if (core.fails !== undefined) throw core.fails;
       const { yes } = args as { yes: boolean };
       core.answers.push(yes);
-      const { id, previous_ids } = core.usage;
+      const { id, previous_ids, do_not_track } = core.usage;
       core.usage = yes
-        ? standing("yes", false, { previous_ids: id === null ? [] : [...previous_ids, id] })
-        : standing(core.usage.sends === "no_recipient" ? "no_recipient" : "said_no");
+        ? standing(do_not_track ? "do_not_track" : "yes", do_not_track, {
+            previous_ids: id === null ? [] : [...previous_ids, id],
+          })
+        : standing(core.usage.sends === "no_recipient" ? "no_recipient" : "said_no", do_not_track);
       const deleted: UsageDataDeleted = {
         ids: yes || id === null ? [] : [...previous_ids, id],
         sent_list_left: yes ? null : (core.sentListLeft ?? null),

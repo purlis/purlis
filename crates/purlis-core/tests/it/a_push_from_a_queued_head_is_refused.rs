@@ -54,11 +54,11 @@ impl QueuedHeads for Listed {
             .filter(|waits| *waits == HeadWaits::ListUnread || oid == TIP)
     }
 
-    fn on_its_way(&self, _: &str, _: u16, _: &str, oid: &str) -> Option<OnItsWay> {
+    fn on_its_way(&self, _: &str, _: u16, _: &str, oid: &str) -> OnItsWay {
         let held = Arc::new(());
         let one = (oid.to_owned(), Arc::downgrade(&held));
         self.moving.lock().unwrap().push(one);
-        Some(OnItsWay::holding(held))
+        OnItsWay::holding(held)
     }
 
     fn list(&self) -> Option<PathBuf> {
