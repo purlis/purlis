@@ -109,12 +109,10 @@ export function DeleteWorkspace({
         },
       }}
     >
-      {/* **What git found, said as it lands** (#11105): it comes after the question opened, and a
-          description that changes then is not announced. A refusal's own list is said by its alert. */}
-      <span aria-live="polite" className="sr-only">
-        {refusal === undefined &&
-          risky.length > 0 &&
-          `What purlis would discard: ${risky.map((risk) => risk.said).join("; ")}`}
+      {/* **How much git found, said as it lands** (#11105): it comes after the question opened, and
+          a description that changes then is not announced. The list below says each. */}
+      <span id="delete-workspace-discards" aria-live="polite" className="sr-only">
+        {risky.length > 0 && discardsSaid(risky)}
       </span>
 
       {/* The three lines below are **about the preview**, so they stop being drawn the moment
@@ -149,7 +147,7 @@ export function DeleteWorkspace({
           {/* The core's sentences, one per row, and never a count. `svc: 2 unpushed commit(s)` is
               what a terminal shows and what the refusal repeats — and once there has been a
               refusal these rows ARE the refusal's own list. */}
-          <ul className="at-risk" id="delete-workspace-discards" data-testid="at-risk">
+          <ul className="at-risk" data-testid="at-risk">
             {risky.map((risk) => (
               <li key={risk.what}>{risk.said}</li>
             ))}
@@ -167,6 +165,19 @@ export function DeleteWorkspace({
       )}
     </AlertDialog>
   );
+}
+
+/** How many of what would be discarded are named aloud, before the rest are only counted. */
+const NAMED_ALOUD = 3;
+
+/** What would be discarded, short enough to hear before answering: how many, and the first few. */
+function discardsSaid(risky: readonly AtRisk[]): string {
+  const names = risky.slice(0, NAMED_ALOUD).map((risk) => risk.what);
+  const more = risky.length - names.length;
+  const where = `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return risky.length === 1
+    ? `purlis would discard the work in ${where}.`
+    : `purlis would discard the work in ${risky.length} places: ${where}.`;
 }
 
 /**

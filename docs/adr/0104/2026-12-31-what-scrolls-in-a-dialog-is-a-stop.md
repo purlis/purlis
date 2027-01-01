@@ -7,7 +7,8 @@ and its [dialog family](2026-10-22-the-dialog-family-and-the-top-layer.md).
 and where a dialog asked for it (`reachableBody`), so text taller than the window could not be read
 by the keyboard alone (WCAG 2.2, 2.1.1). The prop is gone: no dialog has a reason to say no. The
 stop comes before the answers, is named by the title, and draws the window's own focus ring. A body
-that fits is no stop.
+that fits is no stop. Text that fills the body and has the keyboard itself (`ReadingPane`) is that
+stop in the body's place (`useBodyStop`), so there is one for it and not two.
 
 **A box inside a dialog that scrolls by itself is a `ScrollBox`** (`app/src/ui/dialog/ScrollBox.tsx`),
 which is a stop by the same rule, named for what it holds. A `List`, a `Table` and a field scroll by

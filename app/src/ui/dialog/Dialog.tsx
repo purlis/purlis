@@ -48,6 +48,7 @@
  */
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -84,7 +85,7 @@ import { GettingStuck, leftUnfinished, type UsageDataScreen } from "../gettingSt
 import { hearLayers, layersUp, useLayerUp } from "../layers";
 import { OnPage } from "../onPage";
 import { Reserved } from "./Reserved";
-import { useScrollStop } from "./ScrollBox";
+import { useScrollStop, type ScrollStop } from "./ScrollBox";
 import { entryOf, isScrollStop, nextStop, stopsIn } from "./tabOrder";
 
 /** The family's sizes: 600 and 800 px wide, and the phone's sheet, the screen's width on its
@@ -681,6 +682,28 @@ type Place = {
 
 const FooterPlace = createContext<Place | null>(null);
 
+/** The stop that scrolls the body, and how what fills the body takes it over. */
+const BodyStop = createContext<{
+  stop: ScrollStop | undefined;
+  claim: (by: 1 | -1) => void;
+} | null>(null);
+
+/**
+ * **The stop that scrolls the dialog's body, on what calls it instead of on the body**: for text
+ * that fills the body and has the keyboard itself (`ReadingPane.tsx`), so there is one stop for it
+ * and not two. The arrows on it scroll the body it is in. Nothing while the body fits.
+ */
+export function useBodyStop(): ScrollStop | undefined {
+  const body = useContext(BodyStop);
+  const claim = body?.claim;
+  useLayoutEffect(() => {
+    if (!claim) return;
+    claim(1);
+    return () => claim(-1);
+  }, [claim]);
+  return body?.stop;
+}
+
 /** **The size of a dialog's answers**: the window's, or a finger's in a sheet (#10100). */
 const AnswersSize = createContext<ButtonSize>("md");
 
@@ -870,6 +893,9 @@ function DialogRows({ props, names }: { props: DialogProps; names: ReturnType<ty
   const inside = claimed > 0;
   const body = useRef<HTMLDivElement>(null);
   const stop = useScrollStop(body);
+  const [stopClaimed, setStopClaimed] = useState(0);
+  const claimStop = useCallback((by: 1 | -1) => setStopClaimed((was) => was + by), []);
+  const bodyStop = useMemo(() => ({ stop, claim: claimStop }), [stop, claimStop]);
   const submit = (event: FormEvent) => {
     // Only the dialog's own form: a submit from anything inside it is that thing's.
     if (event.target !== event.currentTarget) return;
@@ -911,7 +937,8 @@ function DialogRows({ props, names }: { props: DialogProps; names: ReturnType<ty
             ref={body}
             data-scope="dialog"
             data-part="body"
-            {...(stop && { ...stop, role: "group", "aria-labelledby": titled })}
+            {...(stop &&
+              stopClaimed === 0 && { ...stop, role: "group", "aria-labelledby": titled })}
           >
             {description !== undefined && (
               <div
@@ -923,7 +950,7 @@ function DialogRows({ props, names }: { props: DialogProps; names: ReturnType<ty
                 {description}
               </div>
             )}
-            {children}
+            <BodyStop.Provider value={bodyStop}>{children}</BodyStop.Provider>
           </div>
         </FooterPlace.Provider>
         <div data-scope="dialog" data-part="separator" aria-hidden="true" />

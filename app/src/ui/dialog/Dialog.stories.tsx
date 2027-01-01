@@ -442,7 +442,12 @@ function OnlyText({ alert = false }: { alert?: boolean }) {
           onClose={() => close("Kept")}
           title="Delete workspace writing?"
           description={<p>Every chat in it ends.</p>}
-          main={{ children: "Delete", variant: "danger", onPress: () => close("Deleted") }}
+          // No danger in the plain dialog, so Return in a field there would find it.
+          main={{
+            children: "Delete",
+            onPress: () => close("Deleted"),
+            ...(alert && { variant: "danger" }),
+          }}
         >
           <ul>
             {LINES.map((line) => (
@@ -497,6 +502,34 @@ export const AnAlertReadToTheEndByTheKeyboard: Story = {
   render: () => <OnlyText alert />,
   parameters: { screenshot: false },
   play: () => readToTheEnd("alertdialog"),
+};
+
+/**
+ * **The window grows until all of the text is in sight, with the keyboard on it**: it is no stop any
+ * more, and the keyboard stays in the dialog, not on the page behind. No picture: the window is
+ * resized for this story.
+ */
+export const KeepsTheKeyboardAsItComesToFit: Story = {
+  render: () => <OnlyText />,
+  parameters: { screenshot: false },
+  play: async () => {
+    const page = within(document.body);
+    const dialog = await page.findByRole("dialog", { name: "Delete workspace writing?" });
+    if (!(await inAWindow(SHORT_WINDOW.width, SHORT_WINDOW.height))) return;
+    const cancel = () => page.getByRole("button", { name: "Cancel" });
+    const text = () => page.getByRole("group", { name: "Delete workspace writing?" });
+    await untilFocused(cancel, "the keyboard starts on Cancel");
+    await waitFor(() => expect(text()).toHaveAttribute("tabindex", "0"));
+    await keysOnTheEnginesKeyboard("{Shift>}{Tab}{/Shift}");
+    await untilFocused(text, "the keyboard is on the text");
+    await inAWindow(SHORT_WINDOW.width, 1600);
+    await waitFor(() =>
+      expect(page.queryByRole("group", { name: "Delete workspace writing?" })).toBeNull(),
+    );
+    await untilFocused(() => dialog, "the keyboard is on the dialog itself");
+    await keysOnTheEnginesKeyboard("{Tab}");
+    await untilFocused(cancel, "Tab goes on to the answers");
+  },
 };
 
 /** **A box in it that scrolls by itself is read to its end the same way**, though the dialog fits.

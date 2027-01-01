@@ -270,8 +270,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "DeleteWorkspace.tsx": {
-    count: 2,
-    why: ACTION,
+    count: 3,
+    why:
+      `${ACTION}; and, for a screen reader alone, how much git found that would be discarded, ` +
+      "which lands after the question opened: part of the question, answered by it (#11105)",
   },
   "DrawingBoundary.tsx": {
     count: 1,

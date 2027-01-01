@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { useBodyStop } from "./ui/dialog/Dialog";
 
 /**
- * **Text a dialog holds to be read**, longer than the dialog may be (#10707): the dialog's body
- * scrolls it, and is its stop of the keyboard's (`ui/dialog/ScrollBox.tsx`).
+ * **Text a dialog holds to be read**, longer than the dialog may be (#10707): the stop that scrolls
+ * the dialog's body, named by the dialog's title, so the arrows scroll it and Tab finds it again.
+ * It is no stop while all of it is in sight (`useBodyStop`).
  *
  * Where it takes the place of what the dialog showed (`arrives`), it takes the keyboard too, so it
- * is announced and the arrows scroll it from there, and it is read from its
- * start wherever the dialog had scrolled.
+ * is announced, and it is read from its start wherever the dialog had scrolled.
  */
 export function ReadingPane({
   title,
@@ -21,6 +22,7 @@ export function ReadingPane({
   children: ReactNode;
 }) {
   const here = useRef<HTMLDivElement>(null);
+  const stop = useBodyStop();
   useEffect(() => {
     if (!arrives) return;
     here.current?.focus();
@@ -30,7 +32,10 @@ export function ReadingPane({
   return (
     <div
       ref={here}
-      {...(arrives && { role: "group", "aria-label": `The text of ${title}`, tabIndex: -1 })}
+      role="group"
+      aria-label={title}
+      tabIndex={-1}
+      {...stop}
       className="reading-pane"
     >
       {children}
