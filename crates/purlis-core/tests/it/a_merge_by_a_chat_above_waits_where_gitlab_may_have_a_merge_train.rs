@@ -24,7 +24,7 @@ use purlis_core::forge::proxy::{
     CredentialSource, ForgeRepoId, HeldSink, Kind, MergeHeldBy, Merging, ObjectRepo, Outcome,
     Refusal, RequestHead, TokenKind,
 };
-use purlis_core::forge::runobjects::{ForgeLookup, RunObjects};
+use purlis_core::forge::runobjects::{ForgeLookup, NodeRepos, RunObjects};
 use purlis_core::forge::transport::{Call, Conditional, Endpoint, NoAnswer, Reply, Transport};
 use purlis_core::forge::{Forge, ForgeError};
 use purlis_core::heldact::Requested;
@@ -168,15 +168,18 @@ impl GitLab {
 
     /// The app's own lookup of what a request names, over the fake.
     fn objects(&self) -> RunObjects {
-        let over = self.over.clone();
-        let lookup = ForgeLookup::over(
-            Arc::new(SignedIn),
-            Arc::new(move |_, _| Ok(over.clone() as Arc<dyn Transport>)),
-        );
         RunObjects::new(
             ChatId::new("chat-a"),
             vec![self.project()],
-            Arc::new(lookup),
+            Arc::new(self.lookup()),
+        )
+    }
+
+    fn lookup(&self) -> ForgeLookup {
+        let over = self.over.clone();
+        ForgeLookup::over(
+            Arc::new(SignedIn),
+            Arc::new(move |_, _| Ok(over.clone() as Arc<dyn Transport>)),
         )
     }
 
@@ -400,4 +403,86 @@ fn a_merge_more_than_a_step_above_a_train_is_not_held_by_the_key_alone() {
             "{trains:?}: {merging:?}"
         );
     }
+}
+
+/// R-257: what a merge asks for is judged with its pin, before the train is read; and the train holds
+/// it before its vouch is judged, so a merge with neither waits for the person.
+#[test]
+fn a_merge_is_judged_by_its_shape_and_pin_then_the_train_then_the_vouch() {
+    purlis_core::unsteered!();
+    let gitlab = GitLab::new();
+    let elsewhere = "f".repeat(40);
+    let judged = |sha: &str, more: &str| {
+        gitlab.over.reads.lock().unwrap().clear();
+        let head = gitlab.head.clone();
+        let policy = ChatPolicy::new(vec![gitlab.project()]).with_standing(Arc::new(move |_| {
+            AtMerge::unvouched(Standing::RunningTask(head.clone()))
+        }));
+        let target = format!(
+            "/api/v4/projects/{PROJECT_ID}/merge_requests/{}/merge",
+            gitlab.iid
+        );
+        let head = RequestHead::new("PUT", "gitlab.com", 443, &target)
+            .with_content_type(Some("application/json"));
+        let body = format!(r#"{{"sha":"{sha}"{more}}}"#);
+        let (_, merging) = policy.decide_merging(&head, body.as_bytes(), &gitlab.objects());
+        (merging, gitlab.over.reads.lock().unwrap().len())
+    };
+    gitlab.over.fake.gitlab_merge_trains(Some(true));
+    let (jumps, reads) = judged(&gitlab.head, r#","skip_merge_train":true"#);
+    assert!(matches!(jumps, Merging::Refused(_)), "{jumps:?}");
+    assert_eq!(reads, 0);
+    let (unpinned, reads) = judged(&elsewhere, "");
+    assert!(
+        matches!(unpinned, Merging::Held(MergeHeldBy::PinIsNotTheHead)),
+        "{unpinned:?}"
+    );
+    assert_eq!(reads, 0);
+    let (train, _) = judged(&gitlab.head, "");
+    assert!(
+        matches!(train, Merging::Held(MergeHeldBy::MergeTrain { .. })),
+        "{train:?}"
+    );
+    gitlab.over.fake.gitlab_merge_trains(Some(false));
+    let (unvouched, _) = judged(&gitlab.head, "");
+    assert!(matches!(unvouched, Merging::Refused(_)), "{unvouched:?}");
+}
+
+/// A project recorded with no forge id can't be told from one that took its path since, so its
+/// answer rules no train out, and it is not read.
+#[test]
+fn a_project_with_no_recorded_id_may_have_a_merge_train() {
+    purlis_core::unsteered!();
+    let gitlab = GitLab::new();
+    gitlab.over.fake.gitlab_merge_trains(Some(false));
+    let request = CredentialRequest {
+        kind: Kind::GitLab,
+        host: "gitlab.com".to_owned(),
+        port: 443,
+        repo_id: None,
+        chat: ChatId::new("chat-a"),
+        repo: PROJECT.to_owned(),
+    };
+    assert_eq!(gitlab.lookup().has_merge_train(&request), Ok(None));
+    assert!(gitlab.over.reads.lock().unwrap().is_empty());
+}
+
+/// #10670: the same lookup says whether a branch has an open request, by GitLab's own list.
+#[test]
+fn a_branch_has_an_open_request_until_its_request_closes() {
+    purlis_core::unsteered!();
+    let gitlab = GitLab::new();
+    let objects = gitlab.objects();
+    let open = |branch| objects.has_open_request(Kind::GitLab, "gitlab.com", 443, PROJECT, branch);
+    assert_eq!(open(BRANCH), Some(true));
+    assert_eq!(open("task/other"), Some(false));
+    let url = format!(
+        "https://gitlab.com/api/v4/projects/group%2Fproj/merge_requests/{}",
+        gitlab.iid
+    );
+    let (status, said) = gitlab
+        .over
+        .ask("PUT", &url, br#"{"state_event":"close"}"#.to_vec());
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(open(BRANCH), Some(false));
 }

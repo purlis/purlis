@@ -51,7 +51,7 @@ export function TaskPromptNotice({
   plane: string;
   session: number;
   /** The permission prompts this project's chats hold open on their hooks (HP-6), as the
-   *  window last heard them (`permissionAsks.usePermissionAsks`). */
+   *  window last heard them (`permissionAsks.usePromptStore`). */
   asks: readonly Shown[];
   /**
    * **This chat's permission and terminal asks its pane draws** (#1695), from the registry,

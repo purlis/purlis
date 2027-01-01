@@ -20,7 +20,10 @@ export function gitHunks(base: string, head: string): GitHunk[] {
     writeFileSync(join(dir, "b"), head);
     let out = "";
     try {
-      out = execFileSync("git", ["diff", "--no-index", "--no-color", "-U0", "a", "b"], {
+      // The bytes as written: a machine's own setting would turn their line ends first.
+      const asWritten = ["-c", "core.autocrlf=false"];
+      const ask = [...asWritten, "diff", "--no-index", "--no-color", "-U0", "a", "b"];
+      out = execFileSync("git", ask, {
         cwd: dir,
         encoding: "utf8",
       });

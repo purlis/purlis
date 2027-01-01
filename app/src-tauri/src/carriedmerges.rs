@@ -55,7 +55,7 @@ impl MergeTeller for InTheInbox {
         let kept = first_update(&held, chat, merge, ending);
         // Watched though its Update was not kept: a retarget of it is refused while it is queued.
         if *ending == MergeEnding::Queued {
-            watched(&held, merge);
+            watched(&held, chat, merge);
         }
         kept
     }
@@ -94,10 +94,10 @@ fn kept(
     ))
 }
 
-/// The merge queue `merge` waits in is watched until it is done with it.
-fn watched(held: &Arc<Held>, merge: &CarriedMerge<'_>) {
+/// The merge queue `merge`, which chat `chat` sent, waits in is watched until it is done with it.
+fn watched(held: &Arc<Held>, chat: &str, merge: &CarriedMerge<'_>) {
     let on = forge_of(held.root(), merge.repo);
-    if !on.is_some_and(|on| held.merge_holds().queue_carried(&on, merge)) {
+    if !on.is_some_and(|on| held.merge_holds().queue_carried(&on, chat, merge)) {
         tracing::warn!(
             "purlis: request {} of {} is queued and can't be watched, so how it ends is read as \
              purlis next starts",
@@ -157,13 +157,51 @@ fn unended(root: &Path) -> Vec<Logged> {
 /// Whether `line` is of the request `at`, at its head.
 fn is_of(line: &Logged, at: &Queued) -> bool {
     let host = purlis_core::forge::confirmed::address_of(&at.on.forge.host).0;
+    let repo = format!("{host}/{}", at.on.path);
+    is_at(line, &repo, at.key.number, at.key.head.as_str())
+}
+
+/// Whether `line` is of request `number` of `repo`, `host/owner/repo`, at `head`.
+fn is_at(line: &Logged, repo: &str, number: u64, head: &str) -> bool {
     merge_of(line).is_some_and(|merge| {
-        merge.request == at.key.number
-            && merge.head.eq_ignore_ascii_case(at.key.head.as_str())
-            && merge
-                .repo
-                .eq_ignore_ascii_case(&format!("{host}/{}", at.on.path))
+        merge.request == number
+            && merge.head.eq_ignore_ascii_case(head)
+            && merge.repo.eq_ignore_ascii_case(repo)
     })
+}
+
+/// **Request `number` of `repo` on the forge at `host` was said not ready at `head`** (R-056): where
+/// a chat's merge queued it there and has no last ending, the person has an Update that says so,
+/// and that chat is told. The merge has not ended, so its log gets no line.
+pub(crate) fn said_not_ready(held: &Held, host: &str, repo: &str, number: u64, head: &str) {
+    let named = format!("{host}/{repo}");
+    for line in unended(held.root()) {
+        if !is_queued(&line) || !is_at(&line, &named, number, head) {
+            continue;
+        }
+        let Some(merge) = merge_of(&line) else {
+            continue;
+        };
+        if !last_update(held, &line.chat, &merge, &AtTheEnd::SaidNotReady) {
+            tracing::warn!(
+                "purlis: that a queued merge was said not ready was not kept in the Inbox"
+            );
+        }
+        if let Some(session) = held.chats().session_of_id(&line.chat) {
+            let head = merge.head.to_owned();
+            tell_of(held, session, repo, number, Answer::SaidNotReady { head });
+        }
+    }
+}
+
+/// Chat `session` is told `answer` of the carried merge of request `number` of `repo`.
+fn tell_of(held: &Held, session: u32, repo: &str, number: u64, answer: Answer) {
+    let about = About::CarriedMerge {
+        repo: repo.to_owned(),
+        number,
+    };
+    held.chats()
+        .tell_outcome(session, Outcome { about, answer });
 }
 
 /// Whether a chat carried the merge that queued `at`, and it has no last ending.
@@ -283,20 +321,12 @@ fn tell_it_left(
             continue;
         }
         told.push(session);
-        held.chats().tell_outcome(
-            session,
-            Outcome {
-                about: About::CarriedMerge {
-                    repo: repo.to_owned(),
-                    number: merge.request,
-                },
-                answer: Answer::LetGoByTheQueue {
-                    head: merge.head.to_owned(),
-                    vouched: merge.voucher.is_some(),
-                    again,
-                },
-            },
-        );
+        let answer = Answer::LetGoByTheQueue {
+            head: merge.head.to_owned(),
+            vouched: merge.voucher.is_some(),
+            again,
+        };
+        tell_of(held, session, repo, merge.request, answer);
     }
 }
 
@@ -352,7 +382,7 @@ fn complete(weak: &Weak<Held>) {
         if let Stands::Queued { base } = &stands
             && let Some(merge) = merge_of(line)
         {
-            watched_in(&held, &at.on, &merge, base);
+            watched_in(&held, &line.chat, &at.on, &merge, base);
         }
         end_each(&held, &stands, |line| {
             is_of(line, &at) && due(line) && !watched(line)
@@ -360,10 +390,11 @@ fn complete(weak: &Weak<Held>) {
     }
 }
 
-/// `merge`'s request, found in the merge queue of `base`, is watched until that is done with it.
-fn watched_in(held: &Arc<Held>, on: &OnForge, merge: &CarriedMerge<'_>, base: &str) {
+/// The request of `merge`, which chat `chat` sent, found in the merge queue of `base`, is watched
+/// until that is done with it.
+fn watched_in(held: &Arc<Held>, chat: &str, on: &OnForge, merge: &CarriedMerge<'_>, base: &str) {
     let merge = CarriedMerge { base, ..*merge };
-    if held.merge_holds().queue_carried(on, &merge) {
+    if held.merge_holds().queue_carried(on, chat, &merge) {
         crate::mergeholds::opened(&Arc::downgrade(held));
     }
 }

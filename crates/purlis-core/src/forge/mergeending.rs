@@ -100,6 +100,8 @@ pub enum AtTheEnd {
     Left,
     /// The request merged at this commit, which is not the one carried (R-208).
     MergedAt(String),
+    /// It is queued still, and a chat said since that its head is not ready (R-056).
+    SaidNotReady,
 }
 
 /// How a carried merge was sent.
@@ -312,6 +314,10 @@ pub fn update_at_the_end(
             "{request} merged at {}, not at the carried {head}.",
             short(other)
         ),
+        AtTheEnd::SaidNotReady => format!(
+            "{request}, queued at {head} by {by}, was said not ready after it was queued. It can \
+             still merge."
+        ),
     };
     kept_as(merge, names, ":ended", says, session, at)
 }
@@ -327,6 +333,16 @@ pub fn let_go_said(head: &str, vouched: bool, again: bool) -> String {
     };
     format!(
         "left the merge queue at {} without merging.{next}",
+        short(head)
+    )
+}
+
+/// **What the chat that queued a request is told where it is said not ready at that `head`** while it
+/// waits (R-056), after its name.
+pub fn said_not_ready(head: &str) -> String {
+    format!(
+        "was said not ready at {} after it was queued, and it can still merge. Take it out of the \
+         merge queue, or tell the person.",
         short(head)
     )
 }
@@ -501,6 +517,11 @@ mod tests {
         assert_eq!(
             says(AtTheEnd::MergedAt("f".repeat(40))),
             "Request 7 of `acme/app` merged at `ffffffffffff`, not at the carried `1234567890ab`."
+        );
+        assert_eq!(
+            says(AtTheEnd::SaidNotReady),
+            "Request 7 of `acme/app`, queued at `1234567890ab` by `steward`, was said not ready \
+             after it was queued. It can still merge."
         );
     }
 

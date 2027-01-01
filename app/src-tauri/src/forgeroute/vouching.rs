@@ -314,6 +314,11 @@ impl ForgeRoutes {
             .seams
             .recorded
             .vouch(&project, open, &chat, &head, &said)?;
+        // Before the comment, which the forge may take its time over.
+        if (vouched.recorded, asked.verdict) == (Recorded::Written, Verdict::NotReady) {
+            let held = &self.seams.held;
+            held.said_not_ready(&project, repo.host(), repo.path(), request, &now.sha);
+        }
         // With no lock held: the forge is asked again.
         let on_it = posted(
             &lookup,

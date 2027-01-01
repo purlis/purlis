@@ -265,6 +265,10 @@ struct Kept {
     /// What saying that a chat began waits on, and how many said it.
     beginning_waits: Option<Latch>,
     said_begun: usize,
+    /// How many more times that cannot be written.
+    fails_to_begin: usize,
+    /// The process the last one that began runs as.
+    began_as: Option<u32>,
 }
 
 impl Default for Kept {
@@ -286,6 +290,8 @@ impl Default for Kept {
             keeping_waits: None,
             beginning_waits: None,
             said_begun: 0,
+            fails_to_begin: 0,
+            began_as: None,
         }
     }
 }
@@ -397,10 +403,21 @@ impl Homes for Keeps {
         Ok(())
     }
 
-    fn began(&self, _: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    fn began(
+        &self,
+        _: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
         let waits = {
             let mut kept = self.0.lock().unwrap();
             kept.said_begun += 1;
+            if kept.fails_to_begin > 0 {
+                kept.fails_to_begin -= 1;
+                return Err("the disk is full".into());
+            }
+            kept.began_as = process;
             kept.beginning_waits.clone()
         };
         if let Some(gate) = waits {
@@ -720,8 +737,14 @@ impl Homes for KeptAndWaiting {
     fn starts(&self, path: &Path, chat: &ChatAtHome) -> Result<(), String> {
         self.keeps.starts(path, chat)
     }
-    fn began(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        self.keeps.began(path, id, run)
+    fn began(
+        &self,
+        path: &Path,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) -> Result<(), String> {
+        self.keeps.began(path, id, run, process)
     }
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         self.keeps.is_over(path, id, run)
@@ -1705,6 +1728,33 @@ async fn a_chat_whose_ask_is_dropped_before_it_is_kept_as_begun_is_kept_for_the_
 
     let kept = store.0.lock().unwrap().clone();
     assert!(!kept.is_empty(), "its program is kept for no host");
+    let process = home.runs.last().process();
+    assert!(process.is_some());
+    assert_eq!(home.keeps.0.lock().unwrap().began_as, process);
+}
+
+/// A chat that runs and could not be kept as begun runs on, and that is written soon after.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_chat_that_could_not_be_kept_as_begun_is_kept_so_soon_after() {
+    let keeps = Keeps::default();
+    let runs = StandIns::with_processes();
+    let home = a_home_running(runs.clone(), runs, keeps.clone(), keeps).started_with_its_project();
+    home.keeps.0.lock().unwrap().fails_to_begin = 1;
+    let device = home.linked().await;
+
+    starts(&device).await.expect("it runs all the same");
+
+    let process = home.runs.last().process();
+    assert!(process.is_some());
+    assert_eq!(home.keeps.0.lock().unwrap().began_as, None);
+    tokio::time::timeout(PATIENCE, async {
+        while home.keeps.0.lock().unwrap().began_as != process {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it is written again");
 }
 
 #[tokio::test]

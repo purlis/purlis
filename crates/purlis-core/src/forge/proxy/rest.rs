@@ -427,7 +427,8 @@ pub(super) fn branch_of_side(side: &str) -> Option<&str> {
 /// **Whether a pull request may be opened from `branch` of `repo`** (#7848), in the form `write`
 /// ([`HeadWrite::Open`] or [`HeadWrite::OpenToDelete`]): the record names this chat its owner, or,
 /// for an opening that deletes nothing, the chat holds it in a branch folder of its own at the
-/// tip the forge says (#8356). A tip the forge cannot say is no such hold.
+/// tip the forge says (#8356). A tip the forge cannot say is no such hold. Who pushed a head an
+/// opening may delete is asked at that tip too (#10670).
 pub(super) fn opens_from(
     kind: Kind,
     repo: &AllowedRepo,
@@ -445,11 +446,12 @@ pub(super) fn opens_from(
         number: None,
         base_ref: None,
     };
+    let tip = || objects.branch_tip(kind, &repo.host, repo.port, &path, branch);
+    if write == HeadWrite::OpenToDelete {
+        return owns(repo, &head(tip().unwrap_or_default()), write);
+    }
     owns(repo, &head(String::new()), write)
-        || (write == HeadWrite::Open
-            && objects
-                .branch_tip(kind, &repo.host, repo.port, &path, branch)
-                .is_some_and(|oid| owns(repo, &head(oid), write)))
+        || tip().is_some_and(|oid| owns(repo, &head(oid), write))
 }
 
 /// **A pull request or merge request is opened only from a branch this chat owns** (#7848; ADR
@@ -1771,7 +1773,7 @@ fn owned_branch(
             base_ref: None,
         });
     match head {
-        Some(head) if owns(repo, &head, HeadWrite::Merge) => Ok(head.oid),
+        Some(head) if owns(repo, &head, HeadWrite::Run) => Ok(head.oid),
         _ => Err(Unowned::NotOwned),
     }
 }

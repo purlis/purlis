@@ -334,10 +334,22 @@ fn drain_at_open_beside(
         .then(|| crate::reopen::read_or_refusal(root).ok())
         .flatten();
     let chats = record.map(|record| record.chats).unwrap_or_default();
+    // The chats the project's home started, which may run on (#10618): where they cannot be read, no
+    // key is known to be an ended chat's.
+    let homes = match crate::homechats::open_at_home(root) {
+        Ok(homes) => homes,
+        Err(why) => {
+            tracing::warn!(
+                "purlis: {why}, so the hook spool was not drained; it is drained at the next start"
+            );
+            return;
+        }
+    };
     // The numbers of the chats this open brings back.
     let back: Vec<u32> = chats
         .iter()
         .filter_map(|chat| chat.number)
+        .chain(homes.iter().map(|chat| chat.number))
         .chain(ran_on.iter().map(|chat| chat.number))
         .collect();
     let Some(log) = log else {
@@ -362,6 +374,12 @@ fn drain_at_open_beside(
                     run: &run,
                 },
             );
+        }
+    }
+    for home in &homes {
+        if let Some(run) = &home.run {
+            let chat = &home.id;
+            log.knows(root, home.number, crate::eventlog::RunOf { chat, run });
         }
     }
     for one in ran_on {
