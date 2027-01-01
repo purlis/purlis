@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { $, browser } from "@wdio/globals";
-import { closeTheViewTabsOpenedSince, TABS, tabNames } from "./reach.js";
+import {
+  closeTheViewTabsOpenedSince,
+  projectInFront,
+  runFromThePalette,
+  TABS,
+  tabNames,
+} from "./reach.js";
 import { leaveSettings } from "./settings.js";
 
 /**
@@ -32,6 +38,31 @@ export async function theStepSays(): Promise<string> {
   return browser.execute(
     () => document.querySelector(".pool-setup-page")?.textContent?.replace(/\s+/g, " ") ?? "",
   );
+}
+
+/** Waits until the step on show says one of `words`, at most `timeout`. */
+export async function untilTheStepSays(words: readonly string[], timeout = 60_000): Promise<void> {
+  await browser
+    .waitUntil(
+      async () => {
+        const said = await theStepSays();
+        return words.some((one) => said.includes(one));
+      },
+      { timeout, interval: 250 },
+    )
+    .catch(async () => {
+      throw new Error(
+        `${await showing()} never said ${words.join(" or ")}; it says: ${await theStepSays()}`,
+      );
+    });
+}
+
+/** What the Pool step says while a pool is being made, in place of its boxes. */
+export const BEING_MADE = ["Making the pool and its runner", "Downloading the runner image"];
+
+/** Opens Pool setup again where it was left, by the palette's Pool setup…. */
+export async function goOnWithTheSetup(): Promise<void> {
+  await runFromThePalette("Pool setup", `project.pool-setup:${await projectInFront()}`);
 }
 
 /** Waits until Pool setup shows step `name`, at most `timeout`. */

@@ -46,6 +46,7 @@ import {
   pickPoolSetupMachine,
   removePool,
   startANewPoolSetup,
+  useSetupMake,
   startPoolSetupOn,
   usePools,
   usePoolSetupOpen,
@@ -497,11 +498,10 @@ function PoolSetupGuide({
   const [trouble, setTrouble] = useState<string>();
   /** Another place or cluster is being kept: the steps read before it are not shown. */
   const [keeping, setKeeping] = useState(false);
-  const [made, setMade] = useState<{
-    making: boolean;
-    refused?: string;
-    breaks?: readonly string[];
-  }>({ making: false });
+  const [made, setMade] = useSetupMake();
+  /** Opened while the pool was being made: the page Create was pressed on is gone, and with it
+   *  the read it would have asked for once the pool was made. */
+  const cameBack = useRef(made.making);
   const [forgetting, setForgetting] = useState(false);
   const [typed, setTyped] = useState<string>();
   const [chosen, choose] = useState<Chosen>(NOTHING_CHOSEN);
@@ -551,9 +551,14 @@ function PoolSetupGuide({
         );
       });
     },
-    [plane],
+    [plane, setMade],
   );
   const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
+  useEffect(() => {
+    if (!cameBack.current || made.making) return;
+    cameBack.current = false;
+    reread();
+  }, [made.making, reread]);
   /** A read the person asked for: a cluster far away takes a while, and the button says so. */
   const [checking, setChecking] = useState(false);
   const checkAgain = () => {

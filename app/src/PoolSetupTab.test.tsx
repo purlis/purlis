@@ -392,6 +392,39 @@ describe("PoolSetup", () => {
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
+  it("still says the pool is being made when Settings is left and opened again, then goes on", async () => {
+    let now = CHOSEN;
+    let finish: (made: { breaks: string[] }) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((done) => (finish = done)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    // Settings is left, which takes the page away, and opened again while the make goes on.
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+
+    // Made, and the page that came back goes on by itself.
+    now = MADE;
+    finish({ breaks: [] });
+    expect(
+      await screen.findByRole("heading", { name: "Choose the profiles for this pool" }),
+    ).toBeTruthy();
+    expect(calls.filter((call) => call.cmd === "pool_setup_create")).toHaveLength(1);
+  });
+
   it("keeps what was typed when the pool is refused, and says why", async () => {
     const calls = core(() => CHOSEN, {
       pool_setup_create: () => {

@@ -4,9 +4,12 @@
 import { $, expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { DOCKER, anImageToDownload, onAnEngine } from "../poolrunner.js";
 import {
+  BEING_MADE,
   MAKING,
   TRYING,
+  goOnWithTheSetup,
   on,
   pickInTheList,
   press,
@@ -14,10 +17,12 @@ import {
   tabsAdded,
   theStepSays,
   typeTheTeamsImage,
+  untilTheStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 import { leaveSettings } from "../settings.js";
+import { ask } from "../switching.js";
 
 /**
  * **Pool setup's Docker path, walked in the real window** (#4985, #4484's first acceptance
@@ -30,6 +35,9 @@ import { leaveSettings } from "../settings.js";
  * reaches, so it is skipped, as a project with no repo skips it (ruling C on #4469). Its skip is
  * what makes the last screen read "works, except for this".
  *
+ * On the way, Settings is left while the pool is being made and opened again, as a person who looks
+ * at something else meanwhile does.
+ *
  * **A run of its own** (`wdio.pool.conf.ts`), on Linux's scenario job alone, which has Docker.
  */
 
@@ -39,14 +47,22 @@ const POOL = `scenario-pool-${process.pid}`;
 const IMAGE = process.env.PURLIS_E2E_POOL_IMAGE ?? "";
 describe("Pool setup on Docker", () => {
   let wereOpen: string[] | null = null;
+  const runner = onAnEngine(DOCKER, POOL);
+  let download: ReturnType<typeof anImageToDownload>;
+
+  before(() => {
+    expect(IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
+    download = anImageToDownload(IMAGE);
+  });
 
   after(async () => {
+    // First: the specs after this one pull from the registry too.
+    download.letGo();
     await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
 
   it("walks from Add a pool to a real chat started on the pool, with no terminal", async () => {
-    expect(IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
     await openThroughTheTrustQuestion({ within: 5_000, ifAsked: true });
     wereOpen = await tabNames();
     await watchTheTabs();
@@ -62,12 +78,30 @@ describe("Pool setup on Docker", () => {
     const name = await $("aria/Name");
     await name.waitForDisplayed();
     await name.setValue(POOL);
-    await typeTheTeamsImage(IMAGE);
+    await typeTheTeamsImage(download.image);
+
+    // Settings is left while the pool is being made, and opened again: the same setup, which still
+    // says it is being made and asks for no pool again, then goes on by itself to the next step.
+    download.hold();
     await press("Create the pool");
+    await untilTheStepSays(BEING_MADE);
+    await leaveSettings();
+    await goOnWithTheSetup();
+    await on("Pool");
+    await untilTheStepSays(BEING_MADE);
+    expect(await $("aria/Name").isExisting()).toBe(false);
+    download.letGo();
 
     // Sign-ins, once the pool and its runner are made: the project's profile, ticked for it,
     // kept on the runner, which says it is signed in. The button reads as what it will do.
     await on("Sign-ins", MAKING);
+    // One pool, with one runner: a container and its home volume.
+    expect(runner.holds()).toHaveLength(2);
+    expect(
+      (await ask<{ pools: { name: string }[] }>("docker_pools")).pools.filter(
+        (one) => one.name === POOL,
+      ),
+    ).toHaveLength(1);
     await pressTheOneOf(["Sign in 1 profile", "Save and continue", "Continue"], MAKING);
     await on("Forge sign-in", MAKING);
 
