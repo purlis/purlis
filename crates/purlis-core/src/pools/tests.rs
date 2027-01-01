@@ -5809,6 +5809,23 @@ impl TwoOlder {
         carry_conversations(self.config.path(), &self.fake.docker(), name, &AS_A_LOOK).unwrap()
     }
 
+    /// The newer older runner's state in Docker is `state` from now on.
+    fn newer_is(&self, state: serde_json::Value) {
+        self.answers_for(&self.newer);
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["State"] = state;
+        self.fake.set("inspect", &inspect.to_string());
+    }
+
+    /// The press on the earlier runner is refused for the newer one, and nothing is copied.
+    fn waits_for_the_newer(&self) {
+        let before = self.turns_now();
+        let refused = self.pressed("first").unwrap_err().to_string();
+        assert!(refused.contains(&self.newer), "{refused}");
+        assert_eq!(self.turns_now(), before);
+    }
+
     /// The chat's turns on the pool's runner.
     fn turns_now(&self) -> Option<String> {
         std::fs::read_to_string(self.homes[2].path().join(THE_CHAT)).ok()
@@ -5900,6 +5917,74 @@ fn a_newer_runner_whose_conversations_are_carried_blocks_no_press_and_no_look() 
             );
         }
     }
+}
+
+/// **A newer older runner of another pool keeps no press waiting** (#10831): a chat's later turns
+/// are only ever on a runner of its own pool.
+#[cfg(unix)]
+#[test]
+fn bringing_back_waits_for_no_runner_of_another_pool() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    runners::note_locked(
+        two.config.path(),
+        &two.newer,
+        |kept| kept.of = Some("other".to_owned()),
+        &runners::lock(two.config.path()),
+    )
+    .unwrap();
+
+    assert_eq!(two.pressed("first").unwrap().left, 0);
+
+    assert_eq!(two.turns_now().as_deref(), Some("one\n"));
+}
+
+/// **A newer runner carried once goes first again when it is held, or when a later carry leaves
+/// something** (#10831): what was noted of it then no longer says that nothing is only there.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_carried_once_goes_first_again_when_held_or_when_some_is_left() {
+    let held = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(held.looked(&held.newer), Carry::All { found: 1 });
+    hold(held.config.path(), &held.newer).unwrap();
+    held.waits_for_the_newer();
+
+    let left = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(left.looked(&left.newer), Carry::All { found: 1 });
+    // It ran again since, and its chat's file went on.
+    std::fs::write(left.homes[1].path().join(THE_CHAT), "one\ntwo\nthree\n").unwrap();
+    left.newer_is(serde_json::json!({ "Running": false, "FinishedAt": "2026-11-02T00:00:00Z" }));
+    let not_held = Carrying {
+        hold: false,
+        ..AS_A_LOOK
+    };
+    let carry = carry_conversations(
+        left.config.path(),
+        &left.fake.docker(),
+        &left.newer,
+        &not_held,
+    )
+    .unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    left.waits_for_the_newer();
+}
+
+/// **An empty home of a newer runner that runs is not taken as carried** (#10831): a chat on it may
+/// not have written its first turn yet.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_that_runs_with_an_empty_home_is_not_taken_as_carried() {
+    let two = TwoOlder::new(None);
+    two.newer_is(serde_json::json!({ "Running": true }));
+    let carry = carry_conversations(
+        two.config.path(),
+        &two.fake.docker(),
+        &two.newer,
+        &AS_A_LOOK,
+    )
+    .unwrap();
+    assert_eq!(carry, Carry::All { found: 0 });
+
+    two.waits_for_the_newer();
 }
 
 /// **Nothing is brought back from or to a runner a chat ran on without the sandbox**, as no
