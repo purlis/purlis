@@ -670,6 +670,18 @@ pub trait Steps: Send + Sync {
         let _ = (pending, swept, clocks_agree, stopped);
         Vec::new()
     }
+    /// **The expiry of what purlis keeps of its removals** (R1.2, #8161, design §3.6), after each
+    /// run: at most once a day, and only where `expiring` and `steady` say an age can be told.
+    /// None by default.
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        let _ = (expiring, steady, stopped);
+    }
     /// **Whether a disk under `pressure` has its folders read again to clear them**: whether
     /// [`Steps::clear`] may take anything there. Never, by default.
     fn clears_under(&self, pressure: &Pressure) -> bool {

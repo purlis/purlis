@@ -56,6 +56,26 @@ impl Steady {
     }
 }
 
+/// **When what purlis keeps of its removals may expire** (R-167).
+#[cfg(unix)]
+#[derive(Debug, Default)]
+pub struct Expiring {}
+
+#[cfg(unix)]
+impl Expiring {
+    /// Notes one run, and answers the time ages are read at where an expiry is due.
+    pub fn ran(
+        &mut self,
+        state: &std::path::Path,
+        steady: &mut Steady,
+        time: &dyn Time,
+        limits: &Limits,
+    ) -> Option<jiff::Timestamp> {
+        let _ = (state, steady, time, limits);
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

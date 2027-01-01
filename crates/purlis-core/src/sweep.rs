@@ -2449,6 +2449,15 @@ pub struct Limits {
     /// How far the wall and the monotonic clock may part before the clock is said to have moved
     /// (design §3.6, R-529).
     pub clocks_apart: Duration,
+    /// How far the wall clock may be from the one `clock.json` last saw before everything kept
+    /// waits for [`Limits::observed_after_gap`] (design §3.6, R-167).
+    pub clock_gap: Duration,
+    /// How long purlis must have run since such a gap, by the monotonic clock, before anything
+    /// kept expires.
+    pub observed_after_gap: Duration,
+    /// How often what is kept expires (R-166): a pass drops only what was already older than
+    /// [`Limits::keep_for`] less this at the pass before.
+    pub expire_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2624,6 +2633,9 @@ impl Default for Limits {
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
             clocks_apart: MINUTE,
+            clock_gap: DAY.saturating_mul(30),
+            observed_after_gap: DAY,
+            expire_every: DAY,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2670,6 +2682,8 @@ mod clocks;
 pub mod deleter;
 #[cfg(unix)]
 pub mod ended;
+#[cfg(unix)]
+pub mod expiry;
 mod fetched;
 pub mod here;
 #[cfg(unix)]
@@ -2701,6 +2715,9 @@ pub mod trash;
 
 #[cfg(unix)]
 pub use clearing::{Cleared, clear, may_clear};
+#[cfg(unix)]
+pub use clocks::Expiring;
+pub use clocks::Steady;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]

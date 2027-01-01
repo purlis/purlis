@@ -80,6 +80,9 @@ pub struct Entry {
     pub bytes_freed: Option<u64>,
     /// When it was restored, for the view only.
     pub restored: Option<String>,
+    /// Where purlis set its folder aside and why, while it is there (R-584): only
+    /// [`super::intent::StateRecords::removed_of`] fills it, from the mark.
+    pub set_aside: Option<crate::reposmodel::SetAsideNote>,
 }
 
 impl Entry {
@@ -103,6 +106,7 @@ impl Entry {
             branch: line.branch,
             bytes_freed: line.bytes_freed,
             restored: None,
+            set_aside: None,
         }
     }
 }

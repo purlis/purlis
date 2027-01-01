@@ -960,6 +960,17 @@ impl StateRecords {
         Ok(going)
     }
 
+    /// **`ws`'s Removed, with every removal set aside whose folder is still there** (R-584, design
+    /// §3.4, §3.6).
+    pub fn removed_of(
+        &self,
+        ws: &str,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<super::removed::Read> {
+        super::removed::Removed::at(&self.state).read(ws, now, keep_for)
+    }
+
     /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
     /// tried; `None` where another Restore holds it. Never the mark's lock, so a deletion in
     /// flight and a Restore do not wait on each other.
