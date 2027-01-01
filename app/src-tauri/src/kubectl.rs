@@ -100,8 +100,56 @@ fn listed(view: &Value) -> Vec<KubeContext> {
         .collect()
 }
 
-/// What `kubectl <args>` prints, read as JSON: the kubectl this Mac runs, found where a chat's
+/// What `kubectl <args>` prints, read as JSON, through the kubectl a cluster pool is reached with:
+/// only one that nobody else can change, reading only a kubeconfig that nobody else can change, and
+/// for [`RUN_WITHIN`](purlis_core::poolsetup::cluster::RUN_WITHIN) at most.
+#[cfg(unix)]
+fn kubectl_view(args: &[&str]) -> Result<Value, String> {
+    use purlis_core::poolsetup::cluster::{RUN_WITHIN, kubectl_here};
+    let kubectl = kubectl_here()?.reading_every_file().within(RUN_WITHIN);
+    kubectl.trusted().map_err(|why| why.to_string())?;
+    for file in kubeconfigs(
+        purlis_core::envvar::var_os("KUBECONFIG").as_deref(),
+        purlis_core::envvar::var_os("HOME").as_deref(),
+    ) {
+        kubectl
+            .trusted_to_read(&file)
+            .map_err(|why| why.to_string())?;
+    }
+    let read = kubectl.asked(args, None).map_err(|why| why.to_string())?;
+    if !read.ok {
+        let said = read.said.lines().next().unwrap_or_default().trim();
+        return Err(format!("kubectl could not read your kubeconfig: {said}"));
+    }
+    serde_json::from_str(&read.printed)
+        .map_err(|why| format!("purlis could not read what kubectl printed ({why})."))
+}
+
+/// The files kubectl reads: each `KUBECONFIG` names, else the home's `.kube/config`.
+#[cfg(unix)]
+fn kubeconfigs(
+    named: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Vec<std::path::PathBuf> {
+    let named: Vec<std::path::PathBuf> = named
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|file| !file.as_os_str().is_empty())
+        .map(|file| std::path::absolute(&file).unwrap_or(file))
+        .collect();
+    if named.is_empty() {
+        home.map(|home| std::path::Path::new(home).join(".kube").join("config"))
+            .into_iter()
+            .collect()
+    } else {
+        named
+    }
+}
+
+/// What `kubectl <args>` prints, read as JSON: the kubectl this machine runs, found where a chat's
 /// would be.
+#[cfg(not(unix))]
 fn kubectl_view(args: &[&str]) -> Result<Value, String> {
     let kubectl = purlis_core::programs::find("kubectl", &purlis_core::programs::search_dirs())
         .ok_or_else(|| {
@@ -141,6 +189,22 @@ mod tests {
         let why = point(&chats, 7, "prod", &printing(view)).expect_err("refused");
         assert!(why.contains("on this Mac"), "{why}");
         assert!(chats.owed_restarts().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_file_kubeconfig_names_is_judged_and_the_homes_own_where_it_names_none() {
+        use std::ffi::OsStr;
+        let home = Some(OsStr::new("/home/ada"));
+        let files = |named: Option<&str>| {
+            kubeconfigs(named.map(OsStr::new), home)
+                .iter()
+                .map(|file| file.display().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(files(None), ["/home/ada/.kube/config"]);
+        assert_eq!(files(Some("")), ["/home/ada/.kube/config"]);
+        assert_eq!(files(Some("/a/one::/b/two")), ["/a/one", "/b/two"]);
     }
 
     #[test]

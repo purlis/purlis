@@ -528,6 +528,8 @@ const METHODS: Readonly<Record<string, string>> = {
   // The merge hold's press, beside the held acts' of the same name (`heldact::HeldActs::press`).
   "app/src-tauri/src/mergeholds.rs: .press": "crates/purlis-core/src/mergehold.rs",
   "app/src-tauri/src/heldacts.rs: .press": "crates/purlis-core/src/heldact/holds.rs",
+  // The kubectl a cluster pool is reached with, reading the person's contexts.
+  "app/src-tauri/src/kubectl.rs: .asked": "crates/purlis-core/src/clusterpool.rs",
   "app/src-tauri/src/lib.rs: .personas": "crates/purlis-core/src/workspaces.rs",
   "app/src-tauri/src/personas.rs: .personas": "crates/purlis-core/src/workspaces.rs",
   "app/src-tauri/src/piecefiles.rs: .place": "crates/purlis-core/src/files.rs",

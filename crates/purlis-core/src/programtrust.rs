@@ -4,6 +4,7 @@
 //! **Whether only the person and the system can change a program purlis runs with the person's
 //! sign-in** (#11088): `kubectl`, and each program a kubeconfig signs in with. Asked before the
 //! first run that reaches a cluster, and again before a link ([`crate::clusterpool::Kubectl`]).
+//! The kubeconfig itself is judged the same way ([`trusted_to_read`]), since it names what is run.
 //!
 //! **Every place on the way is judged**: each link followed, the real file, and every folder from
 //! `/` down to each, since whoever can write one of them chooses what runs.
@@ -78,12 +79,54 @@ struct Rules<'a> {
     /// The temporary folder a test's stand-in is in: it and the folders above it aren't judged,
     /// since on Linux everyone shares it.
     stand_in: Option<&'a Path>,
+    to: To,
+}
+
+/// What purlis does with the file judged, as a refusal says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum To {
+    Run,
+    /// A kubeconfig: read, and it names what is run.
+    Read,
+}
+
+impl To {
+    fn word(self) -> &'static str {
+        match self {
+            To::Run => "run",
+            To::Read => "read",
+        }
+    }
+
+    /// `purlis runs <file> with your sign-in`, or `purlis reads <file>`.
+    fn does(self, file: &Path) -> String {
+        match self {
+            To::Run => format!("purlis runs {} with your sign-in", file.display()),
+            To::Read => format!("purlis reads {}", file.display()),
+        }
+    }
 }
 
 /// **Refuses unless only the person and the system can change each of `programs`**, with a
 /// sentence naming the place and what puts it right.
 pub fn trusted(programs: &[&Path]) -> Result<(), String> {
-    judged_but_for(programs, None)
+    judged_but_for(programs, None, To::Run)
+}
+
+/// **Refuses unless only the person and the system can change `file`**, one purlis reads that
+/// names a program to run, and every folder on the way to it, judged as a program is.
+pub fn trusted_to_read(file: &Path) -> Result<(), String> {
+    judged_but_for(&[file], None, To::Read)
+}
+
+/// [`trusted_to_read`], for a test's own file, as [`trusted_in_a_test`].
+#[cfg(any(test, feature = "test-support"))]
+pub fn trusted_to_read_in_a_test(file: &Path) -> Result<(), String> {
+    judged_but_for(
+        &[file],
+        std::env::temp_dir().canonicalize().ok().as_deref(),
+        To::Read,
+    )
 }
 
 /// [`trusted`], for a test's own programs: the temporary folder they are in isn't judged. Only a
@@ -93,10 +136,11 @@ pub fn trusted_in_a_test(programs: &[&Path]) -> Result<(), String> {
     judged_but_for(
         programs,
         std::env::temp_dir().canonicalize().ok().as_deref(),
+        To::Run,
     )
 }
 
-fn judged_but_for(programs: &[&Path], stand_in: Option<&Path>) -> Result<(), String> {
+fn judged_but_for(programs: &[&Path], stand_in: Option<&Path>, to: To) -> Result<(), String> {
     judge(
         programs,
         &OnDisk,
@@ -104,6 +148,7 @@ fn judged_but_for(programs: &[&Path], stand_in: Option<&Path>) -> Result<(), Str
             me: purlis_same_user::Uid::effective().as_raw(),
             macos: cfg!(target_os = "macos"),
             stand_in,
+            to,
         },
     )
 }
@@ -118,7 +163,9 @@ fn judge(programs: &[&Path], look: &dyn Look, rules: Rules<'_>) -> Result<(), St
                 tracing::debug!("purlis: {} isn't there", place.display());
                 continue;
             }
-            Err(Stopped::Unread(place, why)) => return Err(unread(program, &place, &why)),
+            Err(Stopped::Unread(place, why)) => {
+                return Err(unread(program, &place, &why, rules.to));
+            }
         }
         if rules.macos {
             lists_let_nobody_else_write(program, &places, look, rules)?;
@@ -143,7 +190,8 @@ fn walk(
 ) -> Result<(), Stopped> {
     if !program.is_absolute() {
         return Err(Stopped::Refused(format!(
-            "purlis doesn't run {}: it isn't named by its whole path.",
+            "purlis doesn't {} {}: it isn't named by its whole path.",
+            rules.to.word(),
             program.display()
         )));
     }
@@ -187,7 +235,8 @@ fn walk(
         }
     }
     Err(Stopped::Refused(format!(
-        "purlis doesn't run {}: it doesn't lead to a program's file.",
+        "purlis doesn't {} {}: it doesn't lead to a file.",
+        rules.to.word(),
         program.display()
     )))
 }
@@ -222,6 +271,7 @@ fn judge_place(program: &Path, place: &Path, seen: Seen, rules: Rules<'_>) -> Re
             place,
             "belongs to someone else on this machine",
             &format!("sudo chown {link}root {}", quoted(place)),
+            rules.to,
         ));
     }
     // A link's own bits let nobody do anything: whoever can write its folder can replace it.
@@ -232,11 +282,14 @@ fn judge_place(program: &Path, place: &Path, seen: Seen, rules: Rules<'_>) -> Re
     // A folder made to be shared, as `/tmp` is: it stays as it is, and the program moves.
     if everyone && seen.kind == Kind::Folder && seen.mode & 0o1000 != 0 {
         return Err(format!(
-            "purlis runs {} with your sign-in only when nobody else can change it, and {} is a \
-             folder everyone on this machine shares. Install it in a folder that only you or the \
-             system can write, then check again.",
-            program.display(),
+            "{} only when nobody else can change it, and {} is a folder everyone on this machine \
+             shares. {} it in a folder that only you or the system can write, then check again.",
+            rules.to.does(program),
             place.display(),
+            match rules.to {
+                To::Run => "Install",
+                To::Read => "Keep",
+            },
         ));
     }
     let group = seen.mode & 0o020 != 0 && !(rules.macos && seen.gid == ADMIN);
@@ -252,6 +305,7 @@ fn judge_place(program: &Path, place: &Path, seen: Seen, rules: Rules<'_>) -> Re
         place,
         what,
         &format!("{sudo}chmod {bits} {}", quoted(place)),
+        rules.to,
     ))
 }
 
@@ -278,14 +332,15 @@ fn lists_let_nobody_else_write(
         .find(|place| place.to_string_lossy().chars().any(char::is_control))
     {
         return Err(format!(
-            "purlis doesn't run {}: the name of {} has a character that can't be shown.",
+            "purlis doesn't {} {}: the name of {} has a character that can't be shown.",
+            rules.to.word(),
             crate::shown::short(&program.to_string_lossy()),
             crate::shown::short(&odd.to_string_lossy()),
         ));
     }
     let printed = look
         .lists(&named)
-        .map_err(|why| unread(program, last, &why))?;
+        .map_err(|why| unread(program, last, &why, rules.to))?;
     let mut at = None;
     let mut seen_of = 0;
     let mut mine = None;
@@ -295,7 +350,7 @@ fn lists_let_nobody_else_write(
             seen_of += 1;
             // Each line has to be the place asked about, or nothing below it is known to be its.
             if !at.is_some_and(|(place, _)| line.contains(&*place.to_string_lossy())) {
-                return Err(unread(program, last, &unlisted()));
+                return Err(unread(program, last, &unlisted(), rules.to));
             }
             continue;
         };
@@ -308,7 +363,9 @@ fn lists_let_nobody_else_write(
         let mine = match &mine {
             Some(mine) => mine,
             None => {
-                let name = look.me().map_err(|why| unread(program, last, &why))?;
+                let name = look
+                    .me()
+                    .map_err(|why| unread(program, last, &why, rules.to))?;
                 mine.insert(format!("user:{name}"))
             }
         };
@@ -316,7 +373,7 @@ fn lists_let_nobody_else_write(
             continue;
         }
         let Some((place, seen)) = at else {
-            return Err(unread(program, last, &unlisted()));
+            return Err(unread(program, last, &unlisted(), rules.to));
         };
         let sudo = if seen.uid == rules.me { "" } else { "sudo " };
         let link = if seen.kind == Kind::Link { "-h " } else { "" };
@@ -325,10 +382,11 @@ fn lists_let_nobody_else_write(
             place,
             &format!("has an access list that lets {who} write it"),
             &format!("{sudo}chmod {link}-N {}", quoted(place)),
+            rules.to,
         ));
     }
     if seen_of != judged.len() {
-        return Err(unread(program, last, &unlisted()));
+        return Err(unread(program, last, &unlisted(), rules.to));
     }
     Ok(())
 }
@@ -356,18 +414,18 @@ fn quoted(place: &Path) -> String {
     crate::shellseg::shell_quote(&place.to_string_lossy())
 }
 
-fn refused(program: &Path, place: &Path, what: &str, fix: &str) -> String {
+fn refused(program: &Path, place: &Path, what: &str, fix: &str, to: To) -> String {
     format!(
-        "purlis runs {} with your sign-in only when nobody else can change it, and {} {what}. \
-         Run this, then check again: {fix}",
-        program.display(),
+        "{} only when nobody else can change it, and {} {what}. Run this, then check again: {fix}",
+        to.does(program),
         place.display(),
     )
 }
 
-fn unread(program: &Path, place: &Path, why: &io::Error) -> String {
+fn unread(program: &Path, place: &Path, why: &io::Error, to: To) -> String {
     format!(
-        "purlis doesn't run {}: it couldn't read who can change {} ({why}).",
+        "purlis doesn't {} {}: it couldn't read who can change {} ({why}).",
+        to.word(),
         program.display(),
         place.display(),
     )

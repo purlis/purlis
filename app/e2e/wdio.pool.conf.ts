@@ -1,6 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+// First: it names the run's folder before the harness makes one.
+import "./privateRunFolder.js";
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -8,6 +10,7 @@ import process from "node:process";
 import { config as base } from "./wdio.conf.js";
 import {
   CLAUDE_CODE_VERSION,
+  THE_RUNS_TREE,
   THE_RUNS_GIT_IDENTITY,
   anEmptyRecord,
   built,
@@ -15,6 +18,7 @@ import {
   theRunsEnvironment,
 } from "./harness.js";
 import { PANIC_LOG } from "./processes.js";
+import { removeLeniently } from "./teardown.js";
 
 /** The variable naming the runner image the pool is made of, by digest (`.github/workflows/ci.yml`). */
 export const POOL_IMAGE_VARIABLE = "PURLIS_E2E_POOL_IMAGE";
@@ -88,6 +92,9 @@ export const config: WebdriverIO.Config = {
   mochaOpts: { ...base.mochaOpts, timeout: 900_000 },
   beforeSession() {
     anEmptyRecord(plane);
+  },
+  async onComplete() {
+    await removeLeniently(THE_RUNS_TREE);
   },
   services: [
     [
