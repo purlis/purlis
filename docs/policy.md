@@ -226,7 +226,8 @@ forge's to say.
   - a record of vouches purlis can't read (#10660);
   - an enforcement log or Inbox updates purlis can't write;
   - an enqueue, where purlis can't first write the request to its list of those in a merge queue
-    (#11202), or while a chat's push to the request's branch is on its way to the forge (#11212);
+    (#11202), while a chat's push to the request's branch is on its way to the forge (#11212), or
+    from a chat of an earlier opening of a project since opened again (#11229);
   - a base another chat's record holds, or whose record purlis can't read (#10663);
   - on GitLab, a merge by a chat above the head owner where the project has a merge train, or GitLab
     doesn't say whether it has one, or doesn't answer in time (#10669).

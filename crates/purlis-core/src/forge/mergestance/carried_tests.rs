@@ -316,6 +316,14 @@ fn an_enqueue_that_cannot_be_listed_is_held_for_the_person() {
             "a push to this request's branch is on its way to the forge, so purlis doesn't queue it \
              without the person.",
         ),
+        (
+            Unlisted::OpenedAgain {
+                list: Some("/data/merge-queued/0a1b.json".into()),
+            },
+            "the project was opened again since this chat started, and its list of requests in a \
+             merge queue (`/data/merge-queued/0a1b.json`) is kept by that opening, so purlis queues \
+             no request from here without the person.",
+        ),
     ] {
         let root = tempfile::tempdir().expect("a project");
         let teller = Tells::of(true, true, Some(unlisted));
