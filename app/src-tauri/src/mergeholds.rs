@@ -679,6 +679,12 @@ impl MergeHolds {
         let ways = self.moving.ways();
         if ways.openings == self.opening {
             keep(store, root, queued);
+        } else {
+            tracing::warn!(
+                "purlis: a change to the requests in a merge queue was not kept, since the project \
+                 was opened again: {}",
+                store.file(root).display()
+            );
         }
     }
 
@@ -844,7 +850,7 @@ impl MergeHolds {
         // after this finds it there, though the project is not open and only the file is read.
         let ways = self.moving.ways();
         if ways.openings != self.opening {
-            return Err(Unlisted::Unkept { list: None });
+            return Err(Unlisted::OpenedAgain { list: self.list() });
         }
         let moves = (ways.heads.iter())
             .any(|one| is_at_head(&at, &one.host, one.port, &one.repo, &one.oid));

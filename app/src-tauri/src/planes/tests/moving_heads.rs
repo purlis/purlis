@@ -144,11 +144,14 @@ fn an_enqueue_of_a_project_since_opened_again_is_held() {
     planes.close(&id).expect("it closes");
     planes.open(&root);
 
-    assert!(
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    assert_eq!(
         before
             .merge_holds()
-            .will_queue(&on_github(), STEWARD, &ENQUEUE)
-            .is_err()
+            .will_queue(&on_github(), STEWARD, &ENQUEUE),
+        Err(Unlisted::OpenedAgain {
+            list: Some(store.file(&root))
+        })
     );
     assert_eq!(waits(&planes, &root), None, "not listed");
 }
