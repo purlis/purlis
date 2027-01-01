@@ -3,9 +3,8 @@
 The design note for [#10610](https://github.com/purlis/purlis/issues/10610), milestone M84 · Server
 home. **Nothing here is built.** It says how the rulings in [`docs/server-home.md`](server-home.md)
 (*Locked after a reboot*) and [ADR 0143](adr/0143-a-home-can-run-on-a-server.md) §7 are carried out,
-and changes none of them, except where questions (d) and (e) ask. Where this note and those differ,
-they are right. What only the person can settle is in
-[Open questions for the person](#open-questions-for-the-person).
+with the [decisions](#decisions) made for it. Beyond those it changes no ruling, and where this note
+and the rulings differ on anything else, the rulings are right.
 
 It covers the seal's key, what is sealed, removing and freezing a device, what a locked home
 answers, and what a phone shows. It leaves out how the host starts, how the daemon restarts and the
@@ -26,9 +25,9 @@ several devices. Only [the crate](#the-first-unit-a-crate-of-its-own) can be bui
   its link.
 - **Taking a right to unlock away makes a new seal's key** and encrypts everything again under it. A
   copy of the old key then opens nothing the home holds.
-- **Removing or freezing a device stops it first**, in two small writes, and makes the new key next.
-  When the key changes is [question (d)](#open-questions-for-the-person), and this note is written
-  for its second option.
+- **Removing or freezing a device makes the new key at once**, in a first step that is small. The kept
+  browser logins follow in a second.
+- **The server proves which machine it is** before a device sends it the key.
 - **No phone can unlock yet.** The phone says so, and says what can.
 
 ## The keys
@@ -38,12 +37,13 @@ several devices. Only [the crate](#the-first-unit-a-crate-of-its-own) can be bui
 | **The seal's key** | 32 random bytes, made by the home. A new one for each *generation* of the seal | unlocked: the home's memory, and the memory systemd holds for it. Locked: on the server only wrapped, unless [unattended restart](#unattended-restart) is on, when a file there holds it |
 | **A device's unlocking key** | a P-256 key pair, made by the device for one home and used for nothing else | the private half on the device. The public half at the home |
 | **The recovery code's key** | a P-256 key pair worked out from the code | the private half nowhere: it is worked out when the code is typed. The public half **inside** the seal |
+| **The server's proof** | a key in the server's own hardware, or a pin where it has none. It is [not on the disk](#the-server-proves-which-machine-it-is) | the private half in the hardware. The public half, or the pin, on each device that may unlock |
 | **The home's signing key** | an Ed25519 key pair, used only for the seal's record, its copies and the next signing key. A new one for each generation | the private half **inside** the seal. The public half on each device that may unlock, first pinned at pairing. A phone that may not unlock has none |
 
 **The recovery code has a key pair because the seal's key changes when the code is not there.** With a
 key made straight from the code, removing a device would need the person to type the code again. The
-public half is used only while the home is unlocked, so it stays inside the seal, and the list of
-what is outside stays as ruled.
+public half is used only while the home is unlocked, so it stays inside the seal and is
+not in the list of what is outside.
 
 ### A generation
 
@@ -94,10 +94,10 @@ home, as it gives its unlocking key. So is a phone whose preset is raised to one
 
 | What they settle | What they leave to something else |
 |---|---|
-| a copy or a record is taken only if the signing key made it | whether a record and its stores are the latest: older ones were signed too. The generation, the write counters and [what a full device remembers](#a-full-device-remembers-an-owed-freeze-or-removal) are for that, within their limits |
+| a copy or a record is taken only if the signing key made it | whether a record and its stores are the latest: older ones were signed too. The generation, the write counters and [what a full device remembers](#a-full-device-remembers-a-freeze-or-removal) are for that, within their limits |
 | a copy is taken only for its own home, device and generation | who asked for a change: the home signs every change made while it is unlocked |
 | a next signing key is followed only if the one before it signed it | whether a device saw the change happen: where it did not, [it asks](#the-signing-key-changes-with-the-generation) |
-| | which machine a locked home answers from: [question (a)](#open-questions-for-the-person) |
+| | which machine a locked home answers from: [the server's proof](#the-server-proves-which-machine-it-is) is for that |
 
 ### The signing key changes with the generation
 
@@ -148,8 +148,8 @@ the asking device knows it by. For that, full devices pin each other's device ke
 - **Where no device's signature counts, the question says that purlis cannot tell which device made
   the change.** That is so for a change made from a shell, for one a policy made, and for one whose
   device did not sign in time.
-- **It is so too for a second step that [the home finishes later by
-  itself](#freezing-and-removing-are-done-in-two-steps).** The person confirms that change on a full
+- **It is so too for a freeze or a removal that [the home does again by
+  itself](#a-full-device-remembers-a-freeze-or-removal).** The person confirms that change on a full
   device: one that did not see it in order asks there. A phone's answer is for that phone alone, and
   never stands in for it.
 
@@ -183,15 +183,14 @@ A handover names its device by its public device key, since the record holds no 
 - **The counters are lost at a reboot, and that is a limit.** They last as long as the key does in
   memory, and then start again from what the stores say. So after a reboot the home cannot tell that a
   store is behind within one generation. An older generation is still told, by the one a device
-  remembers. So is a list from before a freeze or a removal that still owes its second step,
-  since [a full device remembers it](#a-full-device-remembers-an-owed-freeze-or-removal).
+  remembers. A freeze or a removal makes a generation, so a list from before one is told that way too.
 - **The seal's key encrypts the contents themselves.** There is no second key between the two: one
   that stayed the same while its wrapping changed would still open the store for whoever had kept
   it. The stores are small, so encrypting them whole costs nothing a person would notice.
-- **A browser's kept logins have a key of their own, and it changes with the generation too.** They
+- **A browser's kept logins have a key of their own, and it changes after each generation too.** They
   can be large, and an unlock should not have to read them. So their key is in the home's secret
-  store, new in each generation, and each change writes them again under it. None is left that an
-  older key opens.
+  store, and [the second step of a change](#freezing-and-removing-are-done-in-two-steps) writes them
+  again under a new one. After it, none is left that an older key opens.
 
 ## What is sealed, and what is not
 
@@ -200,28 +199,30 @@ A handover names its device by its public device key, since the record holds no 
 [one rename](#one-change-whole-or-not-at-all) moves all of them together. A sealed store kept
 anywhere else would need a change of its own, and could be left behind under an old key.
 
+**The kept logins are the one exception.** They are in a folder named for their own key, and the
+secret store says which folder and key count. So they are moved by one write of that store.
+
 | Path | Tier | What it holds |
 |---|---|---|
 | `<config>/home-sealed/<generation>/secrets`. #10608 makes it and settles its name | Machine, device-bound | **Sealed:** the home's own secret store, the signing key's private half and the key of the kept logins included |
 | `<config>/home-sealed/<generation>/devices` | Machine, device-bound | **Sealed:** the device list: each device's name, rights, preset, freeze and keys, a frozen phone's unlocking key, the recovery code's public key and the hash of its proof. Any [step still owed](#freezing-and-removing-are-done-in-two-steps) too |
-| `<config>/home-sealed/<generation>/browser-logins/` | Machine, device-bound | **Sealed:** each browser's kept login, under this generation's key for them |
+| `<config>/home-sealed/browser-logins/<key id>/` | Machine, device-bound | **Sealed:** each browser's kept login, under the key of that id, which the secret store holds |
 | `<config>/home-seal.json` | Machine, device-bound | **Outside:** the seal's record |
 | the home's link key, and `route.json` | as #10608 and `docs/plane-format.md` have them | **Outside:** the link key, and the route's setting |
 | `<config>/home-seal-key.<generation>`, only with unattended restart on | Machine, device-bound, never backed up | **Outside:** the seal's key itself. The last mark is new, and [the amendment below](#the-amendment-to-adr-0069) makes it |
-| a keychain item for each home, on a full device | Keyring | its private unlocking key; the home's public signing keys it has pinned; the other full devices' device keys; the newest generation it knows; that the person accepted a restore not yet confirmed; any freeze or removal still owed; and any change it asked for that has no answer yet |
+| a keychain item for each home, on a full device | Keyring | its private unlocking key; the home's public signing keys it has pinned; the other full devices' device keys; the newest generation it knows; that the person accepted a restore not yet confirmed; the server's proof; any freeze or removal it [still remembers](#a-full-device-remembers-a-freeze-or-removal); and any change it asked for that has no answer yet |
 | a Secure Enclave key for each home, on a phone that may unlock | Keyring | its private unlocking key |
-| a Keychain item for each home, on a phone that may unlock and on that phone only | Keyring | the home's public signing keys it has pinned, the newest generation it knows, and that the person accepted a restore not yet confirmed |
+| a Keychain item for each home, on a phone that may unlock and on that phone only | Keyring | the home's public signing keys it has pinned, the newest generation it knows, the server's proof, and that the person accepted a restore not yet confirmed |
 
 **The newest generation a device knows** is the newest it has opened, or has followed a handover to.
 
 **While the home is unlocked, the seal's key and the write counters are in memory**: the home's, and
 systemd's descriptor store. They have no path, so they have no row and no tier.
 
-**The seal's record holds what the ruling lists, and what it needs to be read:**
+**The seal's record holds what the ruling lists, and what [decision (e)](#decisions) adds to it:**
 
 - the format's version, the seal's id, the current generation, the signatures and the handovers, each
-  with the device key that ordered it, where one did
-  ([question (e)](#open-questions-for-the-person));
+  with the public device key of the device that ordered it, where one did;
 - for each paired device, its public link and device keys;
 - for each device that may unlock, its public unlocking key and its wrapped copy;
 - the recovery code's wrapped copy.
@@ -248,7 +249,7 @@ store with no mark that says otherwise. The amendment says:
   on a runner. That form is in the Keyring tier, which is never backed up, and the ruling puts these
   stores in a home's backup. It also has no copy for each device, no recovery code and no generation,
   which are what lock a home and take a right away.
-- **`home-sealed/<generation>/browser-logins/` is backed up too**, with the rest of its generation.
+- **`home-sealed/browser-logins/<key id>/` is backed up too**, the folder the secret store names.
   The ruling has a backup hold *the secrets*, and this note counts a kept login as one. Its key is in
   the secret store, so the two are of use only together.
 - **It is an exception to §2 and §5 as well.** Both say that a backup carries no secret value. A
@@ -287,10 +288,10 @@ later gets a row here.
 | **The device list** | `peers.json` holds one desktop | sealed | #10609 |
 | **The phones' records** | `phones.json` | sealed, as part of the device list. Only the public keys the ruling names are outside, in the record | #10609, #10610 |
 | **A workspace vault's values**, and a vault provider's sign-in | the keyring | sealed, in the home's secret store | #10625 |
-| **A plain-file vault's values** | a file in the clone | not sealed: **open question for the person** (b) | #10625 |
+| **A plain-file vault's values** | a file in the clone | sealed, in the home's secret store | #10625 |
 | **A forge sign-in** | the keyring. On a native SSH pool, `forge-host/credentials.json` | sealed, in the home's secret store | #10626 |
-| **A harness's sign-in** | a file the harness keeps, in `<data>/profiles/<name>/` or its own folder | not sealed: **open question for the person** (b). While locked it is not used, as ruled | #10609 |
-| **A browser's kept logins** | `<data>/browser-logins/`, sealed under a key in the keyring | sealed, in the generation's folder. Their key is in the home's secret store, and is new in each generation | #10628 |
+| **A harness's sign-in** | a file the harness keeps, in `<data>/profiles/<name>/` or its own folder | sealed, in the home's secret store. While unlocked the home gives the harness a file in memory, and keeps what the harness writes there. While locked it is not used, as ruled | #10609 |
+| **A browser's kept logins** | `<data>/browser-logins/`, sealed under a key in the keyring | sealed, in a folder of their own. Their key is in the home's secret store, and is new after each generation | #10628 |
 | **The keys purlis signs with**: a policy's acceptance, and a chat's commits | the keyring | sealed, in the home's secret store | #10631, #10626 |
 | **The home's link key** | the keyring. On a runner, a file | outside, as ruled. Sealed in a backup | #10608 |
 
@@ -301,15 +302,16 @@ the disk under a key the server held, and [a disk can keep old blocks](#a-device
 the guided setup (#10612) makes the seal first, then signs in the forge and the harness.
 
 1. The home looks at [where the key could reach a disk](#the-key-in-memory), and says what to change.
-2. The home makes the seal's id, the first seal's key, the first signing key and the recovery code.
+2. The home makes the seal's id, the first seal's key, the first signing key and the recovery code,
+   and [the key or pin it proves itself with](#the-server-proves-which-machine-it-is).
 3. The window that is setting it up makes its unlocking key and sends the public half. It is given
-   the public signing key, and does not pin it yet.
+   the public signing key and the server's proof, and does not pin them yet.
 4. **The person is shown the code once**, to print. The window then hides it and asks for some of its
    words back, by their place: *Type words 3, 7 and 11*. The home picks the places. A wrong word is
    named. The same code is never shown again: where the person cannot give the words, the home makes a
    new code and shows that one once.
 5. The home writes the sealed stores, then the record, and syncs both and their folders.
-6. **The window pins the signing key once the home says that the seal is written.** Setup that stops
+6. **The window pins the signing key and the server's proof once the home says that the seal is written.** Setup that stops
    earlier leaves no pin for a seal that was never made.
 
 **Until step 5 the home is not one that locks**, and says so. Setup that stops before it leaves no
@@ -330,10 +332,12 @@ before.
    gets that copy, signed, and the handovers.
 3. The device follows the handovers, checks the copy's signature and the generation, and shows
    *locked*. Where it [did not see a handover in order](#the-signing-key-changes-with-the-generation),
-   it asks the person before it follows it.
-4. **The person presses Unlock.** The device opens the copy, and sends the seal's key back over the
-   same link with the generation it opened. A full device adds any
-   [freeze or removal it remembers as owed](#a-full-device-remembers-an-owed-freeze-or-removal).
+   it asks the person before it follows it. A phone that finds the home
+   [older than it remembers](#when-the-home-is-older-than-the-device-remembers) stops here.
+4. **The person presses Unlock.** The device checks [the server's
+   proof](#the-server-proves-which-machine-it-is), and stops if it does not hold. It then opens the
+   copy, and sends the seal's key back over the same link with the generation it opened. A full
+   device adds any [freeze or removal it remembers](#a-full-device-remembers-a-freeze-or-removal).
 5. **The home checks the key by opening the secret store and the device list with it.** There is no
    other check to keep in step. Where none opens, the key is wrong. Where some open and one does
    not, the key is right and that store cannot be read.
@@ -341,11 +345,11 @@ before.
    not unlock is refused, the home stays locked, and it wipes the key.
 7. The home hands the key to systemd to hold.
 8. **The home finishes what was left undone**, before it takes any other device's link: first a
-   [change that stopped half way](#one-change-whole-or-not-at-all), then each freeze or removal that
-   its list notes or the device sent, then a copy that [the list allows and the record
-   lacks](#taking-a-right-to-unlock-away). Where the disk has no room for the second step of one, its
-   first step is enough to go on. Where even that cannot be written, the home refuses the device from
-   memory, and the full device goes on remembering.
+   [change that stopped half way](#one-change-whole-or-not-at-all), then each freeze or removal the
+   device sent that its list does not have, then a copy that [the list allows and the record
+   lacks](#taking-a-right-to-unlock-away). Where the disk has no room for one, the home refuses that
+   device from memory, and the full device goes on remembering. A second step still owed for the kept
+   logins does not hold the unlock up: it goes on after it.
 9. The home answers *unlocked*, and brings its chats back.
 
 - **The code takes the same path from step 5.** The command works out the key pair from the words,
@@ -378,7 +382,25 @@ goes by the link's own handshake, which proves the home's link key.
 4. **It compares the generation with the newest it knows.** Where the home is older, it asks the
    person, as that section says.
 5. A full device compares any
-   [freeze or removal it remembers as owed](#a-full-device-remembers-an-owed-freeze-or-removal).
+   [freeze or removal it remembers](#a-full-device-remembers-a-freeze-or-removal).
+
+### The server proves which machine it is
+
+**A device sends the seal's key only after the server has proved which machine it is**, with
+something that is not on its disk ([decision (a)](#decisions)):
+
+- **With a key in the server's hardware**, a TPM or a Secure Enclave. Setup makes it. The home signs a
+  value the device has just chosen together with this link's handshake, and the device checks that
+  with the public half it has pinned.
+- **With a pin, where there is no such hardware.** The person confirms the pin on the device before
+  the device sends the key. How a pin is made and shown is the build ticket's.
+- **A device pins the proof** as it pins the signing key: at setup, at pairing, or when it next
+  links to the unlocked home.
+- **A restore onto another server makes a new proof**, and the person accepts it on a full device as
+  part of the restore.
+
+So a locked home gives this proof as well as what the ruling lists. The recovery code needs none: it
+is typed in a shell on the server.
 
 ### What the key travels in
 
@@ -413,12 +435,12 @@ generation, or with one the handovers lead to from there.
 2. The device sends the key, and a full device sends with it the generation it remembers. To a home
    that is already unlocked, a full device sends that generation alone.
    **The home takes this only from a full device, never from a phone.** A phone asks the person too,
-   and their answer decides only whether that phone goes on. Whether a phone should unlock such a home
-   at all is [question (g)](#open-questions-for-the-person).
+   and their answer decides only whether that phone goes on, at a home that is already unlocked. **A
+   phone does not unlock an older home.** It says to unlock it on a computer or with the recovery code.
 3. **The home goes into the state a restored home has**, as ruled: only the device that unlocked it,
    or the shell where the recovery code was typed, is let in until the person confirms the device
-   list. Who is let in where the home unlocked itself is [question
-   (f)](#open-questions-for-the-person). **The list is confirmed on a full device that the person
+   list. Where the home unlocked itself, that is the full device on which the person answered, and no
+   other. **The list is confirmed on a full device that the person
    answers at**, and never on a phone. After the recovery code, that is a full device the shell pairs
    in its 10 minutes.
 4. Confirming makes a new generation. **Its counter is one more than the higher of the two**: the
@@ -493,8 +515,17 @@ An unlocked home has the key in memory. These rules keep it there:
 
 **The limits, which setup says too:** root on the server can read any process. So can whoever holds a
 snapshot of the running machine's memory. A chat run with no sandbox is a process of the same
-account, and the account is the person, as ruled. Whether the key's memory is also locked is
-[an open question](#open-questions-for-the-person).
+account, and the account is the person, as ruled.
+
+**The key is also kept out of swap** ([decision (c)](#decisions)):
+
+- **The home locks the memory that holds the key**, with `mlock`, in one small module with its own
+  tests. A crate that does it behind a safe function is preferred, once a review finds it sound.
+  Without one, the call is a ninth place for `unsafe`, and the change that builds it also changes the
+  ruling's text in `AGENTS.md` and the test that counts those places.
+- **The home's unit sets `MemorySwapMax=0`**, which covers what runs in the unit. The build proves on
+  a real server, for each system a home supports, that it takes effect in a user's own unit, and
+  whether it covers the copy systemd holds.
 
 ## Taking a right to unlock away
 
@@ -518,26 +549,27 @@ reboot that is done [before the home answers *unlocked*](#unlocking).
 
 ### One change, whole or not at all
 
-1. Make a new seal's key, a new signing key and a new key for the kept logins. Sign the handover
-   with the old signing key, and ask the full device that ordered the change to sign it too, where it
-   is linked. **The home waits at most 5 seconds for that**, then goes on without it. The number is a
-   design choice: the device signs with no press, so this is time for a slow link. Writes to the
-   sealed stores go on during the wait.
+1. Make a new seal's key and a new signing key. Sign the handover with the old signing key, and ask
+   the full device that ordered the change to sign it too, where it is linked. **The home waits at
+   most 5 seconds for that**, then goes on without it. The number is a design choice: the device
+   signs with no press, so this is time for a slow link. Writes to the sealed stores go on during
+   the wait.
 2. Hold every write to the sealed stores, from here until the change is done or has failed. Write
-   each sealed store and each kept login, with the device already gone or frozen in
-   the list, into a folder for the new generation. A kept login that could not be read before is
-   left out. With unattended restart on, write the new `home-seal-key.<generation>` beside the old
-   one. Sync each file, and each folder that holds one.
+   the secret store and the device list, with the device already gone or frozen in the list, into a
+   folder for the new generation. The list notes that the kept logins are still to be renewed. With
+   unattended restart on, write the new `home-seal-key.<generation>` beside the old one. Sync each
+   file, and each folder that holds one.
 3. Give systemd the new key to hold beside the old one, and wait until it has it.
 4. **Write the new record in the old one's place.** This one rename is the change. The record names the
    generation, so it names which folder and which key file count.
 5. **Sync the folder that holds the record.** Until then a power cut could bring the old record back,
    so nothing is deleted before it.
 6. End the device's open links.
-7. **Open the new generation from the disk**, by the code a start uses: the record, its signature
-   and every sealed store and kept login. Only then let go of the old keys, delete the old folder
+7. **Open the new generation from the disk**, by the code a start uses: the record, its signature,
+   the secret store and the device list. Only then let go of the old keys, delete the old folder
    and key file, and send the handover to the devices that are linked.
-8. Only then answer that the change is done: *removed*, *frozen*, or the words for another.
+8. Only then answer: *removed*, *frozen*, or the words for another, with *one step left* while the
+   [kept logins](#freezing-and-removing-are-done-in-two-steps) are still to be renewed.
 
 - **A crash before step 4 leaves the old generation whole**, and one after step 5 the new. Between
   them it is one or the other, and both are still there.
@@ -548,102 +580,93 @@ reboot that is done [before the home answers *unlocked*](#unlocking).
 - **The old generation is never kept for longer than that check.** A copy kept from before must open
   nothing on the server, as ruled, and an old folder is something an old key opens.
 - **A step that fails before the rename leaves everything as it was**, and the person is told what
-  was not done, and why. A full disk is the likely case. For a freeze or a removal, the first step
-  below still holds, and this one stays owed.
+  was not done, and why. A full disk is the likely case.
 - **A sync that fails after the rename deletes nothing.** Both generations and both keys stay, the
   answer is not yet *removed*, and the home tries steps 5 to 8 again.
 - **A change lost to a crash before anything of it was kept is told by the window that asked.** That
-  device keeps what it asked for until the home answers. When it next links, and the home shows
-  neither the change nor a note that it is owed, the window says that it did not happen and offers
+  device keeps what it asked for until the home answers. When it next links, and the home does
+  not show the change, the window says that it did not happen and offers
   it again.
 
 ### Freezing and removing are done in two steps
 
-**This section is written for the second option of [question (d)](#open-questions-for-the-person)**,
-where the key changes in step 2. That is not decided. The question lists what the first option would
-change here.
+A freeze or a removal is asked for in a hurry. So the seal's key changes in the first step, which
+writes little, and the kept logins, which can be large, follow in the second:
 
-A freeze or a removal is asked for in a hurry, and a new generation needs room on the disk. So the
-part that stops the device comes first, and is small:
+1. **The home makes a new generation**, [as above](#one-change-whole-or-not-at-all): a new seal's
+   key, a new signing key, a handover, a new record, and the secret store and the device list
+   written again. The list marks the phone frozen, or no longer has the removed device. The record
+   has no copy for it, nor anything else of a removed device. From when it is asked, the home
+   refuses the device everything from memory, and that lasts unless the step fails.
+2. **The home renews the kept logins.** It holds writes to them, writes each one under a new key into a
+   folder of its own, and syncs it. It then writes the secret store with that key and folder, which is
+   the change, syncs it, deletes the old folder, and takes the note out of the list. A kept login that
+   could not be read before is left out. It tries again by itself as room comes free.
 
-1. **The device is stopped.** This is two small writes, each whole or not at all, and then its links
-   are ended:
-   - **the current list** marks the phone frozen, or no longer has the removed device. The same write
-     notes that step 2 is owed. From here the home refuses the device everything, an unlock included,
-     since the list is read before one is taken (step 6 of [Unlocking](#unlocking));
-   - **the record** no longer holds the device's wrapped copy, nor anything else of a removed device,
-     and is signed again. So a device with a step owed is never handed its copy.
+**Every new generation is made this way**, whatever it is for, so the kept logins are renewed after
+each.
 
-   **Each file is synced, and then the folder that holds it**, before the home answers *one step
-   left* and before it tells any full device.
-2. **The home makes the new generation**, as above. It tries again by itself as room comes free.
+**Step 2 makes no generation and no handover.** So there is one handover for each freeze or removal. It
+is made in step 1, when the device that ordered it is most likely linked to sign it.
 
-**After step 1 the seal's key is still the old one.** Until step 2 is done, a copy the device kept
-from before still opens to a key that the stores are under. Whether step 1 should change the key
-itself is [question (d)](#open-questions-for-the-person).
+**After step 1 the key the device had opens nothing the home holds.** Until step 2 is done, the kept
+logins are under the key they had before, which only the new secret store holds.
 
-**A start that finds the note does both steps again, before it takes any link of that device**: the
-list, the record, then the new generation. After a reboot that is [before the home answers
-*unlocked*](#unlocking). Where the disk is still full, the device stays refused and the step stays
-owed. The note is read from the list, so by itself it has [the limit the counters
-have](#what-the-seals-key-encrypts). A full device's memory covers that.
+**A start that finds the note does step 2 again**, from the beginning. A folder that the secret store
+does not name is deleted first. After a reboot this waits for the unlock. It does not hold up the
+answer *unlocked*, since the device is refused already.
 
 **The answer says which step is done**: *frozen, one step left*, or *frozen*, and the same for
-*removed*. An unfreeze before step 2 is done takes the mark and the note away in one write of the
-list, and then puts a copy back in the record. Where the home stops between the two, [the next start
-puts the copy back](#taking-a-right-to-unlock-away). A removal cannot be taken back: the device pairs
-again.
+*removed*. An unfreeze takes the mark away in the list, and then adds a copy of the current key to the
+record. Where the home stops between the two, [the next start adds the
+copy](#taking-a-right-to-unlock-away). A step 2 still owed goes on. A removal cannot be taken back: the
+device pairs again.
 
 **A lowered preset or a lowered policy cap that no longer lets a phone unlock takes the same two
-steps.** In step 1 the list holds the new preset or cap and the note, and the record loses the phone's
-copy. The home then refuses that phone an unlock at once. Its other rights are what its preset now
-gives, so it is let in for those and its links are not ended. A cap that reaches several phones is
-one write of each file and one new generation. What this note says of an owed freeze holds for it
-too, and raising the preset or the cap again is its unfreeze.
+steps.** In step 1 the list holds the new preset or cap, and the record has no copy for the phone. Its
+other rights are what its preset now gives, so it is let in for those and its links are not ended. A
+cap that reaches several phones is one new generation. What this note says of remembering a freeze
+holds for it too, and raising the preset or the cap again is its unfreeze.
 
-Where the list cannot be written in step 1, nothing has changed, and the person is told so and why.
-Where the list is written and the record cannot be, the device stays refused, and the home tries the
-record again before it answers.
+Where step 1 fails, nothing has changed, and the person is told so and why.
 
-#### A full device remembers an owed freeze or removal
+#### A full device remembers a freeze or removal
 
-**The home tells each full device of an owed freeze or removal**: those linked when step 1 is synced,
-and any other when it next links. Each has **a random id of its own**, new each time. The device
-remembers:
+**The home tells each full device of a freeze or removal**: those linked when step 1 is done, and any
+other when it next links. Each has **a random id of its own**, new each time. The device remembers:
 
 - that id, whether it is a freeze or a removal, and the device's name;
 - **the public unlocking key of the frozen phone or removed device**, or its public device key where
   it has no unlocking key;
-- the generation and the list's write counter at step 1.
+- the generation that step 1 made.
 
 It keeps this in its keychain, so it outlasts a restart of the device and a reboot of the home.
 
-- **The device refuses a device list from before the freeze or removal**: one of the same generation
-  whose write counter is lower than the one it remembers, or one of any generation in which that key
-  is neither frozen nor gone and no unfreeze names that id. It compares at each link to the unlocked
-  home, and sends what it remembers with the key when it unlocks one.
+- **The device refuses a device list from before the freeze or removal**: one in which that key is
+  neither frozen nor gone, and no unfreeze names that id. It compares at each link to the unlocked
+  home, and sends what it remembers with the key when it unlocks one. The home is then also
+  [older than the device remembers](#when-the-home-is-older-than-the-device-remembers), and the person
+  is asked as that section says.
 - **On a refusal, the home does the freeze or removal again before it takes any link of that
-  device**, and ends those that are open. Its list's counter then goes on from the higher of the
-  two. The full device says what happened, and takes the list once the device is marked or gone in
-  it.
+  device**, and ends those that are open. That is a new generation, with a handover no device signed.
+  The full device says what happened, and takes the list once the device is marked or gone in it.
 - **The full device forgets a freeze or removal in two cases only:**
-  - it has followed the handover to a newer generation, **and** that generation's record, with its
-    signature checked, has no copy for the key it remembers. Where the key is a device key, the list
-    must show that device frozen under that id, or not at all;
+  - it has followed the handovers to the generation step 1 made, or a newer one; that generation's
+    record, with its signature checked, has no copy for the key it remembers; **and** the home's list
+    shows that step 2 is done, with the device frozen under that id or not there at all;
   - the home's list has an unfreeze that names that id.
-- **A higher write counter or a newer generation is not enough by itself**: either can come from a
-  list that never had the freeze. Nor is a record of the same generation with no copy, since step 1
-  leaves such a record while step 2 is still owed.
+- **A newer generation is not enough by itself**, nor is a record with no copy: step 1 makes both, and
+  step 2 may still be owed.
 - **The list keeps an unfreeze's id** until each full device that was told of that freeze has been
   told of the unfreeze, or is removed.
 - **The full devices that were told carry this memory.** Each compares when it next links, whoever
-  unlocked the home. Until then the home goes by the note in its list.
+  unlocked the home.
 
 ### Why an old copy is useless
 
 | Someone kept | Against the home as it is now |
 |---|---|
-| the device's old wrapped copy | it opens to an old key, once [step 2](#freezing-and-removing-are-done-in-two-steps) is done |
+| the device's old wrapped copy | it opens to an old key, from [the first step](#freezing-and-removing-are-done-in-two-steps) on |
 | the old seal's key itself | no store the home has is encrypted under it. [Old blocks on the disk may be](#a-device-removed-as-lost) |
 | the device's private unlocking key | no copy is wrapped to it |
 | an old signing key | a device that has followed the handover checks with a newer one. One that has not [asks the person first](#the-signing-key-changes-with-the-generation) |
@@ -680,7 +703,7 @@ are, or whether what was asked for exists.
 
 | Who asks | The answer |
 |---|---|
-| a device with a wrapped copy | *locked*, and what it needs to unlock |
+| a device with a wrapped copy | *locked*, and what it needs to unlock, [the server's proof](#the-server-proves-which-machine-it-is) included |
 | a paired device with none | *locked* |
 | a client over SSH with no paired key | *locked*, and that pairing waits until the home is unlocked |
 | a caller on the network with no paired key | nothing: the handshake fails, as today |
@@ -744,9 +767,11 @@ It then needs these words too. Each keeps **Check {home} again**:
 | the answer is *not allowed* | *{home} is still locked: this phone may not unlock it. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the key was wrong, or the phone no longer has it | *This phone's key does not open {home}. Unlock it in purlis on your computer, then pair this phone again.* |
 | a signature does not check | *purlis did not unlock {home}: it could not confirm that this is the home this phone paired with. Check that it is the right server.* |
-| the home is older, or was restored | *{home} went back to an older state after this phone last opened it, as after a restore. Go on only if you restored it.* **Unlock {home}** · **Cancel** |
+| the home is older, or was restored | *{home} went back to an older state after this phone last opened it, as after a restore. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
+| the same, at a home that is already unlocked | *{home} went back to an older state after this phone last opened it, as after a restore. Go on only if you restored it.* **Open {home}** · **Cancel** |
+| the server's proof does not hold | *purlis did not unlock {home}: it could not confirm that this is the same server. Check that it is the right one.* |
 | who can unlock it changed while the phone was away | the window's words with no device named, and *this phone* for *this computer* |
-| either question, at a home that is already unlocked | the same words, with **Open {home}** for **Unlock {home}** |
+| that question, at a home that is already unlocked | the same words, with **Open {home}** for **Unlock {home}** |
 | a store or the record cannot be read | *purlis could not unlock {home}: some of what it keeps cannot be read. Open purlis on your computer to see what.* |
 
 ### In the window
@@ -759,12 +784,13 @@ It then needs these words too. Each keeps **Check {home} again**:
 | this computer's key is gone | *This computer no longer has its key for {home}. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the copy's signature does not check | *purlis did not unlock {home}: it could not confirm that this is the home this computer paired with. Check that it is the right server.* |
 | an unlocked home's record or a handover does not check | *purlis did not open {home}: it could not confirm that this is the home this computer paired with. Check that it is the right server.* |
+| the server's proof does not hold | *purlis did not unlock {home}: it could not confirm that this is the same server. Check that it is the right one.* |
 | this computer is not allowed | *{home} is still locked: this computer may not unlock it. Unlock it from another computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the home is older, or was restored | *{home} went back to an older state after this computer last opened it, as after a restore. Go on only if you restored it.* **Unlock {home}** · **Cancel** |
 | a new generation was made while this computer was away | *Who can unlock {home} may have changed while this computer was away. {device} made the change. This happens when you remove a device, freeze a phone, stop a phone from unlocking, pair a phone again, make a new recovery code, turn off Unlock by itself after the server restarts, or confirm the devices after a restore. Go on only if you know of this change.* **Unlock {home}** · **Cancel** |
 | the same, after several changes | *Who can unlock {home} may have changed {count} times while this computer was away. The changes came from {devices}.* Then the same list, and *Go on only if you know of these changes.* |
 | the same, at a locked home | the same words without the sentence that names a device |
-| the same, at an unlocked home where no device's signature counts, or for a second step the home finished later by itself | *purlis cannot tell which device made the change.* in place of *{device} made the change.* |
+| the same, at an unlocked home where no device's signature counts, or for a freeze or a removal the home did again by itself | *purlis cannot tell which device made the change.* in place of *{device} made the change.* |
 | either question, at a home that is already unlocked | the same words, with **Open {home}** for **Unlock {home}** |
 | the device list is from before a freeze or a removal | *{home} gave an older list of devices, one that still lets {device} in. purlis is freezing {device} again.* Or *is removing {device} again.* |
 | a full device was paired from a shell on the server | *Someone added {device} to {home} from a shell on the server. Trust it only if you added it.* **Trust {device}** · **Not now** |
@@ -819,13 +845,14 @@ change cheaply once homes have it, so this comes before the crate.
 
 | Proposed | What it costs | Instead of |
 |---|---|---|
-| Encrypt everything again when a right goes | a removal writes every sealed store and every kept browser login, and needs room for them twice while it does | wrapping a lasting inner key, which a kept copy would still open |
+| Encrypt everything again when a right goes | a removal writes every sealed store, and then every kept browser login, and needs room for each twice while it does | wrapping a lasting inner key, which a kept copy would still open |
 | Delete the old generation once the new one has been opened from the disk | no old generation to go back to if the disk fails later: the way back is a backup | keeping it until the next start, which could be months, with an old key still opening it |
-| Freeze and remove in two steps, with the key changed in the second. **Not decided:** [question (d)](#open-questions-for-the-person) | between the two, the seal's key is still the old one | changing the key in the first step, which (d) recommends; or a file kept to hold the room for one new generation, so that a change never fails for space. It would have to grow with every kept login, and take that room for good |
-| The device that ordered a change signs it too | full devices must pin each other's keys, a change can wait up to 5 seconds for the signature, and one finished later has none | the home's signature alone, where the question could name nobody |
+| Freeze and remove in two steps, with the seal's key changed in the first | the first step writes the secret store and the device list again, so it needs room for both | a smaller first step that leaves the key as it is; or a file kept to hold the room for one new generation, which would take that room for good |
+| The kept logins in a folder of their own | a second thing that names what counts, the secret store beside the record | writing them in the first step, which could be long and need much room |
+| The device that ordered a change signs it too | full devices must pin each other's keys, a change can wait up to 5 seconds for the signature, and one the home makes by itself has none | the home's signature alone, where the question could name nobody |
 | A key pair for the recovery code | one step more to work out | a key straight from the code, which needs the code at every removal |
 | The device opens its copy and sends the key | the seal's key is on the device for a moment | the home sending a challenge: it holds nothing that could check the answer and open the stores |
-| A seal in software | what is on the disk alone does not say which machine answers: [question (a)](#open-questions-for-the-person) | a TPM or a cloud's own key service, which many servers lack |
+| A seal in software | the machine is proved apart from the seal, by [the server's proof](#the-server-proves-which-machine-it-is) | a seal held by a TPM or a cloud's own key service, which many servers lack |
 | P-256 for all | none of X25519's simplicity. And a large quantum computer, if one is built, could open a record someone had kept | a second suite for computers; or a post-quantum one, which every phone's Secure Enclave would have to hold. The format's version leaves room for it |
 | The format's version in every label, the code's HKDF label included | a new version needs a new copy for each device and the code | one label for ever, where two formats could read each other's keys |
 | A record that can be read while locked | it shows how many devices are paired, and for each whether it may unlock | hiding both, when the home must find a device's copy before it is open |
@@ -834,111 +861,28 @@ change cheaply once homes have it, so this comes before the crate.
 | 12 words | longer to print than letters and digits | 26 letters and digits, which are easier to get wrong unseen |
 | The key in a file for unattended restart | the disk alone then opens the secrets, as the switch says | binding it to a TPM (`systemd-creds`), which many servers lack. It could be added later |
 
-## Open questions for the person
+## Decisions
 
-None of these is decided.
+Each of these is decided.
 
-**(a) Should a locked home prove which machine it runs on?** The link key is outside the seal by
-ruling, so it is on the disk.
-
-- **What a locked home can prove:** that it holds the link key the device knows, and that the copy it
-  gives was signed by the home the device paired with.
-- **What it cannot prove:** which machine it runs on. All it can use while locked is on its disk. A
-  secret inside the seal cannot be used before the seal's key arrives, so it cannot be the proof.
-
-*Recommended: the proof comes from outside the disk. Either a key in the machine's own hardware, a TPM
-or a Secure Enclave, or a pin the person confirms on a device.* Many servers have no TPM, and a pin is
-one more thing to do at an unlock. Either one adds to what the ruling says a locked home answers.
-
-**(b) Which stores count as *the secret stores*?** The ruling names no list. [The
-table](#every-store-that-holds-a-secret) leaves two unsealed: a harness's own sign-in files, and a
-plain-file vault. *Recommended: seal every store the table names*, the link key aside, which is ruled.
-A harness reads its sign-in from a file, so sealing it means that the home gives the harness a file in
-memory while unlocked, and keeps what the harness writes there.
-
-**(c) How is the key kept out of swap and dumps?** The [checks](#the-key-in-memory) find swap and
-turn dumps off. They don't stop the system from moving the key's memory to swap. There are three
-routes, in no order. Each needs proving on a real server before one is chosen, and more than one can
-be used:
-
-| Route | What it would do | What it costs, and what to prove |
-|---|---|---|
-| **`mlock`**, in one small module with its own tests | keep the home's own copy of the key in memory | a ninth place for `unsafe`, which is the person's to rule (`AGENTS.md`). It says nothing of the copy systemd holds |
-| **`MemorySwapMax=0`** on the home's unit | keep everything in the unit out of swap, with no code | it covers the home's chats too where they run in its unit, which then cannot use swap. To prove: that it takes effect in a user's own unit on each system a home supports, and whether it covers the memory file systemd holds |
-| **A crate that locks memory behind a safe function** | the same as `mlock`, with no `unsafe` of purlis's own | a new dependency, whose own `unsafe` and upkeep need a review. To prove: that its function is sound as purlis would use it. It says nothing of the copy systemd holds |
-
-**(d) Should the first step of a freeze or a removal change the seal's key?** The ruling says that
-freezing or removing a device changes it. In
-[the two steps](#freezing-and-removing-are-done-in-two-steps) above, the first refuses the device,
-and the key changes only in the second. Until then the seal's key is the old one.
-
-- **Changing it in the first step** keeps to the ruling's words from the first answer on. That step
-  then writes the secret store and the device list again under the new key, so it needs more room and
-  can fail on a full disk where a smaller write would not. The kept browser logins have a key of
-  their own and can be large, so they could still wait for the second step.
-- **Changing it in the second step** keeps the first one as small as it can be, and leaves a time in
-  which the device is refused but the key is the old one.
-
-*Recommended: change the seal's key in the first step.* This note is written for the second option. The
-first would rewrite these parts of it:
-
-- **[The two steps](#freezing-and-removing-are-done-in-two-steps).** Step 1 becomes a generation of its
-  own, with a new seal's key, a new signing key, a handover and a new record. Step 2 is left with the
-  kept logins. It is either a second generation, with a second handover for each freeze or removal, or
-  a change inside the first one, which this note has no way to make yet.
-- **[When a full device forgets](#a-full-device-remembers-an-owed-freeze-or-removal).** A newer
-  generation whose record has no copy for the key would be there after step 1, with step 2 still
-  owed. So that rule needs another sign that step 2 is done.
-- **The kept logins**, in [What the seal's key encrypts](#what-the-seals-key-encrypts) and the table of
-  paths. Their key and their folder change with the generation. Between the steps they would stay
-  under the old key for them and in the old folder, so that folder could not be deleted after step 1.
-- **The tests of #10610**, listed under [the first unit](#the-first-unit-a-crate-of-its-own). *A told
-  device forgets only on proof* takes a newer generation with no copy as that proof, and would change
-  with the rule.
-- **What is said of the time between the steps**: [Why an old copy is
-  useless](#why-an-old-copy-is-useless), the trade-offs, [the ticket's
-  criteria](#the-tickets-criteria), and the words for a full disk, which could then stop step 1.
-
-**(e) Should the ruled list of what is outside the seal be widened?** **The design in this note cannot
-work without the wider record.** [The seal's record](#what-is-sealed-and-what-is-not) holds more than
-that list names. None of it is secret, and a device needs it before anything is open: to read the
-record, to tell who made its copy, and to tell which generation the copy is of.
-
-- **Widen the list.** It would then name, besides what it names today: the signatures, the handovers,
-  the seal's id, the generation, the format's version, and the public device key of the device that
-  ordered each change.
-- **Keep the list as it is**, with a smaller record: the public keys and the wrapped copies alone. It
-  shows less while the home is locked, and costs this:
-  - a device cannot check who made its copy before it opens it;
-  - a device cannot tell an older copy from a wrong key, or an older home from the current one, until
-    the home is unlocked;
-  - the signing key cannot change in a way that a device which was away can follow;
-  - the format has no version to read, so a later change of format is harder;
-  - each device keeps the seal's id itself, and the recovery code's key is worked out without it;
-  - the parts of this note on signatures, handovers and generations are written again.
-
-*Recommended: widen the list to name all six.*
-
-**(f) Who is let in where a home that unlocked itself turns out to be older than a full device
-remembers?** The ruling lets in the device that unlocked a restored home, or the shell where the code
-was typed, until the person confirms the device list. With unattended restart on there is neither.
-*Recommended: the full device on which the person answered the question, and no other.*
-
-**(g) Should a phone unlock a home that turns out older than a full device remembers?** A phone can
-compare the home only with [what the phone itself remembers](#when-the-home-is-older-than-the-device-remembers).
-What it says about an older home is never taken, so its unlock does not put the home in the state a
-restored home has.
-
-- **It may, once the person says yes on the phone.** This note is written for this option. The home's
-  chats come back without a computer, and the home goes by its older list until a full device links
-  and compares.
-- **It does not.** The phone says that the home is older, and to unlock it on a computer or with the
-  recovery code. The person then waits until they are at one of those. The phone's words for an older
-  home would change, and lose their **Unlock {home}**. A phone that links to a home whose list was
-  already confirmed after a restore would still ask, and go on.
-
-*Recommended: it does not. A phone leaves an older home locked*, which keeps to the rule that a phone's
-claim is never taken.
+- **(a) A device can tell the real server before it sends the seal's key.** The proof comes from
+  outside the disk: a key in a TPM or a Secure Enclave, or a pin the person confirms on a device.
+  [How](#the-server-proves-which-machine-it-is).
+- **(b) Every store in [the table](#every-store-that-holds-a-secret) is sealed**, a harness's sign-in
+  files and a plain-file vault included. The link key stays outside, as ruled before.
+- **(c) The key's memory is kept out of swap** by `mlock`, allowed in one small module, with a safe
+  wrapper crate preferred. `MemorySwapMax=0` on the home's unit is the other guard.
+  [How](#the-key-in-memory).
+- **(d) The seal's key changes in the first step** of a freeze or a removal.
+  [How](#freezing-and-removing-are-done-in-two-steps).
+- **(e) The list of what is outside the seal also names** the signatures, the handovers, the seal's id,
+  the generation, the format's version, and the public device key of the device that ordered each
+  change. [The whole list](#what-is-sealed-and-what-is-not).
+- **(f) Where a home that unlocked itself turns out to be older than a full device remembers**, the
+  full device on which the person answered is let in, and no other, until the device list is
+  confirmed.
+- **(g) A phone does not unlock an older home.** A full device or the recovery code does.
+  [How](#when-the-home-is-older-than-the-device-remembers).
 
 ## The first unit: a crate of its own
 
@@ -1001,20 +945,24 @@ number and no store, since nothing calls it yet.
 [one change](#one-change-whole-or-not-at-all), and the next start finds one whole generation. Tested
 there too:
 
-- **a kept browser login changes with the generation**: after a change, its old key and its old file
-  open nothing the home holds, and the login still works;
-- **an owed freeze outlasts an older list**: with an older list put back and the home rebooted, a
-  full device that was told refuses the list, and the phone is frozen again before its link is
-  taken. The same for a removal;
-- **a told device forgets only on proof**: a list with a higher counter, and a newer generation
-  whose record still has a copy for that key, each leave the freeze remembered. So does a record of
-  the same generation with no copy. A newer generation with no copy for the key ends it, and so does
-  an unfreeze that names its id. An unfreeze that names another id does not;
-- **a device with a step owed is never handed its copy**, by a locked home or an unlocked one;
+- **a kept browser login is renewed after each generation**: once step 2 is done, its old key and its
+  old file open nothing the home holds, and the login still works;
+- **step 1 alone ends the old key**: with step 2 held up, the device's old copy and the old seal's key
+  open no store of the home, and the device is refused;
+- **step 2 cut short is done again**: the home is stopped after each part of it, and the next start
+  finds every kept login whole under one key, with no second handover made;
+- **a freeze outlasts an older list**: with an older list put back and the home rebooted, a full
+  device that was told refuses the list, and the phone is frozen again before its link is taken. The
+  same for a removal;
+- **a told device forgets only on proof**: a newer generation whose record still has a copy for that
+  key leaves the freeze remembered. So does one with no copy while the list says that step 2 is
+  owed. One with no copy, and a list that says step 2 is done, ends it. So does an unfreeze that
+  names its id, and one that names another id does not;
+- **a frozen or removed device is never handed a copy**, by a locked home or an unlocked one;
 - **step 1 is on the disk before anyone is told**: the home is stopped before each sync, and no
   answer or full device has then heard of the freeze;
 - **what was left undone is finished before *unlocked***, and before any link of the device it is
-  about;
+  about. Renewing the kept logins may go on after it;
 - **an unlocked home is compared at every link**, also after an unlock by the code or by itself;
 - **a change lost to a crash is reported as not done** by the window that asked;
 - **an unfreeze cut short is finished**: the home is stopped between the list and the record, and the
@@ -1024,7 +972,10 @@ there too:
 - **a device that does not sign holds nothing up**: the change goes on after 5 seconds, and the sealed
   stores take writes during the wait;
 - **only a full device can say that the home is older**: what a phone sends changes neither the home's
-  state nor its counter, and a phone cannot confirm the device list.
+  state nor its counter, and a phone cannot confirm the device list;
+- **a phone leaves an older home locked**: it sends no key, and says what can unlock it;
+- **no key is sent without the server's proof**: where the proof is missing or does not hold, the
+  device sends nothing.
 
 **After it, in the tickets that own them:** the stores and the unit (#10608), the device list (#10609),
 then the lock itself, its answers and its screens (#10610).
@@ -1036,7 +987,7 @@ then the lock itself, its answers and its screens (#10610).
 | After a reboot it answers only *locked* until a paired device unlocks it | [What a locked home answers](#what-a-locked-home-answers) |
 | Unattended restart is opt-in, with the trade-off said | [Unattended restart](#unattended-restart) |
 | The recovery code unlocks, pairs no device and answers no ask | [Unlocking](#unlocking): it gives the seal's key and the proof that it was the code, and nothing else |
-| A revoked key cannot unlock, nor can an old copy | [Why an old copy is useless](#why-an-old-copy-is-useless), once the second step of the removal is done. The home refuses the device from the first |
-| A frozen phone cannot unlock, nor can an old copy | [Freezing and removing are done in two steps](#freezing-and-removing-are-done-in-two-steps): the home refuses the phone from the first. That a kept copy opens nothing rests on the second, which changes the seal's key |
+| A revoked key cannot unlock, nor can an old copy | [Why an old copy is useless](#why-an-old-copy-is-useless), from the first step of the removal on |
+| A frozen phone cannot unlock, nor can an old copy | [Freezing and removing are done in two steps](#freezing-and-removing-are-done-in-two-steps): the first step changes the seal's key |
 | A locked home pairs nobody, and the code allows 10 minutes of it in a shell | [Unlocking](#unlocking). The shell's command is a later change |
 | A daemon restart leaves it unlocked, and a reboot or giving up locks it | [Staying unlocked when the home restarts](#staying-unlocked-when-the-home-restarts). The start-up is a later change |
