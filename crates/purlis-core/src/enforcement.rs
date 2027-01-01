@@ -448,7 +448,7 @@ impl Template {
     /// all; its level is [`Template::sandbox_level`]'s.
     pub fn mode(self, family: Family) -> Mode {
         // A project opts in by the key: no template turns it on.
-        if family == Family::GuardsIssues {
+        if family.unsaid() == Mode::Off {
             return Mode::Off;
         }
         // The person's own credential files at the floor (Q325): `team` and `strict` hold them,
@@ -1299,7 +1299,8 @@ impl PartialEq for Resolved {
 impl Eq for Resolved {}
 
 impl Resolved {
-    /// Every family at `mode`, the sandbox off where `mode` is and at the floor otherwise: what a
+    /// Every family at `mode` (a guard a project opts in to stays [`Family::unsaid`]), the sandbox
+    /// off where `mode` is and at the floor otherwise: what a
     /// process with no answer runs ([`Mode::Enforce`]), where the project's `[sandbox]` may still
     /// raise the level ([`sandbox_level`]); and no dispatch denied.
     pub fn all(mode: Mode) -> Self {
@@ -1319,7 +1320,7 @@ impl Resolved {
         )
     }
 
-    /// **`strict`**: every family enforced, and every dispatch across personas denied. What an
+    /// **`strict`**: every family enforced but a guard a project opts in to, and every dispatch across personas denied. What an
     /// acceptance that does not hold reads as.
     pub fn strict() -> Self {
         Self {

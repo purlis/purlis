@@ -3211,6 +3211,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::OAuthFlow => "signing in at the forge is not allowed from a chat",
         Refusal::Lfs => "Git LFS is not allowed from a chat",
+        Refusal::IssueFromTask => "this project lets no task chat open an issue",
         Refusal::NotOnList => "that call is not on the list of what a chat may do",
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",
