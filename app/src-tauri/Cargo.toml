@@ -72,7 +72,7 @@ serde.workspace = true
 serde_json.workspace = true
 specta = { version = "=2.0.0-rc.25", features = ["derive", "function"] }
 specta-typescript = "0.0.12"
-tauri-plugin-wdio = { version = "1", optional = true }
+tauri-plugin-wdio = { version = "2", optional = true }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 tauri-plugin-single-instance = "2.4.4"
