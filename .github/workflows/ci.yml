@@ -1344,7 +1344,12 @@ jobs:
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
   # The same tests on macOS, where a unix socket's path may hold 104 bytes and the per-user
   # temporary directory is long. Like `browser-engine-macos`, on a pull request that is not a
-  # draft and in the merge queue, never on a push (a draft runs no macOS job, 2026-11-02).
+  # draft and in the merge queue, never on a push (a draft runs no macOS job, 2026-11-02), and
+  # scoped as it is: a change that touches neither the route nor what it is made of runs a check of
+  # a few seconds and nothing else; `forgeroute` runs the same tests on Linux on every change. No
+  # required check reads this job, and unscoped it was the queue's largest use of macOS runners:
+  # 1,651 minutes over 34 merge groups to 2026-12-31, 15% of theirs. Of the 150 merges before that
+  # day, 45 touch a path below.
   #
   # **Most of the time is one crate, on whichever machine the lot draws** (#9335). `macos-latest`
   # is an M2 Pro or a 3-CPU, 7 GB M1 (see `macos-tests`). The build is purlis-app's lib tests,
@@ -1364,24 +1369,48 @@ jobs:
         id: checkout
         timeout-minutes: 5
         continue-on-error: true
+        with:
+          fetch-depth: 2
       - name: The checkout again, if the first one stalled or failed
         if: steps.checkout.outcome == 'failure'
         timeout-minutes: 5
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/rust-toolchain
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          fetch-depth: 2
+      - name: The commit this change is measured against
+        id: base
+        uses: ./.github/actions/change-base
+      - name: Whether this change touches the forge route
+        id: scope
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD)
+          if echo "$changed" | grep -qE '^(app/src-tauri/src/(forgeaccounts|forgeroute|forgewiring|mergeholds|runnerlinks)(/|\.rs$)|crates/purlis-core/src/(forge|forgewire)(/|\.rs$)|crates/session-protocol/src/forge|crates/(fake-forge|fixture-forge|same-user)/|tools/no-orphans\.sh$|Cargo\.lock$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::the forge route has not changed; not run on macOS"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/rust-toolchain
+      - if: steps.scope.outputs.run == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # The macOS `app` job's cache, which `main` saves, as `studio-confinement-macos` does.
           # Its own key, `forgeroute-macos`, nothing saved, so every run found no cache.
           shared-key: app
           save-if: false
       - name: The machine
+        if: steps.scope.outputs.run == 'true'
         run: sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - if: steps.scope.outputs.run == 'true'
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
-      - run: mkdir -p app/dist
+      - if: steps.scope.outputs.run == 'true'
+        run: mkdir -p app/dist
       - name: The forgeroute tests
+        if: steps.scope.outputs.run == 'true'
         run: tools/no-orphans.sh --reap -- cargo nextest run --locked -p purlis-app --lib --profile ci --no-tests fail -E 'test(/^forgeroute::/)'
   # The required check `rust (fmt, clippy, test)`: green only when the lint, the doctests, the
   # build, every part of `rust` and the app's tests under `e2e` are. `!cancelled()` so a red one

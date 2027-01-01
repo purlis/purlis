@@ -739,12 +739,14 @@ impl Hosting {
                 .get(chat)
                 .filter(|hosted| !hosted.ended && hosted.run.as_deref() == Some(run))?;
             stopping_by(&hosted.stopping, Stopped::Operator);
-            Some(Arc::clone(&hosted.running))
+            let ending = super::at_home::ClosedRun::of(chat, hosted);
+            Some((Arc::clone(&hosted.running), ending))
         });
         match running {
             None => no_longer_paired(),
             Some(None) => AskOutcome::Gone {},
-            Some(Some(running)) => {
+            Some(Some((running, ending))) => {
+                self.are_no_more_to_run(vec![ending]).await;
                 let _ = tokio::task::spawn_blocking(move || running.stop()).await;
                 AskOutcome::Done {}
             }

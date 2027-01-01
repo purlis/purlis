@@ -14,8 +14,9 @@
 //! **Where the person got stuck** (#10805) is told by the window, as a screen and a kind from closed
 //! lists: a word that is on neither reads as neither, so its command never runs.
 //!
-//! **No build has a recipient yet**, so a yes is refused, and nothing is kept or sent
-//! (`purlis_core::usagedata::this_build`). Such a build only ends what another build watches.
+//! **Only a release build that was given a key has a recipient**
+//! (`purlis_core::usagedata::this_build`, #10712). In any other a yes is refused and nothing is kept
+//! or sent: it only ends what another build watches.
 
 use jiff::Timestamp;
 use purlis_core::usagedata::{
@@ -561,6 +562,7 @@ mod tests {
                 os: Os::Macos,
                 os_version: Some(26),
                 device: Device::Computer,
+                internal: false,
             },
         }
     }
@@ -711,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn no_build_has_a_recipient() {
+    fn a_tests_build_has_no_recipient() {
         assert!(usagedata::this_build().is_none());
     }
 }

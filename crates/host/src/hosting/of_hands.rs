@@ -72,7 +72,7 @@ impl Hands for OnItsChats {
 
     fn ends(&self, program: &str, told: bool) -> Result<(), String> {
         let hosting = self.host_of(program)?;
-        let running = {
+        let (running, ending) = {
             let state = hosting.state();
             let hosted = state
                 .programs
@@ -84,8 +84,10 @@ impl Hands for OnItsChats {
                 Stopped::Untold
             };
             stopping_by(&hosted.stopping, by);
-            Arc::clone(&hosted.running)
+            let ending = super::at_home::ClosedRun::of(program, hosted);
+            (Arc::clone(&hosted.running), ending)
         };
+        hosting.is_no_more_to_run(vec![ending]);
         running.stop();
         Ok(())
     }
@@ -155,6 +157,7 @@ mod tests {
                 at.clone(),
                 Held {
                     links: HashMap::from([(1, 1)]),
+                    links_came: 1,
                     home: false,
                     channel: None,
                 },

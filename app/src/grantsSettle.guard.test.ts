@@ -90,6 +90,7 @@ const NOT_ROWS: Record<string, string> = {
   "RestartWithoutSandbox.tsx": DIALOG,
   "VaultTab.tsx": DIALOG,
   "settings/PairPhone.tsx": DIALOG,
+  "settings/ShowPhonesAgain.tsx": DIALOG,
   "PrerequisiteDialog.tsx": "a raised alert, whose family holds its answers (`RaisedAlert.tsx`)",
   "ArtifactQueries.tsx": TAB,
   "ArtifactTab.tsx": TAB,

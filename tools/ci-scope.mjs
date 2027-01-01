@@ -187,6 +187,8 @@ export const READ_BY_RUST = [
   "app/src/ReposView.tracer.json",
   // Core's words test writes the long branch's name that `ExplorerHead.stories` draws (#8804).
   "app/src/aLongBranchNamed.json",
+  // purlis-core's build script reads where a person writes to have Usage data deleted (#10712).
+  "app/src/settings/UsageDataRows.tsx",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
@@ -305,9 +307,10 @@ export const GATES = {
   // for the cluster, the operator this build makes, what Install applies and the cluster's make;
   // and what the run builds its images from: the plugin copied into the runner image, the Claude
   // Code version its pool runner installs, and `fixture-images.mjs` with every fixture its manifest
-  // builds (#8457). `ci-scope.test.mjs` finds each of these from the run itself.
+  // builds (#8457), and the files of `app/e2e` its config and its specs import (#9620).
+  // `ci-scope.test.mjs` finds each of these from the run itself.
   "pool-setup":
-    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|driver|clusterpool|runners|pools|poolcode|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
+    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|driver|clusterpool|runners|pools|poolcode|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|(acting|chatsLeft|covers|drawn|failures|flaky|harness|interrupts|leftBehind|memory|memoryLeft|openTimes|opening|parts|pool[a-z]+|privateRunFolder|processes|projectsLeft|quarantined|rail|reach|reading|running|settings|started|switchTimes|switching|tabsLeft|teardown|timings|titleBarWorkspaces|tooltips|wdio\\.conf|wdio\\.pool\\.conf|windowShows|writtenWhole)\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
   "bench":
     "^(crates/session-protocol/|Cargo\\.toml$|Cargo\\.lock$|rust-toolchain\\.toml$|fixtures/corpora/|tools/bench\\.mjs$|tools/latency-gate\\.mjs$|\\.github/workflows/ci\\.yml$)",
 };
