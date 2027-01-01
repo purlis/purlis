@@ -46,9 +46,9 @@ await page.locator('[data-view="notices"] article [data-no]').first().click(); a
 // 3. One sign, one meaning.
 const bells = await run(() => [...document.querySelectorAll("svg.lucide-bell")].filter((e) => e.checkVisibility() && !e.closest('[data-view-icon="notices"], [data-view="notices"]')).map((e) => e.closest("button")?.ariaLabel));
 ok(bells.length === 0, "3 the bell stands for Notices only", bells);
-// 5. No hand on the icon of Asks while it is open.
+// 5. The hand is the sign of asks, on the rail too, open or not (the steward on build 186; before, it gave way to a tray while open).
 const hand = () => run(() => document.querySelector('[data-view-icon="asks"] svg.lucide-hand') !== null);
-ok(await hand(), "5 a hand while Asks is not open"); await run(() => window.whole.set((s) => ({ right: { ...s.right, top: "asks" } }))); await wait(300); ok(!(await hand()), "5 and none while it is");
+ok(await hand(), "5 a hand while Asks is not open"); await run(() => window.whole.set((s) => ({ right: { ...s.right, top: "asks" } }))); await wait(300); ok(await hand(), "5 and the same sign while it is");
 
 // 6. A split: square, name, what it does, menu, close.
 await run(() => { const s = window.whole.get(), other = s.order.find((one) => s.chats[one].state === "working" && one !== document.querySelector(".w-pane[data-front]").dataset.pane && s.chats[one].project === 0); window.whole.open(s.order[0]); window.other = other; }); await wait(300);

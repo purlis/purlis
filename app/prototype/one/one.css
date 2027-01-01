@@ -260,7 +260,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .w-tab[data-unsaved]:not(:hover, :focus-within) > .w-tab-close::after { content: ""; position: absolute; inset: 0; margin: auto; inline-size: var(--d8); block-size: var(--d8); border-radius: 50%; background: var(--text-secondary); }
 .w-nothing { display: flex; align-items: center; flex-wrap: wrap; gap: var(--d8); min-block-size: var(--h36); padding: var(--d8) var(--d16); color: var(--text-muted); font-size: var(--t13); line-height: var(--l18); }
 .w-nothing > p { flex: 1 1 calc(100% - 24px); margin: 0; }
-.w-nothing > [data-scope="button"] { margin-inline-start: 24px; }
+.w-nothing > svg ~ [data-scope="button"] { margin-inline-start: 24px; }
 .w-nothing[data-wrong] > svg { color: var(--state-failed); }
 .w-nothing[data-wrong] > p { color: var(--text-primary); }
 /* Where a dragged tab would open. */
