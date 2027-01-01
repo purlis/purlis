@@ -233,7 +233,13 @@ fn of_its_pods(deployment: &Value, listed: &Value) -> Stands {
     if pods.is_empty()
         && let Some(why) = condition(deployment, "ReplicaFailure", "True")
     {
-        return Stands::NoPod(why);
+        // A webhook that doesn't answer has refused nothing, and is often only starting: the words
+        // are the API server's own, and decide only that the wait goes on.
+        return if why.contains("failed calling webhook") {
+            Stands::Coming(Some(why))
+        } else {
+            Stands::NoPod(why)
+        };
     }
     Stands::Coming(
         pods.iter()

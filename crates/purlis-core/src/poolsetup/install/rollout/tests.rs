@@ -110,6 +110,23 @@ fn a_pod_the_cluster_refuses_ends_the_wait_with_its_reason() {
 }
 
 #[test]
+fn a_webhook_that_does_not_answer_yet_is_waited_for() {
+    let starting = || {
+        refused_its_pod(
+            "Internal error occurred: failed calling webhook \"pods.example.com\": failed to call \
+             webhook: Post \"https://policy.example.svc:443/\": connect: connection refused",
+        )
+    };
+    let (answer, looks) = waited(&[
+        (Some(starting()), none()),
+        (Some(starting()), none()),
+        (Some(starting()), none()),
+        (Some(rolled(coming())), none()),
+    ]);
+    assert_eq!((answer, looks), (Ok(()), 4));
+}
+
+#[test]
 fn an_image_name_that_is_none_ends_the_wait_at_once() {
     let (answer, looks) = waited(&[(Some(coming()), waiting("new", "InvalidImageName"))]);
     assert_eq!(
