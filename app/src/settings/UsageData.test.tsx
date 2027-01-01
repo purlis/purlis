@@ -203,6 +203,27 @@ describe("why nothing is sent", () => {
     expect(radio("Don't send")).toBeEnabled();
   });
 
+  it("names DO_NOT_TRACK after a no, and takes no yes under it (#11057)", async () => {
+    open({ usage: standing("said_no", true) });
+    await chosen("Don't send");
+    expect(screen.getByText("Usage data is off")).toBeInTheDocument();
+    expect(screen.getAllByText(/DO_NOT_TRACK is set where purlis was started/)[0]).toBeVisible();
+    expect(radio("Send")).toBeDisabled();
+    expect(radio("Don't send")).toBeEnabled();
+  });
+
+  it("still names DO_NOT_TRACK once a yes under it was taken back", async () => {
+    open({ usage: standing("do_not_track") });
+    await chosen("Send");
+    await userEvent.click(radio("Don't send"));
+    // The IDs a no deletes are shown over Settings until they are closed.
+    const ids = await screen.findByRole("dialog", { name: "Usage data is off" });
+    await userEvent.click(within(ids).getByRole("button", { name: "Close" }));
+    await chosen("Don't send");
+    expect(screen.getByText("Usage data is off")).toBeInTheDocument();
+    expect(radio("Send")).toBeDisabled();
+  });
+
   it("takes no yes to terms it cannot show", async () => {
     open({ usage: standing("not_answered", false, { question: null }) });
     expect(await screen.findByText("Usage data cannot be turned on now")).toBeInTheDocument();

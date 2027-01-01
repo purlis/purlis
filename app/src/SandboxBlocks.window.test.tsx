@@ -25,6 +25,7 @@ import { HOLD_RAN_OUT, RETRY_LINE } from "./SandboxBlockNotice";
 import { forgetInboxOpen, inboxAwayAtLaunch } from "./test-inbox";
 import { forgetInbox } from "./inboxRules";
 import { onTheWire } from "./chatEvents.testkit";
+import { aFramePassed } from "./frame.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 
 /**
@@ -400,6 +401,9 @@ describe("a block of the chat's own work is never a dead end (#1342)", () => {
     expect(
       await screen.findByRole("button", { name: "Allow only for this chat" }),
     ).toBeInTheDocument();
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    await settled();
     await userEvent.click(
       screen.getByRole("button", { name: "Allow for everyone in this project" }),
     );

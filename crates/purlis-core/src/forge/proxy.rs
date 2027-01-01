@@ -90,8 +90,8 @@ pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeadPusher,
     HeadWaits, HeldHeads, HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours,
-    ObjectRepo, PullHead, PullRef, QueuedHeads, RecordedBranches, Refusal, RetryRef, SearchRef,
-    TipSource, TouchedRepo, Unanswered, WaitingMerges, follows_gitlab_ci_storage,
+    ObjectRepo, OnItsWay, PullHead, PullRef, QueuedHeads, RecordedBranches, Refusal, RetryRef,
+    SearchRef, TipSource, TouchedRepo, Unanswered, WaitingMerges, follows_gitlab_ci_storage,
     is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
@@ -322,7 +322,7 @@ pub struct Forwarded {
     pub kind: Option<Kind>,
 }
 
-/// The credential a request was given, and what it was given for.
+/// The credential a request was given, what it was given for, and what is held while it is sent.
 struct Given {
     /// What the credential source was asked.
     asked: CredentialRequest,
@@ -332,6 +332,9 @@ struct Given {
     /// What the request came to as a merge: [`Merging::Carried`] for one that goes without the
     /// person, whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
     merging: Merging,
+    /// The heads the request moves, which no enqueue is listed at until the forge has answered it
+    /// (#11212): held for as long as the request is, and read by nobody.
+    _on_its_way: Vec<policy::OnItsWay>,
 }
 
 impl Forwarded {
@@ -606,10 +609,15 @@ impl ForgeProxy {
         if refusal == Refusal::NoCredential {
             return None;
         }
-        if refusal == Refusal::QueueListUnread {
+        let unread_list: Option<fn(&std::path::Path) -> String> = match refusal {
+            Refusal::QueueListUnread => Some(said::queue_list_unread),
+            Refusal::RetargetWhileListUnread => Some(said::retarget_list_unread),
+            _ => None,
+        };
+        if let Some(says) = unread_list {
             let list = self.queued_heads.as_ref()?.list()?;
             return Some(if self.sentinels.proves(chat, headers) {
-                said::queue_list_unread(&list)
+                says(&list)
             } else {
                 said::UNPROVEN.to_owned()
             });
@@ -1421,6 +1429,7 @@ impl ForgeProxy {
                 asked: credential_asked,
                 sent,
                 merging,
+                _on_its_way: allowed.on_its_way,
             })),
         })
     }

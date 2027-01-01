@@ -226,6 +226,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
     "chats_from_before",
     "show_chat_on_phones",
+    // What phones are shown less for, and the person's press that goes on from it (#10619): theirs at this
+    // machine alone, as a value from before may then be shown.
+    "phones_held_back",
+    "show_phones_again",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -806,6 +810,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
     "usage_data",
     "answer_usage_data",
+    // Whether the updater takes the weekly count here (#10709, ADR 0083): the person's to say, as
+    // Usage data is.
+    "weekly_count",
+    "set_weekly_count",
     // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
     // chat may say for them.
     "changes_looked_at",
@@ -1253,6 +1261,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Which kubeconfig context a cluster pool signs in by (#10265): it runs this machine's kubectl
     // with the person's credentials, so only their own press in their window does.
     "set_cluster_pool_context",
+    // The program a kubeconfig's context signs in with, and the person's yes to it: no chat or link
+    // says yes for them.
+    "sign_in_program",
+    "sign_in_program_confirm",
     // The person's mark that a cluster pool is their own (#4071): half of what lets its runner
     // receive vault values and tokens, so only their own press in their window sets it.
     "set_cluster_pool_owned",
@@ -1576,6 +1588,9 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_setup_cancel",
     // A forge token pasted for a sign-in (#1814, ADR 0077 §4): the same rule.
     "forge_sign_in_with_token",
+    // One value of a kubeconfig's sign-in program, which may be a credential, on the person's press
+    // of Show (ADR 0052 as amended 2026-12-31).
+    "sign_in_program_value",
 ];
 
 /// **A part of a reply that is the window's alone** (#1146): a link is served the method, and

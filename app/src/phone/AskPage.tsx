@@ -28,6 +28,7 @@ import { Button, ButtonRow } from "../ui/button/Button";
 import { Card } from "../ui/card/Card";
 import { Fact, Facts } from "../ui/card/Facts";
 import { SETTLE_MS } from "../noticeSettle";
+import { pressBegan } from "../pressBegan";
 import { ReadsOnly, unlockName } from "./Approvals";
 import {
   mayAllow,
@@ -48,9 +49,6 @@ import { UnlockStep, type UnlockAt } from "./UnlockStep";
 /** What a press on an answer drawn just now says. */
 export const DRAWN_JUST_NOW =
   "This was drawn just now, so nothing was done. Read it and press again.";
-
-/** How long ago `when` was, on the clock that only goes forward (`noticeSettle.ts`). */
-const stoodFor = (when: number): number => performance.now() - when;
 
 /** Where answering is: to be chosen, at the unlock, on its way, or over. */
 type At =
@@ -157,7 +155,7 @@ function Answers({
   };
   const choose = (choice: Choice) => {
     // Every answer waits, a Deny too: the tap that opened the card may land again where it is.
-    if (stoodFor(drawnAt.current) < settleMs)
+    if (pressBegan() - drawnAt.current < settleMs)
       return setAt({ is: "choosing", said: DRAWN_JUST_NOW });
     if (!choice.allows) return send(choice);
     askToUnlock(choice);

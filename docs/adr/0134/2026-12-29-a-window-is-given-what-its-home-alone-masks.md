@@ -79,8 +79,10 @@ known to the home alone (#10619, under #10606).*
 - **Where a host starts and finds the mark**, or lets go of a project that way, no process knows what
   it was of. The home then relies on no masks, of any project, and each chat there was by then is one no
   phone reads. The mark stays, however often the host starts. Nothing takes it away by itself.
+- **The person clears it**, in this computer's window, and nobody else ([ADR 0138 as amended
+  2026-12-31](../0138/2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)). The home says how often
+  it became so (`HomeHolds::not_known`), and the window names that as it tells the press
+  (`Telling::goes_on`), so what became so since stays. An older home says nothing of it, and passes over the
+  press.
 - **A window that comes adds to what the home was given.** What another window's list had is still
   looked for, and where there is no room for both the home relies on its masks no more.
-
-**Not yet:** the person cannot clear that mark. The window is to say what it means, and only the
-person, in this computer's window, is to clear it. That comes in a change of its own, before #10607.

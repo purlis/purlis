@@ -30,6 +30,7 @@ import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NativeHost } from "./poolsetup/NativeHost";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
 import { SetupLeftNotice } from "./poolsetup/SetupLeftNotice";
+import { SignInProgram } from "./poolsetup/SignInProgram";
 import { SignInsStep } from "./poolsetup/SignInsStep";
 import { tookWords } from "./poolsetup/took";
 import { ForgetPoolDialog, machineAnswers } from "./poolsetup/ForgetPool";
@@ -44,8 +45,10 @@ import {
   readReleaseImage,
   rereadPools,
   pickPoolSetupMachine,
+  onlyAMake,
   removePool,
   startANewPoolSetup,
+  useSetupMake,
   startPoolSetupOn,
   usePools,
   usePoolSetupOpen,
@@ -89,7 +92,8 @@ import { STEP_STATES, StepList, type StepState } from "./ui/steps/Steps";
 
 /** How often the tab asks again while it waits on Docker. */
 const RECHECK_MS = 5000;
-/** How often a step waiting for an admin is checked again while the tab is open (#4496). */
+/** How often a step waiting for an admin, or on a cluster's pool, is checked again while the tab is
+ *  open (#4496): each check signs in to the cluster. */
 const ADMIN_RECHECK_MS = 30_000;
 
 const STATES: readonly string[] = STEP_STATES;
@@ -142,6 +146,7 @@ function Where({
   onChoseRemote,
   onChoseCluster,
   onRecheck,
+  onAnswered,
   onStartChat,
   said,
   pool,
@@ -159,6 +164,8 @@ function Where({
   /** The context chosen, and the one kubeconfig file it is read from (#7192). */
   onChoseCluster: (context: string, kubeconfig: string) => void;
   onRecheck: () => void;
+  /** Reads again once the question about the sign-in program is answered, and settles with it. */
+  onAnswered: () => Promise<unknown>;
   /** Opens the picker for a new chat on a pool this step added itself (#10266). */
   onStartChat: (pool: string) => void;
   said: (trouble: string) => void;
@@ -179,6 +186,9 @@ function Where({
     setContext(sameFile(file) ? inUse : undefined);
   };
   const cluster = kind === "cluster";
+  /** The person would rather reach another context than run this one's program. */
+  const [another, setAnother] = useState(false);
+  const signsIn = contexts.signs_in;
   const press = (action: PoolSetupAction) => {
     if (action.url) void openUrl(action.url);
     else if (action.id === "start-docker") {
@@ -198,12 +208,23 @@ function Where({
       {also.label}
     </Button>
   );
+  // **Nothing runs on a context before the person said yes to the program it signs in with.**
+  if (signsIn && !another)
+    return (
+      <SignInProgram
+        asks={signsIn}
+        of={{ pool, kubeconfig: contexts.kubeconfig, context: contexts.chosen ?? signsIn.context }}
+        onAnswered={onAnswered}
+        // The context of a pool already made is changed in its own Settings.
+        onAnother={() => (pool === null ? setAnother(true) : pickPool(pool, "settings"))}
+      />
+    );
   // **Every place, always** (#7191): This machine, another one with Docker, one without (#10266),
   // and a cluster, while there is no pool. The cluster is reachable whatever Docker here is, and whether or not a
   // context was found: the card says what it lacks. A cluster chosen stays here to see and change
   // until there is a pool (#11086).
   if (step.other || step.also || (pool === null && (cluster || step.state !== "done"))) {
-    const needsDocker = step.state === "attention";
+    const needsDocker = step.state === "attention" && !signsIn;
     const local = kind === "docker" ? next : (step.other ?? also);
     const remote = kind === "remote-docker" ? next : (step.other ?? undefined);
     const clusterNext = kind === "cluster" ? next : (also ?? undefined);
@@ -273,8 +294,14 @@ function Where({
               <Rechecking />
             </Card>
           ) : (
-            <Findings step={step} />
+            !signsIn && <Findings step={step} />
           ))}
+        {/* A context purlis never signs in with: the fields say so themselves where there is none. */}
+        {named && cluster && needsDocker && contexts.names.length > 0 && (
+          <Card>
+            <Findings step={step} />
+          </Card>
+        )}
         {named && (
           <ClusterFields
             contexts={contexts}
@@ -481,6 +508,15 @@ export function PoolSetup(props: SetupProps) {
   );
 }
 
+/** Where `setup` makes its pool, as the person chose it: the kind, and its cluster or machine. */
+function placeOf(setup: PoolSetupShown): string {
+  const { kubeconfig, chosen } = setup.contexts;
+  const machine = setup.steps.find((one) => one.id === "connect")?.machine;
+  return JSON.stringify(
+    setup.kind === "cluster" ? ["cluster", kubeconfig, chosen] : [setup.kind, machine?.route],
+  );
+}
+
 function PoolSetupGuide({
   plane,
   workspace,
@@ -497,11 +533,10 @@ function PoolSetupGuide({
   const [trouble, setTrouble] = useState<string>();
   /** Another place or cluster is being kept: the steps read before it are not shown. */
   const [keeping, setKeeping] = useState(false);
-  const [made, setMade] = useState<{
-    making: boolean;
-    refused?: string;
-    breaks?: readonly string[];
-  }>({ making: false });
+  const [made, setMade] = useSetupMake();
+  /** Opened while the pool was being made: the page Create was pressed on is gone, and with it
+   *  the read it would have asked for once the pool was made. */
+  const cameBack = useRef(made.making);
   const [forgetting, setForgetting] = useState(false);
   const [typed, setTyped] = useState<string>();
   const [chosen, choose] = useState<Chosen>(NOTHING_CHOSEN);
@@ -527,6 +562,8 @@ function PoolSetupGuide({
   const settled = useRef(0);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
+  /** The place the last read was of: what Create said of one is no word on another. */
+  const place = useRef<string>(undefined);
   const rereadThrough = useCallback(
     (run: typeof commands.poolSetup) => {
       const mine = ++reads.current;
@@ -535,6 +572,11 @@ function PoolSetupGuide({
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
+        if (answer.status === "ok") {
+          const now = placeOf(answer.data);
+          if (place.current !== undefined && place.current !== now) setMade(onlyAMake);
+          place.current = now;
+        }
         // A refusal of a pool that stands now is over.
         if (answer.status === "ok" && answer.data.pool !== null) {
           const step = answer.data.steps.find((one) => one.id === "pool");
@@ -551,9 +593,17 @@ function PoolSetupGuide({
         );
       });
     },
-    [plane],
+    [plane, setMade],
   );
   const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
+  useEffect(() => {
+    if (!cameBack.current || made.making) return;
+    cameBack.current = false;
+    reread();
+  }, [made.making, reread]);
+  // What was said here was seen, and goes with the page. What a make says once the page is gone
+  // waits for the next one.
+  useEffect(() => () => setMade(onlyAMake), [setMade]);
   /** A read the person asked for: a cluster far away takes a while, and the button says so. */
   const [checking, setChecking] = useState(false);
   const checkAgain = () => {
@@ -609,17 +659,20 @@ function PoolSetupGuide({
   const madeHere = shown?.pool ?? null;
   useEffect(() => onPool(madeHere), [onPool, madeHere]);
   const at = shown?.at ?? null;
-  // What only the outside world can change: Docker starting, a runner being made.
+  // What only the outside world can change: Docker starting, a runner being made. A question waits
+  // on the person, and is read again once they answer it.
   const waiting =
     (at === "where" || at === "pool") &&
+    !shown?.contexts.signs_in &&
     shown?.steps.find((step) => step.id === at)?.state === "attention";
+  const every = at === "pool" && shown?.kind === "cluster" ? ADMIN_RECHECK_MS : RECHECK_MS;
   useEffect(() => {
     if (!waiting) return;
-    const every = setInterval(() => {
+    const timer = setInterval(() => {
       if (reading.current === 0) reread();
-    }, RECHECK_MS);
-    return () => clearInterval(every);
-  }, [waiting, reread]);
+    }, every);
+    return () => clearInterval(timer);
+  }, [waiting, every, reread]);
   // Waiting for an admin (#4496): doctor asks the cluster, so slower than a Docker that starts.
   const onTheAdmin = shown?.steps.some((step) => step.state === "waiting") ?? false;
   useEffect(() => {
@@ -788,6 +841,7 @@ function PoolSetupGuide({
                 }
                 onNext={() => after("where")}
                 onRecheck={reread}
+                onAnswered={() => rereadThrough(commands.poolSetup)}
                 onStartChat={(on) => {
                   // As Try it ends: the page comes back to the pool.
                   closePoolSetup(on);

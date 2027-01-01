@@ -18,11 +18,17 @@
 
 #![cfg(target_os = "linux")]
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use nix::sys::socket::{
+    AddressFamily, Backlog, SockFlag, SockType, SockaddrIn, bind, getsockname, listen, setsockopt,
+    socket, sockopt,
+};
 
 const PROBE: &str = env!("CARGO_BIN_EXE_sandbox-probe");
 
@@ -74,6 +80,8 @@ struct Project {
     outside: PathBuf,
     vault: PathBuf,
     proxy: Option<(u16, std::thread::JoinHandle<()>)>,
+    /// The proxy's port in the profile of a chat whose test starts no proxy.
+    no_proxy: HeldPort,
     hook: PathBuf,
     bus: PathBuf,
     /// The folder a chat serves in and the port it serves on (#2019), as purlis compiles them.
@@ -120,6 +128,7 @@ fn project() -> Project {
         outside,
         vault,
         proxy: None,
+        no_proxy: HeldPort::any(),
         hook: base.join("hooks.sock"),
         bus: base.join("bus"),
         serve: None,
@@ -738,7 +747,7 @@ fn told_command(p: &Project, probe: &[&str]) -> (Command, PathBuf) {
     let told = p.tmp.join("told");
     let _ = std::fs::remove_file(&told);
     let words = line(
-        &p.profile_unserved(free_port()),
+        &p.profile_unserved(p.no_proxy.port),
         PROBE.to_owned(),
         probe.iter().map(|it| (*it).to_owned()).collect(),
     );
@@ -819,8 +828,11 @@ fn a_chat_with_a_server_of_its_own_reaches_no_other_loopback_port() {
     let (said, _) = run_told(&p, &["serve-and-dial", "127.0.0.1", &other_port]);
     assert_eq!(said, "EACCES");
     // A fixed port goes the way it did: refused until a grant serves it (#2019).
-    let fixed = free_port().to_string();
-    assert_eq!(run_told(&p, &["serve-on", "127.0.0.1", &fixed]).0, "EACCES");
+    let fixed = HeldPort::any();
+    assert_eq!(
+        run_told(&p, &["serve-on", "127.0.0.1", &fixed.port.to_string()]).0,
+        "EACCES"
+    );
 }
 
 /// #3396: a datagram socket on 127.0.0.1 at a port the system picks is still refused: only a
@@ -832,13 +844,50 @@ fn a_datagram_socket_is_given_no_port_the_system_picks() {
     assert_eq!(said, "EACCES", "told: {told:?}");
 }
 
+/// A chat's test server started on a port the system picks and stopped, then dialled by the chat
+/// with nothing on that port, or with a service of this test's where `taken`: what the probe
+/// printed of the dial, and what was told. The port is held from before the server listens, so
+/// nothing else is ever on it.
+fn dial_a_stopped_test_server(p: &Project, taken: bool) -> (String, String) {
+    let (mut command, told) = told_command(p, &["picked-closed-dial"]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the wrap started");
+    let mut go = child.stdin.take().expect("its input");
+    let mut said = BufReader::new(child.stdout.take().expect("its output")).lines();
+    let mut next = || said.next().expect("a line").expect("text");
+
+    let port = next();
+    let held = HeldPort::at(port.parse().unwrap_or_else(|_| panic!("no port: {port}")));
+    go.write_all(b"\n").expect("go on");
+    assert_eq!(next(), "closed");
+    let _held = if taken {
+        let service = held.listen();
+        std::thread::spawn(move || {
+            for stream in service.incoming().flatten() {
+                echo(stream);
+            }
+        });
+        None
+    } else {
+        Some(held)
+    };
+    go.write_all(b"\n").expect("go on");
+    let dialled = next();
+    let status = child.wait().expect("the wrap ended");
+    assert!(status.success(), "the wrap ended {status:?}: {dialled}");
+    (dialled, std::fs::read_to_string(told).unwrap_or_default())
+}
+
 /// #3396: a test server that stopped is dialled where nothing listens any more, and answered as
 /// the kernel answers that, connection refused, with nothing told: no Notice offers to allow a
 /// port the system picked.
 #[test]
 fn a_test_server_that_stopped_is_refused_as_nothing_listening_and_not_told() {
     let p = project();
-    let (said, told) = run_told(&p, &["picked-closed-dial"]);
+    let (said, told) = dial_a_stopped_test_server(&p, false);
     assert_eq!(said, "ECONNREFUSED", "told: {told:?}");
     assert!(
         !told
@@ -854,32 +903,7 @@ fn a_test_server_that_stopped_is_refused_as_nothing_listening_and_not_told() {
 #[test]
 fn a_service_that_took_a_port_a_test_server_had_is_not_reached() {
     let p = project();
-    let file = p.tmp.join("picked-port");
-    let (mut command, told) = told_command(&p, &["picked-closed-dial", &p.s(&file)]);
-    let child = command
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("the wrap started");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let port = loop {
-        if let Some(port) = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|it| it.trim().parse::<u16>().ok())
-        {
-            break port;
-        }
-        assert!(std::time::Instant::now() < until, "the probe wrote no port");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    let other = TcpListener::bind(("127.0.0.1", port)).expect("the port, taken outside");
-    std::thread::spawn(move || {
-        for stream in other.incoming().flatten() {
-            echo(stream);
-        }
-    });
-    std::fs::write(p.tmp.join("picked-port.go"), "").expect("go");
-    let (said, told) = said_and_told(child.wait_with_output().expect("the wrap ended"), &told);
+    let (said, told) = dial_a_stopped_test_server(&p, true);
     assert_eq!(said, "EACCES", "told: {told:?}");
     assert!(
         !told
@@ -976,12 +1000,68 @@ fn a_program_started_without_namespaces_makes_none() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{out:?}");
 }
 
-/// A port free on this machine now.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|it| it.local_addr())
-        .expect("a free port")
-        .port()
+/// A port nothing listens on and no other program can be given, for as long as this is kept.
+///
+/// A port that is only found free and let go is any other test's to take before it is used: each
+/// wrap alone takes 256 for a moment as it starts (#10770). This one stays bound, and never listens
+/// unless asked to, so a connection to it is refused. Its `SO_REUSEADDR` still lets a socket
+/// that sets it too bind the port, as most servers' do: a bind the sandbox should have refused
+/// succeeds, and its test sees that.
+struct HeldPort {
+    socket: OwnedFd,
+    port: u16,
+}
+
+impl HeldPort {
+    /// A port the system picks.
+    fn any() -> HeldPort {
+        HeldPort::at(0)
+    }
+
+    /// `port`, which whoever has it bound shares (`SO_REUSEADDR`) and does not listen on yet.
+    fn at(port: u16) -> HeldPort {
+        let socket = socket(
+            AddressFamily::Inet,
+            SockType::Stream,
+            SockFlag::SOCK_CLOEXEC,
+            None,
+        )
+        .expect("a socket");
+        setsockopt(&socket, sockopt::ReuseAddr, &true).expect("a port that can be shared");
+        bind(socket.as_raw_fd(), &SockaddrIn::new(127, 0, 0, 1, port)).expect("the port, held");
+        let port = getsockname::<SockaddrIn>(socket.as_raw_fd())
+            .expect("its address")
+            .port();
+        HeldPort { socket, port }
+    }
+
+    /// The same port with a service on it, never let go between.
+    fn listen(self) -> TcpListener {
+        listen(&self.socket, Backlog::new(128).expect("a queue")).expect("it listens");
+        self.socket.into()
+    }
+}
+
+/// #10770: what the tests that name a port rely on.
+#[test]
+fn a_held_port_is_refused_to_everyone_else_until_it_listens() {
+    let held = HeldPort::any();
+    let port = held.port;
+    let refused = TcpStream::connect(("127.0.0.1", port)).expect_err("nothing listens");
+    assert_eq!(refused.kind(), std::io::ErrorKind::ConnectionRefused);
+    let other = socket(
+        AddressFamily::Inet,
+        SockType::Stream,
+        SockFlag::SOCK_CLOEXEC,
+        None,
+    )
+    .expect("a socket");
+    assert_eq!(
+        bind(other.as_raw_fd(), &SockaddrIn::new(127, 0, 0, 1, port)),
+        Err(nix::errno::Errno::EADDRINUSE)
+    );
+    let _service = held.listen();
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_ok());
 }
 
 /// #2019: a chat serves on its own socket in the folder purlis made for it, and nowhere else: a
@@ -992,7 +1072,8 @@ fn a_chat_serves_on_its_own_socket_whatever_address_it_asks_for() {
     let mut p = project();
     let folder = p.tmp.parent().expect("a parent").join("serve");
     std::fs::create_dir_all(&folder).expect("the chat's folder");
-    let port = free_port();
+    let held = HeldPort::any();
+    let port = held.port;
     let socket = folder.join(format!("{port}.sock"));
     let port_word = port.to_string();
     // Nothing served before it is allowed.
@@ -1443,6 +1524,8 @@ fn an_address_changed_while_it_is_judged_binds_no_port() {
 import ctypes, socket, struct, sys, threading
 libc = ctypes.CDLL(None, use_errno=True)
 s = socket.socket()
+# As the socket that holds the port for this test does: a bind let through would succeed.
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 netlink = struct.pack("=H", socket.AF_NETLINK)
 internet = struct.pack("=H", socket.AF_INET)
 address = (ctypes.c_char * 16).from_buffer_copy(
@@ -1470,7 +1553,8 @@ u.bind("\0purlis-swap-%d" % int(sys.argv[1]))
 u.listen(1)
 print("abstract", u.getsockname()[:7])
 "#;
-    let port = free_port().to_string();
+    let held = HeldPort::any();
+    let port = held.port.to_string();
     assert_eq!(
         python(&mut p, script, &[&port]),
         "held\nnetlink True\nabstract b'\\x00purlis'"

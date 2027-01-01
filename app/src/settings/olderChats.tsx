@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type ChatFromBefore } from "../bindings";
 import { placedAt } from "../inboxRowParts";
 import { SETTLE_MS } from "../noticeSettle";
+import { pressBegan } from "../pressBegan";
 import { Button } from "../ui/button/Button";
 import {
   ControlBody,
@@ -200,7 +201,7 @@ function OlderChatRow({ one, onPress, onTooSoon }: Presses & { one: ChatFromBefo
         <Button
           variant={one.shown ? "secondary" : "grants"}
           aria-label={`${says}: ${one.name}`}
-          onPress={() => (placedAt() - drawn.at < SETTLE_MS ? onTooSoon(one) : onPress(one))}
+          onPress={() => (pressBegan() - drawn.at < SETTLE_MS ? onTooSoon(one) : onPress(one))}
         >
           {says}
         </Button>

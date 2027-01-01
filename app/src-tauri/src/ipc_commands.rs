@@ -268,6 +268,8 @@ macro_rules! app_commands {
                 phonereads::phone_chat_states,
                 phonereads::chats_from_before,
                 phonereads::show_chat_on_phones,
+                notknown::phones_held_back,
+                notknown::show_phones_again,
                 stuck::chats_noticed,
                 stuck::stuck_fine,
                 pausing::answer_pause,
@@ -739,6 +741,8 @@ macro_rules! app_commands {
                 searchfiles::search_files_end,
                 updates::update_channel,
                 updates::set_update_channel,
+                updates::weekly_count,
+                updates::set_weekly_count,
                 browserlimits::browser_limits,
                 browserlimits::set_browser_limit,
                 enginesandbox::engine_sandbox,
@@ -821,6 +825,8 @@ macro_rules! app_commands {
                 clusterpools::runner_stage,
                 clusterpools::add_cluster_pool,
                 clusterpools::set_cluster_pool_context,
+                clusterpools::sign_in_program,
+                clusterpools::sign_in_program_confirm,
                 clusterpools::set_cluster_pool_owned,
                 dockerpools::set_remote_pool_owned,
                 dockerpools::set_pool_warms_on_open,
@@ -1029,6 +1035,9 @@ macro_rules! app_commands {
             vault_values: [
                 vaults::vault_secret_reveal,
                 vaults::vault_secret_copy,
+                // One value of a kubeconfig's sign-in program, on the person's press of Show: it
+                // may be a credential (ADR 0052 amended 2026-12-31).
+                clusterpools::sign_in_program_value,
                 // A vault's sign-in, given and used (#1527, ADR 0052 amended 2026-10-09): they
                 // take a credential from the window, or use one it gave.
                 vaults::vault_setup_accounts,

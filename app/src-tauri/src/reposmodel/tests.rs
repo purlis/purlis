@@ -509,6 +509,24 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     };
     let model = super::assembled_with(Some(&seen), &anywhere);
     assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
+
+    // The person's Clear build outputs names the folder a chat works in, and no other for a chat
+    // that may be anywhere (#10750).
+    let works_in = |at: &str, everywhere: bool| {
+        let row = purlis_core::reposmodel::FolderRow {
+            path: Some("/plane/.worktrees/api/busy".to_owned()),
+            ..model.workspaces[0].repos[0].folders[1].clone()
+        };
+        let folders = vec![std::path::PathBuf::from(at)];
+        super::MidTurn {
+            folders,
+            everywhere,
+        }
+        .works_in(&row)
+    };
+    assert!(works_in("/plane/.worktrees/api/busy", false));
+    assert!(works_in("/plane/.worktrees/api/busy/app", false));
+    assert!(!works_in("/plane/.worktrees/api/busy-too", true));
 }
 
 #[test]
@@ -725,11 +743,21 @@ pub(crate) fn folders_preview(
     plane: &PlaneId,
     ids: &[String],
 ) -> ConfirmList {
+    preview_of(app, plane, ConfirmAction::Remove, ids)
+}
+
+/// [`folders_preview`], of `action`.
+pub(crate) fn preview_of(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    action: ConfirmAction,
+    ids: &[String],
+) -> ConfirmList {
     tauri::async_runtime::block_on(super::folders_preview(
         app.state(),
         plane.clone(),
         "alpha".to_owned(),
-        ConfirmAction::Remove,
+        action,
         ids.to_vec(),
     ))
     .expect("a list")

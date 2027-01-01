@@ -751,6 +751,8 @@ export const commands = {
 	phoneChatStates: __WINDOW_ONLY_RESULT,
 	chatsFromBefore: __WINDOW_ONLY_RESULT,
 	showChatOnPhones: __WINDOW_ONLY_RESULT,
+	phonesHeldBack: __WINDOW_ONLY_RESULT,
+	showPhonesAgain: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -2191,6 +2193,8 @@ export const commands = {
 	/**  Which channel this machine takes charter from: `stable` or `dev`. */
 	updateChannel: () => __TAURI_INVOKE<string>("update_channel"),
 	setUpdateChannel: __WINDOW_ONLY_RESULT,
+	weeklyCount: __WINDOW_ONLY_RESULT,
+	setWeeklyCount: __WINDOW_ONLY_RESULT,
 	browserLimits: __WINDOW_ONLY_RESULT,
 	setBrowserLimit: __WINDOW_ONLY_RESULT,
 	engineSandbox: __WINDOW_ONLY_RESULT,
@@ -2273,6 +2277,8 @@ export const commands = {
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolContext: __WINDOW_ONLY_RESULT,
+	signInProgram: __WINDOW_ONLY_RESULT,
+	signInProgramConfirm: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
@@ -2973,6 +2979,7 @@ export const commands = {
 	drawNativeWindow: __WINDOW_ONLY_RESULT,
 	vaultSecretReveal: __WINDOW_ONLY_RESULT,
 	vaultSecretCopy: __WINDOW_ONLY_RESULT,
+	signInProgramValue: __WINDOW_ONLY_RESULT,
 	vaultSetupAccounts: __WINDOW_ONLY_RESULT,
 	vaultSetupBegin: __WINDOW_ONLY_RESULT,
 	vaultSetupTest: __WINDOW_ONLY_RESULT,
@@ -3609,13 +3616,17 @@ export type AnswerSpread = {
 /**
  *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
  *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
- *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing. A Clear build
+ *  outputs removes no row: those that lost some are `cleared`, and one that lost some and kept
+ *  others is in `kept` or `failed` too.
  */
 export type Applied = {
 	removed: InWorkspace[],
 	kept: ([InWorkspace, Reason])[],
 	lines: InWorkspace[],
 	failed: ([InWorkspace, FailWhy])[],
+	/**  The rows whose build outputs went (#10750). Each folder stays. */
+	cleared: InWorkspace[],
 };
 
 /**
@@ -6192,15 +6203,19 @@ export type Commit = {
 };
 
 /**
- *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
- *  until its own ticket.
+ *  **What a list is asked for** (R-311). `Remove` and `ClearBuildOutputs` are built; each other
+ *  is refused by name until its own ticket.
  */
 export type ConfirmAction = 
 /**  Finished folders alone. */
-"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+"remove" | "put_away" | 
+/**  The build outputs of any folder, which stays. */
+"clear_build_outputs" | "mark_done" | "can_go";
 
 /**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
 export type ConfirmList = {
+	/**  What it is a list for: the act does this and nothing else. */
+	action: ConfirmAction,
 	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
 	goes: Going[],
 	/**  By workspace, in the order they were asked. */
@@ -9143,6 +9158,40 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+};
+
+/**  **What paired devices are shown less for**, as Settings says it. */
+export type HeldBack = {
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+};
+
+/**  **An open chat that phones are shown more of after the press.** */
+export type HeldBackChat = {
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Only what it asks is shown as a mask now. Else phones are shown nothing of it. */
+	asks_only: boolean,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -13827,6 +13876,11 @@ export type PoolSetupContexts = {
 	 *  isn't sent: it is shown only once the key pasted from the admin matched it.
 	 */
 	key_changed: boolean,
+	/**
+	 *  The program the chosen context signs in with, where the person hasn't said yes to it:
+	 *  nothing is asked of the cluster until they do.
+	 */
+	signs_in: SignInProgram | null,
 };
 
 /**
@@ -18206,6 +18260,84 @@ export type SignInNeeded = {
 	ended: boolean,
 };
 
+/**
+ *  **The program a context signs in with, as the person is asked about it**: nothing runs on the
+ *  context until they say yes. Values that may be a credential aren't in it.
+ */
+export type SignInProgram = {
+	/**  Names exactly this question, for the yes to it. */
+	id: string,
+	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
+	/**  The program's whole path. */
+	program: string,
+	arguments: SignInProgramText[],
+	variables: SignInProgramVariable[],
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
+	certificate: string | null,
+	/**  The name the server's certificate is checked for, where it isn't the server's own. */
+	certificate_name: string | null,
+	/**  Whether the server's certificate isn't checked. */
+	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
+	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
+	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
+	 */
+	changed: string[],
+};
+
+/**  What [`sign_in_program`] answers. */
+export type SignInProgramAsked = {
+	/**  None where there is nothing to ask. */
+	asks: SignInProgram | null,
+};
+
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
+/**  Text of a sign-in program, and what of it isn't sent. */
+export type SignInProgramText = {
+	text: string,
+	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
+	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
+};
+
+/**  A variable a sign-in program is handed. */
+export type SignInProgramVariable = {
+	name: string,
+	value: SignInProgramText,
+};
+
 /**  A forge account setup adds the key to. */
 export type SigningAccount = {
 	/**  `github` or `gitlab`. */
@@ -21330,6 +21462,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
@@ -21769,6 +21906,17 @@ export type Way =
 "report" | 
 /**  Its end, at once. */
 "now";
+
+/**  The weekly count as Settings shows it (#10709). */
+export type WeeklyCount = {
+	/**  What the person chose: on until they turn it off. */
+	on: boolean,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+	 *  says.
+	 */
+	do_not_track: boolean,
+};
 
 /**
  *  **Where the person's address took their browser** (#2176): the page is at `address` now, or

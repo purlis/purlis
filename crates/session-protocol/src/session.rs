@@ -969,9 +969,14 @@ use crate::view::{Limits, Views};
 /// [`crate::phones::PhoneRead::OpenOnYourComputer`] and in
 /// [`crate::phones::PhoneConversation::OpenOnYourComputer`]. An older end passes over it, and its phone is
 /// told to open the chat on the computer, as before.
+///
+/// 1.144 has a home say what it does not know of its chats' secrets, and by how many times that became so, and a
+/// window that gave it its masks say that the person goes on from it (#10619, ADR 0138 as amended 2026-12-31):
+/// `not_known` in [`Answer::HomeHolds`] and `goes_on` in the facts of [`Command::TellHome`]. A home before it
+/// says nothing of it and passes over the word; a window before it reads past what the home says.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 143,
+    minor: 144,
 };
 
 /// The version that first lets a branch folder go once its desktop has fetched its work

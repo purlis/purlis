@@ -38,6 +38,7 @@ import {
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
+  type SignInProgram,
 } from "./bindings";
 import { listen, thisWindow, untilStopped } from "./here";
 import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
@@ -103,6 +104,8 @@ export type Held = {
   removing: string | undefined;
   /** The pool whose runner is being made again, while it is (#4149). */
   remaking: string | undefined;
+  /** What the new pool's setup that runs here is making ({@link useSetupMake}). */
+  setupMake: SetupMake;
   /** What Make the runner again did, by the pool's name, for its row to say (#4149). */
   remade: Readonly<Record<string, string>>;
   /** Why the last removal was refused, or what it left, in the core's words. */
@@ -160,6 +163,7 @@ const START: Held = {
   added: undefined,
   removing: undefined,
   remaking: undefined,
+  setupMake: { making: false },
   remade: {},
   said: undefined,
   unreachable: {},
@@ -229,6 +233,7 @@ function subscribe(listener: () => void) {
       kind: held.kind,
       page: held.page,
       putAway: held.putAway,
+      setupMake: held.setupMake,
     };
     void rereadPools();
   }
@@ -410,7 +415,36 @@ function setStart(to: SetupStart) {
 }
 
 function startedSetup(left?: SetupLeft) {
+  set((was) => ({ ...was, setupMake: { making: false } }));
   setStart({ count: setupStart.count + 1, left });
+}
+
+/** A new pool being made by its setup, and what the last Create said where it made none. */
+export type SetupMake = { making: boolean; refused?: string; breaks?: readonly string[] };
+
+/** `was` while it is a make that still runs, and else nothing: what the last one said is over. */
+export const onlyAMake = (was: SetupMake): SetupMake => (was.making ? was : { making: false });
+
+/**
+ * **What the setup that runs here is making**, as `useState` for its guide. Leaving Settings takes
+ * the guide away while the make goes on, so the guide that comes back says the pool is being made
+ * and offers no second Create. What an earlier setup's make answers is dropped once another has
+ * started.
+ */
+export function useSetupMake(): [
+  SetupMake,
+  (to: SetupMake | ((was: SetupMake) => SetupMake)) => void,
+] {
+  const made = usePools().setupMake;
+  const [mine] = useState(() => setupStart.count);
+  const setMade = useCallback(
+    (to: SetupMake | ((was: SetupMake) => SetupMake)) => {
+      if (mine !== setupStart.count) return;
+      set((was) => ({ ...was, setupMake: typeof to === "function" ? to(was.setupMake) : to }));
+    },
+    [mine],
+  );
+  return [made, setMade];
 }
 
 /** How many hold a pool's setup open in this window ({@link usePoolSetupOpen}). */
@@ -802,6 +836,26 @@ export async function setPoolImageKind(
   const said = await caught(commands.setDockerPoolImageKind(name, kind));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
+}
+
+/** Whose sign-in is asked about: a cluster pool's, by its name, else a kubeconfig's context. */
+export type SignInOf = { pool: string | null; kubeconfig: string | null; context: string };
+
+/** The context `context` of the kubeconfig typed, empty for kubectl's own. */
+export const signInOf = (kubeconfig: string, context: string): SignInOf => ({
+  pool: null,
+  kubeconfig: kubeconfig.trim() === "" ? null : kubeconfig.trim(),
+  context,
+});
+
+/** The program `of` signs in with, where the person hasn't said yes to it, or why the kubeconfig
+ *  could not be read. Nothing runs on the cluster. */
+export async function askedSignIn(
+  of: SignInOf,
+): Promise<{ asks: SignInProgram | undefined } | { trouble: string }> {
+  const said = await caught(commands.signInProgram(of.pool, of.kubeconfig, of.context));
+  if (said.status === "error") return { trouble: said.error };
+  return { asks: said.data?.asks ?? undefined };
 }
 
 /** Gives cluster pool `name` a changed kubeconfig, or another context of it (#10265): kept only

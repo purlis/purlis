@@ -39,7 +39,7 @@ use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, LandAs, MergeKey, Repo, Reread, TheLock};
 use serde_json::{Value, json};
 
-use super::{MergeHolds, Project, answer_within};
+use super::{MergeHolds, MovingHeads, Project, answer_within};
 
 /// The chat whose route held the enqueue.
 const SESSION: u32 = 7;
@@ -185,7 +185,7 @@ impl Journey {
                 rules: Mutex::default(),
             }),
             over,
-            holds: MergeHolds::kept(Some(kept.clone()), &root),
+            holds: MergeHolds::kept(Some(kept.clone()), &root, MovingHeads::default()),
             kept,
             root,
             clone,
@@ -207,7 +207,7 @@ impl Journey {
     /// chats open now are `open`, each by its number in the new run and its lasting id. What
     /// the chats were told before is forgotten.
     fn restarted(&mut self, open: &[(u32, &str)]) {
-        self.holds = MergeHolds::kept(Some(self.kept.clone()), &self.root);
+        self.holds = MergeHolds::kept(Some(self.kept.clone()), &self.root, MovingHeads::default());
         *self.open.lock().unwrap() = open
             .iter()
             .map(|(session, id)| (*session, (*id).to_owned()))
@@ -571,7 +571,7 @@ impl Project for Journey {
     fn record(&self, _chat: u32, stop: Stop) {
         self.recorded.lock().unwrap().push(stop);
     }
-    fn keep_update(&self, _chat: u32, _key: String, _says: String) {}
+    fn keep_update(&self, _chat: Option<u32>, _key: String, _says: String) {}
     fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
         self.told.lock().unwrap().push((chat, outcome));
     }

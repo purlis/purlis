@@ -118,36 +118,36 @@
     "vitest": "^5.1.0",
     "yaml": "^2.9.1"
   },
-  "//overrides": "cheerio-select: GHSA-4x64-245j-54h4 (css-what < 8.1.0). cheerio-select 2.1.0, the latest, and the css-select 5 it takes still ask for css-what ^6; css-what 8 exports the same API. Drop this once cheerio-select takes css-what 8.1 or later.",
+  "//overrides": "cheerio-select: GHSA-4x64-245j-54h4 (css-what < 8.1.0). cheerio-select 2.1.0, the latest, and the css-select 5 it takes still ask for css-what ^6; css-what 8 exports the same API. Drop this once cheerio-select takes css-what 8.1 or later. domutils stays on 3: on domutils 4 css-select 5 fails (`adapter.isTag is not a function`), and cheerio-select cannot load css-select 7. glob: ^15.0.14 for GHSA-w4g8-mp59-hhc3, which no glob 14 fixes; its parents, at the versions locked here, still ask for 8, 10 or 13.",
   "overrides": {
     "@puppeteer/browsers": "^3.2.3",
     "serialize-javascript": "^7.1.4",
     "@eslint/config-array": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.25"
     },
     "@joshwooding/vite-plugin-react-docgen-typescript": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.25"
     },
     "@wdio/config": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     },
     "archiver-utils": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     },
     "cheerio-select": {
       "css-what": "^8.1.0"
     },
     "eslint": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.25"
     },
     "mocha": {
-      "glob": "^14.0.6"
+      "glob": "^15.0.14"
     },
     "readdir-glob@3": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.25"
     }
   }
 }

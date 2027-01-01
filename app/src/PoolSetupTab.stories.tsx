@@ -56,6 +56,7 @@ const WHERE = (where: Partial<PoolSetupStep>, state: string): PoolSetupShown => 
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [step("where", "Where chats run", state, where), step("pool", "Pool", "later"), ...LATER],
@@ -87,6 +88,7 @@ const POOL_FORM: PoolSetupShown = {
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [
@@ -108,6 +110,8 @@ let pasted: string | undefined;
 
 function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "img@sha256:a" }) {
   return () => {
+    // What the story before this one left of its setup, a refusal say, is none of this one's.
+    forgetPoolSetupStarts();
     mockIPC((cmd) => {
       if (cmd === "pool_setup") return shown;
       if (cmd === "runner_image_of_this_version") return image;
@@ -454,6 +458,7 @@ export const MadeByHand: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -492,6 +497,7 @@ export const ThePoolIsMade: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -530,6 +536,7 @@ const MADE = (kind: string, machine: string): PoolSetupShown => ({
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   machine,
@@ -599,6 +606,7 @@ export const TheRunnerWasRemoved: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -684,6 +692,7 @@ export const ARunnerBeingMade: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [

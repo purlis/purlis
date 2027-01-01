@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { questionSettles } from "./approvePlane.testkit";
 import {
   act,
   cleanup,
@@ -65,6 +66,7 @@ const setup = (at: string, steps: PoolSetupStep[], pool: string | null = null): 
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
 });
@@ -390,6 +392,174 @@ describe("PoolSetup", () => {
     expect(screen.getByText(/^\d+ s$/)).toBeTruthy();
     const added = calls.find((call) => call.cmd === "pool_setup_create");
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+  });
+
+  const KEY = {
+    algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:abc",
+    file_there: "/etc/ssh/key.pub",
+  };
+  const ELSEWHERE = {
+    identity: null,
+    host: "lab",
+    key: null,
+    known: null,
+    trusted: null,
+    now: null,
+    engine: "engine-there",
+    tls: null,
+    ca: null,
+    trusted_ca: null,
+    ca_now: null,
+    context: null,
+  };
+  it.each([
+    ["SSH", { ...ELSEWHERE, route: "ssh://me@lab", over: "ssh", trusted: KEY }, KEY.fingerprint],
+    [
+      "Docker's API over TLS",
+      { ...ELSEWHERE, route: "tcp://lab:2376", over: "tls", trusted_ca: "7A:3F:91" },
+      "7A:3F:91",
+    ],
+  ])(
+    "makes the pool on the machine trusted over %s, never on this one",
+    async (_, machine, trust) => {
+      const calls = core(
+        () =>
+          setup("pool", [
+            step("where", "Where chats run", "done"),
+            step("connect", "Connect", "done", { machine }),
+            step("pool", "Pool", "current"),
+          ]),
+        { pool_setup_create: () => new Promise(() => {}) },
+      );
+      render(<PoolSetup plane="p" />);
+      await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+      const create = screen.getByRole("button", { name: "Create the pool" });
+      await waitFor(() => expect(create).toHaveProperty("disabled", false));
+      await userEvent.click(create);
+      await waitFor(() =>
+        expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true),
+      );
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        adding: { name: "dev-box", on: machine.route, trust },
+      });
+    },
+  );
+
+  it("still says the pool is being made when Settings is left and opened again, then goes on", async () => {
+    let now = CHOSEN;
+    let finish: (made: { breaks: string[] }) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((done) => (finish = done)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    // Settings is left, which takes the page away, and opened again while the make goes on.
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+
+    // Made, and the page that came back goes on by itself.
+    now = MADE;
+    finish({ breaks: [] });
+    expect(
+      await screen.findByRole("heading", { name: "Choose the profiles for this pool" }),
+    ).toBeTruthy();
+    expect(calls.filter((call) => call.cmd === "pool_setup_create")).toHaveLength(1);
+  });
+
+  it("says a refusal once: one that was on the page is gone when Settings is opened again", async () => {
+    core(() => CHOSEN, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    await screen.findByRole("textbox", { name: /Name/ });
+    expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull();
+  });
+
+  it("says a refusal that came while Settings was left, once it is opened again", async () => {
+    let refuse: (why: string) => void = () => undefined;
+    const calls = core(() => CHOSEN, {
+      pool_setup_create: () => new Promise((_, no) => (refuse = no)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    unmount();
+    await act(async () => refuse("its image can't be pulled"));
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText("its image can't be pulled")).toBeTruthy();
+  });
+
+  it("keeps a refusal while the same place is set up, and drops it once another is chosen", async () => {
+    let now = CHOSEN;
+    core(() => now, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    // Read again with nothing chosen anew: it stands.
+    const readAgain = async () => {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+      });
+    };
+    await readAgain();
+    expect(screen.getByText("a pool named dev-box is on this machine")).toBeTruthy();
+
+    // Another machine, then another one: what the first place said is no word on either.
+    const on = (route: string) => ({
+      ...setup("pool", [
+        step("where", "Where chats run", "done"),
+        step("connect", "Connect", "done", { machine: { ...ELSEWHERE, route, over: "ssh" } }),
+        step("pool", "Pool", "current"),
+      ]),
+      kind: "remote-docker",
+    });
+    for (const route of ["ssh://me@lab", "ssh://me@attic"]) {
+      now = on(route);
+      await readAgain();
+      await waitFor(() =>
+        expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull(),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+      await screen.findByText("a pool named dev-box is on this machine");
+    }
   });
 
   it("keeps what was typed when the pool is refused, and says why", async () => {
@@ -848,6 +1018,7 @@ describe("Where, on a cluster (#4492)", () => {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: "/Users/me/.kube/config",
     },
   });
@@ -965,6 +1136,123 @@ describe("Where, on a cluster (#4492)", () => {
   });
 });
 
+describe("Where, on a context that signs in with a program", () => {
+  const FILE = "/work/team.yaml";
+  const asks = {
+    id: "q1",
+    context: "kind-team",
+    kubeconfig: "/work/team.yaml",
+    program: "/opt/bin/team-login",
+    arguments: [],
+    variables: [],
+    server: {
+      text: "https://10.0.0.1:6443",
+      hidden: false,
+      several: false,
+      left_out: false,
+      cut: false,
+    },
+    proxy: null,
+    certificate_file: null,
+    certificate: null,
+    certificate_name: null,
+    unencrypted: false,
+    unchecked: false,
+    acts_as: [],
+    interactive_mode: null,
+    cluster_details: null,
+    changed: [],
+  };
+  const asking = (pool: string | null = null, signsIn: typeof asks | null = asks) => ({
+    ...setup("where", [step("where", "Where chats run", "attention")], pool),
+    kind: "cluster",
+    contexts: {
+      names: ["kind-team", "prod-eu"],
+      recommended: "kind-team",
+      chosen: "kind-team",
+      pools: [],
+      joining: false,
+      pinned: null,
+      key_changed: false,
+      signs_in: signsIn,
+      kubeconfig: FILE,
+    },
+  });
+  const opened = (answer: () => unknown) => {
+    const sent: { cmd: string; args: unknown }[] = [];
+    mockIPC((cmd, args) => {
+      sent.push({ cmd, args });
+      return cmd === "pool_setup" ? answer() : null;
+    });
+    render(<PoolSetup plane="p" />);
+    return sent;
+  };
+
+  it("asks before anything else, and reads again once the person says yes", async () => {
+    let said = false;
+    const sent = opened(() => asking(null, said ? null : asks));
+    const yes = await screen.findByRole("button", { name: "Run this program" });
+    expect(screen.getByText("/opt/bin/team-login")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Kubeconfig file" })).toBeNull();
+    said = true;
+    await questionSettles();
+    await userEvent.click(yes);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull(),
+    );
+    expect(sent).toContainEqual({
+      cmd: "sign_in_program_confirm",
+      args: { pool: null, kubeconfig: FILE, context: "kind-team", id: "q1" },
+    });
+  });
+
+  it("goes back to the file and its contexts on Choose another context", async () => {
+    const sent = opened(() => asking());
+    await userEvent.click(await screen.findByRole("button", { name: "Choose another context" }));
+    expect(await screen.findByRole("textbox", { name: "Kubeconfig file" })).toHaveValue(FILE);
+    expect(sent.some((one) => one.cmd === "sign_in_program_confirm")).toBe(false);
+  });
+
+  it("asks about a pool already made by the pool's name", async () => {
+    const sent = opened(() => asking("team"));
+    const run = await screen.findByRole("button", { name: "Run this program" });
+    await questionSettles();
+    await userEvent.click(run);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        cmd: "sign_in_program_confirm",
+        args: { pool: "team", kubeconfig: FILE, context: "kind-team", id: "q1" },
+      }),
+    );
+  });
+
+  it("doesn't read again by itself while it waits for the person", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const sent = opened(() => asking());
+      await screen.findByRole("button", { name: "Run this program" });
+      const reads = () => sent.filter((one) => one.cmd === "pool_setup").length;
+      const before = reads();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(reads()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why it never signs in with a context, beside the way to another", async () => {
+    const why = "purlis doesn't use this kubeconfig's old way to sign in.";
+    const never = asking(null, null);
+    opened(() => ({
+      ...never,
+      steps: [step("where", "Where chats run", "attention", { findings: [why] })],
+    }));
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Kubeconfig file" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull();
+  });
+});
+
 describe("Where, revisited once a cluster is chosen (#11086)", () => {
   const FILE = "/work/team.yaml";
   const chosenCluster = (pool: string | null): PoolSetupShown => ({
@@ -988,6 +1276,7 @@ describe("Where, revisited once a cluster is chosen (#11086)", () => {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: FILE,
     },
   });

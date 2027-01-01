@@ -863,6 +863,9 @@ pub struct Ledger {
     /// (#1491): the line starts that turn, so until it is heard, or given up on, the chat is
     /// about to work and its rest is not the person's.
     typed: std::collections::HashSet<u32>,
+    /// The chats a line of purlis's is being typed into now: what landed for it is taken
+    /// ([`Self::nudge_step`]), and it is not yet said to be typed, or not to be.
+    typing: std::collections::HashSet<u32>,
     /// The messages between asking chats and their tasks (#1442).
     pub talk: crate::dispatchtalk::Talk,
     /// The chats whose pane a key of the person's has gone to since the chat's last
@@ -1921,6 +1924,7 @@ impl Ledger {
         }
         self.landed.remove(&chat);
         self.typed.remove(&chat);
+        self.typing.remove(&chat);
         self.keyed.remove(&chat);
         self.begun.remove(&chat);
         self.sent.remove(&chat);
@@ -1978,6 +1982,7 @@ impl Ledger {
         }
         // The line was typed into the old one's pane, which is gone: the new one took none.
         self.typed.remove(&old);
+        self.typing.remove(&old);
         for told in self.landed.values_mut() {
             for one in told.iter_mut() {
                 match one {
@@ -2467,6 +2472,7 @@ impl Ledger {
     /// reported and was about to be ended is working again from now, before its harness has
     /// said the turn began. Its end waits for that turn's own end.
     pub fn line_typed(&mut self, chat: u32) {
+        self.typing.remove(&chat);
         self.typed.insert(chat);
         if let Some(entry) = self.tasks.get_mut(&chat)
             && entry.end.is_some()
@@ -3067,6 +3073,7 @@ impl Ledger {
         }
         self.landed.remove(&chat);
         self.typed.remove(&chat);
+        self.typing.remove(&chat);
         self.keyed.remove(&chat);
         *self.begun.entry(chat).or_default() += 1;
         self.sent.remove(&chat);
@@ -3091,13 +3098,13 @@ impl Ledger {
     }
 
     /// **Whether a line of purlis's own is about to start a turn of chat `chat`** (#1491):
-    /// one was typed and its turn has not been heard to begin, or something landed that it
-    /// has not been told of and it will be typed the line. `turn_ends` says this is asked as
+    /// one is being typed, or was and its turn has not been heard to begin, or something
+    /// landed that it has not been told of and it will be typed the line. `turn_ends` says this is asked as
     /// the chat's own turn ends: the line is typed the moment it has, whatever the turn
     /// showed and whatever keys the person sent during it, which that end puts behind it.
     /// Otherwise it is typed only where the chat takes a line now ([`Self::nudge_step`]).
     pub fn line_coming(&self, chat: u32, seen: Seen, turn_ends: bool) -> bool {
-        if self.typed.contains(&chat) {
+        if self.typed.contains(&chat) || self.typing.contains(&chat) {
             return true;
         }
         let landed = self.landed.get(&chat).is_some_and(|told| !told.is_empty());
@@ -3161,6 +3168,7 @@ impl Ledger {
     /// `begun` is what [`Self::begun_so_far`] was then. **Nothing is left where a turn began since**:
     /// that turn was handed all of it ([`Self::turn_began`]), and needs no line for it.
     pub fn not_nudged(&mut self, chat: u32, landed: Vec<Landed>, begun: u64) {
+        self.typing.remove(&chat);
         // A line never typed asked for no report, whatever has begun since.
         if landed.contains(&Landed::ReportOwed)
             && let Some(entry) = self.tasks.get_mut(&chat)
@@ -3183,12 +3191,22 @@ impl Ledger {
         }
     }
 
-    /// What was left for chat `chat`'s next turn, taken where it takes a line.
+    /// **The line [`Self::nudge_step_at`] took what landed for could not be typed**: none is coming,
+    /// and what was left reaches the chat on its next turn.
+    pub fn line_refused(&mut self, chat: u32) {
+        self.typing.remove(&chat);
+    }
+
+    /// What was left for chat `chat`'s next turn, taken where it takes a line. From then until
+    /// it is said to be typed or not, the line is coming ([`Self::line_coming`]).
     fn nudged(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
         if !seen.takes_a_line() {
             return Vec::new();
         }
         let landed = self.landed.remove(&chat).unwrap_or_default();
+        if !landed.is_empty() {
+            self.typing.insert(chat);
+        }
         // The line asks a task for its report (#1981): the turn it starts is its last chance.
         if landed.contains(&Landed::ReportOwed)
             && let Some(entry) = self.tasks.get_mut(&chat)

@@ -367,9 +367,15 @@ fn a_dispatch_record_on_the_way_that_does_not_read_holds_the_merge_and_is_said()
     names(LOW);
     assert_eq!(world.merges(TOP, true), unread(), "the head's");
     assert_eq!(world.merges(MIDDLE, true), unread(), "one step");
-    // One that names no chat of the way is no doubt about it.
-    names("01K6R00T00000000000000000Z");
+    // One that says it was worked by a chat not on the way is no doubt about it. One that does not
+    // say whose it is may be any chat's (#11212).
+    const ELSEWHERE: &str = "01K6R00T00000000000000000Z";
+    let elsewhere = format!("{{\"worker\":{{\"id\":\"{ELSEWHERE}\"}},");
+    std::fs::write(&stray, elsewhere).unwrap();
     assert!(world.merges(TOP, true).is_carried());
+    names(ELSEWHERE);
+    assert_eq!(world.merges(TOP, true), unread(), "it does not say whose");
+    assert_eq!(world.merges(MIDDLE, true), unread(), "one step");
     // One that cannot be opened may be any chat's.
     std::fs::remove_file(&stray).unwrap();
     std::fs::create_dir(&stray).unwrap();

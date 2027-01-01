@@ -156,8 +156,42 @@ fn operator_from(image: &str) -> Option<String> {
     (OPERATOR.matches(&placeholder).count() == 1).then(|| OPERATOR.replace(&placeholder, image))
 }
 
+/// agent-sandbox's controller image, as its release's manifest names it before the tag.
+pub(super) const SANDBOX_CONTROLLER: &str =
+    "registry.k8s.io/agent-sandbox/agent-sandbox-controller";
+
+/// **What part `id` applies, as one manifest**, for a look that compares it with the cluster
+/// ([`super::clusterlook`]): agent-sandbox with its controller by the release's digest, purlis's
+/// policies then its definitions, or the operator from `image` with this version on it, where
+/// `None` leaves the placeholder that names no image. The signing key is no manifest.
+pub(super) fn manifest(id: PartId, image: Option<&str>) -> Option<String> {
+    match id {
+        PartId::Upstream => {
+            let tagged = format!("image: {SANDBOX_CONTROLLER}:{}\n", doctor_version());
+            let by_digest = format!(
+                "{}@{}\n",
+                tagged.trim_end(),
+                purlis_cluster_doctor::CONTROLLER_DIGEST
+            );
+            (RELEASE_MANIFEST.matches(&tagged).count() == 1)
+                .then(|| RELEASE_MANIFEST.replace(&tagged, &by_digest))
+        }
+        PartId::Definitions => Some(format!("{POLICY}\n---\n{CRDS}")),
+        PartId::SigningKey => None,
+        PartId::Operator => match image {
+            Some(image) => operator_from(image)
+                .as_deref()
+                .and_then(operator::with_version),
+            None => operator::with_version(OPERATOR),
+        },
+    }
+}
+
 /// Who the cluster says set a field with `kubectl set image`.
 const SET_IMAGE_MANAGER: &str = "kubectl-set";
+
+/// How often the hold on the image is given up again, where the Deployment changed meanwhile.
+const GIVE_UP_TRIES: u32 = 5;
 
 /// **The patch that gives up `kubectl set image`'s hold on the operator's image** (#11087), where
 /// `deployment` has one: an apply with another image is refused while it holds the field.
@@ -649,11 +683,16 @@ pub fn apply(
                 }
                 define(&run)?;
                 if held {
-                    // Last, and from a new read: a Deployment changed since refuses the patch.
-                    let now = operator::there(&run)?;
-                    operator::may_change(now.as_ref(), Some(image))?;
-                    if let Some(patch) = now.as_ref().and_then(give_up_set_image) {
-                        run(
+                    // Last, and from a new read: a Deployment changed since refuses the patch. The
+                    // cluster writes its status there as its pods come and go, so a refused one is
+                    // read and judged again, a few times.
+                    for left in (0..GIVE_UP_TRIES).rev() {
+                        let now = operator::there(&run)?;
+                        operator::may_change(now.as_ref(), Some(image))?;
+                        let Some(patch) = now.as_ref().and_then(give_up_set_image) else {
+                            break;
+                        };
+                        let given_up = run(
                             "take back the operator's image from kubectl set image",
                             &[
                                 "--namespace",
@@ -665,7 +704,14 @@ pub fn apply(
                                 &patch,
                             ],
                             None,
-                        )?;
+                        );
+                        match given_up {
+                            Err(why) if left > 0 && why.to_string().contains("(Conflict)") => {}
+                            other => {
+                                other?;
+                                break;
+                            }
+                        }
                     }
                 }
             }

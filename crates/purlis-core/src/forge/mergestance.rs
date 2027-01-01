@@ -148,11 +148,16 @@ pub trait MergeTeller: Send + Sync {
     fn queue_answered(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding);
 }
 
-/// **A request could not be listed as in a merge queue** ([`MergeTeller::will_queue`]).
+/// **Why a request could not be listed as in a merge queue** ([`MergeTeller::will_queue`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Unlisted {
-    /// The file the list is kept in, where that is what could not be written.
-    pub list: Option<std::path::PathBuf>,
+pub enum Unlisted {
+    /// The list was not written: the file it is kept in, where it has one.
+    Unkept { list: Option<std::path::PathBuf> },
+    /// A write that moves the request's head is on its way to the forge (#11212).
+    HeadMoving,
+    /// The project was opened again since the chat's route was made, and the list, in the file `list`
+    /// where it has one, is that opening's (#11229).
+    OpenedAgain { list: Option<std::path::PathBuf> },
 }
 
 /// A teller that can tell nobody, so no merge is carried: for a route with no Inbox behind it, and
@@ -169,7 +174,7 @@ impl MergeTeller for TellsNobody {
     }
 
     fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
-        Err(Unlisted { list: None })
+        Err(Unlisted::Unkept { list: None })
     }
 
     fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
@@ -492,8 +497,14 @@ impl MergeStance for PolicyMergeStance {
         if let Some(teller) = lists {
             teller
                 .will_queue(chat, &merge)
-                .map_err(|unlisted| MergeHeldBy::QueueListUnkept {
-                    list: unlisted.list.map(|list| list.display().to_string()),
+                .map_err(|unlisted| match unlisted {
+                    Unlisted::Unkept { list } => MergeHeldBy::QueueListUnkept {
+                        list: list.map(|list| list.display().to_string()),
+                    },
+                    Unlisted::HeadMoving => MergeHeldBy::HeadMoving,
+                    Unlisted::OpenedAgain { list } => MergeHeldBy::OpenedAgain {
+                        list: list.map(|list| list.display().to_string()),
+                    },
                 })?;
         }
         (self.records.carried)(chat, &merge).map_err(|why| {

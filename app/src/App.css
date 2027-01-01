@@ -7992,6 +7992,13 @@ nav.piece-files-head {
   flex: 1 1 100%;
 }
 
+/* And the setting's name stands over it, on the weekly count's row too, which has its name beside
+   its switch without it (#10709). */
+.ui-setting-line:has(.usage-data-why) > .ui-setting-name {
+  flex-basis: 100%;
+  max-inline-size: none;
+}
+
 .usage-data-why > p {
   margin: 0;
 }
@@ -9621,6 +9628,32 @@ nav.piece-files-head {
 .pool-setup-facts > div {
   display: flex;
   gap: var(--space-3);
+}
+/* The program a context signs in with, asked about before it runs. */
+.sign-in-program {
+  display: grid;
+  gap: var(--space-3);
+}
+.sign-in-program > * {
+  margin: 0;
+}
+.sign-in-program-lines {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sign-in-program-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.sign-in-program-value {
+  overflow-wrap: anywhere;
+  /* Every blank stands as it is written: two in a row are not one. */
+  white-space: pre-wrap;
 }
 .pool-setup-facts dt {
   min-width: 64px;

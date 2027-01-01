@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { questionSettles } from "../approvePlane.testkit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -71,6 +72,8 @@ let poolLimits: PoolLimitsPage | undefined;
 let clustersAdded: unknown[];
 /** What `add_cluster_pool` refuses with, where a test says. */
 let addRefused: unknown;
+/** Whether the context picked signs in with a program the person hasn't said yes to. */
+let signsInUnasked = false;
 let opened: string[];
 let link: PoolLink;
 let version: PoolVersion;
@@ -158,6 +161,7 @@ beforeEach(() => {
   poolLimits = undefined;
   clustersAdded = [];
   addRefused = undefined;
+  signsInUnasked = false;
   opened = [];
   link = { state: "linked" };
   version = {
@@ -231,6 +235,34 @@ beforeEach(() => {
         } satisfies PoolsShown;
       if (cmd === "cluster_contexts")
         return { kubeconfig: "/home/op/.kube/config", contexts: ["team", "kind"], current: "team" };
+      if (cmd === "sign_in_program")
+        return {
+          asks: signsInUnasked
+            ? {
+                id: "q1",
+                context: a.context,
+                kubeconfig: "/work/team.yaml",
+                program: "/opt/bin/team-login",
+                arguments: [],
+                variables: [],
+                server: null,
+                proxy: null,
+                certificate_file: null,
+                certificate: null,
+                certificate_name: null,
+                unencrypted: false,
+                unchecked: false,
+                acts_as: [],
+                interactive_mode: null,
+                cluster_details: null,
+                changed: [],
+              }
+            : null,
+        };
+      if (cmd === "sign_in_program_confirm") {
+        signsInUnasked = false;
+        return null;
+      }
       // Shown only once the key pasted is the Pool's (#4495).
       if (cmd === "cluster_pool_key") {
         const pasted = a.pasted as string | null;
@@ -1880,6 +1912,27 @@ describe("A cluster pool (#3292)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Add pool" }));
     return dialog;
   };
+
+  it("asks about the program its context signs in with before its key is checked", async () => {
+    signsInUnasked = true;
+    render(<App />);
+    await palette("Add a pool…");
+    const first = await screen.findByRole("dialog", { name: "Add a pool" });
+    await userEvent.click(within(first).getByRole("radio", { name: /Cluster/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a pool" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Pool" }), "default");
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Key from your admin" }),
+      OPERATOR_KEY,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Check its key" }));
+    const yes = await within(dialog).findByRole("button", { name: "Run this program" });
+    expect(calls.some((one) => one.cmd === "cluster_pool_key")).toBe(false);
+    await questionSettles();
+    await userEvent.click(yes);
+    expect(await within(dialog).findByText(OPERATOR_KEY)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Run this program" })).toBeNull();
+  });
 
   it("offers what its refusal came with, beside its words (spec #4275)", async () => {
     addRefused = {

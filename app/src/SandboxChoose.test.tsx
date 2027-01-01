@@ -97,7 +97,11 @@ const read = () => act(() => vi.advanceTimersByTime(SETTLE_MS + 1));
 
 function drawn(
   block: ChatBlocked,
-  answers: { choices?: BlockChoices; chosen?: () => ChatBlocked; takenUp?: () => null } = {},
+  answers: {
+    choices?: BlockChoices | Promise<BlockChoices>;
+    chosen?: () => ChatBlocked;
+    takenUp?: () => null;
+  } = {},
 ) {
   const asked: { cmd: string; args: unknown }[] = [];
   mockIPC((cmd, args) => {
@@ -226,6 +230,24 @@ describe("a socket the sandbox did not name", () => {
     expect(
       screen.getByText(/purlis found no socket it recognises on this machine\./),
     ).toBeInTheDocument();
+  });
+
+  it("starts its wait when the list is read, however late that is (#11192)", async () => {
+    let lists: (found: BlockChoices) => void = () => undefined;
+    const { sent } = drawn(UNNAMED, {
+      choices: new Promise<BlockChoices>((done) => (lists = done)),
+      chosen: () => ({ ...UNNAMED, offer: "socket" }),
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Choose the socket…" }));
+    read();
+    await act(async () => lists(FOUND));
+    await userEvent.click(await screen.findByRole("radio", { name: DOCKER }));
+    await userEvent.click(screen.getByRole("button", { name: "Use this socket" }));
+    expect(sent("choose_sandbox_block_target")).toEqual([]);
+
+    read();
+    await userEvent.click(screen.getByRole("button", { name: "Use this socket" }));
+    await waitFor(() => expect(sent("choose_sandbox_block_target")).toHaveLength(1));
   });
 
   it("says why a choice was refused, and lets the person choose again", async () => {
