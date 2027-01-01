@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798790449364,
+  "lastUpdate": 1798792109564,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95760,6 +95760,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8551095,
             "unit": "ms",
             "extra": "median of 5 runs: 100.703, 101.112, 101.855, 101.911, 102.213 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5",
+          "message": "Server home seal: design note for #10610 (replaces #11186) (#11200)\n\n* Design: how a server home is sealed and unlocked (#10610)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6WNH0PY70DQ2ZXEQ1C2G7P\nPurlis-Persona: steward\n\n* Server home seal: remember an owed freeze, and ask before a handover not seen in order (#10610)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6WNH0PY70DQ2ZXEQ1C2G7P\nPurlis-Persona: steward\n\n* Server home seal: stop a device in two steps, check every link, and new tiers (#10610)\n\nSecond review of the design note. Docs only, and no ruling is changed.\n\n- Kept browser logins get a new key with each generation.\n- A freeze and a removal both stop the device first, take its copy out of the record and\n  sync before anyone is told. A full device forgets an owed one only on proof.\n- A device checks an unlocked home at every link, and an unlock finishes what was left undone.\n- The device that ordered a change signs its handover, and the question names it.\n- Tier rows follow docs/plane-format.md, and the ADR 0069 amendment names a new mark.\n- One more open question, (d), and two points to read beside the rulings.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZPF9BFESG6CERHP0EFJWD\nPurlis-Persona: steward\n\n* Server home seal: two more open questions, and one rule for a chat's sandbox (#10610)\n\n- (d) asks whether the first step of a freeze or a removal should change the seal's key, and\n  (e) whether the ruled list of what is outside the seal should be widened. The question about a\n  home that unlocked itself becomes (f).\n- A chat's sandbox reads no process outside the chat's own tree. The test for it is still to be\n  run on a native Linux host with a systemd user manager, when the seal is built.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZPF9BFESG6CERHP0EFJWD\nPurlis-Persona: steward\n\n* Server home seal: say what is written for question (d), and close the last gaps (#10610)\n\nThird review of the design note. Docs only: no ruling is changed, and questions (a) to (f) stay open.\n\n- The two steps are marked as written for (d)'s second option, and (d) lists what the first\n  option would rewrite. (e) says that the design needs the wider record, and gives the alternative.\n- Only a full device can say that a home is older, and the list is confirmed on one.\n- The wait for the ordering device's signature is at most 5 seconds. An unfreeze cut short is\n  finished at the next start. A lowered preset or cap takes the same two steps as a freeze.\n- The ADR 0069 amendment covers sections 2 and 5, the kept logins and the test's backed_up().\n- Plainer words for the phone and the window, with one label for one act.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n* Server home seal: ask whether a phone may unlock an older home, as question (g) (#10610)\n\nThe note is written for the option where it may, once the person says yes on the phone. The\nrecommendation is that it does not. Nothing is decided.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n* Server home seal: the open questions are decided, and the note is written to them (#10610)\n\n- The seal's key changes in the first step of a freeze or a removal. That step is a generation of\n  its own, with one handover. The kept logins are renewed in the second, which makes none.\n- The server proves which machine it is before a device sends it the key.\n- Every store in the table is sealed, and the list of what is outside the seal is widened.\n- The key is kept out of swap, and a phone does not unlock an older home.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T07:09:32Z",
+          "tree_id": "edf7f3192873d1bee964d8acc3aefb52fb701e99",
+          "url": "https://github.com/purlis/purlis/commit/cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5"
+        },
+        "date": 1798792076445,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6991665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.683, 0.699, 0.699, 0.701, 0.706 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4134585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.290, 16.373, 16.413, 16.507, 16.708 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5946575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.590, 101.589, 101.595, 101.878, 102.354 ms"
           }
         ]
       }
