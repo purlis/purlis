@@ -79,7 +79,7 @@ pub struct SetAsideDelete {
 
 /// What the person does with a set-aside folder on the sweeper's thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Act {
+pub(crate) enum SetAsideAct {
     PutBack,
     /// Only what the question with this `seen` showed.
     Delete {
@@ -87,7 +87,7 @@ pub(crate) enum Act {
     },
 }
 
-impl Act {
+impl SetAsideAct {
     /// What its door says it is doing.
     pub(crate) fn doing(&self) -> &'static str {
         match self {
@@ -109,7 +109,7 @@ pub async fn folder_put_back(
     ws: String,
     mark: String,
 ) -> Result<Accepted, String> {
-    let act = Act::PutBack;
+    let act = SetAsideAct::PutBack;
     let doing = act.doing();
     let hand = handed(&planes, window.label(), &plane, (ws, mark), act)?;
     crate::answer("folder_put_back", doing, hand).await
@@ -147,7 +147,7 @@ pub async fn set_aside_delete(
     mark: String,
     seen: String,
 ) -> Result<Accepted, String> {
-    let act = Act::Delete { seen };
+    let act = SetAsideAct::Delete { seen };
     let doing = act.doing();
     let hand = handed(&planes, window.label(), &plane, (ws, mark), act)?;
     crate::answer("set_aside_delete", doing, hand).await
@@ -211,7 +211,7 @@ pub(crate) fn handed(
     window: &str,
     plane: &PlaneId,
     (ws, mark): (String, String),
-    act: Act,
+    act: SetAsideAct,
 ) -> Result<impl FnOnce() -> Result<Accepted, String> + Send + 'static, String> {
     let held = planes.held(plane)?;
     let window = window.to_owned();
@@ -243,8 +243,8 @@ pub(crate) fn handed(
                 }
             });
             held.with_sweeper(|sweeper| match &act {
-                Act::PutBack => sweeper.put_aside_back(&ws, &mark, tell),
-                Act::Delete { seen } => sweeper.delete_the_aside(&ws, &mark, seen, tell),
+                SetAsideAct::PutBack => sweeper.put_aside_back(&ws, &mark, tell),
+                SetAsideAct::Delete { seen } => sweeper.delete_the_aside(&ws, &mark, seen, tell),
             })
             .map(|_| Accepted { id })
             .ok_or_else(|| crate::foldersapply::NO_SWEEPER.to_owned())

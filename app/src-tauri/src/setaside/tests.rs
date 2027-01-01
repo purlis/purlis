@@ -192,8 +192,8 @@ fn the_set_aside_commands_take_only_a_mark_of_their_workspace() {
         };
         let seen = "sha256:0".to_owned();
         [
-            ("folder_put_back", act(super::Act::PutBack)),
-            ("set_aside_delete", act(super::Act::Delete { seen })),
+            ("folder_put_back", act(super::SetAsideAct::PutBack)),
+            ("set_aside_delete", act(super::SetAsideAct::Delete { seen })),
             ("set_aside_delete_question", asked()),
             (
                 "folder_reveal",

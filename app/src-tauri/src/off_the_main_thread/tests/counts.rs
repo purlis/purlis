@@ -144,7 +144,7 @@ async fn set_aside_act(
     app: &tauri::AppHandle<MockRuntime>,
     plane: &PlaneId,
     command: &'static str,
-    act: crate::setaside::Act,
+    act: crate::setaside::SetAsideAct,
 ) -> Result<crate::foldersapply::Accepted, String> {
     let named = ("alpha".to_owned(), ulid::Ulid::nil().to_string());
     let doing = act.doing();
@@ -371,11 +371,11 @@ const MEASURED: &[(&str, Ask)] = &[
             app,
             plane,
             "folder_put_back",
-            crate::setaside::Act::PutBack,
+            crate::setaside::SetAsideAct::PutBack,
         ))
     }),
     ("set_aside_delete", |app, plane| {
-        let act = crate::setaside::Act::Delete {
+        let act = crate::setaside::SetAsideAct::Delete {
             seen: String::new(),
         };
         counted(set_aside_act(app, plane, "set_aside_delete", act))
