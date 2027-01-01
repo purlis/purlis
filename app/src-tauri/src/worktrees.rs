@@ -19,10 +19,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use purlis_core::files::Branch;
 use purlis_core::worktree::Note;
 use purlis_core::{chatpiece, worktree};
 
 use crate::planes::{PlaneId, Planes};
+use crate::taskchanges::BranchMerge;
 
 // What each command was doing, for the sentence a blocking thread that did not finish is
 // answered with (`crate::answer`). Every command here runs git, so each runs off the
@@ -805,27 +807,114 @@ pub struct Merged {
     pub now: String,
 }
 
-/// Land a piece in its clone, fast-forward only. Never pushes.
-// Its plane is a `PlaneId` the registry vouches for, like every other command's
-// (charter-app#127); see `worktree_list` above. Not a doc comment, for the reason given there.
+/// What merging the branch folder `piece` would land (#11264), for the question the window asks
+/// before it merges. Reads and changes nothing. Refused where the merge would be for a reason
+/// already visible: a task's own folder, a change's branch, a folder on no branch.
+// Its plane is a `PlaneId`, as `worktree_merge`'s is.
 #[tauri::command]
 #[specta::specta]
-pub async fn worktree_merge(
+pub(crate) async fn worktree_merge_question(
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     workspace: String,
     repo: String,
     piece: String,
+) -> Result<BranchMerge, String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "worktree_merge_question",
+        "reading what the branch would land",
+        move || merge_asked(&root, &workspace, &repo, &piece),
+    )
+    .await
+}
+
+/// Land a piece in its clone, fast-forward only, where it is still what `seen` says the person
+/// was shown. Never pushes.
+// Its plane is a `PlaneId` the registry vouches for, like every other command's
+// (charter-app#127); see `worktree_list` above. Not a doc comment, for the reason given there.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn worktree_merge(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    workspace: String,
+    repo: String,
+    piece: String,
+    seen: BranchMerge,
 ) -> Result<Merged, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
     crate::answer("worktree_merge", MERGING, move || {
-        merge_piece(&root, &workspace, &repo, &piece)
+        merge_seen(&root, &workspace, &repo, &piece, &seen)
     })
     .await
 }
 
-/// The merge itself, against a root the registry has already vouched for. `pub(crate)` for
-/// `reposacts`'s tests alone: the window merges through `worktree_merge`, never a second entry.
+/// What a merge of `piece` would land, read now.
+fn merge_asked(
+    plane: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+) -> Result<BranchMerge, String> {
+    not_a_task_s(plane, workspace, repo, piece, true, false)?;
+    let read = worktree::merge_asked(plane, workspace, repo, piece)
+        .map_err(|refusal| refusal.in_window())?;
+    let apart = crate::piecefiles::ahead_behind_of(plane, Branch::piece(workspace, repo, piece))?;
+    Ok(BranchMerge {
+        task: None,
+        repo: repo.to_owned(),
+        branch: read.branch,
+        into: apart.base,
+        tip: read.tip,
+        ahead: apart.ahead,
+        behind: apart.behind,
+        uncommitted: read.uncommitted,
+    })
+}
+
+/// **The merge the window's yes asks for** (#11264), where what the folder would land is still
+/// what `seen` says the person was shown: read again and compared in the repo's turn, and the
+/// commit shown is what lands, whatever the branch points at by the time git runs.
+fn merge_seen(
+    plane: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+    seen: &BranchMerge,
+) -> Result<Merged, String> {
+    let _turn = turn(plane, workspace, repo)?;
+    if merge_asked(plane, workspace, repo, piece)? != *seen {
+        return Err(
+            "What that branch would land has changed since you were asked, so nothing was \
+             merged. Press Merge again to see what would land now."
+                .to_owned(),
+        );
+    }
+    landed(plane, workspace, repo, piece, Some(&seen.tip))
+}
+
+/// The merge itself, against a root the registry has already vouched for, with the repo's turn
+/// held and the piece known to be no task's.
+fn landed(
+    plane: &Path,
+    workspace: &str,
+    repo: &str,
+    piece: &str,
+    commit: Option<&str>,
+) -> Result<Merged, String> {
+    worktree::merge_at(plane, workspace, repo, piece, commit)
+        .map(|m| Merged {
+            branch: m.branch,
+            was: m.was,
+            now: m.now,
+        })
+        .map_err(|refusal| refusal.in_window())
+}
+
+/// A merge of whatever the branch is at, for the tests of what a merge refuses: the window
+/// merges through `worktree_merge` alone.
+#[cfg(test)]
 pub(crate) fn merge_piece(
     plane: &Path,
     workspace: &str,
@@ -834,13 +923,7 @@ pub(crate) fn merge_piece(
 ) -> Result<Merged, String> {
     let _turn = turn(plane, workspace, repo)?;
     not_a_task_s(plane, workspace, repo, piece, true, false)?;
-    worktree::merge(plane, workspace, repo, piece)
-        .map(|m| Merged {
-            branch: m.branch,
-            was: m.was,
-            now: m.now,
-        })
-        .map_err(|refusal| refusal.in_window())
+    landed(plane, workspace, repo, piece, None)
 }
 
 #[cfg(test)]

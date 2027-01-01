@@ -3520,8 +3520,8 @@ export function catalogue(now: Now): Offer[] {
       );
     }
     const title = cut.branch
-      ? `Merge branch ${cut.branch} into ${cut.repo}`
-      : `Merge folder ${cut.piece} into ${cut.repo}`;
+      ? `Merge branch ${cut.branch} into ${cut.repo}…`
+      : `Merge folder ${cut.piece} into ${cut.repo}…`;
     offers.push(
       noPlane === undefined
         ? can(`worktree.merge:${idOf(cut)}`, title, { verb: "mergeWorktree", cut }, shown)
@@ -3863,8 +3863,8 @@ function cutOfRow(at: ReposActAt): Cut | undefined {
  * folder. The window runs the `Does` as it runs a catalogue offer (`perform`).
  */
 export const REPOS_ACTS: Readonly<Record<string, (at: ReposActAt) => Does | undefined>> = {
-  // Merge: a task's own folder by the task's merge, asked first (#1511); any other by
-  // `mergeWorktree`. Both refuse a change's branch (R-611).
+  // Merge: a task's own folder by the task's merge (#1511); any other by `mergeWorktree`
+  // (#11264). Both ask first and refuse a change's branch (R-611).
   mergeWorktree: (at) => {
     const owner = at.row?.owner;
     if (owner?.kind === "task") return { verb: "taskBranch", id: owner.of, act: "merge" };
@@ -5496,7 +5496,7 @@ function branchFolderOf(now: Now, session: number): { cut: Cut } | { why: string
 /** What each of a chat's Branch rows does, and its words in the palette. */
 const BRANCH_ROWS = {
   merge: {
-    title: (name: string) => `Merge ${name}'s branch into its clone`,
+    title: (name: string) => `Merge ${name}'s branch into its clone…`,
     does: (cut: Cut): Does => ({ verb: "mergeWorktree", cut }),
   },
   remove: {

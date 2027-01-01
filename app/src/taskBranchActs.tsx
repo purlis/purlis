@@ -6,7 +6,8 @@ import { ChatAsk } from "./ChatAsk";
 import { Loss } from "./DispatchesTab";
 import { commands, type BranchMerge, type PlaneId, type WorktreeLoss } from "./bindings";
 import { discardSays } from "./dispatches";
-import { mergeBlocked, mergeSays } from "./taskChanges";
+import type { Cut } from "./actions";
+import { mergeBlocked, mergeSays, stillOpenSays } from "./taskChanges";
 
 /** What a press of Merge or Discard came to, said where it was pressed. */
 export type BranchTold = { tone: "news" | "trouble"; says: string };
@@ -25,25 +26,38 @@ export type BranchTold = { tone: "news" | "trouble"; says: string };
  *   (`dispatch_worktree_discard`), and the core removes nothing where the folder holds other
  *   paths by then.
  *
- * Both are commands of the window alone: no chat reaches either. `told` hears what a press came
- * to (a merge done, or a refusal in the core's words); `changed` hears that the branch moved.
+ * - **Merge** on a branch folder's row (#11264) asks the same question
+ *   (`worktree_merge_question`, `worktree_merge`), and warns where a chat is still open there.
+ *
+ * All are commands of the window alone: no chat reaches one. `told` hears what a press came
+ * to (a merge done, or a refusal in the core's words); `changed` hears that the branch moved,
+ * and `cloneMoved` that a branch folder's merge moved its clone.
  */
 export function useTaskBranchActs({
   plane,
   told,
   changed,
+  cloneMoved,
 }: {
   plane: PlaneId;
   told: (said: BranchTold) => void;
   changed?: () => void;
+  cloneMoved?: () => void;
 }): {
   askToMerge: (id: string) => Promise<void>;
+  /** Asks about merging the branch folder `cut`, with `open` the chats open in it. Answers why
+   *  it cannot be asked, where it cannot, for the row that was pressed to say. */
+  askToMergeFolder: (cut: Cut, open: readonly string[]) => Promise<string | undefined>;
   askToDiscard: (id: string) => Promise<void>;
   /** The question being asked, where one is: drawn by whoever holds the asks. */
   asking: ReactNode;
 } {
   /** The merge being asked about, with the core's refusal of the last answer. */
-  const [merging, setMerging] = useState<{ id: string; merge: BranchMerge; trouble?: string }>();
+  const [merging, setMerging] = useState<{
+    of: { task: string } | { cut: Cut; warns?: string };
+    merge: BranchMerge;
+    trouble?: string;
+  }>();
   /** The discard being asked about, with the core's refusal of the last answer. */
   const [discarding, setDiscarding] = useState<{
     id: string;
@@ -59,24 +73,47 @@ export function useTaskBranchActs({
     if (answer.status === "error") return told({ tone: "trouble", says: answer.error });
     const blocked = mergeBlocked(answer.data);
     if (blocked !== undefined) return told({ tone: "trouble", says: blocked });
-    setMerging({ id, merge: answer.data });
+    setMerging({ of: { task: id }, merge: answer.data });
+  };
+  const askToMergeFolder = async (cut: Cut, open: readonly string[]) => {
+    const answer = await commands
+      .worktreeMergeQuestion(plane, cut.workspace, cut.repo, cut.piece)
+      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    if (answer.status === "error") return answer.error;
+    const blocked = mergeBlocked(answer.data);
+    if (blocked !== undefined) return blocked;
+    setMerging({ of: { cut, warns: stillOpenSays(open) }, merge: answer.data });
+    return undefined;
+  };
+  /** The yes, sent with what was shown: the refusal, or nothing once it has merged. */
+  const answerMerge = async ({ of, merge: seen }: NonNullable<typeof merging>) => {
+    const failed = (err: unknown) => ({ status: "error" as const, error: String(err) });
+    if ("task" in of) {
+      const answer = await commands.taskBranchMerge(plane, of.task, seen).catch(failed);
+      if (answer.status === "error") return answer.error;
+      // The folder is the tidy's, which runs after the merge has answered (#8021): its end
+      // tells the window the rows changed, and the task's row then says what became of it.
+      told({
+        tone: "news",
+        says: `“${answer.data.branch}” is merged. purlis removes its folder if nothing is left in it.`,
+      });
+      changed?.();
+      return undefined;
+    }
+    const { workspace, repo, piece } = of.cut;
+    const answer = await commands.worktreeMerge(plane, workspace, repo, piece, seen).catch(failed);
+    if (answer.status === "error") return answer.error;
+    const { branch, was, now } = answer.data;
+    told({ tone: "news", says: `“${branch}” is merged: ${was} → ${now}` });
+    cloneMoved?.();
+    return undefined;
   };
   const merge = async () => {
     if (merging === undefined) return;
     setBusy(true);
-    const answer = await commands
-      .taskBranchMerge(plane, merging.id, merging.merge)
-      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    const refused = await answerMerge(merging);
     setBusy(false);
-    if (answer.status === "error") return setMerging({ ...merging, trouble: answer.error });
-    setMerging(undefined);
-    // The folder is the tidy's, which runs after the merge has answered (#8021): its end tells
-    // the window the rows changed, and the task's row then says what became of it.
-    told({
-      tone: "news",
-      says: `“${answer.data.branch}” is merged. purlis removes its folder if nothing is left in it.`,
-    });
-    changed?.();
+    setMerging(refused === undefined ? undefined : { ...merging, trouble: refused });
   };
   const askToDiscard = async (id: string) => {
     const answer = await commands
@@ -102,8 +139,9 @@ export function useTaskBranchActs({
       {merging !== undefined && (
         <ChatAsk
           screen="change_review"
-          title="Merge this task's branch?"
+          title={"task" in merging.of ? "Merge this task's branch?" : "Merge this branch?"}
           says={mergeSays(merging.merge)}
+          warns={"task" in merging.of ? undefined : merging.of.warns}
           answer="Merge branch"
           trouble={merging.trouble}
           busy={busy}
@@ -127,5 +165,5 @@ export function useTaskBranchActs({
       )}
     </>
   );
-  return { askToMerge, askToDiscard, asking };
+  return { askToMerge, askToMergeFolder, askToDiscard, asking };
 }

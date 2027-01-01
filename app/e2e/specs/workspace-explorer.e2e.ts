@@ -251,7 +251,7 @@ describe("the explorer", () => {
     // The rows by their names: the menu is about the branch, so a row names only the repo
     // it merges into, which is another thing.
     const rows = (await menuNames())[0];
-    expect(rows).toContain("Merge into svc");
+    expect(rows).toContain("Merge into svc…");
     expect(rows).toContain(ROW.removeFolder);
     // Closed again, because one app process serves the whole run and a menu left up is over
     // every row the specs after this one reach for.

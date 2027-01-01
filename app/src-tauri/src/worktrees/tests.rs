@@ -314,6 +314,73 @@ fn a_merge_is_refused_in_the_windows_words() {
     in_the_windows_words(&missing);
 }
 
+/// A branch folder `piece` of `thing` with one commit of its own.
+fn a_branch_with_work(root: &Path) -> PathBuf {
+    let added = worktree::add(root, "alpha", "thing", "piece", None).unwrap();
+    commit_in(&added.path, "work.txt");
+    added.path
+}
+
+/// A commit of one new file in `folder`.
+fn commit_in(folder: &Path, file: &str) {
+    std::fs::write(folder.join(file), "work\n").unwrap();
+    git(folder, &["add", "-A"]);
+    git(folder, &["commit", "-q", "-m", file]);
+}
+
+#[test]
+fn a_merge_lands_what_the_question_showed() {
+    // #11264: the question names the branch, where it goes and how many commits.
+    let (_dir, root, clone) = plane();
+    a_branch_with_work(&root);
+
+    let seen = merge_asked(&root, "alpha", "thing", "piece").unwrap();
+    assert_eq!(
+        (
+            seen.task.as_deref(),
+            seen.branch.as_str(),
+            seen.into.as_deref(),
+            seen.ahead
+        ),
+        (None, "piece", Some("main"), 1)
+    );
+    assert!(
+        !clone.join("work.txt").exists(),
+        "the question changed nothing"
+    );
+
+    merge_seen(&root, "alpha", "thing", "piece", &seen).unwrap();
+    assert!(clone.join("work.txt").exists());
+}
+
+#[test]
+fn a_branch_that_moved_since_the_question_is_not_merged() {
+    let (_dir, root, clone) = plane();
+    let folder = a_branch_with_work(&root);
+    let seen = merge_asked(&root, "alpha", "thing", "piece").unwrap();
+    commit_in(&folder, "later.txt");
+
+    let refused = merge_seen(&root, "alpha", "thing", "piece", &seen).unwrap_err();
+
+    assert!(
+        refused.contains("has changed since you were asked"),
+        "{refused}"
+    );
+    assert!(!clone.join("work.txt").exists(), "nothing was merged");
+}
+
+#[test]
+fn the_question_is_not_asked_of_a_task_s_folder() {
+    let (_dir, root, _clone) = plane();
+    a_branch_with_work(&root);
+    a_task_in(&root, "piece");
+
+    assert_eq!(
+        merge_asked(&root, "alpha", "thing", "piece").unwrap_err(),
+        purlis_core::dispatchplace::left_to_its_task("check the queue", "piece", true)
+    );
+}
+
 /// A dispatch record that names branch folder `piece` of `thing` in `alpha` as its
 /// worktree, for a task called `check the queue` that is still running. Answers its id.
 fn a_task_in(root: &Path, piece: &str) -> String {

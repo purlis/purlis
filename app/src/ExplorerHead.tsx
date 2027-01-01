@@ -148,7 +148,7 @@ export function ExplorerHead({
             {offered(
               offers,
               `worktree.merge:${repo}/${piece}`,
-              "Merge into main",
+              "Merge into main…",
               GitMerge,
               onPress,
             )}

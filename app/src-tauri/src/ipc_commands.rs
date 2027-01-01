@@ -703,6 +703,7 @@ macro_rules! app_commands {
                 worktrees::worktree_states,
                 worktrees::worktree_add,
                 worktrees::worktree_remove,
+                worktrees::worktree_merge_question,
                 worktrees::worktree_merge,
                 worktrees::worktree_done,
                 piecefiles::piece_file,

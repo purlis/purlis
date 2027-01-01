@@ -1885,6 +1885,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "worktree_done",
             "worktree_add",
             "worktree_merge",
+            "worktree_merge_question",
         ],
     ),
     (

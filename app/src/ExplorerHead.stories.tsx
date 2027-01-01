@@ -266,7 +266,7 @@ export const WaysBackOut: Story = {
     );
     // the_chat_count_says_in_this_folder_for_a_repos_own_folder (its branch half)
     await expect(within(head).getByRole("button", { name: "1 chat in this branch" })).toBeVisible();
-    for (const name of ["Merge into main", "Mark done", "Copy branch name", "New chat here"])
+    for (const name of ["Merge into main…", "Mark done", "Copy branch name", "New chat here"])
       await expect(within(head).getByRole("button", { name })).toBeVisible();
     await line_three_keeps_the_caps_room_at_276_px_and_200_percent(head, { oneLine: true });
     await every_head_pressable_is_at_least_24_px_in_both_densities(head);
@@ -310,7 +310,7 @@ export const KeyboardOnly: Story = {
     const order = [
       "1 chat in this branch",
       "Collapse all folders",
-      "Merge into main",
+      "Merge into main…",
       "Mark done",
       "Copy branch name",
       "New chat here",
@@ -345,7 +345,7 @@ export const OwnFolderHead: Story = {
     await expect(
       within(head).getByRole("button", { name: "2 chats in this folder" }),
     ).toBeVisible();
-    for (const name of ["Merge into main", "Mark done", "Copy branch name"])
+    for (const name of ["Merge into main…", "Mark done", "Copy branch name"])
       await expect(within(head).queryByRole("button", { name })).toBeNull();
     await every_head_pressable_is_at_least_24_px_in_both_densities(head);
     await the_title_is_cut_the_same_with_one_and_two_chats(head);
