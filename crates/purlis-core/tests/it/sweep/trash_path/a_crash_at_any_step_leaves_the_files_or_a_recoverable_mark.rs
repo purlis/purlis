@@ -96,6 +96,18 @@ impl Records for Crashing<'_> {
     fn kept_manifest(&self, mark: &Mark, tree: &str) -> std::io::Result<Vec<u8>> {
         self.inner.kept_manifest(mark, tree)
     }
+    fn unnamed_manifest(&self, mark: &Mark) -> std::io::Result<Vec<u8>> {
+        self.inner.unnamed_manifest(mark)
+    }
+    fn keep_walk(&self, mark: &Mark, walk: &purlis_core::sweep::KeptWalk) -> std::io::Result<()> {
+        self.inner.keep_walk(mark, walk)
+    }
+    fn kept_walk(&self, mark: &Mark) -> std::io::Result<Option<purlis_core::sweep::KeptWalk>> {
+        self.inner.kept_walk(mark)
+    }
+    fn forget_walk(&self, mark: &Mark) -> std::io::Result<()> {
+        self.inner.forget_walk(mark)
+    }
 }
 
 /// Where the run died.

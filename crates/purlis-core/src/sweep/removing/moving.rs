@@ -541,7 +541,7 @@ fn other_disk(
 }
 
 /// The device and inode of the folder at `path`, read without following a link.
-fn root_of(path: &Path) -> io::Result<(u64, u64)> {
+pub(in crate::sweep) fn root_of(path: &Path) -> io::Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt as _;
     let found = path.symlink_metadata()?;
     if !found.is_dir() {
@@ -1373,7 +1373,10 @@ fn cleared_where_they_stand(
 /// **The empty mark folder of the trash entry `place` taken away** (R-169): `trash/<mark>`,
 /// opened below the place's root by a held walk, removed with `rmdir`, which refuses one that
 /// still holds anything.
-fn mark_folder_away(place: &Place, places: &trash::Places<'_>) -> io::Result<()> {
+pub(in crate::sweep) fn mark_folder_away(
+    place: &Place,
+    places: &trash::Places<'_>,
+) -> io::Result<()> {
     let Some((folder, _)) = place.path.rsplit_once('/') else {
         return Err(io::Error::other("a trash entry is in no mark folder"));
     };
@@ -1387,7 +1390,7 @@ fn mark_folder_away(place: &Place, places: &trash::Places<'_>) -> io::Result<()>
 
 /// Whether a mark's `steps` stand set aside now: its last step, a `forward_failed` aside, is
 /// `set_aside`.
-pub(super) fn set_aside_now(steps: &[Step]) -> bool {
+pub(in crate::sweep) fn set_aside_now(steps: &[Step]) -> bool {
     matches!(
         steps
             .iter()
@@ -1396,6 +1399,19 @@ pub(super) fn set_aside_now(steps: &[Step]) -> bool {
             .map(Step::kind),
         Some(StepKind::SetAside)
     )
+}
+
+/// **Whether the person's Delete it… of a mark with these `steps` began and has not ended** (M4,
+/// R-576): its `delete_asked` is after its last `set_aside`. Nothing automatic deletes its folder,
+/// whatever lines follow.
+pub(in crate::sweep) fn delete_asked_now(steps: &[Step]) -> bool {
+    let last = steps.iter().rev().map(Step::kind).find(|kind| {
+        matches!(
+            kind,
+            StepKind::SetAside | StepKind::DeleteAsked | StepKind::Released | StepKind::Deleted
+        )
+    });
+    last == Some(StepKind::DeleteAsked)
 }
 
 /// Whether a mark's `steps` went through the trash: a `moved` or an `in_place` line.

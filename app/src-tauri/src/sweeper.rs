@@ -969,6 +969,19 @@ impl Steps for Telling {
         })
     }
 
+    #[cfg(unix)]
+    fn of_set_aside(
+        &self,
+        act: &purlis_core::sweep::sweeper::AsideAct,
+    ) -> Result<purlis_core::sweep::Folder, purlis_core::sweep::setaside::Stop> {
+        self.inner.of_set_aside(act)
+    }
+
+    #[cfg(unix)]
+    fn walk_set_asides(&self) {
+        self.inner.walk_set_asides();
+    }
+
     fn measure(
         &self,
         pending: &purlis_core::sweep::Pending,

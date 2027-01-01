@@ -457,6 +457,7 @@ fn limits_default_holds_every_number_the_design_fixes() {
             rename_retry_over: Duration::from_secs(1),
             set_aside_after: 3,
             reason_names_at_most: 5,
+            changed_names_at_most: 20,
             deleters: 1,
             deleters_at_floor: 2,
             deleter_lock_retry: Duration::from_secs(30),
@@ -727,6 +728,7 @@ fn no_limit_literal_outside_limits() {
         "rename_retry_over",
         "set_aside_after",
         "reason_names_at_most",
+        "changed_names_at_most",
         "last_commit_bytes",
         "last_commit_chain",
     ];

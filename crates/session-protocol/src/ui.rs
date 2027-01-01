@@ -626,6 +626,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "repo_branch_change",
     // Reveal in {Finder} of a folder purlis set aside (A4.3, R-124): the person's, from their window.
     "folder_reveal",
+    // Put it back, and Delete it… with its question, which lists what the trash holds (M4, R-318).
+    "folder_put_back",
+    "set_aside_delete_question",
+    "set_aside_delete",
     // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
     "folders_apply",
     // Start anyway on a task that waits for disk (D5, R-264, R-315): the person's alone.

@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | the hidden refs, `refs/purlis/removed/<id>` | 30 days by the id, whatever Removed says (R-166); while its removal has not ended, longer |
 //! | `removed-folders/<ws>/<yyyy-mm>.jsonl` | until its month ended 30 days ago ([`removed::expire`]) |
-//! | a mark's files in `removing/`, and its manifest | 30 days after it ended; one set aside, while its entry is there ([`super::intent::mark_expires`]) |
+//! | a mark's files in `removing/`, its manifest, and its kept walk | 30 days after it ended; one set aside, while its entry is there ([`super::intent::mark_expires`]) |
 //! | `removing/<id>.lock` with no mark file | 30 days by the id, and never while it is held |
 //! | `removing/open/` | made again from the marks |
 //! | `folders-seen.json` | an entry for each folder git lists |

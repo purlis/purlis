@@ -139,6 +139,25 @@ async fn pool_setup_standing_asked() -> Result<crate::poolsetuptab::PoolSetupSta
     }
 }
 
+/// `act` on a mark the project `plane` does not have, as the main window asks it by `command`.
+async fn set_aside_act(
+    app: &tauri::AppHandle<MockRuntime>,
+    plane: &PlaneId,
+    command: &'static str,
+    act: crate::setaside::SetAsideAct,
+) -> Result<crate::foldersapply::Accepted, String> {
+    let named = ("alpha".to_owned(), ulid::Ulid::nil().to_string());
+    let doing = act.doing();
+    let hand = crate::setaside::handed(
+        &app.state::<Planes>(),
+        crate::windows::MAIN,
+        plane,
+        named,
+        act,
+    )?;
+    crate::answer(command, doing, hand).await
+}
+
 /// A clone of `acme/api` on GitHub in workspace `alpha` of the project the app holds as
 /// `plane`, made once and uncounted, for `work_model` to name by its `origin`.
 fn a_clone_in_alpha(app: &tauri::AppHandle<MockRuntime>, plane: &PlaneId) -> std::path::PathBuf {
@@ -343,6 +362,30 @@ const MEASURED: &[(&str, Ask)] = &[
             &app.state(),
             plane,
             purlis_core::reposmodel::ConfirmList::default(),
+        ))
+    }),
+    // What the person does with a set-aside folder (M4), of a mark the project does not have. The
+    // acts run on the sweeper's thread; the question reads the walk kept of the folder.
+    ("folder_put_back", |app, plane| {
+        counted(set_aside_act(
+            app,
+            plane,
+            "folder_put_back",
+            crate::setaside::SetAsideAct::PutBack,
+        ))
+    }),
+    ("set_aside_delete", |app, plane| {
+        let act = crate::setaside::SetAsideAct::Delete {
+            seen: String::new(),
+        };
+        counted(set_aside_act(app, plane, "set_aside_delete", act))
+    }),
+    ("set_aside_delete_question", |app, plane| {
+        counted(crate::setaside::set_aside_delete_question(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            ulid::Ulid::nil().to_string(),
         ))
     }),
     // The person's start of a task that waits for disk (D5): the cut and the start are on a thread of

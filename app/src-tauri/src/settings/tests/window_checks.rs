@@ -1486,7 +1486,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "the person's answer to an ask: a consent, not a setting",
         &["answer_secret_fill"],
     ),
-    ("setaside.rs", "reveals a folder", &["folder_reveal"]),
+    (
+        "setaside.rs",
+        "reveals a folder purlis set aside, puts it back, or deletes it",
+        &[
+            "folder_reveal",
+            "folder_put_back",
+            "set_aside_delete_question",
+            "set_aside_delete",
+        ],
+    ),
     (
         "foldersapply.rs",
         "removes the folders the person said yes to",

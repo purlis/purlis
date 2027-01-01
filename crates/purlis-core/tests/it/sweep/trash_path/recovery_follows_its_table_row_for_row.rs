@@ -118,7 +118,7 @@ fn kept_steps(records: &Memory, keep: &[StepKind]) -> Vec<(Mark, Step)> {
 }
 
 /// Where `folder` stands below the plane, as purlis writes the place of one set aside there.
-fn below_the_plane(f: &Fixture, folder: &Path) -> String {
+pub fn below_the_plane(f: &Fixture, folder: &Path) -> String {
     let below = folder.strip_prefix(&f.plane).expect("below the plane");
     below.to_str().unwrap().to_owned()
 }
@@ -153,7 +153,7 @@ fn forward_failed() -> Step {
 
 /// `f`'s `done` removed with both renames answering `EXDEV`, the deleter refusing: an `in_place`
 /// mark whose folder still stands, and its steps.
-fn in_place() -> (Fixture, PathBuf, Memory, Bench) {
+pub fn in_place() -> (Fixture, PathBuf, Memory, Bench) {
     let (f, done) = plane_and_folder("done");
     let bench = Bench::new(&f, Scripted::default().exdev(2));
     let records = Memory::new().unwrap();

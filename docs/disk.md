@@ -53,6 +53,9 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 - A removal is written down first, moved to the trash, and deleted by a child process that checks
   each entry (`sweep/intent.rs`, `sweep/trash.rs`, `sweep/deleter.rs`). A folder that changed since
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
+- A folder set aside can be put back while git still has its record, or deleted after a question that
+  says what changed. Only the person does either, and only what the question showed is deleted
+  (#8170, `sweep/setaside.rs`).
 - What a removal keeps (its record, its month in Removed, the hidden ref with its commits) goes after
   30 days, once a day, and only once the clocks agree (#8161, `sweep/expiry.rs`).
 - What counts as low goes by the disk's size (D-DISK-7, `sweep::Limits::on_disk`).

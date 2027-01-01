@@ -556,33 +556,107 @@ pub fn keep_manifest(state: &Path, mark: ulid::Ulid, lines: &[u8]) -> io::Result
     trash.sync()
 }
 
-/// **Lets mark `mark`'s kept tree manifest go** ([`super::Records::forget_manifest`]): none
-/// there, or no trash folder, is nothing to do.
+/// The name of mark `mark`'s kept walk in `<state>/trash/` (M4, D24.10).
+fn walk_name(mark: ulid::Ulid) -> String {
+    format!("{mark}.walk")
+}
+
+/// The first line of a kept walk: what the folder holds, and the digest of the lines after it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WalkHead {
+    v: u64,
+    bytes: Option<u64>,
+    tree: String,
+}
+
+/// **Keeps mark `mark`'s walk** (M4, D24.10) as `<state>/trash/<mark>.walk`, beside its manifest
+/// and under the same read denial, in place of one before it.
+pub fn keep_walk(state: &Path, mark: ulid::Ulid, walk: &super::KeptWalk) -> io::Result<()> {
+    let head = WalkHead {
+        v: super::STORE_V,
+        bytes: walk.bytes,
+        tree: super::manifest::digest(&walk.lines),
+    };
+    let mut kept = serde_json::to_vec(&head).map_err(io::Error::other)?;
+    kept.push(b'\n');
+    kept.extend_from_slice(&walk.lines);
+    let trash = state_trash(state, true)?;
+    never_indexed(&trash)?;
+    trash.replace_file(&walk_name(mark), &kept)
+}
+
+/// **Mark `mark`'s kept walk**; `None` where none is kept, or what is there is not one this build
+/// wrote whole: it is then made again.
+pub fn kept_walk(state: &Path, mark: ulid::Ulid) -> io::Result<Option<super::KeptWalk>> {
+    let read = state_trash(state, false).and_then(|trash| read_in(&trash, &walk_name(mark)));
+    let kept = match read {
+        Ok(kept) => kept,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(why),
+    };
+    let Some(at) = kept.iter().position(|b| *b == b'\n') else {
+        return Ok(None);
+    };
+    let lines = kept[at + 1..].to_vec();
+    Ok(serde_json::from_slice::<WalkHead>(&kept[..at])
+        .ok()
+        .filter(|head| head.v == super::STORE_V && super::manifest::digest(&lines) == head.tree)
+        .map(|head| super::KeptWalk {
+            bytes: head.bytes,
+            lines,
+        }))
+}
+
+/// **Lets mark `mark`'s kept walk go**: none there is nothing to do.
+pub fn forget_walk(state: &Path, mark: ulid::Ulid) -> io::Result<()> {
+    forget(state, &[walk_name(mark)])
+}
+
+/// **Lets mark `mark`'s kept tree manifest go** ([`super::Records::forget_manifest`]), and its
+/// kept walk, which is compared with it: none there, or no trash folder, is nothing to do.
 pub fn forget_manifest(state: &Path, mark: ulid::Ulid) -> io::Result<()> {
+    forget(state, &[walk_name(mark), manifest_name(mark)])
+}
+
+/// Each file of `names` that is in `<state>/trash` removed.
+fn forget(state: &Path, names: &[String]) -> io::Result<()> {
     let trash = match state_trash(state, false) {
         Ok(trash) => trash,
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(why) => return Err(why),
     };
-    match trash.remove_file(&manifest_name(mark)) {
-        Ok(()) => trash.sync(),
-        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(why) => Err(why),
+    let mut went = false;
+    for name in names {
+        match trash.remove_file(name) {
+            Ok(()) => went = true,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+            Err(why) => return Err(why),
+        }
     }
+    if went { trash.sync() } else { Ok(()) }
 }
 
 /// **Mark `mark`'s kept tree manifest**, read back and checked against the digest `tree` it is
 /// bound by ([`super::manifest::bound`]): one changed since step 8 is an error, as one that
 /// cannot be read is.
 pub fn kept_manifest(state: &Path, mark: ulid::Ulid, tree: &str) -> io::Result<Vec<u8>> {
-    use std::io::Read as _;
-    let trash = state_trash(state, false)?;
-    let mut kept = Vec::new();
-    trash
-        .open_file(&manifest_name(mark))?
-        .read_to_end(&mut kept)?;
+    let kept = unnamed_manifest(state, mark)?;
     super::manifest::bound(&kept, tree)
         .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+    Ok(kept)
+}
+
+/// **Mark `mark`'s kept tree manifest, checked against nothing**: of a mark with no line that names
+/// its digest ([`super::Records::unnamed_manifest`]).
+pub fn unnamed_manifest(state: &Path, mark: ulid::Ulid) -> io::Result<Vec<u8>> {
+    read_in(&state_trash(state, false)?, &manifest_name(mark))
+}
+
+/// The file `name` of `trash`, whole.
+fn read_in(trash: &PrivateDirectory, name: &str) -> io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let mut kept = Vec::new();
+    trash.open_file(name)?.read_to_end(&mut kept)?;
     Ok(kept)
 }
 
@@ -838,7 +912,7 @@ pub fn size_of(path: &Path, depth: usize) -> Option<u64> {
 /// links not followed, never into another device, no deeper than `depth`. What waits is a
 /// folder's path below `name`, never an open handle, so a wide folder holds no more than a
 /// path's worth of descriptors open. `None` where any of it cannot be read, or is deeper.
-fn bytes_of(above: &HeldDirectory, name: &str, depth: usize) -> Option<u64> {
+pub(super) fn bytes_of(above: &HeldDirectory, name: &str, depth: usize) -> Option<u64> {
     let top = above.open_dir(name).ok()?;
     let dev = top.identity().ok()?.0;
     let mut bytes: u64 = 0;

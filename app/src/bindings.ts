@@ -488,6 +488,23 @@ export const commands = {
 	 */
 	lowDisks: (plane: PlaneId) => typedError<LowDisks, string>(__TAURI_INVOKE("low_disks", { plane })),
 	folderReveal: (plane: PlaneId, ws: string, mark: string) => typedError<null, string>(__TAURI_INVOKE("folder_reveal", { plane, ws, mark })),
+	/**
+	 *  **Put it back** (M4, R-122): the folder of set-aside mark `mark` of workspace `ws` goes back to
+	 *  where it was, while git's record of it stands. Answered at once; what it came to follows in the
+	 *  Repos view's event.
+	 */
+	folderPutBack: (plane: PlaneId, ws: string, mark: string) => typedError<Accepted, string>(__TAURI_INVOKE("folder_put_back", { plane, ws, mark })),
+	/**
+	 *  **The question of Delete it…** (M4, R-125): what changed in the folder of set-aside mark `mark`
+	 *  of workspace `ws`, from the walk purlis keeps of it. It reads nothing of the folder itself.
+	 */
+	setAsideDeleteQuestion: (plane: PlaneId, ws: string, mark: string) => typedError<SetAsideDelete, string>(__TAURI_INVOKE("set_aside_delete_question", { plane, ws, mark })),
+	/**
+	 *  **The yes to Delete it…** (M4, R-125): the folder of set-aside mark `mark` of workspace `ws`
+	 *  deleted for good, only as the question whose `seen` this is showed it. Answered at once; what
+	 *  it came to follows in the Repos view's event.
+	 */
+	setAsideDelete: (plane: PlaneId, ws: string, mark: string, seen: string) => typedError<Accepted, string>(__TAURI_INVOKE("set_aside_delete", { plane, ws, mark, seen })),
 	/**  The project's harness declarations, read-only, for Settings (#1389). */
 	projectHarnessDeclarations: (plane: PlaneId) => typedError<ProjectHarnesses, string>(__TAURI_INVOKE("project_harness_declarations", { plane })),
 	/**  **Open file** on a harness declaration in Settings (#1389): the file in your editor. */
@@ -21800,6 +21817,20 @@ export type SessionRecordView = {
 	dispatches: DispatchMade[],
 	/**  The number of the chat that wrote it, where that chat is open here (R-226). */
 	session: number | null,
+};
+
+/**  **What Delete it… asks about** (M4, R-125, R-318), as the folder was last read. */
+export type SetAsideDelete = {
+	/**  The first files that changed since purlis judged the folder, in order. */
+	changed: string[],
+	/**  How many more changed. */
+	more: number,
+	/**  What the folder holds; none where not all of it could be read. */
+	bytes: number | null,
+	/**  What this showed: handed back with the yes, which deletes nothing else. */
+	seen: string,
+	/**  Said in place of the list where purlis cannot tell what changed (R-111). */
+	said: string | null,
 };
 
 /**  Where a set-aside entry is, and why (design §3.4). */
