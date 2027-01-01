@@ -1639,15 +1639,16 @@ fn scan_marks(with: &Scanning<'_>, wss: &[String]) -> io::Result<Scanned> {
     #[cfg(unix)]
     {
         let named: Vec<&str> = wss.iter().map(String::as_str).collect();
-        let (marks, set_aside, notes) =
-            super::intent::StateRecords::reading(with.state, with.plane).view_of(&named)?;
-        let notes: BTreeMap<ulid::Ulid, crate::reposmodel::SetAsideNote> =
-            notes.into_iter().collect();
+        let ((marks, set_aside), read) = super::intent::StateRecords::reading(
+            with.state, with.plane,
+        )
+        .view_with_removed(&named, with.now.at, with.keep_for)?;
         let mut removed = BTreeMap::new();
-        for ws in wss {
-            match removed_lines(with, ws, &notes) {
-                Ok(lines) => {
-                    removed.insert(ws.clone(), lines);
+        for (ws, read) in read {
+            match read {
+                Ok(read) => {
+                    let lines = removed_lines(with, &ws, &read.entries);
+                    removed.insert(ws, lines);
                 }
                 Err(why) => {
                     tracing::warn!(%why, "purlis: what was removed was not read for the Repos view");
@@ -1668,30 +1669,24 @@ fn scan_marks(with: &Scanning<'_>, wss: &[String]) -> io::Result<Scanned> {
 }
 
 /// **`ws`'s Removed lines, as the model holds them** (F3, R-289, R-294): each from its records,
-/// its set-aside note from `notes`; and today's judged, a repo at a time, where `with` says to.
-/// A repo whose lines are as they were keeps what they were judged.
+/// and today's judged, a repo at a time, where `with` says to. A repo whose lines are as they were
+/// keeps what they were judged.
 #[cfg(unix)]
-fn removed_lines(
-    with: &Scanning<'_>,
-    ws: &str,
-    notes: &BTreeMap<ulid::Ulid, crate::reposmodel::SetAsideNote>,
-) -> io::Result<Vec<Line>> {
+fn removed_lines(with: &Scanning<'_>, ws: &str, entries: &[super::removed::Entry]) -> Vec<Line> {
     use crate::reposmodel::lines::is_today;
     use crate::reposmodel::removed::heard;
 
-    let read = super::removed::Removed::at(with.state).read(ws, with.now.at, with.keep_for)?;
     let empty = |piece: (&str, &str)| {
         crate::worktree::path_for(with.plane, ws, piece.0, piece.1)
             .ok()
             .and_then(|at| at.symlink_metadata().err())
             .is_some_and(|why| why.kind() == io::ErrorKind::NotFound)
     };
-    let mut lines: Vec<Line> = read
-        .entries
+    let mut lines: Vec<Line> = entries
         .iter()
         .map(|entry| {
             let gone = empty((&entry.repo, &entry.piece));
-            heard(ws, entry, notes.get(&entry.id).cloned(), gone)
+            heard(ws, entry, gone)
         })
         .collect();
     let before = lock(with.seen).removed.get(ws).map(Arc::clone);
@@ -1715,15 +1710,14 @@ fn removed_lines(
         .filter(|line| with.judging == Judging::Every || !as_it_was(line))
         .map(|line| line.entry.repo.clone())
         .collect();
-    let judge: Vec<&super::removed::Entry> = read
-        .entries
+    let judge: Vec<&super::removed::Entry> = entries
         .iter()
         .zip(&lines)
         .filter(|(_, line)| is_today(line.entry.at, &with.now) && moved.contains(&line.entry.repo))
         .map(|(entry, _)| entry)
         .collect();
     let judged = super::restore::judge(with.plane, with.state, ws, &judge);
-    for (entry, line) in read.entries.iter().zip(&mut lines) {
+    for (entry, line) in entries.iter().zip(&mut lines) {
         if let Some((restore, tip_moved)) = judged.get(&entry.id) {
             line.entry.restore = restore.clone();
             line.entry.tip_moved = *tip_moved;
@@ -1735,7 +1729,7 @@ fn removed_lines(
             line.entry.tip_moved = tip_moved;
         }
     }
-    Ok(lines)
+    lines
 }
 
 /// The wall time `time` reads now.

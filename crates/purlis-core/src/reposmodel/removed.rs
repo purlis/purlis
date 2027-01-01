@@ -13,7 +13,7 @@
 
 use super::lines::Line;
 use super::words::{folder_name, gb_said};
-use super::{Commit, RemovedEntry, RemovedRestore, RowKind, SetAsideNote, one_line, row_id};
+use super::{Commit, RemovedEntry, RemovedRestore, RowKind, one_line, row_id};
 use crate::counts::counted;
 use crate::forge::Kind;
 use crate::sweep::removed::Entry;
@@ -50,13 +50,12 @@ pub fn clearings_said(folders: usize, bytes: f64) -> String {
     )
 }
 
-/// **`entry` of `ws`'s Removed, as the view draws it** (R-289): every field from the records, with
-/// where purlis set its folder aside after removing it, where it did. `place_empty` is whether
-/// nothing stands at the folder's place.
+/// **`entry` of `ws`'s Removed, as the view draws it** (R-289): every field from the records.
+/// `place_empty` is whether nothing stands at the folder's place.
 ///
 /// `restore` is what the line alone says: `None` for a clearing, what to do first for a
 /// set-aside one, and else `Can`, until [`crate::sweep::restore::judge`] reads the clone.
-pub fn heard(ws: &str, entry: &Entry, set_aside: Option<SetAsideNote>, place_empty: bool) -> Line {
+pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
     let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
     let branch = named(&entry.branch_name);
     // The title of a line a chat removed is that chat's, not its folder's.
@@ -68,7 +67,7 @@ pub fn heard(ws: &str, entry: &Entry, set_aside: Option<SetAsideNote>, place_emp
         Some(_) => RowKind::Branch,
         None => RowKind::Detached,
     };
-    let restore = match (&entry.why, &set_aside) {
+    let restore = match (&entry.why, &entry.set_aside) {
         (_, Some(note)) => RestoreStop::first(&note.why).said(),
         (_, None) => RemovedRestore::Can,
     };
@@ -95,7 +94,7 @@ pub fn heard(ws: &str, entry: &Entry, set_aside: Option<SetAsideNote>, place_emp
             branch: entry.branch,
             tip_moved: false,
             restore,
-            set_aside,
+            set_aside: entry.set_aside.clone(),
             // A line's own acts are M3's and M4's, which say when one is under way.
             busy: None,
             row: row_id(kind, &entry.repo, branch.as_deref(), Some(&entry.piece)),

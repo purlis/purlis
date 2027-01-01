@@ -26,6 +26,7 @@ fn entry(why: RemovedWhy, fate: BranchFate) -> Entry {
         branch: fate,
         bytes_freed: None,
         restored: None,
+        set_aside: None,
     }
 }
 
@@ -337,15 +338,10 @@ fn a_removed_entry_is_filled_from_its_records() {
         records.step(&mark, step).expect("recorded");
     }
 
-    let (_, _, notes) = records.view_of(&["alpha"]).expect("the marks");
-    let read = removed
-        .read("alpha", now, crate::sweep::Limits::default().keep_for)
+    let read = records
+        .removed_of("alpha", now, crate::sweep::Limits::default().keep_for)
         .expect("Removed");
-    let [(of, note)] = &notes[..] else {
-        panic!("one set-aside mark: {notes:?}");
-    };
-    assert_eq!(*of, id);
-    let line = heard("alpha", &read.entries[0], Some(note.clone()), true);
+    let line = heard("alpha", &read.entries[0], true);
 
     assert_eq!(line.folder, marked.folder());
     assert_eq!(
@@ -388,7 +384,7 @@ fn a_removed_entry_is_filled_from_its_records() {
 fn a_line_a_chat_removed_is_named_by_its_folder_not_by_the_chat() {
     let mut by_chat = entry(RemovedWhy::ByChat { chat: 3 }, BranchFate::Kept);
     by_chat.title = Some("Tidy the repo".to_owned());
-    let line = heard("alpha", &by_chat, None, true);
+    let line = heard("alpha", &by_chat, true);
     assert_eq!(line.entry.name, "Fix the login");
     assert!(
         line.entry
@@ -401,7 +397,7 @@ fn a_line_a_chat_removed_is_named_by_its_folder_not_by_the_chat() {
 fn a_clearing_has_no_restore_and_a_commit_kept_in_part_is_none() {
     let mut line = entry(cleared(ClearedBecause::You), BranchFate::Kept);
     line.last_commit.at = String::new();
-    let heard = heard("alpha", &line, None, false);
+    let heard = heard("alpha", &line, false);
     assert_eq!(heard.entry.restore, RemovedRestore::None);
     assert_eq!(heard.entry.last_commit, None, "no time is made up (D28.11)");
     assert!(!heard.took_the_folder());

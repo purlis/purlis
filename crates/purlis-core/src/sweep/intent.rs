@@ -145,14 +145,16 @@ pub(crate) fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
         .find(|line| line.step.kind() != StepKind::ForwardFailed)
 }
 
-/// What one scan of the record reads for the Repos view ([`StateRecords::view_of`]): the open
-/// marks, the standing set-aside ones' notices, and by each of those marks' ids, why its entry
-/// was set aside and where it is.
+/// **What the sweeper's marks read hands the Repos view** ([`StateRecords::view_of`]): the open
+/// marks with their folders, and the standing set-aside notices.
 pub type ViewOf = (
     Vec<(Folder, crate::reposmodel::Marked)>,
     Vec<crate::reposmodel::SetAsideNotice>,
-    Vec<(ulid::Ulid, crate::reposmodel::SetAsideNote)>,
 );
+
+/// Each workspace's Removed, by its name, or why it was not read
+/// ([`StateRecords::view_with_removed`]).
+pub type RemovedOf = std::collections::BTreeMap<String, io::Result<super::removed::Read>>;
 
 /// Where and why a mark's lines last set it aside, if they ever did.
 pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
@@ -553,7 +555,31 @@ impl StateRecords {
     /// of the record (counted once): what the sweeper's marks read hands the Repos view.
     pub fn view_of(&self, wss: &[&str]) -> io::Result<ViewOf> {
         crate::forklock::counting::note_a_mark_scan();
+        Ok(self.view_among(wss, &self.marks()?))
+    }
+
+    /// **[`Self::view_of`] `wss`, and each one's [`Self::removed_of`], from one scan** of the
+    /// record (F3): the marks are read once however many workspaces are named.
+    pub fn view_with_removed(
+        &self,
+        wss: &[&str],
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<(ViewOf, RemovedOf)> {
+        crate::forklock::counting::note_a_mark_scan();
         let marks = self.marks()?;
+        let removed = wss
+            .iter()
+            .map(|ws| {
+                let read = self.removed_among(ws, now, keep_for, &marks);
+                ((*ws).to_owned(), read)
+            })
+            .collect();
+        Ok((self.view_among(wss, &marks), removed))
+    }
+
+    /// [`Self::view_of`] `wss`, of `marks`.
+    fn view_among(&self, wss: &[&str], marks: &[(ulid::Ulid, MarkFile)]) -> ViewOf {
         let open = marks
             .iter()
             .filter_map(|(_, read)| match read {
@@ -574,28 +600,15 @@ impl StateRecords {
             })
             .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
             .collect();
-        let mut notices = Vec::new();
-        let mut notes = Vec::new();
-        for (id, read) in &marks {
-            let MarkFile::Lines(lines) = read else {
-                continue;
-            };
-            let Some(notice) = self.set_aside_notice(*id, lines) else {
-                continue;
-            };
-            if !wss.contains(&notice.ws.as_str()) {
-                continue;
-            }
-            if let Some((_, why)) = last_set_aside(lines) {
-                let note = crate::reposmodel::SetAsideNote {
-                    why: why.clone(),
-                    path: notice.path.clone(),
-                };
-                notes.push((*id, note));
-            }
-            notices.push(notice);
-        }
-        Ok((open, notices, notes))
+        let notices = marks
+            .iter()
+            .filter_map(|(id, read)| match read {
+                MarkFile::Lines(lines) => self.set_aside_notice(*id, lines),
+                MarkFile::Unreadable(_) => None,
+            })
+            .filter(|notice| wss.contains(&notice.ws.as_str()))
+            .collect();
+        (open, notices)
     }
 
     /// **Every standing set-aside mark of `wss`** (R-628, D24.6, D25.5): each mark whose last
@@ -1136,18 +1149,30 @@ impl StateRecords {
         now: jiff::Timestamp,
         keep_for: std::time::Duration,
     ) -> io::Result<super::removed::Read> {
-        let mut read = super::removed::Removed::at(&self.state).read(ws, now, keep_for)?;
-        let marks = match self.marks() {
-            Ok(marks) => marks,
+        match self.marks() {
+            Ok(marks) => self.removed_among(ws, now, keep_for, &marks),
             Err(why) => {
+                let mut read = self.removed_among(ws, now, keep_for, &[])?;
                 read.files.push(super::removed::Unread {
                     path: self.state.join(DIR),
                     why: why.to_string(),
                 });
-                return Ok(read);
+                Ok(read)
             }
-        };
+        }
+    }
+
+    /// [`Self::removed_of`] `ws`, of `marks`.
+    fn removed_among(
+        &self,
+        ws: &str,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+        marks: &[(ulid::Ulid, MarkFile)],
+    ) -> io::Result<super::removed::Read> {
+        let mut read = super::removed::Removed::at(&self.state).read(ws, now, keep_for)?;
         for (id, mark) in marks {
+            let id = *id;
             let MarkFile::Lines(lines) = mark else {
                 continue;
             };
@@ -1160,7 +1185,7 @@ impl StateRecords {
             if marked.ws != ws || !removed {
                 continue;
             }
-            let Some((at, why)) = stands_aside(&lines).filter(|(at, _)| !self.surely_gone(at))
+            let Some((at, why)) = stands_aside(lines).filter(|(at, _)| !self.surely_gone(at))
             else {
                 continue;
             };
