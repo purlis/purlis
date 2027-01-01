@@ -7,8 +7,8 @@
 #   tools/no-orphans.sh [--reap] [--grace SECONDS] -- COMMAND [ARGS...]
 #
 # A process counts as left behind when it started while COMMAND ran, belongs to this user,
-# is still alive GRACE seconds (default 5) after COMMAND exited, and is not one this script
-# started itself. Each one is named with its pid and command line, and the exit status is 1
+# is still alive GRACE seconds (default 5) after COMMAND exited and when the list is made, and
+# is not one this script started itself. Each one is named with its pid and command line, and the exit status is 1
 # even when COMMAND passed. Otherwise the exit status is COMMAND's own.
 #
 # Under GitHub Actions (`GITHUB_ACTIONS=true`) the list is also written as one `::error`
@@ -144,6 +144,15 @@ if [ "$os" = Darwin ] && [ -n "$left" ]; then
     kept="${kept}${pid}|${ppid}|${comm}|${cmd}"$'\n'
   done <<<"$left"
   left="${kept%$'\n'}"
+fi
+
+# The reads above are taken one after another, so a process that was exiting in the first can be
+# gone by the next: its program is then unread, and it would count though it is not running (a
+# macOS runner's own MusicCacheExtension did). Look once more, and leave out each pid that no
+# longer exists. One still there counts, whatever could be read of it, and a look that could not
+# be taken leaves every one counted.
+if [ -n "$left" ] && still=$(table 2>/dev/null); then
+  left=$(awk -F'|' 'NR == FNR { there[$1] = 1; next } $1 in there' <(echo "$still") <(echo "$left"))
 fi
 
 if [ -z "$left" ]; then
