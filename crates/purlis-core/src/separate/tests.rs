@@ -671,6 +671,68 @@ fn a_chat_is_told_of_no_file_that_can_run_later() {
     assert_eq!(arrived::told(&world.root).len(), 0);
 }
 
+/// A linked work tree, whose git folder `linked` has its objects in `common`, as its `commondir`
+/// says, and no git.
+fn with_a_common_folder(commondir: impl FnOnce(&Path)) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let folder = base.join("source");
+    for made in ["source", "linked", "common/objects"] {
+        std::fs::create_dir_all(base.join(made)).unwrap();
+    }
+    std::fs::write(folder.join(".git"), "gitdir: ../linked\n").unwrap();
+    commondir(&base.join("linked/commondir"));
+    (dir, folder)
+}
+
+/// What [`added::objects_of`] answers for `folder`, which has to come soon.
+fn objects_soon(folder: &Path) -> Result<Option<PathBuf>, Stopped> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let folder = folder.to_path_buf();
+    std::thread::spawn(move || tell.send(added::objects_of(&folder)));
+    told.recv_timeout(Duration::from_secs(10))
+        .expect("an answer within ten seconds")
+}
+
+#[test]
+fn a_commondir_that_is_no_regular_file_leaves_it_not_certain_at_once() {
+    let (_dir, folder) = with_a_common_folder(|at| {
+        let made = crate::forklock::status(std::process::Command::new("mkfifo").arg(at));
+        assert!(made.unwrap().success());
+    });
+    let found = objects_soon(&folder);
+    assert!(
+        matches!(found, Err(Stopped::Left(Why::NotCertain, _))),
+        "a named pipe: {found:?}"
+    );
+
+    let (_dir, folder) = with_a_common_folder(|at| {
+        let named = at.with_file_name("named");
+        std::fs::write(&named, "../common\n").unwrap();
+        std::os::unix::fs::symlink(&named, at).unwrap();
+    });
+    let found = objects_soon(&folder);
+    assert!(
+        matches!(found, Err(Stopped::Left(Why::NotCertain, _))),
+        "a link: {found:?}"
+    );
+}
+
+#[test]
+fn a_commondir_is_read_up_to_a_few_kib_and_a_longer_one_leaves_it_not_certain() {
+    let (_dir, folder) = with_a_common_folder(|at| std::fs::write(at, "../common\n").unwrap());
+    let found = objects_soon(&folder).unwrap();
+    assert_eq!(found, Some(folder.with_file_name("common").join("objects")));
+
+    let long = format!("../common{}", "\n".repeat(64 * 1024));
+    let (_dir, folder) = with_a_common_folder(|at| std::fs::write(at, long).unwrap());
+    let found = objects_soon(&folder);
+    assert!(
+        matches!(found, Err(Stopped::Left(Why::NotCertain, _))),
+        "{found:?}"
+    );
+}
+
 /// Two object folders with one file in common, and no git.
 fn in_common() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().unwrap();

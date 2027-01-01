@@ -21,6 +21,8 @@ use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use super::Why;
+use super::files::Stopped;
 use crate::held::Store;
 use crate::held::files::unheld;
 use crate::worktree::git;
@@ -31,6 +33,9 @@ const MADE_TOGETHER: Duration = Duration::from_secs(10);
 
 /// The most read of a reflog's first line.
 const FIRST_LINE: u64 = 64 * 1024;
+
+/// The most a `commondir` holds: one path.
+const COMMONDIR: u64 = 4 * 1024;
 
 /// Where a clone was made from.
 #[derive(Debug, PartialEq, Eq)]
@@ -66,8 +71,9 @@ pub(super) fn cloned_from(git: &Store) -> io::Result<From> {
 }
 
 /// The object folder of the repository whose work tree is `folder`, a linked one's among them:
-/// `None` where there is none, and an error where that cannot be read.
-pub(super) fn objects_of(folder: &Path) -> io::Result<Option<PathBuf>> {
+/// `None` where there is none, and why it is left or put off where that is not certain or cannot be
+/// read.
+pub(super) fn objects_of(folder: &Path) -> Result<Option<PathBuf>, Stopped> {
     let there = |at: io::Result<PathBuf>| match at {
         Ok(at) => Ok(Some(at)),
         Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -86,11 +92,26 @@ pub(super) fn objects_of(folder: &Path) -> io::Result<Option<PathBuf>> {
         }
         _ => return Ok(None),
     };
-    let common = match std::fs::read_to_string(git.join("commondir")) {
-        Ok(common) => git.join(common.trim_end()),
-        Err(_) => git,
+    let pointer = git.join("commondir");
+    let common = match there(std::fs::symlink_metadata(&pointer).map(|_| pointer))? {
+        None => git,
+        Some(pointer) => {
+            let named = common_folder(&pointer).ok_or(Stopped::Left(Why::NotCertain, 0))?;
+            git.join(named)
+        }
     };
-    there(std::fs::canonicalize(common.join("objects")))
+    Ok(there(std::fs::canonicalize(common.join("objects")))?)
+}
+
+/// The folder a `commondir` names: `None` where it is no regular file, no text, or longer than any
+/// path.
+fn common_folder(pointer: &Path) -> Option<String> {
+    let bytes = crate::sandbox::arrived::read_regular(pointer, COMMONDIR + 1)?;
+    if bytes.len() as u64 > COMMONDIR {
+        return None;
+    }
+    let named = String::from_utf8(bytes).ok()?;
+    Some(named.trim_end().to_owned())
 }
 
 /// Whether purlis made the clone at `repo`, in workspace `ws`, from `folder`.
