@@ -166,6 +166,7 @@ pub mod homechats;
 pub mod homenumbers;
 #[cfg(unix)]
 pub mod homeprojects;
+pub mod homereturns;
 #[cfg(unix)]
 pub mod hookchannel;
 pub mod hookreg;
