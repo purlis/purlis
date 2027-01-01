@@ -1347,10 +1347,11 @@ fn an_expired_ref_is_a_disabled_restore_with_its_hint() {
 }
 
 #[test]
-fn a_line_s_button_says_what_a_restore_of_it_would_from_two_processes() {
+fn a_line_s_button_says_what_a_restore_of_it_would_and_five_cost_what_one_does() {
     // The rule is Restore's own: each line judged is then restored, and the two agree.
     let fx = a_plane();
     let (can, _) = fx.removed("fix-a", How::Kept, 1);
+    let (_, one) = judged(&fx);
     let (moved, _) = fx.removed("fix-b", How::Kept, 2);
     let (taken, _) = fx.removed("fix-c", How::Deleted, 3);
     let (there, _) = fx.removed("fix-d", How::Kept, 4);
@@ -1362,7 +1363,10 @@ fn a_line_s_button_says_what_a_restore_of_it_would_from_two_processes() {
     std::fs::create_dir_all(fx.place("fix-d")).unwrap();
 
     let (said, ran) = judged(&fx);
-    assert!(ran <= 2, "one listing and one reading of refs, not {ran}");
+    assert_eq!(
+        ran, one,
+        "a repo's git runs no more for five lines than for one"
+    );
     assert_eq!(said.len(), 5);
     assert!(!said[&can].1);
     assert!(said[&moved].1, "its branch has commits the line did not");

@@ -118,7 +118,7 @@ fn a_line_names_the_request_s_forge_the_branch_it_merged_into_and_the_commit() {
         [tip(&here), tip(&there)],
     );
     let origin = "https://gitlab.com/acme/api.git";
-    git(&f.clone, &["remote", "set-url", "origin", origin]);
+    git(&f.clone, &["remote", "add", "origin", origin]);
     let [ours, theirs] = heads.clone();
     let ask = move |_: &str, _: &str, branch: &str| {
         let (number, head, base) = match branch {
