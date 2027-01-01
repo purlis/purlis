@@ -613,10 +613,16 @@ impl std::fmt::Display for AtRisk {
 /// uncommitted changes" makes a clone charter could not look at indistinguishable from one it
 /// looked at and found empty — and then deletes it.
 ///
-/// **Every repository in the folder, not only the workspace's clones.** One beside the repo of
-/// its name in `repos/`, and one in `repos/` under a name purlis keeps, are no clones
-/// ([`crate::repos::clones`]), and the delete takes them all the same.
+/// **More than the workspace's clones** ([`crate::repos::clones`]): a repository beside the repo of
+/// its name in `repos/`, and one in `repos/` under a name purlis keeps, go with the folder all the
+/// same. Not every repository: one whose folder's name starts with a dot, a bare one, and one
+/// whose `.git` is a file are not read (#11209).
 pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
+    work_at_risk_by(root, ws, lost::Proofs::New)
+}
+
+/// [`work_at_risk`], by `proofs` of what is on a remote already.
+pub(crate) fn work_at_risk_by(root: &Path, ws: &str, proofs: lost::Proofs) -> Vec<AtRisk> {
     use crate::repofolder::{self, Git, Layout, REPOS};
     let read = crate::repos::clones(root, ws)
         .and_then(|found| Ok((found, repofolder::holdings(root, ws)?)));
@@ -643,7 +649,7 @@ pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
         out.push(at_risk(&what, format!("could not be read — {}", said.why)));
     }
     for repo in &found.repos {
-        out.extend(clone_at_risk(root, ws, repo, &repo.name, &gone));
+        out.extend(clone_at_risk(root, ws, repo, &repo.name, &gone, proofs));
     }
     let beside = walked.shadowed.iter().map(|row| {
         let name = &row.repo.name;
@@ -656,7 +662,9 @@ pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
         .map(|row| (row, format!("{REPOS}/{}", row.repo.name)));
     for (row, called) in beside.chain(kept) {
         match row.git {
-            Git::Directory => out.extend(clone_at_risk(root, ws, &row.repo, &called, &gone)),
+            Git::Directory => {
+                out.extend(clone_at_risk(root, ws, &row.repo, &called, &gone, proofs))
+            }
             Git::Link => out.push(at_risk(&called, "could not be read — its .git is a link")),
             // A worktree of some other repository, which keeps its commits.
             Git::File => {}
@@ -690,10 +698,11 @@ pub(crate) fn clone_at_risk(
     repo: &crate::repos::Repo,
     name: &str,
     gone: &Path,
+    proofs: lost::Proofs,
 ) -> Vec<AtRisk> {
     // First, and of its own `.git`: where that is broken, a repository above the clone answers
     // the plain questions below.
-    let held = match lost::with_clone(&repo.path, gone) {
+    let held = match lost::with_clone(&repo.path, gone, proofs) {
         Ok(held) => held,
         Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
     };

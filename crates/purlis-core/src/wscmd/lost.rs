@@ -46,10 +46,23 @@ const LOOKED_FOR: usize = 50;
 const LOOKED_FOR_WITHIN: Duration = Duration::from_secs(10);
 
 /// Each commit whose change was shown to be in another, with that other: true of the two for
-/// ever. **Kept so that reading again only ever gets further.** A removal is refused where a
-/// line is new since the person was asked, and a slow machine that proved another few branches
-/// each time would otherwise refuse without end.
+/// ever. **Kept so that a press is answered from the reading it was asked by** ([`Proofs::Kept`]):
+/// a removal is refused where a line is new since the person was asked, and a reading that
+/// proved fewer branches than the first, or others, would refuse over nothing new.
 static SHOWN: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(Mutex::default);
+
+/// Which proofs that a branch's work is on a remote a reading goes by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proofs {
+    /// Those kept, and new ones: to ask the person.
+    New,
+    /// Only those kept: to do what the person answered. A branch no earlier reading showed to be
+    /// on a remote is named, so one that was committed to since is.
+    Kept,
+    /// None: for a submodule, whose history is read by its git directory alone, which the proof
+    /// is not.
+    Not,
+}
 
 /// One thing that would cease to exist.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,10 +79,10 @@ pub(crate) struct Lost {
 /// **Everything that would cease to exist with `clone`**, beyond what is uncommitted in it and
 /// in its folders; or, where git did not answer, why. Never an empty list for that. `gone` is
 /// the folder being deleted, `clone` or one it is in: a remote in there goes too.
-pub(crate) fn with_clone(clone: &Path, gone: &Path) -> Result<Vec<Lost>, String> {
+pub(crate) fn with_clone(clone: &Path, gone: &Path, proofs: Proofs) -> Result<Vec<Lost>, String> {
     let git_dir = clone.join(".git");
     // Named, so a broken `.git` is not answered by a repository above it.
-    let mut out = in_repository(clone, &["--git-dir=.git"], &git_dir, gone, true)?;
+    let mut out = in_repository(clone, &["--git-dir=.git"], &git_dir, gone, proofs)?;
     for (name, module) in submodules(&git_dir)? {
         let unread = |why: String| format!("its submodule {name}: {why}");
         let of_it = |said: String| Lost {
@@ -82,7 +95,7 @@ pub(crate) fn with_clone(clone: &Path, gone: &Path) -> Result<Vec<Lost>, String>
         if uncommitted_in(&module, &here).map_err(unread)? {
             out.push(of_it("uncommitted changes".to_owned()));
         }
-        let held = in_repository(&module, &here, &module, gone, false).map_err(unread)?;
+        let held = in_repository(&module, &here, &module, gone, Proofs::Not).map_err(unread)?;
         out.extend(held.into_iter().map(|lost| of_it(lost.said)));
     }
     Ok(out)
@@ -101,21 +114,24 @@ struct Tip {
     folder: Option<PathBuf>,
 }
 
-/// What one repository alone holds. `named` is what names it to git, before the verb, and
-/// `proves` whether a branch is looked for on the remote by what it changes: a submodule's
-/// history is read by its git directory alone, which that proof is not.
+/// What one repository alone holds. `named` is what names it to git, before the verb.
 fn in_repository(
     dir: &Path,
     named: &[&str],
     git_dir: &Path,
     gone: &Path,
-    proves: bool,
+    proofs: Proofs,
 ) -> Result<Vec<Lost>, String> {
     let refs = Refs::read(dir, named, gone)?;
     let tips = tips(dir, named, &refs)?;
     let graph = Graph::on_no_remote(dir, named, git_dir, &tips, &refs)?;
     let mut out = Vec::new();
-    let left = not_shown_to_be_there(dir, &graph, &tips, &refs, proves);
+    let known = match proofs {
+        Proofs::Not => HashSet::new(),
+        Proofs::New | Proofs::Kept => refs.known(dir, named, &tips),
+    };
+    let proves = proofs == Proofs::New;
+    let left = not_shown_to_be_there(dir, &graph, &tips, &refs, &known, proves);
     let mut seen = HashSet::new();
     let mut rest = Vec::new();
     let mut plain = 0;
@@ -166,7 +182,8 @@ fn in_repository(
     Ok(out)
 }
 
-/// The tips to name: the ends, less each whose work is on a remote under other commits. A branch
+/// The tips to name: the ends, less each whose work is on a remote under other commits, which is
+/// `known` already or, where it `proves`, looked for. A branch
 /// below one of those is then an end itself, and answers for itself: it can hold a version that
 /// the branch above it rewrote before that was merged.
 fn not_shown_to_be_there<'a>(
@@ -174,6 +191,7 @@ fn not_shown_to_be_there<'a>(
     graph: &Graph,
     tips: &'a [Tip],
     refs: &Refs,
+    known: &HashSet<String>,
     proves: bool,
 ) -> Vec<&'a Tip> {
     let began = Instant::now();
@@ -182,11 +200,11 @@ fn not_shown_to_be_there<'a>(
     loop {
         let ends = graph.ends(&waiting);
         let mut there = HashSet::new();
-        for tip in ends.iter().filter(|_| proves) {
-            let may = looked.len() < LOOKED_FOR && began.elapsed() < LOOKED_FOR_WITHIN;
-            let known = refs.is_known_to_have(tip);
-            if known || may && looked.insert(tip.sha.as_str()) && refs.has_the_work_of(dir, tip) {
-                there.insert(tip.sha.as_str());
+        for tip in &ends {
+            let sha = tip.sha.as_str();
+            let may = proves && looked.len() < LOOKED_FOR && began.elapsed() < LOOKED_FOR_WITHIN;
+            if known.contains(sha) || may && looked.insert(sha) && refs.has_the_work_of(dir, tip) {
+                there.insert(sha);
             }
         }
         if there.is_empty() {
@@ -385,11 +403,42 @@ impl Refs {
         first
     }
 
-    /// Whether an earlier reading showed that the change `tip` makes is on a remote.
-    fn is_known_to_have(&self, tip: &Tip) -> bool {
-        let shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
-        let has = |target: &&str| shown.contains(&(tip.sha.clone(), (*target).to_owned()));
-        self.looked_in(tip).iter().any(has)
+    /// The `tips` whose change an earlier reading showed to be in a commit that is still in a
+    /// remote's history: the remote may have gained others since, as each fetch brings.
+    fn known(&self, dir: &Path, named: &[&str], tips: &[Tip]) -> HashSet<String> {
+        let ours: HashSet<&str> = tips.iter().map(|tip| tip.sha.as_str()).collect();
+        let kept: Vec<(String, String)> = {
+            let shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+            let of_ours = |(tip, _): &&(String, String)| ours.contains(tip.as_str());
+            shown.iter().filter(of_ours).cloned().collect()
+        };
+        let now: HashSet<&str> = self.remotes.iter().map(|(sha, _)| sha.as_str()).collect();
+        let moved = kept.iter().map(|(_, target)| target.as_str());
+        let moved: HashSet<&str> = moved.filter(|target| !now.contains(target)).collect();
+        // git lists each of them that no remote's branch reaches, and where it does not answer
+        // none of them counts.
+        let mut off: Option<String> = Some(String::new());
+        if !moved.is_empty() {
+            let mut from: String = moved.iter().map(|sha| format!("{sha}\n")).collect();
+            from.extend(now.iter().map(|sha| format!("^{sha}\n")));
+            let argv: Vec<&str> = named
+                .iter()
+                .chain(&["rev-list", "--stdin"])
+                .copied()
+                .collect();
+            off = git::run_with_input(dir, &argv, from.into_bytes(), git::READ)
+                .ok()
+                .filter(|ran| ran.code == Some(0))
+                .map(|ran| String::from_utf8_lossy(&ran.out).into_owned());
+        }
+        let off: Option<HashSet<&str>> = off.as_ref().map(|off| off.lines().collect());
+        let stays = |target: &str| {
+            now.contains(target) || off.as_ref().is_some_and(|off| !off.contains(target))
+        };
+        kept.iter()
+            .filter(|(_, target)| stays(target))
+            .map(|(tip, _)| tip.clone())
+            .collect()
     }
 
     /// Whether the change `tip` makes is on a remote under other commits.

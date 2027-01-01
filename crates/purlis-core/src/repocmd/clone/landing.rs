@@ -42,6 +42,7 @@ use crate::forge::{self, Forge};
 use crate::guest;
 use crate::rewrite::Lock;
 use crate::worktree::{confine, git};
+use crate::wscmd::lost;
 
 /// A test's stand-in forge: `-c` settings for its git, the stall limit it waits out, and a script
 /// to run in git's place, with the folder to clone into and this try's settings as `$1` and `$2`.
@@ -514,7 +515,7 @@ pub(super) fn unfinished(dest: &Path) -> bool {
     // A HEAD that names no commit is not a repository with none: a branch beside it can hold
     // work, and this folder is about to be deleted (#11201).
     holds_only(dest, "", &own)
-        && crate::wscmd::lost::with_clone(dest, dest).is_ok_and(|held| held.is_empty())
+        && lost::with_clone(dest, dest, lost::Proofs::New).is_ok_and(|held| held.is_empty())
 }
 
 /// Whether `folder`, `rel` below the checkout, holds nothing but `own` and folders of it.

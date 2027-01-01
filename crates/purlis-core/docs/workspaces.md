@@ -476,8 +476,10 @@ both.
   name the clone.
 - **`purlis workspace remove`** checks every clone and every piece before it deletes anything.
   It refuses over uncommitted changes, stashes, and commits that no remote branch in the clone
-  has, on any branch or on none, and names each. It reads every repository in the workspace's
-  folder, one beside the repo of its name in `repos/` too, and names one it could not read. `--force` removes the workspace anyway and says what went.
+  has, on any branch or on none, and names each. It reads the workspace's clones and
+  any repository beside the repo of its name in `repos/`, and names one it could not read. A
+  repository in a folder whose name starts with a dot, a bare one, and one whose `.git` is a file
+  are not read. `--force` removes the workspace anyway and says what went.
   It also takes purlis's files out of every piece. It is refused,
   `--force` or not, while a chat is running in the workspace, as a rename is.
 

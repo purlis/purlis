@@ -171,7 +171,13 @@ pub(crate) fn remove_unless_running(
         return Removal::just(1);
     }
 
-    let risky = wscmd::work_at_risk(root, name);
+    // The answer is held against the reading it was given to, so it is read by the same proofs: a
+    // branch that reading had not shown to be on a remote, and named, must not change the list.
+    let proofs = match discard {
+        Discard::Shown(_) => wscmd::lost::Proofs::Kept,
+        Discard::Nothing | Discard::Everything => wscmd::lost::Proofs::New,
+    };
+    let risky = wscmd::work_at_risk_by(root, name, proofs);
     let joined = || {
         let each: Vec<&str> = risky.iter().map(|risk| risk.said.as_str()).collect();
         each.join("; ")

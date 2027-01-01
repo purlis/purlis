@@ -787,18 +787,23 @@ fn at_risk(world: &World) -> Vec<String> {
     said
 }
 
+/// The workspace's repo is `repos/svc` from now on, which holds nothing of its own: `svc` beside
+/// it is no clone of the workspace's, and neither is `repos/memory`, a name purlis keeps.
+fn with_a_repo_of_the_same_name_in_repos(w: &World) {
+    let repos = "project/workspaces/beta/repos";
+    std::fs::create_dir_all(w.at(repos)).unwrap();
+    w.cloned("remote.git", &format!("{repos}/svc"));
+    w.cloned("remote.git", &format!("{repos}/memory"));
+}
+
 #[test]
-fn every_repository_in_the_workspace_is_read_and_not_only_its_clones() {
+fn a_repository_that_is_no_clone_of_the_workspace_is_read_all_the_same() {
     let world = World::new();
-    let beta = "project/workspaces/beta";
-    std::fs::create_dir_all(world.at(&format!("{beta}/repos"))).unwrap();
-    // The repo is `repos/svc`, which holds nothing of its own; `svc` beside it is no clone of
-    // the workspace's, and neither is a repository in `repos/` under a name purlis keeps.
-    world.cloned("remote.git", &format!("{beta}/repos/svc"));
-    world.cloned("remote.git", &format!("{beta}/repos/memory"));
+    with_a_repo_of_the_same_name_in_repos(&world);
     assert_eq!(at_risk(&world), [""; 0]);
 
-    let task = world.at(&format!("{beta}/.worktrees/svc/task"));
+    let world = World::new();
+    let task = world.at("project/workspaces/beta/.worktrees/svc/task");
     let path = task.to_str().unwrap();
     git(
         &world.clone(),
@@ -808,7 +813,8 @@ fn every_repository_in_the_workspace_is_read_and_not_only_its_clones() {
     git(&world.clone(), &["switch", "-qc", "fix-login"]);
     commit(&world.clone(), "b");
     std::fs::write(world.clone().join("README.md"), "changed\n").unwrap();
-    commit(&world.at(&format!("{beta}/repos/memory")), "c");
+    with_a_repo_of_the_same_name_in_repos(&world);
+    commit(&world.at("project/workspaces/beta/repos/memory"), "c");
 
     let (done, said) = over(&world.root(), wscmd::remove::Discard::Nothing);
 
@@ -823,6 +829,9 @@ fn every_repository_in_the_workspace_is_read_and_not_only_its_clones() {
             "svc beside repos/svc: 1 commit on fix-login that no remote branch here has",
             "svc beside repos/svc: uncommitted changes",
             "svc/task: 1 commit on task that no remote branch here has",
+            // purlis runs git in a folder below `.worktrees/svc` only where it was cut from
+            // `repos/svc`, so what is uncommitted in this one is not known.
+            "svc/task: could not be checked for uncommitted changes",
         ]
     );
 }
@@ -880,6 +889,96 @@ fn a_remote_that_goes_with_the_clone_holds_nothing_for_it() {
             Way::Repo => assert_eq!(done.code, 0, "{said:?}"),
         }
     }
+}
+
+#[test]
+fn one_question_and_one_press_remove_a_workspace_with_more_merged_branches_than_are_looked_for() {
+    // Each reading looks for 50 (#11208). Were the press to look for the next 50, the list it is
+    // held against would be another one, and it would be refused over nothing new.
+    use wscmd::remove::Discard;
+    let world = World::new();
+    let (clone, seed) = (world.clone(), world.at("seed"));
+    for nth in 1..=110 {
+        let lane = format!("lane-{nth:03}");
+        git(&clone, &["switch", "-qc", &lane, "main"]);
+        commit(&clone, &lane);
+        std::fs::copy(clone.join(&lane), seed.join(&lane)).unwrap();
+    }
+    git(&clone, &["switch", "-q", "main"]);
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-qm", "all of them (#1)"]);
+    git(&seed, &["push", "-q", "origin", "main"]);
+    git(&clone, &["fetch", "-q", "origin"]);
+    git(&clone, &["remote", "set-head", "origin", "main"]);
+
+    let (asked, said) = over(&world.root(), Discard::Nothing);
+    let shown = named(&asked);
+    // More are left than one more reading would look for.
+    let left: usize = shown
+        .iter()
+        .filter_map(|line| line.split(' ').nth(1)?.parse::<usize>().ok())
+        .sum();
+    assert!(asked.code == 2 && left > 50, "{said:?}");
+
+    let (gone, said) = over(&world.root(), Discard::Shown(&shown));
+
+    assert_eq!(gone.code, 0, "{said:?}");
+    assert!(!clone.exists());
+}
+
+/// `fix-login` squash-merged and so not named, and `wip` with a commit of its own; with what the
+/// person was shown.
+fn asked_over_wip_beside_a_merged_branch(w: &World) -> Vec<String> {
+    a_sent_branch(w, &["a"]);
+    w.lands("a");
+    gone_from_the_remote(w, "fix-login");
+    git(&w.clone(), &["remote", "set-head", "origin", "main"]);
+    git(&w.clone(), &["switch", "-qc", "wip"]);
+    commit(&w.clone(), "b");
+    let (asked, _) = over(&w.root(), wscmd::remove::Discard::Nothing);
+    let shown = named(&asked);
+    assert_eq!(
+        shown,
+        ["svc: 1 commit on wip that no remote branch here has"]
+    );
+    shown
+}
+
+#[test]
+fn a_fetch_between_the_question_and_the_press_does_not_refuse_the_press() {
+    let world = World::new();
+    let shown = asked_over_wip_beside_a_merged_branch(&world);
+    // The remote's `main` is another commit now, with what `fix-login` changed in its history.
+    std::fs::write(world.at("seed/a"), "changed since\n").unwrap();
+    git(&world.at("seed"), &["commit", "-qam", "later"]);
+    git(&world.at("seed"), &["push", "-q", "origin", "main"]);
+    git(&world.clone(), &["fetch", "-q", "origin"]);
+
+    let (gone, said) = over(&world.root(), wscmd::remove::Discard::Shown(&shown));
+
+    assert_eq!(gone.code, 0, "{said:?}");
+}
+
+#[test]
+fn a_merged_branch_committed_to_after_the_question_refuses_the_press() {
+    let world = World::new();
+    let shown = asked_over_wip_beside_a_merged_branch(&world);
+    git(&world.clone(), &["switch", "-q", "fix-login"]);
+    commit(&world.clone(), "since");
+
+    let (again, said) = over(&world.root(), wscmd::remove::Discard::Shown(&shown));
+
+    assert_eq!(again.code, 2, "{said:?}");
+    assert!(world.clone().exists());
+    let mut names = named(&again);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "svc: 1 commit on wip that no remote branch here has",
+            "svc: 2 commits on fix-login that no remote branch here has",
+        ]
+    );
 }
 
 #[test]

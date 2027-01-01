@@ -83,7 +83,7 @@ pub fn drop_repo(root: &Path, ws: &str, repo: &str, say: Sink) -> Removal {
             );
         }
     }
-    let risky = wscmd::clone_at_risk(root, ws, &held, repo, &held.path);
+    let risky = wscmd::clone_at_risk(root, ws, &held, repo, &held.path, wscmd::lost::Proofs::New);
     if !risky.is_empty() {
         let joined: Vec<String> = risky.iter().map(ToString::to_string).collect();
         say(Say::Fail(
