@@ -89,9 +89,10 @@ function Asker({ ask }: { ask: Ask }) {
     <>
     {nth > 1 && <p className="n-nth" data-heard="">{nth === 2 ? "2nd" : nth === 3 ? "3rd" : `${nth}th`} time in this chat</p>}
     <p className="n-asker" data-heard="">
-      {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}{placeOf(s, chat) && <span className="n-asker-ws">in {chat.ws}</span>}</> : <span>This project</span>}
+      {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{holds(ask) > 0 && <span className="n-holds"><span className="sr-only">Holds {holds(ask)} {holds(ask) === 1 ? "chat" : "chats"}, </span><span aria-hidden="true">holds {holds(ask)}, </span></span>}{waited(ask.since)}</span>}
     </p>
+    {chat && !ask.same && placeOf(s, chat) && <p className="n-asker-place" data-heard=""><span className="n-asker-ws">in {chat.ws}</span></p>}
     {chat && by && <p className="n-asker-place" data-heard=""><span>for {plain(by.name)}</span></p>}
     </>
   );

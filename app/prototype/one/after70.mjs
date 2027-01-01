@@ -123,10 +123,12 @@ await part("names", async ({ page, wait }) => {
   const bar = await page.evaluate(() => { const at = (one) => { const el = document.querySelector(one), box = el?.getBoundingClientRect(); return { says: el?.innerText.trim(), left: box?.left, weight: el && getComputedStyle(el).fontWeight }; }; return { title: at(".w-title-name .w-project"), root: at(".w-root"), first: at(".w-workspaces .w-ws") }; });
   ok(bar.title.says === "lantern" && Number(bar.title.weight) < 500 && bar.title.left < bar.root.left && bar.root.left < bar.first.left, "70.5 the project's name stands first, quiet, then the house, then the workspaces", bar);
   ok(bar.root.says === "Project root", "70.5 the house is called Project root in the title bar", bar);
+  const fits = await page.evaluate(() => { const button = document.querySelector(".w-title-name button").getBoundingClientRect(), name = document.querySelector(".w-title-name .w-project"); return { button: button.width, name: name.scrollWidth, shown: name.clientWidth }; });
+  ok(fits.button >= fits.name && fits.shown >= fits.name, "70.5 the name's button is as wide as the name", fits);
   await page.locator(".w-title-name button").click(); await wait(300);
   const rows = await page.getByRole("menuitem").allInnerTexts(); ok(rows.some((one) => /^Save all/.test(one.trim())) && rows.some((one) => /^Close the project/.test(one.trim())), "70.5 a press on the name opens the project's menu", rows);
   await page.keyboard.press("Escape"); await wait(200);
-  await page.evaluate(() => window.whole.set((s) => ({ chats: Object.fromEntries(Object.entries(s.chats).filter(([, one]) => one.ws !== "Project root")), order: s.order.filter((id) => s.chats[id]?.ws !== "Project root") })));
+  await page.evaluate(() => window.whole.set((s) => ({ chats: Object.fromEntries(Object.entries(s.chats).filter(([, one]) => one.ws !== "Project root")), order: s.order.filter((id) => s.chats[id]?.ws !== "Project root"), tabs: s.tabs.filter((one) => one.ws !== "Project root") })));
   await page.locator(".w-root").click(); await wait(600);
   const stage = await page.locator(".w-start").first().innerText().catch(() => "");
   ok(/^Project root: for work on the project itself, outside every workspace\./.test(stage.trim()), "70.6 the empty house says first what it is", stage);

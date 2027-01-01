@@ -42,8 +42,8 @@ if (!process.env.PLANT) {
         await page.mouse.move(700, 880);
       }
     }
-    ok(ids.length > 5 && without.length === 0, "no answer of any card counts within 500 ms of a move", without);
-    const no = card(page, "permission-2").locator("button[data-no]"); await card(page, "permission-2").click().catch(() => undefined); await no.scrollIntoViewIfNeeded(); await page.waitForTimeout(900); await no.click(); await page.waitForTimeout(900);
+    ok(ids.length > 5 && without.length === 0, "no answer of any card counts right after a move", without);
+    const no = card(page, "permission-2").locator("button[data-no]"); await card(page, "permission-2").click().catch(() => undefined); await no.scrollIntoViewIfNeeded(); await page.waitForTimeout(2100); await no.click(); await page.waitForTimeout(900);
     ok(await page.evaluate(() => !window.notices.get().asks.some((one) => one.id === "permission-2")), "a No that stands still counts", null); ok(errors.length === 0, `errors ${errors.length}`, errors[0]); await browser.close();
   }
   { // 4. After the changes were read the card keeps the way to them, and what Push costs.

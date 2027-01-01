@@ -29,7 +29,7 @@ import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
 import { goBack, hold, keyTo } from "./place";
-import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work, askedIn } from "./queue";
+import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work, askedIn, resting } from "./queue";
 import { switches } from "./switches";
 import { finders, Term, terms, type Program } from "./Term";
 
@@ -231,7 +231,7 @@ function LineSays({ ask, work, trouble, other }: { ask: Ask; work?: Work; troubl
   const sign = useSign(ask.id), chat = useAll().chats[ask.chat ?? ""], { theme } = useLook();
   return (
     <span className="n-line-what">
-      {phase === "marked" || sign ? <Busy /> : trouble || !chat ? <Shape state={trouble ? "failed" : "needs"} alone /> : <Mark who={chat.who} state="needs" theme={theme} />}
+      {phase === "marked" || sign ? <Busy /> : trouble || !chat ? <Shape state={trouble ? "failed" : "needs"} alone /> : <Mark who={chat.who} state={resting(ask) ? "idle" : "needs"} theme={theme} />}
       <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <>{changed && <b>Changed: </b>}<Breaks text={ask.short} /></>}{other && !work && <small className="n-line-other">Its terminal asks about something else first: <Breaks text={other.command ?? other.short} /></small>}</span>
     </span>
   );
