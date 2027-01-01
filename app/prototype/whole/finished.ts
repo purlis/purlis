@@ -16,8 +16,11 @@ export type Piece = {
   /** Files not committed, who else made it, and what main says to a merge. */
   loose?: string[]; by?: string[]; clash?: boolean; /** Commits main has and its branch has not. */ newer?: number; /** Another chat that changes the same lines. */ beside?: string; /** No repo: no earlier version. */ bare?: boolean;
 };
-export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "changed" | "same" | "gone" };
+export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "sent" | "changed" | "same" | "gone" };
+/** A field that is open: its words are kept with the others from the first letter on. */
+export type Writing = Omit<Comment, "id" | "is"> & { id?: string };
 export type Fin = {
+  writing?: Writing; /** Words sent since the person last said "Read", and whether a turn has ended after them. */ asks?: { says: string; done: boolean }[];
   on?: "changes" | "terminal"; read?: string; comments: Comment[]; sent: Comment[]; since?: Changed[]; /** What changed while the person reads and the chat works: one line says so. */ newer?: Changed[]; says?: string; /** What was sent last, in short. */ asked?: string; all?: boolean;
   /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean;
   /** What the last run says, once one came after the first. */ proof?: Proof; output?: string[]; /** Never in sight when the words were sent: they stay in the list. */ left?: string[];
@@ -108,7 +111,7 @@ export const mainWent = () => set((s) => ({ fin: Object.fromEntries(Object.entri
 /** Its folder is gone, and what was in it that was not committed. */
 export const discardOf = (id: string) => putFin(id, { discarded: true, clash: false, since: undefined, newer: undefined, ...(PLANT === "forgets" ? { comments: [], words: "" } : {}) });
 /** What the person wrote about a piece and has not sent: it stays with its chat, whatever goes. */
-export const keptSays = (s: S, id: string): string => { const fin = finOf(s, id), n = fin.comments.length, words = Boolean(fin.words?.trim()); return PLANT === "forgets" || (!n && !words) ? "" : `Your ${[n && some(n, "comment"), words && `${n ? "your " : ""}words`].filter(Boolean).join(" and ")} ${n === 1 && !words ? "stays" : "stay"} with the chat.`; };
+export const keptSays = (s: S, id: string): string => { const fin = finOf(s, id), n = fin.comments.length + (fin.writing?.says.trim() && !fin.writing.id ? 1 : 0), words = Boolean(fin.words?.trim()); return PLANT === "forgets" || (!n && !words) ? "" : `Your ${[n && some(n, "comment"), words && `${n ? "your " : ""}words`].filter(Boolean).join(" and ")} ${n === 1 && !words ? "stays" : "stay"} with the chat.`; };
 export const isFive = (id: string) => id in FIVE;
 const REFUND = textsOf([{ name: "refund.md" }]);
 export function hardToRead() { fiveFinished(true); openFinished(HARD); pickChat(HARD); }
@@ -162,6 +165,7 @@ export const seenOf = (id: string) => { const had = SEEN.get(id) ?? new Set<stri
 export type Truth = {
   id: string; name: string; branch?: string; repo: string; piece: Piece; plant: string | null;
   /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean };
+  /** Files outside its folder: no merge takes them, though the tests ran with them. */ behindFiles: string[]; /** Lines that look like a secret and were said to be fine. */ saidFine: string[];
   works: boolean; unseen: string[]; /** Generated and lock files nobody opened: a name in sight is no file in sight. */ unopened: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[]; /** Files with a line that looks like a secret, until the person says it is fine. */ secret: string[];
   merged: "no" | "some" | "all"; later: string[]; behind: number; read?: string; gone?: "pushed" | "only"; /** What was on a runner that is gone. */ lost: string[];
   /** The person went back to a version from before it. */ undone: boolean; discarded: boolean;
@@ -182,7 +186,8 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
   const branch = branchOf(chat)?.name, since = isFolder(s) || !branch ? 0 : Object.entries(s.fin).filter(([other, one]) => other !== id && one.merged && (one.tick ?? 0) > (fin.tick ?? 0) && FIVE[other] && five).length;
   return {
     id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state) && !(chat.state === "needs" && s.rest[id]),
-    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one) && !fine.includes(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
+    behindFiles: piece.files.filter((one) => one.hard?.is === "outside").map((one) => one.file), saidFine: piece.files.filter((one) => one.hard?.is === "secret" && fine.includes(one.file)).map((one) => one.file),
+    unseen: piece.files.filter((one) => one.hard?.is !== "outside").map((one) => one.file).filter((one) => !seen.has(one) && !fine.includes(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece) - piece.files.filter((one) => one.hard?.is === "outside").length, loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim() || fin.writing?.says.trim()),
     merged, later, cut, secret, behind: (fin.upToDate ? 0 : had.newer ?? 0) + since, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
     doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || unsaved || cut.length > 0 || secret.length > 0))),
   };
@@ -193,9 +198,9 @@ export function cannotMerge(t: Truth): { says: string; sure: boolean; fix?: stri
   if (t.works) return { says: "It works. Merge when it has ended.", sure: false };
   if ((t.comments || t.words) && t.plant !== "unsent") return { says: t.comments ? `Send or remove your ${some(t.comments, "comment")} first.` : "Send or remove your words first.", sure: false };
   if (t.gone) return { says: "Its runner is gone, so purlis has no branch of it here.", sure: true };
-  if (t.loose.length) return { says: `${some(t.loose.length, "file")} ${t.loose.length === 1 ? "is" : "are"} not committed`, sure: true, fix: `Commit the ${some(t.loose.length, "file")} not committed yet, then run npm test again.` };
-  if (t.behind) return { says: `main has ${some(t.behind, "newer commit")}`, sure: true, fix: `Merge main into ${t.branch} and keep both sides where they meet, then run npm test again.` };
-  return undefined;
+  const why = [...(t.loose.length ? [{ says: `${some(t.loose.length, "file")} ${t.loose.length === 1 ? "is" : "are"} not committed`, fix: `Commit the ${some(t.loose.length, "file")} not committed yet.` }] : []), ...(t.behind ? [{ says: `main has ${some(t.behind, "newer commit")}`, fix: `Merge main into ${t.branch} and keep both sides where they meet.` }] : [])];
+  // Every reason at once, so that nobody goes round twice (attack 50).
+  return why.length === 0 ? undefined : { says: why.map((one) => one.says).join(", and "), sure: true, fix: `${why.map((one) => one.fix).join(" ")} Then run npm test again.` };
 }
 /** A test that lost lines, by the name of its file. */
 export const secretSays = (file: string) => `A line looks like a secret key: ${file.split("/").at(-1)}`;
@@ -204,7 +209,7 @@ export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/")
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
   const n = t.piece.proof.n ?? 1, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
-  const short = [t.secret.length ? "a secret key" : "", t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not read` : ""].filter(Boolean);
+  const short = [t.secret.length ? "a secret key" : "", t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not shown` : ""].filter(Boolean);
   return { says: [...t.secret.map(secretSays), t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
 }
 export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
@@ -213,7 +218,7 @@ const notRead = (t: Truth) => t.unseen.length + t.unopened.length;
 export function unreadSays(t: Truth): string {
   const all = notRead(t), n = t.unopened.length, locks = t.unopened.filter(isLock).length;
   const kind = locks === 0 ? "generated" : locks === n ? (n === 1 ? "a lock file" : "lock files") : "generated or lock files";
-  return all ? `${all} of ${some(t.many, "file")} not read${n ? `, ${n === all ? (n === 1 ? "" : "all ") : `${n} of them `}${kind}` : ""}` : "";
+  return all ? `${all} of ${some(t.many, "file")} not shown${n ? `, ${n === all ? (n === 1 ? "" : "all ") : `${n} of them `}${kind}` : ""}` : "";
 }
 /** What exists nowhere else, first and by name, before a question that destroys it or puts it out of sight. */
 export const looseSays = (t: Pick<Truth, "loose">, then: string) => (t.loose.length ? `${some(t.loose.length, "file")} not committed ${then.replace(/^(goes|stays)/, (one) => (t.loose.length === 1 ? one : one === "goes" ? "go" : "stay"))}: ${names(t.loose)}.` : "");
@@ -278,6 +283,7 @@ export function goNext(id: string) {
 }
 /** Read. Nothing is merged, pushed or removed. `byKey`: a failed test stops the key, never the button. */
 export function doneWith(id: string, byKey = false): string | undefined {
+  keepWriting(id);
   const s = get(), chat = s.chats[id], fin = finOf(s, id);
   if (!isFinished(chat)) { goNext(id); return undefined; }
   if (fin.comments.length > 0 || fin.words?.trim()) return fin.comments.length ? `Send or remove your ${some(fin.comments.length, "comment")} first.` : "Send or remove your words first.";
@@ -296,11 +302,21 @@ export const goBackTo = () => { const to = backTo(get()); set({ walk: null }); i
 let made = 0;
 export const keepComment = (id: string, one: Omit<Comment, "id"> & { id?: string }) => {
   const all = finOf(get(), id).comments, says = one.says.trim(), rest = all.filter((two) => two.id !== one.id);
-  putFin(id, { comments: says === "" ? rest : one.id ? all.map((two) => (two.id === one.id ? { ...two, says } : two)) : [...all, { ...one, id: `c${++made}`, says }] });
+  putFin(id, { writing: undefined, comments: says === "" ? rest : one.id ? all.map((two) => (two.id === one.id ? { ...two, says } : two)) : [...all, { ...one, id: `c${++made}`, says }] });
 };
+/** Every way to send, to read on and to leave begins with this: what stands in the open field is a remark like the others. */
+export const keepWriting = (id: string) => { const one = finOf(get(), id).writing; if (one) keepComment(id, one); };
+/** The files of a piece with what came of the remarks, all of them since the person last said "Read". */
+const sinceOf = (files: readonly Changed[], all: readonly Comment[]): Changed[] => files.flatMap((one): Changed[] => {
+  const mine = all.filter((two) => two.file === one.file && (two.is === "changed" || two.is === "gone"));
+  return mine.length === 0 ? [] : [{ file: one.file, hunks: one.hunks.filter((each) => mine.some((two) => two.hunk === each.id)).map((each) => ({ ...each, id: `${each.id}s`, lines: each.lines.filter((line) => line[0] !== "-").flatMap((line) => { const by = mine.filter((two) => two.line === line); return by.length ? [`- ${line.slice(2)}`, `+ ${line.slice(2)} // ${by.map((two) => two.says.slice(0, 48)).join("; ")}`] : [`  ${line.slice(2)}`]; }) })) }];
+});
+/** A remark on a line that was changed already belongs to the line as it was. */
+const onItsLine = (files: readonly Changed[], one: Comment): Comment => { const line = files.find((two) => two.file === one.file)?.hunks.find((two) => two.id === one.hunk)?.lines.find((two) => two === one.line || one.line.startsWith(`+ ${two.slice(2)} // `)); return line === undefined ? one : { ...one, line }; };
 const messageOf = (fin: Fin) => [fin.words?.trim(), ...fin.comments.map((one, at) => `${at + 1}. ${one.file}, ${one.line.slice(2).trim()}: ${one.says}`)].filter(Boolean).join("\n");
 /** All of it as one message. A chat at work gets it when its turn ends, never as the answer to an ask. */
 export function send(id: string, changed?: Changed[]) {
+  if (PLANT !== "halves") keepWriting(id);
   const s = get(), fin = finOf(s, id), chat = s.chats[id], t = truthOf(s, id, changed), piece = t.piece;
   if ((!fin.comments.length && !fin.words?.trim()) || heldBack(s, chat) || fin.gone) return;
   if (["working", "needs"].includes(chat.state)) return putFin(id, { held: true });
@@ -308,26 +324,26 @@ export function send(id: string, changed?: Changed[]) {
   // Sending is not looking: what was never in sight stays counted, and stays in the list.
   if (t.plant === "sent") for (const one of t.unseen) seenOf(id).add(one);
   const left = t.plant === "sent" ? [] : t.unseen;
-  const sent = fin.comments, message = messageOf(fin), files = fin.since ?? piece.files;
+  const files = piece.files, sent = fin.comments.map((one) => onItsLine(files, one)), message = messageOf(fin);
+  // Since the person last said "Read": an earlier message stays in sight, with what became of it (attack 50).
+  const earlier = fin.read || PLANT === "wipes" ? [] : fin.sent, asks_ = fin.read || PLANT === "wipes" ? [] : fin.asks ?? [], said_ = fin.words?.trim();
   if (s.result?.undo) set({ result: null });
-  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], sent, words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
+  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], writing: undefined, sent: [...earlier, ...sent.map((one): Comment => ({ ...one, is: "sent" }))], asks: [...asks_, ...(said_ ? [{ says: said_, done: false }] : [])], words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
   wrote(id, message, true);
   // The change that is read stands still: what comes meanwhile is one line in the bar.
-  setTimeout(() => { if (sent.length > 0 && get().chats[id]?.state === "working") putFin(id, { newer: files.filter((one) => sent.some((two) => two.file === one.file)) }); }, 3000);
+  // The last of three commented lines stays as it was: purlis says so, and never "solved".
+  const kept = sent.length > 1 ? sent.length - 1 : sent.length, mine_ = sent.map((one, at): Comment => ({ ...one, is: one.line[0] === "-" ? "gone" : at < kept ? "changed" : "same" }));
+  setTimeout(() => { if (sent.length > 0 && get().chats[id]?.state === "working") putFin(id, { newer: sinceOf(files, [...earlier, ...mine_]) }); }, 3000);
   setTimeout(() => {
     const now = finOf(get(), id);
     if (get().chats[id]?.state !== "working") return;
-    // The last of three commented lines stays as it was: purlis says so, and never "solved".
-    const kept = sent.length > 1 ? sent.length - 1 : sent.length, back = sent.map((one, at): Comment => ({ ...one, is: one.line[0] === "-" ? "gone" : at < kept ? "changed" : "same" }));
-    const since = files.flatMap((one): Changed[] => {
-      const mine = back.filter((two) => two.file === one.file && two.is !== "same");
-      return mine.length === 0 ? [] : [{ file: one.file, hunks: one.hunks.filter((each) => mine.some((two) => two.hunk === each.id)).map((each) => ({ ...each, id: `${each.id}s`, lines: each.lines.filter((line) => line[0] !== "-").flatMap((line) => { const by = mine.find((two) => two.line === line); return by ? [`- ${line.slice(2)}`, `+ ${line.slice(2)} // ${by.says.slice(0, 48)}`] : [`  ${line.slice(2)}`]; }) })) }];
-    });
+    const back = [...earlier, ...mine_];
+    const since = sinceOf(files, back), anew = sinceOf(files, mine_);
     // It ran the tests again only where a line changed or it was asked to. A test that is switched off stays so until its own line changes.
-    const skips = piece.proof.is === "skipped" && !since.some((one) => /test/.test(one.file)), ran = since.length > 0 || tries, ok = skips ? "it passed, with the same test skipped" : "it passed";
-    for (const one of since) seenOf(id).delete(one.file);
-    const did = [commits && `committed ${some(t.loose.length, "file")} on this chat's branch`, takes && "merged main into this branch", tries && since.length === 0 && `ran npm test again: ${ok}`].filter(Boolean) as string[];
-    putFin(id, { sent: back, since, newer: undefined, all: false, ...(ran && !skips && piece.proof.is !== "no file" && piece.proof.is !== "nothing" ? { proof: { is: "passed" as const }, output: ["> npm test", "All passed, 0 failed", "Done in 9.6 s"], shown: false } : {}), ...(takes ? { upToDate: true, tick: ++ticks } : {}), ...(takes && !ran && ["passed", "skipped", "unknown"].includes(piece.proof.is) ? { proof: { is: "main" as const, n: piece.proof.is === "skipped" ? piece.proof.n : undefined } } : {}), ...(now.merged ? { later: [...new Set([...(now.later ?? []), ...since.map((one) => one.file)])] } : {}),
+    const skips = piece.proof.is === "skipped" && !since.some((one) => /test/.test(one.file)), ran = anew.length > 0 || tries, ok = skips ? "it passed, with the same test skipped" : "it passed";
+    for (const one of anew) seenOf(id).delete(one.file);
+    const did = [commits && `committed ${some(t.loose.length, "file")} on this chat's branch`, takes && "merged main into this branch", tries && anew.length === 0 && `ran npm test again: ${ok}`].filter(Boolean) as string[];
+    putFin(id, { sent: back, asks: (now.asks ?? []).map((one) => ({ ...one, done: true })), since, newer: undefined, all: false, ...(ran && !skips && piece.proof.is !== "no file" && piece.proof.is !== "nothing" ? { proof: { is: "passed" as const }, output: ["> npm test", "All passed, 0 failed", "Done in 9.6 s"], shown: false } : {}), ...(takes ? { upToDate: true, tick: ++ticks } : {}), ...(takes && !ran && ["passed", "skipped", "unknown"].includes(piece.proof.is) ? { proof: { is: "main" as const, n: piece.proof.is === "skipped" ? piece.proof.n : undefined } } : {}), ...(now.merged ? { later: [...new Set([...(now.later ?? []), ...since.map((one) => one.file)])] } : {}),
       says: did.length ? `I ${did.join(", and ")}. Nothing is pushed.` : sent.length === 0 ? "I did what you wrote. No line you see here had to change." : kept === sent.length ? `I changed the lines you commented on, and ran npm test again: ${ok}.` : `I changed ${kept} of the ${sent.length} lines. The last one I left: changing it would break the export.` });
     set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "ended", news: true, doing: "Finished just now", ...(commits ? { committed: true } : {}) } } }));
     if (now.held) setTimeout(() => send(id, changed), 400);

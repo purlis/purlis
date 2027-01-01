@@ -185,12 +185,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
             <Icon size="sm" aria-label={first ? "Fold this ask away" : "Dismiss"} icon={<X aria-hidden="true" />} onPress={fold} />
           </span>
         ) : says !== "full" ? <span className="w-pane-words w-now">{chat.state === "working" && <Working alone />}{doing}</span> : <span className="w-pane-words"><span className="w-pane-title">{!page && <AskedBy id={id} />}<span className="w-pane-name" data-card={id} dir="auto">{called(chat, s.wrote)}</span></span>{choices.says === "doing" && second}</span>}
-        {!head && !page && <NewFiles id={id} front={front} />}
-        {!head && !page && says !== "none" && <Ring id={id} tab={front} />}
-        {!head && <span className="w-space" />}
         {mode !== "today" && first && !head && (mode === "none" || !lined || place === "bell") && (
           <span className="n-bell"><Icon data-opens="" aria-label={`Needs you: ${first.short}${told.length > 1 ? `, and ${told.length - 1} more` : ""}`} aria-expanded={open !== null} icon={<Hand aria-hidden="true" />} onPress={(event) => show(event.target)} />{first.until !== undefined && urgent(first) && <Left until={first.until} />}</span>
         )}
+        {!head && !page && <NewFiles id={id} front={front} />}
+        {!head && !page && says !== "none" && <Ring id={id} tab={front} />}
+        {!head && <span className="w-space" />}
         {page && <span className="w-keeps"><PageAct id={id} /></span>}
         {s.toMove === id && front && !head && <Button size="sm" onPress={() => { set({ toMove: null }); rest(id, null); say("The move is cancelled. The chat stays here"); }}>Cancel move</Button>}
         {tabOf(s) && says !== "none" && <PaneButtons id={id} always={front} />}

@@ -31,7 +31,7 @@ html[data-ground="lifted"][data-contrast="more"][data-calm="light"] { --elevatio
 .w-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); padding-inline-start: var(--d4); }
 .w-window .w-pane-buttons .w-stop { stroke-width: 0; opacity: 0.85; }
 /* Stop is one thing, the layout another. */
-.w-window[data-buttons="head"] .w-pane-buttons > [aria-label="Stop"] { margin-inline-end: var(--d8); }
+.w-window[data-buttons="head"] .w-pane-buttons > :is([aria-label="Stop"], .w-no-stop) { margin-inline-end: var(--d8); }
 /* The others' lie over the end of the name, which fades under them. Nothing moves. */
 .w-window[data-buttons="head"] .w-pane:not([data-front]) .w-pane-buttons { position: absolute; inset-inline-end: 4px; opacity: 0; transition: opacity var(--ms100) ease-out; }
 .w-window[data-buttons="head"] .w-pane:not([data-front]):is(:hover, :focus-within) .w-pane-buttons { opacity: 1; }

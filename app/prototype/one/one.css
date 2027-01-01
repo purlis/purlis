@@ -874,7 +874,6 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .w-keeps { flex: none; display: flex; }
 .w-window .w-pane.w-pane.w-pane:not([data-front]) .w-pane-words { flex: 0 1 auto; mask-image: none !important; }
 @container (width < 420px) { .w-window .w-pane .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > :is([aria-label^="Split"], :has([aria-label^="Split"])) { display: none !important; } }
-@container (width < 340px) { .w-window .w-pane .w-no-stop { display: none !important; } }
 /* The hand of a workspace stands where its square stands, in the same room. */
 .w-window .w-ws > .calm-shape { inline-size: 12px !important; block-size: 12px !important; margin-inline: -2.5px; }
 .w-window .w-tab-panes > small { margin-inline-start: auto; }
@@ -922,22 +921,18 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 @media (height < 472px) { .w-side[data-over] .n-below { display: none; } }
 .w-window[data-tabs][data-tabs] .w-strip .w-tab.w-tab[data-split] > button[role="tab"][role="tab"] { padding-inline: var(--d12) var(--d24) !important; }
 .w-window .w-pane-head > .w-pane-buttons { margin-inline-start: auto; }
-/* A folded ask's hand stands where Interrupt stands while a chat works: never both. */
-.w-pane-head > .n-bell { margin-inline: auto calc(-1 * var(--d4)); }
-.w-window .w-pane-head > .n-bell + .w-pane-buttons { margin-inline-start: 0; }
-.w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: none !important; }
+/* What comes and goes in a head stands at the inner end, or has a place of its own: Stop's is kept while the chat rests, so that nothing
+   beside it moves and nothing comes in under the hand (attack 55). */
+.w-window .w-pane-head > .n-bell { margin-inline: auto var(--d4); }
+.w-window .w-pane-head > .n-bell ~ :is(.w-new-files.w-new-files, .w-pane-buttons) { margin-inline-start: 0; }
+.w-window .w-pane-head > .n-bell ~ .w-space { display: none; }
 /* Folded or not, what stands at a row's end keeps its place: the number lies before it, and ⋯ over the number. */
 .w-window [data-part="trail"]:has(> .calm-count) { position: relative; }
 .calm-count { position: absolute; inset: 0 100% 0 auto; margin-inline-end: var(--d8); display: flex; align-items: center; gap: var(--d4); }
 .w-window [data-counts] > [data-part="label"], .w-window [data-counts] [data-part="label"] { padding-inline-end: 28px; }
 .w-window [data-counts][data-below] [data-part="label"] { padding-inline-end: 44px; }
 .w-window [data-part="root"]:is([data-hovered], [data-focus-visible], :focus-within, :has(.calm-more [data-open])):has(.calm-more) .calm-count { opacity: 0; }
-/* The folded ask's hand lies on the kept place of Interrupt, so the buttons' own box is the same. */
-.w-window .w-pane-head > .n-bell:has(+ .w-pane-buttons > .w-no-stop) { position: relative; z-index: 1; flex-direction: row-reverse; margin-inline: auto -32px; }
-.w-window .w-pane-head > .n-bell + .w-pane-buttons.w-pane-buttons.w-pane-buttons.w-pane-buttons > .w-no-stop { display: block !important; }
 .w-strip[data-tight] .w-tab-acts .w-splits, .w-window .w-strip[data-tight] .w-tab-acts .w-pane-buttons > :is([aria-label^="Split"], :has([aria-label^="Split"])) { display: none; }
-.w-strip[data-short] .w-no-stop { display: none !important; }
-.w-strip[data-short] .w-tab-acts:has([aria-label="Interrupt"]) .w-new-files { display: none; }
 /* An open row's arrow is seen only under the pointer: until then the name has its room. */
 .w-window .w-side [data-bare] > [data-part="label"], .w-window .w-side [data-bare] > * > [data-part="label"] { margin-inline-end: -24px; }
 .w-window[data-tabs="head"] .w-strip .w-rest-tabs { inline-size: 84px; }
@@ -1181,7 +1176,6 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .n-asker:not(:has(.n-asker-name, .one-same)) > span:first-child { padding-inline-start: var(--d24); }
 /* 4. What is new to read stands at the right, before the dots, in the quiet grey. */
 .w-window .w-pane-head > .w-new-files { margin-inline: auto var(--d8); color: var(--text-secondary); font-weight: var(--w4); }
-.w-window .w-pane-head > .w-new-files:has(~ .w-pane-buttons > .w-no-stop) { position: relative; z-index: 1; margin-inline-end: -28px; }
 .w-window .w-pane-head > .w-new-files ~ .w-space { display: none; }
 .w-window .w-pane-head > .w-new-files ~ .w-pane-buttons { margin-inline-start: 0; }
 /* 5. One distance from a sign to its words in every tree. */
@@ -1255,3 +1249,7 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 /* In the window the five stand in one line too, and Model's label level with Name's. */
 .dg-form > .pg-new-picks > .dg-field { min-inline-size: 92px; }
 .dg-form > .dg-two > .dg-field > span { margin-block-end: var(--d4); }
+
+/* All that was sent since the last "Read", each with what became of it (attack 50). */
+.fw-asked { display: grid; gap: var(--d4); margin: 0; padding: 0; list-style: none; }
+.fw-asked small { color: var(--text-secondary); font-size: var(--t12); white-space: nowrap; }

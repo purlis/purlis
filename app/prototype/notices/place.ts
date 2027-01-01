@@ -110,8 +110,13 @@ export const watchPlaces = (says: typeof rule) => { rule = says; };
 const settled = (on: Element) => rule.may(on);
 export const JUST = "Not counted. It came, moved or changed just now. Read it and press again";
 /** What was pressed, and what it said then: at the release it has to say the same. */
-let down: { on: Element; words: string | undefined } | null = null;
-const changed = (on: Element) => (down?.words !== undefined && (!down.on.isConnected || rule.words(down.on) !== down.words)) || !settled(on);
+let down: { on: Element; words: string | undefined; /** The button of a pointer's press, and its words then. */ button?: Element; label?: string } | null = null;
+/** What a button says; a number in it may go on counting. */
+const labelOf = (button: Element) => `${button.getAttribute("aria-label") ?? ""}|${button.textContent}`.replace(/\d+/g, "#");
+/** The press began on other words (attack 50): a field that closed under it turned "Read, next" into "Send". It does neither. */
+const turned = () => down?.button !== undefined && down.button.isConnected && labelOf(down.button) !== down.label && !TURNS;
+const TURNS = new URLSearchParams(location.search).get("plant") === "turning";
+const changed = (on: Element) => turned() || (down?.words !== undefined && (!down.on.isConnected || rule.words(down.on) !== down.words)) || !settled(on);
 /** Where this press is: a pointer's place, or nothing for a key's. */
 export const here = (): At | null => (byKey ? null : pressed);
 /** What stands here changed, so the place takes no press until the pointer leaves it, or for a
@@ -143,7 +148,8 @@ addEventListener("pointerdown", (event) => {
   // On anything else than a button nothing would have come of it, and that is said too.
   eats = one !== undefined && ofTheWindow(on) && on.closest("button, [role='menuitem'], a") !== null;
   if (one && ofTheWindow(on)) tell(one.says, event.clientX, event.clientY, on, "go" in one ? one.go : undefined);
-  down = eats ? null : { on, words: rule.words(on) };
+  const button = on.closest("button");
+  down = eats ? null : { on, words: rule.words(on), ...(button && ofTheWindow(on) ? { button, label: labelOf(button) } : {}) };
 }, true);
 addEventListener("pointerup", (event) => {
   const on = event.target;
@@ -151,7 +157,9 @@ addEventListener("pointerup", (event) => {
   // The button lets go of the press, and what follows it (`click`) is eaten below.
   down.on.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerId: event.pointerId, pointerType: event.pointerType }));
   eats = true;
-  const why = rule.why(on);
+  const why: Why = turned() ? { says: "It says something else now. Nothing was done" } : rule.why(on);
+  // The second half of a double press is no press on the new words.
+  if (turned()) hold(pressed, "Too soon. Press again", SIGHT);
   tell(why.says, event.clientX, event.clientY, on, why.go);
 }, true);
 for (const kind of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const) addEventListener(kind, (event) => {

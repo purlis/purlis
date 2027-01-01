@@ -65,7 +65,7 @@ async function look(page, facts) {
   else if (waits) must("Merge says before the question why not", waits.test(merge) && /can't be merged yet/.test(merge));
   else {
     must("Merge names the run", !run || (merge.includes(RUNS[run][0]) && new RegExp(`Merge with .*${RUNS[run][2]}`).test(merge)));
-    must("Merge names what was never in sight", unseen === /2 of 7 files not read/.test(merge) && (!unseen || /Merge with .*2 files not read/.test(merge)));
+    must("Merge names what was never in sight", unseen === /2 of 7 files not shown/.test(merge) && (!unseen || /Merge with .*2 files not shown/.test(merge)));
     must("Merge counts what is not in main", new RegExp(`with ${files} changed file`).test(merge));
   }
   must("Discard names first what is lost", loose === /\?\s*2 files not committed go for good: src\/invoice\/tax\.ts and src\/invoice\/TaxLine\.tsx/.test(discard));

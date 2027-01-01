@@ -39,7 +39,7 @@ try {
   await page.getByRole("button", { name: "It is fine: src/pay/settings.ts" }).click();
   const after = await truth();
   ok(after.secret.length === 0 && !after.doubt, "said to be fine: no triangle for it");
-  ok(!/secret/.test(await ask()), "and Merge does not name it");
+  const calm = await ask(); ok(/A secret\s+You said the line in settings\.ts is fine/.test(calm) && !/Merge[^\n]*secret/.test(calm.split("\n").at(-1)), "Merge keeps one quiet line of it, and its button has none", calm);
 } catch (error) { ok(false, `broke off: ${String(error).slice(0, 300)}`); }
 ok(errors.length === 0, `errors on the page: ${errors.length} ${errors.slice(0, 2).join(" | ").slice(0, 300)}`);
 await browser.close();

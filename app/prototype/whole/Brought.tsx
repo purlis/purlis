@@ -11,10 +11,10 @@ import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
 import { useRead } from "../notices/sight";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, keepWriting, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { HardLine, Pictures, Table } from "./Hard";
 import { changedIn } from "./pages";
-import { get, openChat, set, stopChat, toTerminal } from "./store";
+import { get, openChat, say, set, stopChat, toTerminal, type S } from "./store";
 import { More, Parts, useAll } from "./ui";
 
 const count = (all: Changed[], sign: string) => all.flatMap((one) => one.hunks).flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
@@ -74,7 +74,10 @@ export function FinishedWork({ id }: { id: string }) {
   // What was read, by the one reader of "in view": a file counts once every line of it could be read.
   useRead(box, (name) => seenOf(id).has(name), (names) => { for (const one of names) seenOf(id).add(one); setSeen((n) => n + 1); });
   const fold = (file: string) => setShut((was) => (was.includes(file) ? was.filter((one) => one !== file) : [...was, file]));
-  const open = (file: string, hunk: Hunk, from: number, to = from, had?: Comment) => setField({ file, hunk: hunk.id.replace(/s$/, ""), line: hunk.lines[Math.min(from, to)], from: Math.min(from, to), to: Math.max(from, to), had });
+  const open = (file: string, hunk: Hunk, from: number, to = from, had?: Comment) => { const on = { file, hunk: hunk.id.replace(/s$/, ""), line: hunk.lines[Math.min(from, to)], from: Math.min(from, to), to: Math.max(from, to) }; putFin(id, { writing: { ...on, id: had?.id, says: had?.says ?? "" } }); setField({ ...on, had }); };
+  // Its words went on, by a key or as it was sent: the field is over. And a page that goes keeps what stands in its field.
+  useEffect(() => { if (field && !fin.writing) setField(null); }, [field, fin.writing]);
+  useEffect(() => () => { setTimeout(() => keepWriting(id)); }, [id]);
 
   // Under 560 px what is not the next press goes into the menu.
   const [tight, setTight] = useState(false), whole_ = useRef<HTMLDivElement>(null);
@@ -88,7 +91,9 @@ export function FinishedWork({ id }: { id: string }) {
   const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
   const done_ = "Read";
+  const againNow = useRef(() => {});
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
+  useEffect(() => { againNow.current = again; });
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
     : state === "send" && (fin.gone || t.discarded) ? ["Start from this record", again] : state === "send" ? ["Send", () => wait(SEEN).then(sendIt)]
@@ -113,7 +118,7 @@ export function FinishedWork({ id }: { id: string }) {
   // ---- Keys: a line, several, the file before and after
   const key = (event: KeyboardEvent) => {
     const on = event.target as HTMLElement;
-    if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (unsent && (fin.gone || t.discarded)) again(); else if (unsent) sendIt(); return; }
+    if (event.metaKey && event.key === "Enter") { event.preventDefault(); keepWriting(id); const is = finOf(get(), id); if (is.comments.length === 0 && !is.words?.trim()) return; if (is.gone || t.discarded) setTimeout(() => againNow.current()); else sendIt(); return; }
     if (on.closest("textarea")) return;
     const lines = [...box.current!.querySelectorAll<HTMLElement>("[data-line]")], here = on.closest<HTMLElement>("[data-line]"), by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (by !== 0 && !event.metaKey && !event.ctrlKey) {
@@ -124,7 +129,9 @@ export function FinishedWork({ id }: { id: string }) {
       if (event.shiftKey && here && to.dataset.hunk === here.dataset.hunk) setMarked((was) => ({ hunk: here.dataset.hunk!, from: was && was.hunk === here.dataset.hunk ? was.from : Number(here.dataset.line), to: Number(to.dataset.line) })); else setMarked(null);
       to.focus({ preventScroll: true }); to.scrollIntoView({ block: "nearest" });
     } else if (event.key === "Enter" && here === on && here) {
-      event.preventDefault(); const file = files.find((one) => one.file === here.dataset.file)!, hunk = file.hunks.find((one) => one.id === here.dataset.hunk)!, line = Number(here.dataset.line);
+      event.preventDefault(); const file = files.find((one) => one.file === here.dataset.file)!, hunk = file.hunks.find((one) => one.id === here.dataset.hunk)!, line = Number(here.dataset.line), had = finOf(get(), id).comments.find((one) => one.file === file.file && one.hunk === hunk.id.replace(/s$/, "") && line >= one.from && line <= one.to);
+      // By keys too a remark can be changed and taken away.
+      if (had && !marked) { open(file.file, hunk, had.from, had.to, had); return; }
       open(file.file, hunk, marked?.hunk === hunk.id ? marked.from : line, marked?.hunk === hunk.id ? marked.to : line);
     }
   };
@@ -144,6 +151,9 @@ export function FinishedWork({ id }: { id: string }) {
   };
   const over = (hunk: Hunk, line: number) => () => { if (drag.current?.hunk === hunk.id) setMarked({ hunk: hunk.id, from: drag.current.from, to: line }); };
   const up = (file: string, hunk: Hunk, line: number) => (event: PointerEvent) => { const start = drag.current; drag.current = null; if (!start || start.hunk !== hunk.id || (event.target as Element).closest("button, textarea")) return; open(file, hunk, start.from, line); };
+  /** Everything sent since the person last said "Read", each with what became of it, as far as purlis saw it. */
+  const BECAME = { sent: "Nothing seen yet", changed: "Changed", same: "Not changed", gone: "Its line is gone" };
+  const asked = [...(fin.asks ?? []).map((one, at_) => ({ id: `a${at_}`, says: one.says, is: one.done ? "Answered" : "Nothing seen yet", show: false })), ...fin.sent.map((one) => ({ id: one.id, says: `${one.file.split("/").at(-1)}: ${one.says}`, is: BECAME[one.is ?? "sent"], show: one.is === "changed" && back }))];
   const isMarked = (hunk: Hunk, line: number) => (marked?.hunk === hunk.id && line >= Math.min(marked.from, marked.to) && line <= Math.max(marked.from, marked.to)) || (field?.hunk === hunk.id && line >= field.from && line <= field.to);
   const same = fin.sent.filter((one) => one.is === "same").length;
   // It stands in every view while something is not in main. What would surely be refused is said here, before any question.
@@ -181,7 +191,7 @@ export function FinishedWork({ id }: { id: string }) {
             {t.merged === "all" && !fin.pushed && !noRemote(s) && <li className="fw-ahead">main is ahead by {aheadOf(s)}. <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: "main", chat: id })}>Push</Button></li>}</ul>}
           {fin.shown && piece.output && <pre className="fw-out" aria-label="What npm test wrote">{piece.output.map((line, n) => <span key={n} data-bad={/^✗|failed$|expected/.test(line.trim()) && !/ 0 failed/.test(line) || undefined}>{line}{"\n"}</span>)}</pre>}
           <dl className="fw-facts">
-            {(back || piece.asked) && <><dt>You asked</dt><dd>{back ? fin.asked : piece.asked}</dd></>}
+            {(asked.length > 0 || piece.asked) && <><dt>You asked</dt><dd>{asked.length === 0 ? piece.asked : <ul className="fw-asked">{asked.map((one) => <li key={one.id}><span dir="auto">{one.says}</span> <small>{one.is}</small>{one.show && <Button size="sm" variant="ghost" onPress={() => { const to = box.current?.querySelector<HTMLElement>(`[data-comment="${one.id}"]`); to?.scrollIntoView({ block: "center" }); to?.closest<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }}>Show</Button>}</li>)}</ul>}</dd></>}
             {(fin.says ?? piece.says) && <><dt>{t.undone ? "It said" : "It says"}</dt><dd><Says text={`${t.undone ? "Before you went back: " : ""}${fin.says ?? piece.says}`} whole={whole} turn={() => setWhole(!whole)} /></dd></>}
           </dl>
           <p className="fw-where">
@@ -214,14 +224,14 @@ export function FinishedWork({ id }: { id: string }) {
                     {hunk.at && <div><span>{hunk.at}</span>{since && fin.sent.filter((two) => two.is === "gone" && two.file === one.file && two.hunk === hunk.id.replace(/s$/, "")).map((two) => <span key={two.id} className="fw-chip" data-is="gone"><MessageSquare aria-hidden="true" /><b>The line is gone</b> {two.says}</span>)}</div>}
                     <ol className="pg-code" data-read-part={one.file} data-read-key={`${one.file}\n${hunk.id}\n${hunk.lines.length}`}>{hunk.lines.map((text, at_) => {
                       const sign = text[0] === "+" ? "new" : text[0] === "-" ? "gone" : undefined, no = sign === "gone" ? "" : line++;
-                      const here = [...at(fin.comments, one.file, hunk, text), ...(back ? at(fin.sent, one.file, hunk, text) : [])];
+                      const here = [...at(fin.comments, one.file, hunk, text), ...at(fin.sent, one.file, hunk, text)];
                       const writing = field && field.hunk === hunk.id.replace(/s$/, "") && field.file === one.file && field.to === at_;
                       return (
                         <li key={at_} data-is={sign} data-line={at_} data-file={one.file} data-hunk={hunk.id} data-marked={isMarked(hunk, at_) || undefined} tabIndex={one === files[0] && hunk === one.hunks[0] && at_ === 0 ? 0 : -1} aria-label={`${no ? `Line ${no}` : "Removed line"}${sign === "new" ? ", added" : ""}: ${text.slice(2) || "empty"}${here.length ? `. ${some(here.length, "comment")}` : ""}. Return writes a comment`} role="button"
                           onPointerDown={down(one.file, hunk, at_)} onPointerEnter={over(hunk, at_)} onPointerUp={up(one.file, hunk, at_)}>
                           <i>{no}</i><b aria-hidden="true">{sign === "new" ? "+" : sign === "gone" ? "-" : " "}</b><code>{text.slice(2) || " "}</code>
-                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
-                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says, back_) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; flushSync(() => { setField(null); setMarked(null); }); /* In the same moment: by a timer it came after the keyboard had been sent elsewhere. */ if (back_) [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }); }} />}
+                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-comment={each.id} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "sent" ? "sent" : each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "sent" ? "Sent" : each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
+                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} taken={() => { const had = field.had!; return { get fin() { const now_ = get(), is = finOf(now_, id); return { ...now_.fin, [id]: { ...is, comments: [...is.comments.filter((two) => two.id !== had.id), had] } }; } }; }} live={(says) => putFin(id, { writing: { id: field.had?.id, file: one.file, hunk: field.hunk, from: field.from, to: field.to, line: field.line, says } })} done={(says, back_) => { /* Kept already, by what sent it. */ if (finOf(get(), id).writing) keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; flushSync(() => { setField(null); setMarked(null); }); /* In the same moment: by a timer it came after the keyboard had been sent elsewhere. */ if (back_) [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }); }} />}
                         </li>
                       );
                     })}</ol>
@@ -273,15 +283,15 @@ function Says({ text, whole, turn }: { text: string; whole: boolean; turn: () =>
   return <><span ref={box} className="fw-says" data-whole={whole || undefined}>{text}</span>{(cut || whole) && <button type="button" className="n-link" aria-expanded={whole} onClick={turn}>{whole ? "Show less" : "Show all"}</button>}</>;
 }
 /** In the margin, over what is there: no line moves. Closing keeps the words; empty words are no comment. */
-function Write({ was, lines, done }: { was: string; lines: number; done: (says: string, back: boolean) => void }) {
+function Write({ was, lines, live, taken, done }: { was: string; lines: number; live: (says: string) => void; /** What its Undo puts back. */ taken: () => Partial<S>; done: (says: string, back: boolean) => void }) {
   const [says, setSays] = useState(was), field = useRef<HTMLTextAreaElement>(null), over = useRef(false);
   // It goes back to its line only after Return, Keep or Escape: a press elsewhere has the keyboard already.
   const end = (words: string, back = true) => { if (over.current) return; over.current = true; done(words, back); };
-  useEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.closest(".fw-write")?.scrollIntoView({ block: "nearest" }); }, []);
+  useEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.setSelectionRange(was.length, was.length); /* One writes on, never before what stands there. */ field.current?.closest(".fw-write")?.scrollIntoView({ block: "nearest" }); }, []);
   return (
     <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says, false); }}>
-      <textarea ref={field} rows={2} aria-label={lines > 1 ? `Comment on ${lines} lines` : "Comment on this line"} placeholder={lines > 1 ? `About these ${lines} lines` : "About this line"} value={says} onChange={(event) => setSays(event.target.value)}
-        onKeyDown={(event) => { if (event.metaKey) return; if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
+      <textarea ref={field} rows={2} aria-label={lines > 1 ? `Comment on ${lines} lines` : "Comment on this line"} placeholder={lines > 1 ? `About these ${lines} lines` : "About this line"} value={says} onChange={(event) => { setSays(event.target.value); live(event.target.value); }}
+        onKeyDown={(event) => { if (event.metaKey && event.key === "Enter") { end(says); return; } if (event.metaKey) return; if (was && says === "" && (event.key === "Backspace" || event.key === "Delete")) { event.preventDefault(); event.stopPropagation(); end(""); say("Your comment is gone", taken()); return; } if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
       <span>{was && <Button size="sm" variant="ghost" onPress={() => end("")}>Remove</Button>}<Button size="sm" onPress={() => end(says)}>Keep</Button></span>
     </div>
   );

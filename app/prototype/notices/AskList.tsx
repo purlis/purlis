@@ -73,7 +73,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const headed = parted.current === true;
 
   // ---- The places
-  const held = slots.current.length > 0 && (inside.current || performance.now() < still.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
+  // Scrolled, somebody reads here: what is in sight stays as it is, card or row, until the list is opened again or stands at its top (attack 55).
+  const reading = (box.current?.scrollTop ?? 0) > 0 && slots.current.some((one) => !one.gone && asks.some((two) => two.id === idOf(one)));
+  const held = slots.current.length > 0 && (reading || inside.current || performance.now() < still.current || (area.current?.contains(document.activeElement) ?? false) || focused.current !== null);
   const was = slots.current;
   const next: Slot[] = [];
   if (held) {
@@ -96,7 +98,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
     // Somebody scrolled and reads here: what comes in above folds none of the cards (attack 39, 6).
     const reads = (id: string) => (box.current?.scrollTop ?? 0) > 0 && was.some((one) => idOf(one) === id && one.open && !one.gone);
-    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: !mine(ask.id) && (reads(ask.id) || urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
+    const stood = (id: string) => ((box.current?.scrollTop ?? 0) > 0 ? was.find((one) => idOf(one) === id && !one.gone)?.open : undefined);
+    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: stood(ask.id) ?? (!mine(ask.id) && (reads(ask.id) || urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask))))) }));
     if (headed) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
     if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);
@@ -116,15 +119,23 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   useLayoutEffect(() => {
     for (const el of box.current!.querySelectorAll<HTMLElement>("[data-ask]")) heights.current.set(el.dataset.ask!, el.offsetHeight);
   });
-  // One was answered: the next row below it opens, so that its time runs while the hand travels. Nothing above it moves, and it
-  // never opens under the pointer or above it, which is where the last press was.
-  const went = useRef(new Set<string>());
+  // One was answered. By key the next row below it opens at once. By the pointer it stays a row while the hand is in the list: every
+  // row under it would drop away from the hand, and "Deny" would stand where a row stood (attack 55). It opens when the hand has left.
+  const went = useRef(new Set<string>()), later = useRef<string | null>(null), left = useRef(false);
   useLayoutEffect(() => {
     const at = next.findIndex((one) => one.gone?.how === "answered" && !went.current.has(idOf(one)));
     for (const one of next) if (one.gone) went.current.add(idOf(one)); else went.current.delete(idOf(one));
-    if (at < 0) return;
+    if (at < 0) {
+      const waits = left.current && !inside.current ? next.find((one) => idOf(one) === later.current && !one.gone) : undefined;
+      if (!waits) return;
+      later.current = null;
+      if (isOpen(waits) || all.turned[idOf(waits)] !== undefined) return;
+      waits.open = true;
+      return redraw();
+    }
     const to = next.slice(at + 1).find((one) => !one.gone && !isOpen(one) && all.turned[idOf(one)] === undefined);
     const row = to && box.current!.querySelector(`[data-ask="${idOf(to)}"]`)?.getBoundingClientRect();
+    if (to && inside.current && !byKey && PLANT !== "opens") { later.current = idOf(to); return; }
     if (!to || !row || (inside.current && !byKey && pointerAt().y >= row.top)) return;
     to.open = true;
     redraw();
@@ -134,8 +145,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     const el = area.current!;
     let timer = 0;
     const settle = () => { clearTimeout(timer); still.current = performance.now() + 1000; timer = window.setTimeout(redraw, 1020); };
-    const enter = () => { inside.current = true; clearTimeout(timer); };
-    const leave = () => { inside.current = false; settle(); clearTimeout(timer); const shut = () => { close.current = !byKey; redraw(); }; timer = window.setTimeout(() => { shut(); timer = window.setTimeout(shut, SEEN + 1100); }, 1020); };
+    const enter = () => { inside.current = true; left.current = false; clearTimeout(timer); };
+    const leave = () => { inside.current = false; settle(); clearTimeout(timer); const shut = () => { left.current = true; close.current = !byKey; redraw(); }; timer = window.setTimeout(() => { shut(); timer = window.setTimeout(shut, SEEN + 1100); }, 1020); };
     el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave); el.addEventListener("focusout", settle);
     if (el.matches(":hover")) inside.current = true;
     return () => { clearTimeout(timer); el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); el.removeEventListener("focusout", settle); };
@@ -226,8 +237,10 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   // The part below took room and gave it back: the list stands again where the hand had put it, not where it was cut off (attack 45, 5).
   useEffect(() => {
     const el = box.current!; let wanted = el.scrollTop, cut = -1;
-    const on = () => { if (el.scrollTop !== cut) { wanted = el.scrollTop; cut = -1; } };
-    const seen = new ResizeObserver(() => { if (el.scrollTop < wanted) { el.scrollTop = wanted; cut = el.scrollTop < wanted ? el.scrollTop : -1; } });
+    let high = el.clientHeight;
+    // Another size cut it off, not the hand: also where the browser says so before the size is known here (attack 55).
+    const on = () => { if (el.clientHeight !== high) { high = el.clientHeight; if (el.scrollTop < wanted) { cut = el.scrollTop; return; } } if (el.scrollTop !== cut) { wanted = el.scrollTop; cut = -1; } };
+    const seen = new ResizeObserver(() => { high = el.clientHeight; if (el.scrollTop < wanted) { el.scrollTop = wanted; cut = el.scrollTop < wanted ? el.scrollTop : -1; } });
     el.addEventListener("scroll", on); seen.observe(el);
     return () => { el.removeEventListener("scroll", on); seen.disconnect(); };
   }, []);

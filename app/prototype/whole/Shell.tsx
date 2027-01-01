@@ -144,7 +144,7 @@ function useRoom(wide: number) {
       if (!fits(next) && !next[other]) { next[other] = true; itself.current.push(other); }
     } else {
       for (const side of order) if (!fits(next) && !next[side]) { next = { ...next, [side]: true }; itself.current.push(side); }
-      if (grew) for (const side of [...order].reverse()) if (itself.current.includes(side) && next[side] && fits({ ...next, [side]: false })) { next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
+      if (grew) for (const side of [...itself.current].reverse()) { if (!next[side]) continue; /* Last out is first back: else one width gives two windows (attack 55). */ if (!fits({ ...next, [side]: false })) break; next = { ...next, [side]: false }; itself.current = itself.current.filter((one) => one !== side); }
     }
     was.current = next;
     if (next.left !== shut.left || next.right !== shut.right) set({ shut: next });
