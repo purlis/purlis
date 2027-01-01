@@ -2952,9 +2952,11 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             ] {
                 deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
             }
-            // Each pool being set up, and the pool Pool setup is open on: denied as they are. The
-            // drafts' lock is in the session host's folder, denied whole above.
+            // Pool setup's files: what each pool proved or had skipped, each pool being set up, and
+            // the pool it is open on. Denied as they are. The drafts' lock is in the session host's
+            // folder, denied whole above.
             for kept in [
+                crate::poolsetup::CHOICES_FILE,
                 crate::poolsetup::drafts::FOLDER,
                 crate::poolsetup::setup_on::FILE,
             ] {

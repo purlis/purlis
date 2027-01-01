@@ -59,7 +59,7 @@ pub mod trying;
 pub use signin::{Part, Question, Shown, Yes};
 
 /// The file a person's choices are kept in, in this machine's folder.
-const CHOICES_FILE: &str = "pool-setup.json";
+pub(crate) const CHOICES_FILE: &str = "pool-setup.json";
 
 /// Where a pool's chats run. Only what is built is here (Q46).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -2145,7 +2145,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.key"),
-            // Each pool being set up, and the pool Pool setup is open on.
+            // Pool setup's files.
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-setup.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-drafts"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-setup-on.json"),
             // The runners a removal left on another engine (#2587).
@@ -2182,6 +2183,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.key"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-setup.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-drafts"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-setup-on.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
