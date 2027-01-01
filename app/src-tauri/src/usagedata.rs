@@ -11,6 +11,12 @@
 //! really happens. What only an agent did is told as used, and never as the person's act: it makes
 //! no day active.
 //!
+//! **What telling one use costs its caller** (#11042) is a digest and a send on a channel nobody
+//! waits on: a median of 1.3 to 3.5 µs, and a 99th percentile of 4 to 62 µs. Measured once, on
+//! 2027-01-01, as the time of `teller(used(..))` on the teller of `usagedata::follow` with a yes
+//! given and a recording recipient: 5 rounds of 10,000 calls, in an unoptimised test build on an
+//! Apple M4 Pro, macOS 26.2, at a load average near 78. Looking up which chat it was is not in it.
+//!
 //! **Where the person got stuck** (#10805) is told by the window, as a screen and a kind from closed
 //! lists: a word that is on neither reads as neither, so its command never runs.
 //!

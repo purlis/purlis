@@ -2305,6 +2305,24 @@ pub(crate) fn browsers(app: &tauri::AppHandle) -> Result<std::sync::Arc<WindowBr
         .ok_or_else(|| "this window has no session host to run a browser in".to_owned())
 }
 
+/// [`open_browser`], once the window's browsers are in hand: apart from its command, which
+/// needs a window, so that a test drives it.
+#[cfg(unix)]
+pub(crate) fn opened_for_the_person(
+    held: &crate::planes::Held,
+    browsers: &WindowBrowsers,
+) -> Result<String, String> {
+    // It reaches what the project's browsers reach, and asks of a new site (#2176).
+    let reach = crate::chatbrowsers::person_reach(held);
+    let program = browsers.open_for_the_person(held.root(), Some(reach))?;
+    // The person's own, noted so (#2025).
+    let listing = held.browsers().listing();
+    held.browsers().opened_by_the_person(&program);
+    held.browsers_listed_since(listing);
+    held.person_browsed(&program);
+    Ok(program)
+}
+
 /// Starts a browser in project `plane`, and answers its id. Refused while Stop all holds.
 #[tauri::command]
 #[specta::specta]
@@ -2321,15 +2339,7 @@ pub async fn open_browser(
     {
         let browsers = browsers(&app)?;
         crate::answer("open_browser", "starting a browser", move || {
-            // It reaches what the project's browsers reach, and asks of a new site (#2176).
-            let reach = crate::chatbrowsers::person_reach(&held);
-            let program = browsers.open_for_the_person(held.root(), Some(reach))?;
-            // The person's own, noted so (#2025).
-            let listing = held.browsers().listing();
-            held.browsers().opened_by_the_person(&program);
-            held.browsers_listed_since(listing);
-            held.person_browsed(&program);
-            Ok(program)
+            opened_for_the_person(&held, &browsers)
         })
         .await
     }
@@ -2338,6 +2348,73 @@ pub async fn open_browser(
         let _ = (app, held);
         Err("browsers run on macOS and Linux only".to_owned())
     }
+}
+
+/// [`go_browser`], once the window's browsers are in hand and `program` is found to be one the
+/// person may send: `handed` is the chat that handed it to them, if one did, and `projects` every
+/// project the window holds.
+#[cfg(unix)]
+pub(crate) fn sent_for_the_person(
+    held: &crate::planes::Held,
+    browsers: &WindowBrowsers,
+    program: String,
+    address: &str,
+    handed: Option<u32>,
+    projects: &[std::sync::Arc<crate::planes::Held>],
+) -> Result<Went, String> {
+    let address = purlis_core::browsers::typed::address_of(address)?;
+    let reach = match handed {
+        Some(session) => {
+            held.browsers()
+                .reach_for_the_person(session, &program, held.root(), || {
+                    crate::chatbrowsers::reach_of(held, session)
+                })?
+        }
+        None => crate::chatbrowsers::person_reach(held),
+    };
+    if let Some(why) = purlis_core::browsers::typed::refused_by(&reach, &address) {
+        return Err(why);
+    }
+    let went = browsers.go(&program, &address, &reach);
+    if matches!(went, Ok(Went::Went { .. })) {
+        held.person_browsed(&program);
+    }
+    let Some(session) = handed else {
+        // What it held back waits on the person, and only what the ask names whole,
+        // with the answers the scopes policy leaves open offer (#2176).
+        return Ok(match went? {
+            Went::Asks { sites, .. } => {
+                let (named, answers) = crate::chatbrowsers::theirs_asked(held, &program, &sites);
+                Went::Asks {
+                    sites: named,
+                    answers,
+                }
+            }
+            went @ Went::Went { .. } => {
+                held.browsers().theirs_asked(&program, &[]);
+                went
+            }
+        });
+    };
+    // `go` took an address on the agent's lane: the person drives it again at once,
+    // whatever became of it, and their Ask waits on.
+    let again = browsers.take_over(&program);
+    crate::browserneedsyou::taken_over(projects, &program);
+    crate::chatbrowsers::person_drove(projects, &program, true);
+    again?;
+    let went = went?;
+    if let Went::Asks { sites, .. } = &went {
+        // Asked about as the chat's own act's would be (#2018), on the chat's pane and in
+        // the Inbox, with its answers.
+        held.browsers()
+            .person_held_back(session, sites, crate::sandboxing::now_secs());
+        held.chats().asks_may_have_moved();
+        return Ok(Went::Asks {
+            sites: sites.clone(),
+            answers: Vec::new(),
+        });
+    }
+    Ok(went)
 }
 
 /// **The person sends browser `program` of project `plane` to the address they typed** (#2176),
@@ -2381,60 +2458,7 @@ pub async fn go_browser(
             return Err(NOT_THIS_PROJECTS.to_owned());
         }
         crate::answer("go_browser", "sending a browser to an address", move || {
-            let address = purlis_core::browsers::typed::address_of(&address)?;
-            let reach = match handed {
-                Some(session) => {
-                    held.browsers()
-                        .reach_for_the_person(session, &program, held.root(), || {
-                            crate::chatbrowsers::reach_of(&held, session)
-                        })?
-                }
-                None => crate::chatbrowsers::person_reach(&held),
-            };
-            if let Some(why) = purlis_core::browsers::typed::refused_by(&reach, &address) {
-                return Err(why);
-            }
-            let went = browsers.go(&program, &address, &reach);
-            if matches!(went, Ok(Went::Went { .. })) {
-                held.person_browsed(&program);
-            }
-            let Some(session) = handed else {
-                // What it held back waits on the person, and only what the ask names whole,
-                // with the answers the scopes policy leaves open offer (#2176).
-                return Ok(match went? {
-                    Went::Asks { sites, .. } => {
-                        let (named, answers) =
-                            crate::chatbrowsers::theirs_asked(&held, &program, &sites);
-                        Went::Asks {
-                            sites: named,
-                            answers,
-                        }
-                    }
-                    went @ Went::Went { .. } => {
-                        held.browsers().theirs_asked(&program, &[]);
-                        went
-                    }
-                });
-            };
-            // `go` took an address on the agent's lane: the person drives it again at once,
-            // whatever became of it, and their Ask waits on.
-            let again = browsers.take_over(&program);
-            crate::browserneedsyou::taken_over(&projects, &program);
-            crate::chatbrowsers::person_drove(&projects, &program, true);
-            again?;
-            let went = went?;
-            if let Went::Asks { sites, .. } = &went {
-                // Asked about as the chat's own act's would be (#2018), on the chat's pane and in
-                // the Inbox, with its answers.
-                held.browsers()
-                    .person_held_back(session, sites, crate::sandboxing::now_secs());
-                held.chats().asks_may_have_moved();
-                return Ok(Went::Asks {
-                    sites: sites.clone(),
-                    answers: Vec::new(),
-                });
-            }
-            Ok(went)
+            sent_for_the_person(&held, &browsers, program, &address, handed, &projects)
         })
         .await
     }

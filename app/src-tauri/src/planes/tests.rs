@@ -13747,6 +13747,9 @@ mod browser_answers;
 /// What Usage data is told was used today, and what of it the person did (#10711).
 mod what_was_used_today;
 
+/// The lines that tell it of what was done on a phone, or answered in the window (#11042).
+mod what_is_used_from_elsewhere;
+
 // ----- a task waiting on its request ----------------------------------------------------
 
 /// A chat and a task it dispatched, waiting on its request: both heard at rest, their programs

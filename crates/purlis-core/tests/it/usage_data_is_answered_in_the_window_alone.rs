@@ -44,6 +44,10 @@ const MAY_NAME_IT: &[&str] = &[
     "crates/purlis-core/tests/it/",
     "app/src-tauri/src/handoff/tests.rs",
     "app/src-tauri/src/handoff/tests/from_a_phone.rs",
+    // Tests of the lines that tell a use (#11042).
+    "app/src-tauri/src/browsers/hosted/tests.rs",
+    "app/src-tauri/src/handoff/tests/turn_record.rs",
+    "app/src-tauri/src/planes/tests/what_is_used_from_elsewhere.rs",
     "app/src-tauri/src/ipc_commands.rs",
     "app/src-tauri/src/lib.rs",
     "app/src-tauri/src/phones.rs",
