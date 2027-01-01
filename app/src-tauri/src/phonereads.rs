@@ -2011,7 +2011,7 @@ mod tests {
         shown_on_phones(&held, lead, &id(lead), true).expect("it is listed");
         let both = [(lead, true), (task, false)];
         assert_eq!(listed(), both);
-        let are_kept = |how: &str| {
+        let are_kept = |how: &str, waits: bool| {
             assert!(listed().is_empty(), "{how}");
             for chat in [lead, task] {
                 for whole in [true, false] {
@@ -2021,7 +2021,7 @@ mod tests {
                 for what in [PhoneReads::Report, PhoneReads::Changes, PhoneReads::History] {
                     let withheld = PhoneRead::OpenOnYourComputer {
                         from_before: false,
-                        waits: false,
+                        waits,
                     };
                     assert_eq!(reads(&held, chat, what), withheld, "{how}");
                 }
@@ -2032,7 +2032,7 @@ mod tests {
         let none = std::collections::BTreeSet::new;
 
         chats.awaits_its_home();
-        are_kept("the home is waited for");
+        are_kept("the home is waited for", true);
         chats.home_is_heard(none());
         assert_eq!(listed(), both, "the press before still holds");
         assert!(is_read(lead) && !is_read(task));
@@ -2040,23 +2040,23 @@ mod tests {
         for chat in [lead, task] {
             chats.is_named_by_its_host(chat);
         }
-        are_kept("its host named it");
+        are_kept("its host named it", false);
         chats.asks_its_home();
         chats.home_is_heard(none());
         assert_eq!(listed(), both);
 
         let to_come = [lead, task].map(|chat| (chat, Some(id(chat))));
         chats.home_is_heard(to_come.into());
-        are_kept("its list is to come");
+        are_kept("its list is to come", false);
         chats.home_is_heard(none());
         assert_eq!(listed(), both);
 
         for chat in [lead, task] {
             chats.handed_one_not_masked(chat, None);
         }
-        are_kept("it is marked");
+        are_kept("it is marked", false);
         chats.home_is_heard(none());
-        are_kept("a mark stays");
+        are_kept("a mark stays", false);
     }
 
     #[test]
