@@ -205,6 +205,8 @@ describe("a window-only ask, Blocking or on its chat's finish row (T1-42, R-329)
     await waitFor(() =>
       expect(finishRow()).toHaveTextContent("Trust this clone so chats can use GitHub"),
     );
+    // The turn is read after the asks: its row takes the place of the one drawn without it.
+    await waitFor(() => expect(finishRow()?.dataset.key).toContain(ENDED.key));
     const trust = within(finishRow() as HTMLElement).getByRole("button", {
       name: /^Trust this clone/,
     });
