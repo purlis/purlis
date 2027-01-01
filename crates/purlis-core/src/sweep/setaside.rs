@@ -33,9 +33,6 @@ use crate::gitbroker::{self, NotRun};
 use crate::pieces::Who;
 use crate::worktree::{self, git};
 
-/// The tests come first (#8170): every entry answers nothing until the next push.
-const EMPTIED: bool = true;
-
 /// **What an act on a set-aside folder is run with.**
 pub struct Acting<'a> {
     pub plane: &'a Path,
@@ -261,9 +258,6 @@ pub(super) fn keep_walk_of(
     steps: &[Step],
     limits: &Limits,
 ) {
-    if EMPTIED {
-        return;
-    }
     if let Some(aside) = aside_of(mark.id, steps.to_vec()) {
         keep_where_none(records, places, &aside, limits);
     }
@@ -278,9 +272,6 @@ pub fn keep_walks(
     workspaces: &[String],
     limits: &Limits,
 ) {
-    if EMPTIED {
-        return;
-    }
     for ws in workspaces {
         let Ok(marks) = records.open_marks(ws) else {
             continue;
@@ -312,15 +303,6 @@ pub fn delete_question(
     mark: &str,
     limits: &Limits,
 ) -> Result<Question, Stop> {
-    if EMPTIED {
-        return Ok(Question {
-            changed: Vec::new(),
-            more: 0,
-            bytes: None,
-            seen: String::new(),
-            said: None,
-        });
-    }
     let aside = standing_aside(records, ws, mark)?;
     let walk = records.kept_walk(&aside.mark)?.ok_or(Stop::NotReadYet)?;
     let root = manifest::root_of(&walk.lines);
@@ -345,9 +327,6 @@ pub fn delete_question(
 /// **Whether `mark` is a set-aside mark of `ws`** (R-318), so a command refuses one that is not
 /// before it hands anything on.
 pub fn stands(records: &dyn Records, ws: &str, mark: &str) -> Result<(), Stop> {
-    if EMPTIED {
-        return Ok(());
-    }
     standing_aside(records, ws, mark).map(|_| ())
 }
 
@@ -375,9 +354,6 @@ fn locked(with: &Acting<'_>, ws: &str, mark: &str) -> Result<(crate::filelock::H
 /// 12 to 15 then run with the branch's held outcome or `kept`, so it has its Removed line and its
 /// claim ends.
 pub fn delete(with: &Acting<'_>, ws: &str, mark: &str, seen: &str) -> Result<(), Stop> {
-    if EMPTIED {
-        return Ok(());
-    }
     standing_aside(with.records, ws, mark)?;
     may_act(with.standing)?;
     let (_held, aside) = locked(with, ws, mark)?;
@@ -472,9 +448,6 @@ fn ended(with: &Acting<'_>, aside: &Aside, bytes: u64) {
 /// **Put it back** (R-122, R-578): mark `mark`'s folder of `ws` renamed back to where it was,
 /// while git's record of it stands as it was moved with, then unlocked, and the mark `released`.
 pub fn put_back(with: &Acting<'_>, ws: &str, mark: &str) -> Result<(), Stop> {
-    if EMPTIED {
-        return Ok(());
-    }
     standing_aside(with.records, ws, mark)?;
     may_act(with.standing)?;
     let (_held, aside) = locked(with, ws, mark)?;
@@ -597,9 +570,6 @@ pub(super) fn put_back_ended(
     unlock: impl FnOnce(&Marked),
     now: jiff::Timestamp,
 ) -> io::Result<bool> {
-    if EMPTIED {
-        return Ok(false);
-    }
     let Some(aside) = aside_of(mark.id, steps.to_vec()) else {
         return Ok(false);
     };
