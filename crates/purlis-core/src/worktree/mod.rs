@@ -1415,31 +1415,11 @@ fn commits_stay(clone: &Path, stale: &Piece, on: Readd<'_>) -> bool {
         Readd::Branch(branch) => stale.branch.as_deref() == Some(branch),
         Readd::Detached(commit) => stale.head.as_deref() == Some(commit),
     };
-    if at_it {
-        return true;
-    }
-    let Some(head) = stale
-        .head
-        .as_deref()
-        .filter(|head| crate::finished::merged::whole_commit(head))
-    else {
-        return false;
-    };
-    git::run(
-        clone,
-        &[
-            "for-each-ref",
-            "--count=1",
-            "--format=%(refname)",
-            "--contains",
-            head,
-            "refs/heads/",
-            "refs/remotes/",
-            standing::REMOVED,
-        ],
-        git::READ,
-    )
-    .is_ok_and(|held| held.ok() && !held.out.trim().is_empty())
+    at_it
+        || stale
+            .head
+            .as_deref()
+            .is_some_and(|head| standing::a_ref_keeps(clone, head))
 }
 
 /// What is said of a gone folder whose commits nothing else may keep, and what to do about it.
