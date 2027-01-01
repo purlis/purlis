@@ -2040,18 +2040,6 @@ pub fn request_dispatch_grant_or_refuse(
     requested(held, session, target, brief, Uncovered::Refuse, works_in)
 }
 
-/// What a chat is told when it asks to dispatch while the persona it runs as is no persona
-/// of the project.
-pub fn gone_persona_said(persona: &str) -> String {
-    let persona = purlis_core::shown::short(persona);
-    format!(
-        "this chat runs as {persona}, which is not a persona of this project now, so no \
-         dispatch grant counts for it and it dispatches to no one. Nothing was started and \
-         the person was not asked. Tell the person: they make the persona again, or start a \
-         chat as another."
-    )
-}
-
 /// **Brings the records of dispatch up to what the project's personas are now**, before a
 /// dispatch is judged ([`purlis_core::dispatchdormant::judged`]): a name seen gone is marked,
 /// and a marked name that is another persona's now has its grants set aside. Each grant set
@@ -2153,27 +2141,13 @@ pub fn requested_as(
     // Before any grant is read: the records are brought up to what the project's personas
     // are now, so nothing an earlier persona of a name was allowed covers this dispatch.
     bring_up_to_date(root, held.dispatch_grants(), audit);
-    let personas = purlis_core::dispatchdormant::personas_of(root);
-    let is_persona = |name: &str| {
-        personas
-            .as_ref()
-            .is_some_and(|all| all.iter().any(|one| one == name))
-    };
     // **A grant is in force only while both personas exist** (#1504). A chat that still runs
     // as a persona the project no longer has is covered by nothing, whatever is granted its
     // name: not a named pair, not "any persona", not the project's. A chat that runs on
     // another chat's grants is refused with its own sentence below.
-    if !asking.held
-        && let Some(persona) = asking.persona.as_deref()
-        && !is_persona(persona)
-    {
-        return Requested::Refused(gone_persona_said(persona));
-    }
-    if !is_persona(target) {
-        return Requested::Refused(format!(
-            "this project has no persona named {}, so there is nothing to dispatch to.",
-            purlis_core::shown::short(target)
-        ));
+    let its_own = asking.persona.as_deref().filter(|_| !asking.held);
+    if let Some(gone) = purlis_core::dispatchstanding::no_persona_now(root, its_own, target) {
+        return Requested::Refused(gone);
     }
     let locks = sandbox::policy::Locks::of(root);
     let (answer, raised) = held.dispatch_grants().request_task(
