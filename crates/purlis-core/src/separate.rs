@@ -22,8 +22,6 @@
 //! What came of each repo is kept ([`Kept`]), so a repo that is done is not looked at again, and
 //! one left alone is said once.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -284,24 +282,8 @@ struct Shared {
     bytes: u64,
 }
 
-/// Red on purpose: the naive way, which asks nothing first.
-fn separate(_: &With<'_>, _: &str, repo: &Repo) -> Result<(Outcome, u64), Stopped> {
-    let objects = repo.path.join(".git/objects");
-    let mut bytes = 0;
-    for file in files::below(&objects)? {
-        let meta = std::fs::symlink_metadata(&file)?;
-        if meta.nlink() > 1 {
-            let copy = file.with_extension("copy");
-            bytes += std::fs::copy(&file, &copy)?;
-            std::fs::rename(&copy, &file)?;
-        }
-    }
-    let _ = std::fs::remove_file(objects.join("info/alternates"));
-    Ok((Outcome::Separate, bytes + 1))
-}
-
 /// **Separates `repo`**, and answers with the bytes it was given of its own.
-fn separate_with_care(with: &With<'_>, ws: &str, repo: &Repo) -> Result<(Outcome, u64), Stopped> {
+fn separate(with: &With<'_>, ws: &str, repo: &Repo) -> Result<(Outcome, u64), Stopped> {
     let git = repo.path.join(".git");
     let objects = git.join("objects");
     if !files::is_folder(&git) || !files::is_folder(&objects) {
