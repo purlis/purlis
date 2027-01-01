@@ -187,7 +187,7 @@ fn waited(looks: &[Value], before: Option<&str>) -> Result<(), Refused> {
             rollout::tests::rolled(json!({})).to_string()
         })
     };
-    until_it_runs(&run, before)
+    until_it_runs(&run, before, false)
 }
 
 #[test]

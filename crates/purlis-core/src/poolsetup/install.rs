@@ -544,6 +544,21 @@ pub fn apply(
             })
             .map_err(|why| Refused::Other(format!("the release's files: {why}")))?;
             let at = folder.path().display().to_string();
+            let before = run(
+                "look for agent-sandbox",
+                &[
+                    "--namespace",
+                    "agent-sandbox-system",
+                    "get",
+                    "deployment/agent-sandbox-controller",
+                    "--ignore-not-found",
+                    "--output",
+                    "json",
+                ],
+                None,
+            )?;
+            let refused_before = serde_json::from_str(&before)
+                .is_ok_and(|deployment| rollout::refuses_its_pod(&deployment));
             run(
                 "apply agent-sandbox",
                 &["apply", "--server-side", "-k", &at],
@@ -555,6 +570,7 @@ pub fn apply(
                     namespace: "agent-sandbox-system",
                     deployment: "agent-sandbox-controller",
                     step: "see agent-sandbox start",
+                    refused_before,
                 },
             )
             .map_err(|why| {
@@ -684,7 +700,8 @@ pub fn apply(
             let replaced = before
                 .map(|before| before.image)
                 .filter(|before| !operator::same_image(before, image));
-            operator::until_it_runs(&run, replaced.as_deref())?;
+            let refused_before = there.as_ref().is_some_and(rollout::refuses_its_pod);
+            operator::until_it_runs(&run, replaced.as_deref(), refused_before)?;
         }
     }
     Ok(())

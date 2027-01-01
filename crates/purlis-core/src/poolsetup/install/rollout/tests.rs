@@ -48,6 +48,14 @@ fn waiting(image: &str, reason: &str) -> Value {
 /// then on, each the Deployment (`None` for a read that fails) and its pods; and how many looks it
 /// took.
 fn waited(looks: &[(Option<Value>, Value)]) -> (Result<(), String>, usize) {
+    waited_after(false, looks)
+}
+
+/// [`waited`], on a cluster that refused the pod before the apply where `refused_before`.
+fn waited_after(
+    refused_before: bool,
+    looks: &[(Option<Value>, Value)],
+) -> (Result<(), String>, usize) {
     let taken = std::cell::Cell::new(0);
     let run = |step: &str, args: &[&str], _: Option<&str>| {
         assert_eq!(step, "see it start");
@@ -72,6 +80,7 @@ fn waited(looks: &[(Option<Value>, Value)]) -> (Result<(), String>, usize) {
             namespace: "there",
             deployment: "it",
             step: "see it start",
+            refused_before,
         },
     );
     (answer, taken.get())
@@ -107,6 +116,28 @@ fn a_pod_the_cluster_refuses_ends_the_wait_with_its_reason() {
     // What an earlier try left, gone at the next look.
     let (answer, _) = waited(&[(Some(full()), none()), (Some(rolled(coming())), none())]);
     assert_eq!(answer, Ok(()));
+}
+
+/// Pressed again once the quota was raised: the cluster still says what it said, until it tries.
+#[test]
+fn a_refusal_from_before_the_apply_ends_no_wait_early() {
+    let full = || (Some(refused_its_pod("exceeded quota: none.")), none());
+    assert!(refuses_its_pod(&full().0.unwrap()));
+    assert!(!refuses_its_pod(&coming()));
+    let (answer, looks) = waited_after(
+        true,
+        &[full(), full(), full(), (Some(rolled(coming())), none())],
+    );
+    assert_eq!((answer, looks), (Ok(()), 4));
+    // It stays: waited for to the end, and said with why pressing again may help.
+    let (answer, looks) = waited_after(true, &[full()]);
+    let why = answer.unwrap_err();
+    assert!(looks > 2, "{looks}");
+    assert!(
+        why.contains("exceeded quota: none. It said so before"),
+        "{why}"
+    );
+    assert!(why.ends_with("some minutes to try again"), "{why}");
 }
 
 #[test]

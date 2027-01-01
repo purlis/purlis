@@ -251,9 +251,14 @@ enum Stands {
 
 /// **Waits until the operator runs**, or says why it doesn't: the cluster's reason, its own last
 /// words where it ended, and, where it took the place of one from `before`, that the cluster has
-/// none now. The Deployment stops the old one before the new one starts.
-pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), Refused> {
-    let Err((why, ended)) = runs(run) else {
+/// none now. The Deployment stops the old one before the new one starts. `refused_before` is
+/// [`rollout::Awaited`]'s.
+pub(super) fn until_it_runs(
+    run: &Run<'_>,
+    before: Option<&str>,
+    refused_before: bool,
+) -> Result<(), Refused> {
+    let Err((why, ended)) = runs(run, refused_before) else {
         return Ok(());
     };
     let said = ended
@@ -275,19 +280,26 @@ pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), R
 /// Waits for the rollout, then for [`STEADY`] more with the same pod up and not started again: the
 /// operator has no readiness probe, so its pod is ready the moment its program starts. Else why
 /// not, and the pod where the operator in it ended.
-fn runs(run: &Run<'_>) -> Result<(), (String, Option<String>)> {
+fn runs(run: &Run<'_>, refused_before: bool) -> Result<(), (String, Option<String>)> {
     let rolled = rollout::until_up(
         run,
         &rollout::Awaited {
             namespace: SYSTEM_NAMESPACE,
             deployment: OPERATOR_DEPLOYMENT,
             step: "see the operator start",
+            refused_before,
         },
     )
     .map_err(|why| (why, None));
     let look = || stands(run).map_err(|why| (why.to_string(), None));
     let first = match look() {
-        Ok(Stands::Not { why, ended }) => return Err((why, ended)),
+        Ok(Stands::Not { why, ended }) => {
+            // Where the wait said the same and more, its words are kept.
+            return Err(match rolled {
+                Err((more, _)) if more.contains(why.trim_end_matches('.')) => (more, ended),
+                _ => (why, ended),
+            });
+        }
         Ok(first) => first,
         // The rollout's own refusal says more than a second one.
         Err(why) => return Err(rolled.err().unwrap_or(why)),

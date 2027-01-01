@@ -375,11 +375,11 @@ fn upstream_is_applied_from_the_release_this_build_carries_and_waited_on() {
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let lines: Vec<&str> = ran.lines().collect();
     assert!(
-        lines[0].starts_with("--context kind-team apply --server-side -k /"),
+        lines[1].starts_with("--context kind-team apply --server-side -k /"),
         "{ran}"
     );
     assert!(
-        lines[1].contains(
+        lines[2].contains(
             "--namespace agent-sandbox-system get deployment/agent-sandbox-controller --output json"
         ),
         "{ran}"

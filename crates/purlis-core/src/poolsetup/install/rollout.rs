@@ -33,6 +33,15 @@ pub(super) struct Awaited<'a> {
     pub deployment: &'a str,
     /// What its runs are for, in the words an error says them with.
     pub step: &'a str,
+    /// Whether the cluster refused its pod before the apply ([`refuses_its_pod`]). It tries again
+    /// only after a delay that grows to minutes, and an apply that changes nothing doesn't hurry
+    /// it, so what it says may be over, and ends no wait early.
+    pub refused_before: bool,
+}
+
+/// Whether the cluster says it refuses the pod of `deployment`.
+pub(super) fn refuses_its_pod(deployment: &Value) -> bool {
+    condition(deployment, "ReplicaFailure", "True").is_some()
 }
 
 /// How a Deployment stands at one look.
@@ -67,7 +76,7 @@ pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
             Ok(Stands::Up) => return Ok(()),
             Ok(Stands::Never(why)) => return Err(why),
             // Said twice, since what an earlier try left may still stand at the first look.
-            Ok(Stands::NoPod(why)) if no_pod => return Err(why),
+            Ok(Stands::NoPod(why)) if no_pod && !of.refused_before => return Err(why),
             Ok(Stands::NoPod(why)) => {
                 (no_pod, unread) = (true, false);
                 last = Some(why);
@@ -94,10 +103,17 @@ pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
             Err(_) => unread = true,
         }
         if began.elapsed() >= UP_TO {
+            let said = last.map_or_else(String::new, |why| format!(". The cluster says: {why}"));
+            let later = if no_pod && of.refused_before {
+                ". It said so before this too. If you have mended it since, the cluster may take \
+                 some minutes to try again"
+            } else {
+                ""
+            };
             return Err(format!(
-                "it wasn't up after {} minutes{}",
+                "it wasn't up after {} minutes{}{later}",
                 UP_TO.as_secs() / 60,
-                last.map_or_else(String::new, |why| format!(". The cluster says: {why}"))
+                said.trim_end_matches('.')
             ));
         }
         std::thread::sleep(EVERY);
