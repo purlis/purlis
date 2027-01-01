@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798804635456,
+  "lastUpdate": 1798805365842,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96054,6 +96054,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2290975,
             "unit": "ms",
             "extra": "median of 5 runs: 99.265, 100.690, 101.229, 101.628, 102.504 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "25b59dc4c4d874ed2f30579f576c144d2607bc60",
+          "message": "Linux sandbox tests take ports that can't be taken twice (#10770, #10865, #10996) (#11238)\n\nA test that names a port keeps it bound, without listening, from start to finish, so no other test is given it. The tests of a stopped server bind its port before it listens, and wait until it has stopped: the supervisor can hold its copy of the socket a moment longer (#11237).\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:16:32Z",
+          "tree_id": "abd4ca8b1d198de6afbfbf7906ec6a02658754a0",
+          "url": "https://github.com/purlis/purlis/commit/25b59dc4c4d874ed2f30579f576c144d2607bc60"
+        },
+        "date": 1798805346382,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.346677,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.312, 0.338, 0.347, 0.347, 0.347 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.589456,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.502, 16.555, 16.589, 16.592, 16.616 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.634559,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.834, 101.524, 101.635, 101.724, 102.158 ms"
           }
         ]
       }
