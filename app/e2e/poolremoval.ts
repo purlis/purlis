@@ -38,7 +38,7 @@ export async function removeThePool(pool: string, runner: Runner): Promise<void>
   const settings = await $(POOL_SETTINGS);
   await settings.waitForClickable({
     timeout: 30_000,
-    timeoutMsg: `pool ${pool}'s page shows no Settings tab`,
+    timeoutMsg: `pool ${pool}'s page never showed its tab named Settings`,
   });
   await settings.click();
   await press(`Remove pool ${pool}`);
