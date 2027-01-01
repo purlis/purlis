@@ -156,6 +156,17 @@ impl HeldSinks for OverAFake {
         super::head_waits_in(&*self.planes()?, project, host, port, repo, oid)
     }
 
+    fn on_its_way(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
+        super::on_its_way_in(&*self.planes()?, project, host, port, repo, oid)
+    }
+
     fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {
         super::queue_list_in(&*self.planes()?, project)
     }
