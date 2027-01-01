@@ -1245,7 +1245,15 @@ pub(crate) fn merge_waits_in(
     number: u64,
 ) -> Option<purlis_core::forge::proxy::MergeWaits> {
     match planes.held_at(project) {
-        Some(held) => crate::mergeholds::waits_in(&*held, host, port, repo, number),
+        Some(held) => {
+            let unread = held.merge_holds().list_is_unread();
+            let waits = crate::mergeholds::waits_in(&*held, host, port, repo, number);
+            // A list read again after the person repaired it is watched from here on (#11212).
+            if unread {
+                crate::mergeholds::opened(&Arc::downgrade(&held));
+            }
+            waits
+        }
         None => planes.queued_merges().and_then(|store| {
             crate::mergeholds::kept_queued(store, project, host, port, repo, number)
         }),
@@ -1274,6 +1282,20 @@ pub(crate) fn head_waits_in(
         crate::mergeholds::opened(&Arc::downgrade(&held));
     }
     waits
+}
+
+/// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**, in the
+/// project at `project` (#11212). A project that is not open lists no enqueue.
+pub(crate) fn on_its_way_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> Option<purlis_core::forge::proxy::OnItsWay> {
+    let held = planes.held_at(project)?;
+    Some(held.merge_holds().on_its_way(host, port, repo, oid))
 }
 
 /// The file the project at `project` keeps its queued requests in.
@@ -1355,6 +1377,19 @@ impl HeldSinks for AppHeldSinks {
         use tauri::Manager as _;
         let planes = self.app.state::<crate::planes::Planes>();
         head_waits_in(&planes, project, host, port, repo, oid)
+    }
+
+    fn on_its_way(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
+        use tauri::Manager as _;
+        let planes = self.app.state::<crate::planes::Planes>();
+        on_its_way_in(&planes, project, host, port, repo, oid)
     }
 
     fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {

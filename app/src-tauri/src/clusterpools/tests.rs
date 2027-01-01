@@ -323,6 +323,30 @@ fn made_here_in(config: &Path, context: &str, cluster: &str, key: &str) {
         .unwrap();
 }
 
+/// Adding a pool and changing its context both go through here: nothing but the kubeconfig is read
+/// until the person says yes to the program its context signs in with.
+#[cfg(unix)]
+#[test]
+fn a_context_is_reached_only_once_the_person_said_yes_to_its_program() {
+    use purlis_core::poolsetup::{Named, signin::Yes, signs_in_asked, signs_in_confirmed};
+    let config = tempfile::tempdir().unwrap();
+    let file = config.path().join("team.yaml");
+    std::fs::write(&file, "apiVersion: v1\n").unwrap();
+    let kubectl = kubectl_answering(
+        config.path(),
+        r#"{"users":[{"user":{"exec":{"command":"/bin/sh"}}}]}"#,
+    );
+    let reach = || with_its_plugin(config.path(), &kubectl, &file, "team", None);
+    let why = reach().unwrap_err();
+    assert!(why.contains("haven't said purlis may run"), "{why}");
+
+    let at = Named::of(config.path(), Some(file.clone()), "team").unwrap();
+    let asks = signs_in_asked(config.path(), &kubectl, &at).expect("the question");
+    assert_eq!(SignInProgram::from(&asks).program, "/bin/sh");
+    signs_in_confirmed(config.path(), &kubectl, &at, Yes::Shown(&asks.id)).unwrap();
+    reach().unwrap();
+}
+
 /// **Check its key shows the Pool's key only once it is confirmed** (#4495): never before a
 /// paste, never on a paste that isn't it, and at once where this setup made it.
 #[test]

@@ -2944,6 +2944,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::poolcode::FILE),
                 Access::ReadWrite,
             );
+            // The person's yes to each program a kubeconfig signs in with, and the key its digests
+            // are made with: a chat that wrote one could say yes for them.
+            for kept in [
+                crate::poolsetup::signin::FILE,
+                crate::poolsetup::signin::KEY,
+            ] {
+                deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
+            }
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,

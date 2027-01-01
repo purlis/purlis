@@ -203,18 +203,18 @@ struct Tells {
     keeps: bool,
     told: std::sync::Mutex<Vec<(String, Option<String>, MergeEnding)>>,
     /// The file that can't be written, where the list of queued requests can't be kept.
-    unlisted: Option<std::path::PathBuf>,
+    unlisted: Option<Unlisted>,
     /// What the list of queued requests was told, in turn: a merge, or how one was answered.
     listed: std::sync::Mutex<Vec<(u64, Option<MergeEnding>)>>,
 }
 
 impl Tells {
-    fn of(can: bool, keeps: bool, unlisted: Option<&str>) -> std::sync::Arc<Self> {
+    fn of(can: bool, keeps: bool, unlisted: Option<Unlisted>) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             can,
             keeps,
             told: std::sync::Mutex::default(),
-            unlisted: unlisted.map(Into::into),
+            unlisted,
             listed: std::sync::Mutex::default(),
         })
     }
@@ -246,10 +246,8 @@ impl MergeTeller for Tells {
 
     fn will_queue(&self, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), Unlisted> {
         assert_eq!(chat, "lasting");
-        if let Some(list) = &self.unlisted {
-            return Err(Unlisted {
-                list: Some(list.clone()),
-            });
+        if let Some(unlisted) = &self.unlisted {
+            return Err(unlisted.clone());
         }
         self.listed.lock().unwrap().push((merge.request, None));
         Ok(())
@@ -299,24 +297,39 @@ fn an_enqueue_is_listed_before_it_is_sent_and_answered_after() {
     }
 }
 
-/// #11202: an enqueue whose request can't be listed is held for the person, naming the file, and
-/// leaves no line of a merge that was not sent. A merge that queues nothing still goes.
+/// #11202, #11212: an enqueue whose request can't be listed is held for the person, naming the file
+/// where that is why, and leaves no line of a merge that was not sent. A merge that queues nothing
+/// still goes.
 #[test]
 fn an_enqueue_that_cannot_be_listed_is_held_for_the_person() {
     enforcement::set_in_the_app_for_this_test(true);
-    let root = tempfile::tempdir().expect("a project");
-    let teller = Tells::of(true, true, Some("/data/merge-queued/0a1b.json"));
-    let stance = teller.stance(root.path());
-    let send = |queues| stance.forwarded("run-1", "github.com", "acme/app", &carried(queues));
-    let held = send(true).expect_err("held");
-    assert_eq!(
-        held.said(),
-        "Held whatever `guards.merge` says: purlis can't write its list of requests in a merge \
-         queue (`/data/merge-queued/0a1b.json`), so it queues no request without the person."
-    );
-    let log = enforcement::log_file(root.path(), "lasting").expect("a log file");
-    assert!(!log.exists(), "no line");
-    assert_eq!(send(false), Ok(()));
+    for (unlisted, why) in [
+        (
+            Unlisted::Unkept {
+                list: Some("/data/merge-queued/0a1b.json".into()),
+            },
+            "purlis can't write its list of requests in a merge queue \
+             (`/data/merge-queued/0a1b.json`), so it queues no request without the person.",
+        ),
+        (
+            Unlisted::HeadMoving,
+            "a push to this request's branch is on its way to the forge, so purlis doesn't queue it \
+             without the person.",
+        ),
+    ] {
+        let root = tempfile::tempdir().expect("a project");
+        let teller = Tells::of(true, true, Some(unlisted));
+        let stance = teller.stance(root.path());
+        let send = |queues| stance.forwarded("run-1", "github.com", "acme/app", &carried(queues));
+        let held = send(true).expect_err("held");
+        assert_eq!(
+            held.said(),
+            format!("Held whatever `guards.merge` says: {why}")
+        );
+        let log = enforcement::log_file(root.path(), "lasting").expect("a log file");
+        assert!(!log.exists(), "no line");
+        assert_eq!(send(false), Ok(()));
+    }
 }
 
 /// #11202: an enqueue that is listed and then not sent, since its line can't be written, is listed no

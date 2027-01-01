@@ -728,6 +728,9 @@ pub struct Held {
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
     app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
+    /// Where its chats' turns stand, as the event log says ([`Self::turns_now`]).
+    #[cfg(unix)]
+    chats_turns: Mutex<purlis_core::eventlog::turns::Turns>,
     /// What the merge watch was last told waits on a request here (#10650).
     requests_told: crate::requestends::Told,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
@@ -4055,6 +4058,21 @@ impl Held {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// **Where its chats' turns stand now**, from the event log: read whole once, and after that
+    /// what was written since. What a clearing of build outputs, and the list for one, judge a
+    /// chat's last turn by.
+    #[cfg(unix)]
+    pub(crate) fn turns_now(&self) -> std::io::Result<Vec<purlis_core::eventlog::Event>> {
+        let logs = self
+            .hooks()
+            .event_log_dir()
+            .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
+        self.chats_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .now(&logs)
     }
 
     /// What the merge watch was last told waits on a request here ([`crate::requestends`]).
@@ -8606,6 +8624,8 @@ impl Planes {
             requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
+            #[cfg(unix)]
+            chats_turns: Mutex::default(),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             marks_told: Mutex::new(None),

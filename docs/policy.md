@@ -226,7 +226,7 @@ forge's to say.
   - a record of vouches purlis can't read (#10660);
   - an enforcement log or Inbox updates purlis can't write;
   - an enqueue, where purlis can't first write the request to its list of those in a merge queue
-    (#11202);
+    (#11202), or while a chat's push to the request's branch is on its way to the forge (#11212);
   - a base another chat's record holds, or whose record purlis can't read (#10663);
   - on GitLab, a merge by a chat above the head owner where the project has a merge train, or GitLab
     doesn't say whether it has one, or doesn't answer in time (#10669).
@@ -338,11 +338,13 @@ head, and an update-branch or rebase of it: "Leave the queue first, then push ag
 (#10670) It holds until purlis next reads the queue, up to a minute after the request leaves. Where
 the forge no longer says whether the request is queued, you can let it go in the window. Where
 purlis can't read its own list of queued requests, a push to a branch with an open request waits,
-and the chat is told which file to have you repair.
+and so does a chat's change of any request's base (#11212). The chat is told which file to have you
+repair.
 
 A chat can say *not ready* of a request that is already queued. It can still merge, so the chat that
 queued it is told, and you get another Update: "Request N of `<repo>`, queued at `<commit>` by
-`<chat>`, was said not ready after it was queued. It can still merge." (#10670)
+`<chat>`, was said not ready after it was queued. It can still merge." (#10670) One your own press
+queued gets you the same Update, without the chat, listed as **Check a merge** (#11212).
 
 A merge purlis has no ending for, as when it quit before the answer, is read once from the forge
 when the project next opens, and gets its ending then. A read that fails is tried again at the

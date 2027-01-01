@@ -2603,6 +2603,43 @@ pub fn unread(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// **Whether a file that does not read as a record, holding `text`, may be of a dispatch chat `chat`
+/// worked** (#11212): it names that chat, or it does not say which chat worked it. One cut short
+/// before then may be a second record of any chat, whoever else it names.
+fn may_be_worked_by(text: &str, chat: &str) -> bool {
+    text.contains(chat) || worker_in(text).is_none_or(|worker| worker == chat)
+}
+
+/// The ULID of the chat `text`, which does not read as a record, says worked it: read as far as the
+/// text goes, and only where that part of it is whole.
+fn worker_in(text: &str) -> Option<String> {
+    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+    struct Worked<'a>(&'a mut Option<String>);
+    impl<'de> Visitor<'de> for Worked<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a record")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "worker" {
+                    // One said twice is known only where its last is whole.
+                    *self.0 = None;
+                    let worker: serde_json::Value = map.next_value()?;
+                    *self.0 = worker["id"].as_str().map(str::to_owned);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut worker = None;
+    // It fails where the text is cut short, with what was read before then kept.
+    let _ = serde_json::Deserializer::from_str(text).deserialize_map(Worked(&mut worker));
+    worker.filter(|id| an_id(id))
+}
+
 /// **Every record, and the text of each file of the store that does not read as one**
 /// ([`unread`]), from one read of each: `None` where the store does not list whole, or a file
 /// named as a record could not be opened at all.
@@ -3129,7 +3166,8 @@ pub const ABOVE_MAX_HOPS: usize = 8;
 ///   path;
 /// - the asking chat gave the task itself, and not the person from that chat's tab
 ///   ([`Asker::by_person`]);
-/// - no file of `unread` names it;
+/// - no file of `unread` names it, and each says it was worked by another chat: one cut short before
+///   that may be a second record of any chat (#11212);
 /// - the workspace and the persona are those of every other step, so a chat that changed either
 ///   between being asked and asking joins nobody;
 /// - the path comes back to no chat of its own, below `a` or by way of the chats above it.
@@ -3175,7 +3213,7 @@ fn above_by(
     let mut place = None;
     for _ in 0..hops.min(ABOVE_MAX_HOPS) {
         let at = path[path.len() - 1];
-        if unread.iter().any(|(_, text)| text.contains(at)) {
+        if unread.iter().any(|(_, text)| may_be_worked_by(text, at)) {
             return false;
         }
         let worked: Vec<&Record> = worked_in(records, at).collect();
@@ -3250,7 +3288,7 @@ pub fn lineage_merges_under(
     branch: &str,
 ) -> bool {
     allowed
-        && !unread.iter().any(|(_, text)| text.contains(child))
+        && !unread.iter().any(|(_, text)| may_be_worked_by(text, child))
         && running_child_branch(records, parent, child, branch)
 }
 
@@ -3258,9 +3296,10 @@ pub fn lineage_merges_under(
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
 /// dispatch records, where `parent` is above `child` ([`above`]: never a task the person gave from
 /// its tab), and only while lineage is allowed ([`task_on`]). **A record file that does
-/// not read as a record and names the child counts as the child still running** ([`unread`]), and
-/// so does one that cannot be opened, whatever it would have named. The production callers are the
-/// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.
+/// not read as a record and may be the child's counts as the child still running** ([`unread`]):
+/// one that names it, or that does not say which chat worked it. So does one that cannot be opened,
+/// whatever it would have named. The production callers are the route's tip closure (`forgeroute`'s
+/// `own_tip`) and its `name_hold`.
 pub fn lineage_allows(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
     task_on(project, parent, child, branch) == Some(TaskOn::Ended)
 }
@@ -3278,7 +3317,7 @@ pub fn lineage_allows_under(
     branch: &str,
 ) -> bool {
     allowed
-        && !unread.iter().any(|(_, text)| text.contains(child))
+        && !unread.iter().any(|(_, text)| may_be_worked_by(text, child))
         && ended_child_branch(records, parent, child, branch)
 }
 

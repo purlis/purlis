@@ -253,7 +253,8 @@ pub fn recheck(
         context: Some(&asked.context),
         plugin_dir: asked.plugin_dir.as_deref(),
     };
-    let reaching = kubectl.map(|kubectl| super::cluster::reaching(kubectl, way, home.as_deref()));
+    let reaching =
+        kubectl.map(|kubectl| super::cluster::reaching(config, kubectl, way, home.as_deref()));
     let cluster = super::cluster::read(
         reaching
             .as_ref()
