@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798810618173,
+  "lastUpdate": 1798811877290,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96306,6 +96306,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1423245,
             "unit": "ms",
             "extra": "median of 5 runs: 99.872, 101.828, 102.142, 102.221, 103.867 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db0fe924d822124aeebba1ed5f0aa1fccb4a238e",
+          "message": "Handoff tests wait for a task's wake before they read (#11248)\n\na_task_asking_the_session_does_not_hold_the_session_s_end raced the thread\nthat wakes the session for its task's question (#5772). Where that thread ran\nas the session's turn ended, it had taken what landed but not yet said the\nline was typed, so the end was settled as the person's. The test now waits for\nthe wake after the ask, while the session is still mid-turn: a wait just\nbefore the assert comes too late, since the item is raised by then.\n\nThe same gap is in the app: a chat about to be typed a line could be listed\nas needing the person. The ledger now says a line is coming from when it takes\nwhat landed until the line is typed or refused.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T11:41:22Z",
+          "tree_id": "ce390f650d0f2895ba798b95124166c682de0d3e",
+          "url": "https://github.com/purlis/purlis/commit/db0fe924d822124aeebba1ed5f0aa1fccb4a238e"
+        },
+        "date": 1798811848942,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.577996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.567, 0.578, 0.588, 0.592 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2744055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.250, 16.271, 16.274, 16.297, 16.305 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.45623549999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.877, 101.133, 101.456, 101.579, 102.008 ms"
           }
         ]
       }
