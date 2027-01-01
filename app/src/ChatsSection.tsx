@@ -73,7 +73,7 @@ import {
   unfolded,
   type ChatRow,
 } from "./chatsTree";
-import { finishedRows, isFinishedLineId } from "./FinishedTasks";
+import { finishedRowId, finishedRows, isFinishedLineId } from "./FinishedTasks";
 import type { TaskFacts } from "./shownState";
 import { standingOfRows } from "./sessionTasks";
 import { useTaskCount, useTaskCountSaid } from "./TasksBelow";
@@ -104,7 +104,14 @@ import {
   type QuestionStanding,
 } from "./taskQuestions";
 import { Tooltip } from "./ui/tooltip/Tooltip";
-import { Tree, TreeRow, TreeSection, useRowDescription, type Key } from "./ui/tree/Tree";
+import {
+  Tree,
+  TreeRow,
+  TreeSection,
+  useRowDescription,
+  type Key,
+  type TreeReach,
+} from "./ui/tree/Tree";
 import { CLOSED_CHATS, closedChatsRow, closedNotRead, useClosedChats } from "./ChatsClosed";
 import { BlockedMarker } from "./BlockedMarker";
 import { DiskFullMark } from "./DiskFull";
@@ -830,6 +837,8 @@ export function ChatsSection({
     [offers, press],
   );
   const section = useRef<HTMLElement>(null);
+  /** The way to a row that is not in the page, while the list is drawn in part (#11109). */
+  const reach = useRef<TreeReach>(null);
   // **A row asked for outside the scope widens it** (#1655, #1679), once for each asking, to
   // the narrowest scope that lists it, so the row can be shown: the switch says so, and the
   // person picks again. It is not the person's pick, so it is not kept.
@@ -860,6 +869,19 @@ export function ChatsSection({
       clear();
       setSaid(`The filter was taken off to show ${name}.`);
     },
+    // Out of sight in a long list, it is not in the page until it is asked for (#11109).
+    draw: (asked) => {
+      const task =
+        asked.task === undefined
+          ? undefined
+          : finished
+              .get(asked.asker)
+              ?.find((one) =>
+                asked.id === undefined ? one.name === asked.task : one.id === asked.id,
+              );
+      if (asked.task !== undefined && task === undefined) return false;
+      return reach.current?.draw(task === undefined ? asked.asker : finishedRowId(task)) ?? false;
+    },
     // The row was shown, or could not be: said to whoever asked, once (#1491).
     shown: (asked) => onRevealed?.(asked, true),
     missed: (asked) => {
@@ -888,6 +910,23 @@ export function ChatsSection({
     for (const [session, open] of opens) if (open) keys.add(session);
     return keys;
   }, [opens, finishedOpen]);
+  /**
+   * **Whether the list draws only the rows in sight** (#11109): past {@link DRAWN_WHOLE} rows.
+   *
+   * Every row there is in the scope is counted, folded, filtered out or not: a fold or a letter
+   * typed in the filter then never turns one drawing into the other, which takes every row out of
+   * the page and puts it back. What does is a chat that comes or goes, or the person picking
+   * another scope; and **never under a hand**: while the pointer or the keyboard is in the list,
+   * it stays drawn as it is, so the row the keyboard is on never leaves the page.
+   */
+  const long = useMemo(() => {
+    let count = rows.length + (kept?.length ?? 0);
+    for (const { session } of rows)
+      count += (finished.get(session)?.length ?? 0) + (browsers?.get(session)?.length ?? 0);
+    return count > DRAWN_WHOLE;
+  }, [rows, finished, browsers, kept]);
+  const [inPart, setInPart] = useState(long);
+  if (inPart !== long && !resting) setInPart(long);
   /** A row was opened or folded, by its twist or the arrows, or a "Finished (n)" line by a press
    *  too: a chat's fold is set by hand (`fold`), and a line's is this window's. */
   const unfold = (keys: Set<Key>) => {
@@ -1270,6 +1309,8 @@ export function ChatsSection({
                 aria-label="Chats of this project"
                 size="sm"
                 stopAt={front}
+                drawnInPart={inPart ? "view" : false}
+                reach={reach}
                 expandedKeys={expanded}
                 onExpandedChange={unfold}
                 onRowKey={rowKey}
@@ -1366,6 +1407,13 @@ function grouped(
   }
   return groups;
 }
+
+/**
+ * **The most rows the Chats list draws whole** (#11109). A list this long is drawn well inside a
+ * frame, and drawn whole it is the plain document it always was: every row in the page for a
+ * search of it and for a screen reader that reads the page through.
+ */
+export const DRAWN_WHOLE = 100;
 
 /** The pinned browsers' row's key (#2022). */
 const PINNED = "pinned";

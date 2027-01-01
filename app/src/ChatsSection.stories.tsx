@@ -14,6 +14,7 @@ import { expect, screen, userEvent, waitFor, within } from "storybook/test";
 import { aCardIsUp } from "./chatCard";
 import { CARD_LEAVE_MS, ChatsSection, ON_MEMORY_SAID } from "./ChatsSection";
 import { ChatsHere, fixedChats, moved, nothingKnown, type ChatStates } from "./chatState";
+import { DEFAULT_CHATS_LIST, setChatsListPrefs } from "./chatsListPrefs";
 import { chatsTree, type ListedChat } from "./chatsTree";
 import type { ChatBrowser, ChatCard, ClosedChat, FinishedTask, PlaneId } from "./bindings";
 import {
@@ -997,5 +998,137 @@ export const AClosedChatTheFilterFinds: Story = {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await untilFocused(closed, "Escape hands the keyboard back to the row");
     (document.activeElement as HTMLElement | null)?.blur();
+  },
+};
+
+/** 500 chats in two workspaces, a failed task under every tenth: rows of two heights. */
+const LONG = chatsTree(
+  Array.from({ length: 500 }, (_, at) =>
+    listed(at + 1, { workspace: at < 250 ? "smart-ide" : "website" }),
+  ),
+);
+const LONG_FINISHED = new Map(
+  Array.from({ length: 50 }, (_, at) => {
+    const asker = (at + 1) * 10;
+    const more = { asker, how: "failed", outcome: "failed", folds: false } as const;
+    return [asker, [ENDED(`long-${asker}`, `check a long name to the end ${asker}`, more)]];
+  }),
+);
+
+/** The long list by workspace, and the button that goes to a chat far down it. */
+function LongInItsPanel() {
+  const [reveal, setReveal] = useState<{ asker: number; at: number }>();
+  useEffect(() => {
+    setChatsListPrefs({ grouped: true });
+    return () => setChatsListPrefs(DEFAULT_CHATS_LIST);
+  }, []);
+  return (
+    <ChatsHere.Provider value={fixedChats(nothingKnown)}>
+      <button type="button" onClick={() => setReveal({ asker: 333, at: 1 })}>
+        Go to chat 333
+      </button>
+      <div
+        {...panelRoot("side")}
+        aria-label="Navigation"
+        role="region"
+        style={{ display: "flex", flexDirection: "column", inlineSize: 260, blockSize: 400 }}
+      >
+        <ChatsSection
+          rows={LONG}
+          front={1}
+          onOpen={() => {}}
+          finished={LONG_FINISHED}
+          reveal={reveal}
+        />
+      </div>
+    </ChatsHere.Provider>
+  );
+}
+
+/**
+ * **A list of 500 chats has only the rows in sight in the page** (#11109), and is laid out as one
+ * that has them all: each row touches the next, a group's name stands under the head as its rows
+ * scroll, and the row the keyboard or a reveal comes to is wholly in sight, though the rows over
+ * it were never measured before. Laid out by the browser, which is what a window test cannot see.
+ */
+export const FiveHundredChats: Story = {
+  render: () => <LongInItsPanel />,
+  // What it holds to is where rows stand; its rows at rest are the other stories'.
+  parameters: { screenshot: false },
+  play: async ({ canvasElement }) => {
+    const view = canvasElement.querySelector<HTMLElement>(".chats-section") as HTMLElement;
+    const head = view.querySelector<HTMLElement>(':scope > [data-part="top"]') as HTMLElement;
+    const rows = () => [
+      ...view.querySelectorAll<HTMLElement>('[data-scope="tree"][data-part="root"]'),
+    ];
+    const chat = (session: number) => () => rowOf(canvasElement, session);
+    await waitFor(() => expect(chat(1)()).not.toBeNull());
+    /** The rows in sight, in order, each where the one before it ends and a hairline on. */
+    const touch = () => {
+      const seen = view.getBoundingClientRect();
+      const boxes = rows()
+        .map((row) => row.getBoundingClientRect())
+        .filter((box) => box.bottom > seen.top && box.top < seen.bottom)
+        .sort((one, other) => one.top - other.top);
+      expect(boxes.length).toBeGreaterThan(5);
+      const gaps = boxes.slice(1).map((box, at) => box.top - boxes[at].bottom);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...gaps)).toBeLessThan(4);
+    };
+    await expect(rows().length).toBeLessThan(60);
+    await waitFor(touch);
+
+    // Scrolled a way down: rows there, few of them, and the group's name right under the head.
+    view.scrollTop = 3000;
+    await waitFor(() => {
+      touch();
+      const name = view.querySelector('[data-scope="tree"][data-part="header"]');
+      const under =
+        (name as HTMLElement).getBoundingClientRect().top - head.getBoundingClientRect().bottom;
+      expect(Math.abs(under)).toBeLessThanOrEqual(1);
+    });
+    await expect(rows().length).toBeLessThan(60);
+
+    // To the end and back by the keyboard.
+    rows()[3].focus();
+    await userEvent.keyboard("{End}");
+    await untilFocused(
+      () => rows().find((row) => row.dataset.taskId === "long-500") ?? null,
+      "the last row",
+    );
+    await waitFor(() => {
+      touch();
+      expectFocusInSight();
+    });
+    await userEvent.keyboard("{Home}");
+    await untilFocused(chat(1), "the first row");
+    await waitFor(expectFocusInSight);
+
+    // A chat asked for far down, which was not in the page.
+    await expect(chat(333)()).toBeNull();
+    await userEvent.click(within(canvasElement).getByRole("button", { name: "Go to chat 333" }));
+    await untilFocused(chat(333), "chat 333");
+    await waitFor(() => {
+      touch();
+      expectFocusInSight();
+    });
+
+    // Its card, as any row's.
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(chat(334), "chat 334");
+    await waitFor(() => expect(aCardIsUp()).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(aCardIsUp()).toBe(false));
+
+    // Hidden and shown, as the side panel is: the same place.
+    const at = view.scrollTop;
+    const panel = view.parentElement as HTMLElement;
+    panel.style.display = "none";
+    await drawn();
+    panel.style.display = "flex";
+    await expect(view.scrollTop).toBe(at);
+    await drawn();
+    await expect(view.scrollTop).toBe(at);
+    touch();
   },
 };

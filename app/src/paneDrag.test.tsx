@@ -91,6 +91,8 @@ function Window({
     },
     [heard],
   );
+  /** The chat's row leaves the page, as one scrolled out of sight in a long list does. */
+  const [rowGone, setRowGone] = useState(false);
   const hold = useCallback((id: number) => change((t) => selectTab(t, id)), [change]);
   // What a hold brought forward was told as it came: there is nothing more to tell.
   const told = useCallback(() => undefined, []);
@@ -129,18 +131,20 @@ function Window({
           </div>
         </div>
       ))}
-      <button
-        type="button"
-        {...{ [CHAT_ROW]: "7" }}
-        data-box="0,700,200,20"
-        onClick={() => rowPressed()}
-      >
-        {/* Its persona's mark, its grip inside the row (#5290). */}
-        <Grip onPress={pressed}>
-          <span>mark of chat 7</span>
-        </Grip>
-        chat 7
-      </button>
+      {!rowGone && (
+        <button
+          type="button"
+          {...{ [CHAT_ROW]: "7" }}
+          data-box="0,700,200,20"
+          onClick={() => rowPressed()}
+        >
+          {/* Its persona's mark, its grip inside the row (#5290). */}
+          <Grip onPress={pressed}>
+            <span>mark of chat 7</span>
+          </Grip>
+          chat 7
+        </button>
+      )}
       <button
         type="button"
         onClick={() =>
@@ -148,6 +152,9 @@ function Window({
         }
       >
         Split down
+      </button>
+      <button type="button" onClick={() => setRowGone(true)}>
+        Scroll the row away
       </button>
       {drag.layer}
       {drag.undoLine}
@@ -361,6 +368,21 @@ describe("dragging a pane in the window (#4763)", () => {
     fireEvent.pointerMove(document, at(400, 10));
     fireEvent.pointerUp(document, at(400, 10));
     const tabs = window.tabs();
+    expect(tabs.order.map((id) => shape(tabs.byId[id].layout))).toEqual(["row(1 3)", "4", "7"]);
+  });
+
+  // A long Chats list takes a row scrolled out of sight off the page (#11109).
+  it("drops a sidebar chat whose row has left the page since it was picked up", async () => {
+    // A drop before this one swallows the click that follows it, until the next timer.
+    await new Promise((next) => window.setTimeout(next, 0));
+    const shownWindow = shown();
+    fireEvent.pointerDown(screen.getByText("chat 7"), at(10, 710));
+    fireEvent.pointerMove(document, at(200, 400));
+    fireEvent.click(screen.getByText("Scroll the row away"));
+    expect(document.querySelector(`[${CHAT_ROW}]`)).toBeNull();
+    fireEvent.pointerMove(document, at(400, 10));
+    fireEvent.pointerUp(document, at(400, 10));
+    const tabs = shownWindow.tabs();
     expect(tabs.order.map((id) => shape(tabs.byId[id].layout))).toEqual(["row(1 3)", "4", "7"]);
   });
 
