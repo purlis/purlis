@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798792109564,
+  "lastUpdate": 1798792829640,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95802,6 +95802,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5946575,
             "unit": "ms",
             "extra": "median of 5 runs: 100.590, 101.589, 101.595, 101.878, 102.354 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f068d115501a90d531c58fa7d3a5bf21a2931c84",
+          "message": "A worktree walk that dies on a record gone under it is made again in git's other wording too (part of #9861) (#11113)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAS88789W2GR8RQJZ6ZH30JB\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T07:10:00Z",
+          "tree_id": "7948efba70eb51da713f83b81fc03b6d2fedff58",
+          "url": "https://github.com/purlis/purlis/commit/f068d115501a90d531c58fa7d3a5bf21a2931c84"
+        },
+        "date": 1798792807367,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.34567250000000005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.331, 0.343, 0.346, 0.350, 0.352 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.309081999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.238, 16.298, 16.309, 16.360, 16.757 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6781005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.618, 101.427, 101.678, 101.869, 102.153 ms"
           }
         ]
       }
