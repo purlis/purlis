@@ -117,7 +117,7 @@ fn kept_steps(records: &Memory, keep: &[StepKind]) -> Vec<(Mark, Step)> {
         .collect()
 }
 
-fn set_aside(at: PlaceRoot, path: String, why: SetAsideWhy) -> Step {
+pub fn set_aside(at: PlaceRoot, path: String, why: SetAsideWhy) -> Step {
     Step::SetAside {
         ts: "2025-11-24T16:00:00Z".to_owned(),
         at: Place { at, path },
@@ -132,7 +132,7 @@ fn released() -> Step {
     }
 }
 
-fn delete_asked() -> Step {
+pub fn delete_asked() -> Step {
     Step::DeleteAsked {
         ts: "2025-11-24T16:00:00Z".to_owned(),
     }

@@ -160,6 +160,18 @@ pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::Se
     })
 }
 
+/// Where a mark of these lines was set aside and why, where that is how it stands: its last step
+/// is `set_aside`, or `delete_asked` after it.
+fn stands_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
+    if !matches!(
+        last_step(lines)?.step.kind(),
+        StepKind::SetAside | StepKind::DeleteAsked
+    ) {
+        return None;
+    }
+    last_set_aside(lines)
+}
+
 /// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
 /// marker under `state`, through `stat`, never following a link. Anything there is a marker;
 /// a `stat` that fails but for "not there" is an error, and the caller holds.
@@ -682,7 +694,7 @@ impl StateRecords {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
         };
-        let (at, why) = self.stands_aside(lines)?;
+        let (at, why) = stands_aside(lines).filter(|(at, _)| !self.gone(at))?;
         let path = self.place_below(at)?.display().to_string();
         Some(crate::reposmodel::SetAsideNotice {
             mark: id.to_string(),
@@ -765,7 +777,9 @@ impl StateRecords {
         place.below(self.root_of(place)?)
     }
 
-    /// Whether a set-aside place is gone; one that cannot be told is not.
+    /// Whether nothing is found at a set-aside place now: what a notice, a folder's row and the
+    /// open marker ask. One whose root is not there reads as gone too, so nothing purlis keeps is
+    /// deleted for it ([`StateRecords::surely_gone`]).
     fn gone(&self, place: &Place) -> bool {
         let Some(root) = self.root_of(place) else {
             return false;
@@ -776,6 +790,13 @@ impl StateRecords {
             place.open_held(root),
             Err(why) if why.kind() == io::ErrorKind::NotFound
         )
+    }
+
+    /// Whether a set-aside place is gone for certain ([`Place::surely_gone`]); one whose root these
+    /// records do not know is not.
+    fn surely_gone(&self, place: &Place) -> bool {
+        self.root_of(place)
+            .is_some_and(|root| place.surely_gone(root))
     }
 
     /// The marker's folder `<state>/removing/open/<ws>/<repo>`, held: made where `make`.
@@ -964,9 +985,9 @@ impl StateRecords {
         mark_expires(id, &steps_in(lines), self.entry_there(lines), now, keep_for)
     }
 
-    /// Whether the entry a mark of these lines was last set aside at is there.
+    /// Whether the entry a mark of these lines was last set aside at is there, or may be.
     fn entry_there(&self, lines: &[IntentLine]) -> bool {
-        last_set_aside(lines).is_some_and(|(at, _)| !self.gone(at))
+        last_set_aside(lines).is_some_and(|(at, _)| !self.surely_gone(at))
     }
 
     /// **Mark `id`'s files, deleted where it expired** (R-169, R-121): judged again under its lock
@@ -1088,21 +1109,6 @@ impl StateRecords {
         Ok(Some(go()))
     }
 
-    /// Where a mark of these lines stands set aside and why: its last step is `set_aside`, or
-    /// `delete_asked` after it, and its entry is not gone.
-    fn stands_aside<'a>(
-        &self,
-        lines: &'a [IntentLine],
-    ) -> Option<(&'a Place, &'a super::SetAsideWhy)> {
-        if !matches!(
-            last_step(lines)?.step.kind(),
-            StepKind::SetAside | StepKind::DeleteAsked
-        ) {
-            return None;
-        }
-        last_set_aside(lines).filter(|(at, _)| !self.gone(at))
-    }
-
     /// **`ws`'s Removed, with every removal set aside whose folder is still there** (R-584, design
     /// §3.4, §3.6): [`super::removed::Removed::read`]'s entries, and one rebuilt from its mark for
     /// each such removal whose line its month's file no longer gives, or is older than `keep_for`.
@@ -1139,7 +1145,8 @@ impl StateRecords {
             if marked.ws != ws || !removed {
                 continue;
             }
-            let Some((at, why)) = self.stands_aside(&lines) else {
+            let Some((at, why)) = stands_aside(&lines).filter(|(at, _)| !self.surely_gone(at))
+            else {
                 continue;
             };
             let Some(path) = self.place_below(at) else {

@@ -9,7 +9,7 @@
 | `removed-folders/` | a month's file goes 30 days after the month ended |
 | `removing/<mark>.jsonl`, its lock | 30 days after the mark ended; while it is under way or cannot be read, kept |
 | `removing/<mark>.restore.jsonl`, its lock | with its mark |
-| `trash/<mark>.manifest` of a mark set aside | with its mark, which stays while its folder is there |
+| `trash/<mark>.manifest` of a mark set aside | with its mark, which stays while its folder is there, or cannot be told to be gone |
 | `removing/<mark>.lock` with no mark | 30 days by its id |
 | `removing/open/` | one marker for each open mark, made again from the marks |
 | `folders-seen.json` | one entry for each folder git lists |
@@ -19,5 +19,7 @@
 The hidden refs, `refs/purlis/removed/<id>`, are in the clones and go 30 days after their id's time, or once their removal has ended where that is later. The trash's own folders go as they are deleted (`the_trash_keeps_only_what_retention_allows`). The merge watch's watermark is its own ticket's row.
 
 **When.** Once a day at most, after a run the sweeper makes anyway, so no timer is added and V8 stands. Nothing expires until the clocks have been seen to agree, and every age is read as at the pass a day before: a clock that jumps, by any amount, has a day to be put right before anything goes.
+
+**When a folder counts as gone.** Only where the folder that held it was reached and has no such name. A disk that is not connected, or a folder above it renamed, leaves it unknown, and what is kept of it stays. Recovery asks the same before it writes `deleted`.
 
 **What that costs.** The first expiry on a machine comes about two days after purlis first runs there. A project that is never open expires nothing, and nor does a runner's copy of one.

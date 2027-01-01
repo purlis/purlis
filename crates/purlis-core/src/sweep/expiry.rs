@@ -269,6 +269,13 @@ fn pieces_of(with: &Expires<'_>, ws: &str, repo: &str) -> Option<BTreeSet<String
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use super::super::intent::StateRecords;
+    use super::super::{
+        BranchFate, Folder, LastCommit, Limits, Mark, Marked, Place, PlaceRoot, Records as _,
+        RemovedWhy, SetAsideWhy, Step, Trigger, Writer,
+    };
     use crate::testgit;
     use crate::worktree::standing;
 
@@ -278,14 +285,19 @@ mod tests {
         crate::unsteered!();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
-        testgit::run(repo, &["init", "-q", "-b", "main", "."]);
-        testgit::run(repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+            let ran = testgit::run(repo, &[who.as_slice(), args].concat());
+            assert!(ran.ok(), "git {args:?}: {}", ran.err);
+        };
+        git(&["init", "-q", "-b", "main", "."]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
         let id = ulid::Ulid::from_parts(1_764_000_000_000, 1);
         let name = standing::hidden_ref(id);
-        testgit::run(repo, &["update-ref", &name, "HEAD"]);
+        git(&["update-ref", &name, "HEAD"]);
         let (_, read) = standing::hidden_refs(repo).unwrap().pop().expect("the ref");
-        testgit::run(repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
-        testgit::run(repo, &["update-ref", &name, "HEAD"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(&["update-ref", &name, "HEAD"]);
 
         assert!(super::drop_ref(repo, &name, &read).is_err(), "it moved");
         let (_, moved) = standing::hidden_refs(repo).unwrap().pop().expect("kept");
@@ -293,5 +305,109 @@ mod tests {
 
         super::drop_ref(repo, &name, &moved).expect("at the commit read");
         assert!(standing::hidden_refs(repo).unwrap().is_empty());
+    }
+
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    /// When these removals were: 2025-11-24T16:00:00Z.
+    const BORN: u64 = 1_764_000_000_000;
+
+    fn time(ms: u64) -> jiff::Timestamp {
+        jiff::Timestamp::from_millisecond(i64::try_from(ms).unwrap()).unwrap()
+    }
+
+    /// A removal set aside 40 days ago at `place`, its records read against the state folder
+    /// `state` and the project at `plane`.
+    fn set_aside(state: &Path, plane: &Path, place: Place) -> (StateRecords, ulid::Ulid) {
+        let id = ulid::Ulid::from_parts(BORN, 1);
+        let mark = Mark {
+            id,
+            folder: Folder {
+                ws: "alpha".to_owned(),
+                repo: "api".to_owned(),
+                piece: "done".to_owned(),
+            },
+        };
+        let tip = "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned();
+        let records = StateRecords::reading(state, plane);
+        for step in [
+            Step::Marked(Box::new(Marked {
+                ts: time(BORN).to_string(),
+                ws: "alpha".to_owned(),
+                repo: "api".to_owned(),
+                piece: "done".to_owned(),
+                branch: "done".to_owned(),
+                judged_tip: tip.clone(),
+                base: "main".to_owned(),
+                fate: BranchFate::Deleted,
+                last_commit: LastCommit {
+                    sha: tip,
+                    subject: "Retry the queue once".to_owned(),
+                    at: "2025-09-01T18:00:00Z".to_owned(),
+                },
+                checkout_bytes: 1,
+                why: RemovedWhy::OnBase,
+                trigger: Trigger::You,
+                title: None,
+                by: "you".to_owned(),
+                writer: Writer { pid: 1 },
+            })),
+            Step::Removed {
+                ts: time(BORN).to_string(),
+            },
+            Step::SetAside {
+                ts: time(BORN).to_string(),
+                at: place,
+                why: SetAsideWhy::ChangedAfterRemoval,
+            },
+        ] {
+            records.step(&mark, step).unwrap();
+        }
+        (records, id)
+    }
+
+    /// **A set-aside entry counts as gone only where the folder that held it was reached and has
+    /// no such name.** With its root not there (a disk not mounted now) or a folder above it
+    /// renamed, neither its hidden ref nor its mark goes; once it is back and really removed, both
+    /// do.
+    #[test]
+    fn a_set_aside_entry_is_gone_only_where_the_folder_that_held_it_was_reached() {
+        let in_trash = format!("trash/{}/done", ulid::Ulid::from_parts(BORN, 1));
+        let keep_for = Limits::default().keep_for;
+        let now = time(BORN + 40 * DAY);
+        // The place, its root below the temp folder, and what is renamed away.
+        for (at, path, root, away) in [
+            (PlaceRoot::Plane, "workspaces/alpha/done", "plane", "plane"),
+            (
+                PlaceRoot::Plane,
+                "workspaces/alpha/done",
+                "plane",
+                "plane/workspaces/alpha",
+            ),
+            (PlaceRoot::State, in_trash.as_str(), "state", "state/trash"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let top = dir.path().canonicalize().unwrap();
+            let place = Place {
+                at,
+                path: path.to_owned(),
+            };
+            let (records, id) = set_aside(&top.join("state"), &top.join("plane"), place);
+            let entry = top.join(root).join(path);
+            std::fs::create_dir_all(&entry).unwrap();
+            let ref_goes = || records.while_its_ref_may_go(id, || ()).unwrap().is_some();
+            let mark_goes = || records.expire_mark(id, now, keep_for).unwrap();
+            assert!(!ref_goes(), "{away}: its ref, the entry there");
+            assert!(!mark_goes(), "{away}: its mark, the entry there");
+
+            let elsewhere = top.join("elsewhere");
+            std::fs::rename(top.join(away), &elsewhere).unwrap();
+            assert!(!ref_goes(), "{away} is not there: its ref stays");
+            assert!(!mark_goes(), "{away} is not there: its mark stays");
+
+            std::fs::rename(&elsewhere, top.join(away)).unwrap();
+            std::fs::remove_dir(&entry).unwrap();
+            assert!(ref_goes(), "{away}: its ref, the entry removed");
+            assert!(mark_goes(), "{away}: its mark, the entry removed");
+        }
     }
 }

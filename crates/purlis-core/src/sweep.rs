@@ -1342,6 +1342,17 @@ impl Place {
         ))
     }
 
+    /// **Whether this place is gone for certain** (R-166, R-169), its root being `root`: the folder
+    /// that directly held it was reached by a held walk, and has no such name. A root that is not
+    /// there (a disk not mounted now), a folder above it renamed, and anything that cannot be read
+    /// leave it unknown: `false`. What purlis deletes for good because a folder is gone asks this.
+    #[cfg(unix)]
+    pub(crate) fn surely_gone(&self, root: &std::path::Path) -> bool {
+        self.open_held_parent(root).is_ok_and(|(held, name)| {
+            matches!(held.stat(&name), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+        })
+    }
+
     /// **The root this place is relative to, among `places`** (A4.1).
     #[cfg(unix)]
     pub fn root_in<'p>(&self, places: &trash::Places<'p>) -> &'p std::path::Path {

@@ -84,6 +84,13 @@ fn a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does() {
     }
     b.run_after(DAY);
     assert!(b.has(&held), "its folder is there");
+    // The folder that holds it renamed: where it is cannot be told, by recovery or by the expiry.
+    let (holds, away) = (entry.parent().unwrap(), b.state.join("trash/away"));
+    std::fs::rename(holds, &away).unwrap();
+    b.run_after(DAY);
+    assert!(b.has(&held), "its folder may be there");
+    assert!(records.file_of(mark.id).is_file(), "and its mark stays");
+    std::fs::rename(&away, holds).unwrap();
     std::fs::remove_dir_all(entry).unwrap();
     b.run_after(DAY);
     assert!(!b.has(&held), "its folder is gone");
