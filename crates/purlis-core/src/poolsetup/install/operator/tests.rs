@@ -184,7 +184,7 @@ fn waited(looks: &[Value], before: Option<&str>) -> Result<(), Refused> {
         } else if args.contains(&"logs") {
             "\u{1b}[31mERROR\u{1b}[0m no signing key\n".to_owned()
         } else {
-            String::new()
+            rollout::tests::rolled(json!({})).to_string()
         })
     };
     until_it_runs(&run, before)

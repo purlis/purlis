@@ -10,7 +10,7 @@
 
 use serde_json::Value;
 
-use super::{OPERATOR_REPOSITORY, ROLLOUT, SET_IMAGE_MANAGER, is_by_digest};
+use super::{OPERATOR_REPOSITORY, SET_IMAGE_MANAGER, is_by_digest, rollout};
 use crate::poolsetup::cluster::{OPERATOR_DEPLOYMENT, SYSTEM_NAMESPACE};
 use crate::runners::Refused;
 
@@ -22,7 +22,7 @@ pub const VERSION_ANNOTATION: &str = "runners.purlis.dev/purlis-version";
 const STEADY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
 /// The most of a cluster's own reason that is shown.
-const MOST_OF_A_REASON: usize = 600;
+pub(super) const MOST_OF_A_REASON: usize = 600;
 
 /// One run of kubectl: what it is for, its words, and what it is handed.
 pub(super) type Run<'a> = dyn Fn(&str, &[&str], Option<&str>) -> Result<String, Refused> + 'a;
@@ -276,19 +276,15 @@ pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), R
 /// operator has no readiness probe, so its pod is ready the moment its program starts. Else why
 /// not, and the pod where the operator in it ended.
 fn runs(run: &Run<'_>) -> Result<(), (String, Option<String>)> {
-    let rolled = run(
-        "see the operator start",
-        &[
-            "--namespace",
-            SYSTEM_NAMESPACE,
-            "rollout",
-            "status",
-            &format!("deployment/{OPERATOR_DEPLOYMENT}"),
-            ROLLOUT,
-        ],
-        None,
+    let rolled = rollout::until_up(
+        run,
+        &rollout::Awaited {
+            namespace: SYSTEM_NAMESPACE,
+            deployment: OPERATOR_DEPLOYMENT,
+            step: "see the operator start",
+        },
     )
-    .map_err(|why| (why.to_string(), None));
+    .map_err(|why| (why, None));
     let look = || stands(run).map_err(|why| (why.to_string(), None));
     let first = match look() {
         Ok(Stands::Not { why, ended }) => return Err((why, ended)),
@@ -334,7 +330,7 @@ fn stands(run: &Run<'_>) -> Result<Stands, Refused> {
 }
 
 /// The message of `object`'s condition `kind`, where it stands at `status`.
-fn condition(object: &Value, kind: &str, status: &str) -> Option<String> {
+pub(super) fn condition(object: &Value, kind: &str, status: &str) -> Option<String> {
     let is = |one: &Value, field: &str, value: &str| {
         one.get(field).and_then(Value::as_str) == Some(value)
     };

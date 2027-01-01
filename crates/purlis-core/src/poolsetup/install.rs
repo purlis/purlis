@@ -25,6 +25,7 @@ use crate::clusterpool::{Kubectl, OperatorKey};
 use crate::runners::Refused;
 
 pub mod operator;
+mod rollout;
 
 pub use operator::image_for;
 
@@ -43,11 +44,9 @@ const OPERATOR: &str = include_str!("../../../../operator/deploy/operator.yaml")
 /// Where the operator's image is published (`docs/cluster-operator.md`, "Its image").
 pub const OPERATOR_REPOSITORY: &str = "ghcr.io/purlis/purlis-cluster-operator";
 
-/// How long a rollout is waited for, as the install's docs wait.
+/// How long a rollout is waited for by hand, as the install's docs wait ([`rollout`] is purlis's
+/// own wait).
 const ROLLOUT: &str = "--timeout=180s";
-
-/// How long the run that waits for a rollout may take: the wait itself, then a sign-in before it.
-const ROLLOUT_WITHIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// How long one apply may take: it sends each of its objects in turn, over a link that may be slow.
 const APPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -510,14 +509,11 @@ pub fn apply(
 ) -> Result<(), Refused> {
     // `step` is what the run is for, in the words an error says it with.
     let run = |step: &str, args: &[&str], input: Option<&str>| {
-        let within = if args.contains(&"rollout") {
-            Some(ROLLOUT_WITHIN)
-        } else if args.first() == Some(&"apply") {
-            Some(APPLY_WITHIN)
+        let on = if args.first() == Some(&"apply") {
+            kubectl.clone().within(APPLY_WITHIN)
         } else {
-            None
+            kubectl.clone()
         };
-        let on = within.map_or_else(|| kubectl.clone(), |within| kubectl.clone().within(within));
         on.asked(args, input)
             .map_err(|why| Refused::Other(format!("kubectl couldn't {step}: {why}")))
             .and_then(|answer| {
@@ -553,18 +549,20 @@ pub fn apply(
                 &["apply", "--server-side", "-k", &at],
                 None,
             )?;
-            run(
-                "see agent-sandbox start",
-                &[
-                    "--namespace",
-                    "agent-sandbox-system",
-                    "rollout",
-                    "status",
-                    "deployment/agent-sandbox-controller",
-                    ROLLOUT,
-                ],
-                None,
-            )?;
+            rollout::until_up(
+                &run,
+                &rollout::Awaited {
+                    namespace: "agent-sandbox-system",
+                    deployment: "agent-sandbox-controller",
+                    step: "see agent-sandbox start",
+                },
+            )
+            .map_err(|why| {
+                Refused::Other(format!(
+                    "agent-sandbox was applied, and it isn't running: {}. Try again.",
+                    why.trim_end_matches('.')
+                ))
+            })?;
         }
         PartId::Definitions => {
             operator::may_change(operator::there(&run)?.as_ref(), image)?;
