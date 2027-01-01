@@ -107,6 +107,10 @@ pub(super) fn telling(floors: ChatFloors) -> ChatFloors {
         fn tell(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) -> bool {
             true
         }
+        fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+            Ok(())
+        }
+        fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
     }
     ChatFloors {
         teller: std::sync::Arc::new(Tells),
