@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798803066387,
+  "lastUpdate": 1798804635456,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96012,6 +96012,48 @@ window.BENCHMARK_DATA = {
             "value": 101.281413,
             "unit": "ms",
             "extra": "median of 5 runs: 100.207, 101.091, 101.281, 101.708, 103.920 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "4487f49e87c816982bf6df107f26489069b2793c",
+          "message": "Dependencies: lock updates for the open Dependabot alerts (#11231)\n\nws 8.23.4 (alerts 82, 84), js-yaml 4.3.3 (80) and minimatch 11.0.33 (74,\n77, 78) move within their majors. glob moves from 14 to 15.0.21 (75, 76,\n83, 88): GHSA-w4g8-mp59-hhc3 covers every glob 14, so its overrides ask for 15.\n\ndomutils (61, 64, 65) stays on 3: cheerio 1.2.0, the latest, breaks on\ndomutils 4. rsa (50) stays: ssh-key 0.6.7 locks it and no build compiles it.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:08:20Z",
+          "tree_id": "eeb8bf62f653087a3d0366b4dbd29a29e51b4fcf",
+          "url": "https://github.com/purlis/purlis/commit/4487f49e87c816982bf6df107f26489069b2793c"
+        },
+        "date": 1798804612813,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.560542,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.551, 0.561, 0.565, 0.566 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2946035,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.281, 16.289, 16.295, 16.301, 16.481 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2290975,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.265, 100.690, 101.229, 101.628, 102.504 ms"
           }
         ]
       }
