@@ -58,7 +58,7 @@ fn a_line(piece: &str, at: Timestamp) -> RemovedLine {
         piece: piece.to_owned(),
         base: "main".to_owned(),
         last_commit: LastCommit {
-            sha: "9f31e19d0c2b".to_owned(),
+            sha: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),
             subject: "one".to_owned(),
             at: at.to_string(),
         },
