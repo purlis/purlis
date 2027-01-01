@@ -35,7 +35,7 @@ export function HandTip() {
   return (
     <span className="w-hand-tip">
       {all.map(([ws, n]) => <span key={ws}><span>{ws}</span><span>{n}</span></span>)}
-      {here.some((one) => one.kind === "save") && <span><span>The save the forge refused</span><span>1</span></span>}
+      {here.some((one) => one.kind === "save") && <span><span>The save GitHub refused</span><span>1</span></span>}
       {elsewhere > 0 && <span className="w-hand-rest"><span>In other projects</span><span>{elsewhere}</span></span>}
       {s.quiet && <span className="w-hand-rest"><span>Quiet is on</span></span>}
     </span>

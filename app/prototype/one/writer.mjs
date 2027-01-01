@@ -17,7 +17,7 @@ const button = (name) => page.getByRole("button", { name }).first();
 const all = () => run(() => document.body.innerText);
 const chat = (n) => run((n) => { const s = window.whole.get(), id = s.order[n]; return id && { ...s.chats[id], wrote: s.wrote[id]?.says }; }, n);
 /** The words of the sample project, which a folder of one's own never shows. */
-const SAMPLE = /src\/basket|Quarterly|checkout-flow|storefront|basket|theme\.ts|npm test|Lantern staging|lantern|tidepool/i;
+const SAMPLE = /src\/basket|Quarterly|checkout-flow|storefront|basket|theme\.ts|npm test|staging-databases|lantern|tidepool/i;
 const palette = async (words) => { await page.keyboard.press("Meta+k"); await wait(300); await page.keyboard.type(words); await wait(200); const found = await page.locator("#w-found").innerText().catch(() => ""); return found; };
 
 await step("way in", async () => {

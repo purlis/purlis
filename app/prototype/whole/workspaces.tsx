@@ -31,7 +31,7 @@ export function Root() {
     <span className="w-root-slot">
       <Tooltip tip={says}>
         <button type="button" className="w-ws w-root" aria-current={atRoot(s) || undefined} aria-label={says} onClick={() => goWs(ROOT)}>
-          <House aria-hidden="true" />{n > 0 && <Shape state="needs" alone />}<span className="w-project">{name}</span>
+          <House aria-hidden="true" /><span className="w-root-dot">{n > 0 && <Shape state="needs" alone />}</span><span className="w-project">{name}</span>
         </button>
       </Tooltip>
     </span>

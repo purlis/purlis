@@ -90,7 +90,6 @@ export function End({ side, part, tall }: { side: Side; part: Part; tall: boolea
         <span className="w-view-icon" data-lit={moving && litOf(side, part, moving.id, tall)}>
           <More label="More views" icon={<Ellipsis aria-hidden="true" />} groups={[
             { rows: more.map((one) => ({ id: one.id, says: one.name, act: () => showEnd(side, one.id) })) },
-            { title: SAYS[other(part)], rows: more.map((one) => ({ id: `move-${one.id}`, says: one.name, act: () => moveEnd(side, one.id, other(part)) })) },
           ]} />
         </span>
       )}

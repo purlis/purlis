@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { standOf } from "../one/stands";
 import { mainSays } from "../one/onlyhere";
 import { leaveFor } from "./first";
 import { keptProjects } from "../one/worlds";
@@ -75,7 +76,7 @@ export function Palette() {
     ...(isFolder(s) || atRoot(s) ? [] : [["Add a repo…", `To ${wsOf(s)}`, () => askFor({ is: "repo" })] as [string, string, () => void]]),
     ...(mainSays(s) && !noRemote(s) ? [["Push main…", mainSays(s)!, () => askFor({ is: "modal", row: 73, name: "main" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })], ["New project…", "", () => leaveFor("create")],
-    ["Publish the project…", "", () => way.go(16)], ...(atRoot(s) ? [] : [[`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })]] as [string, string, () => void][]),
+    ...(standOf(s).at ? [] : [["Publish the project…", "", () => way.go(16)]] as [string, string, () => void][]), ...(atRoot(s) ? [] : [[`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })]] as [string, string, () => void][]),
     ["Close the project…", "", () => way.go(17)], [`Go to the ${ROOT.toLowerCase()}`, PROJECTS[s.project], () => goWs(ROOT)],
     ...LISTED.map((one): [string, string, () => void] => [`Settings: ${one.label}`, one.level === "project" ? "This project" : "You", () => goTo(one.id)]),
     ["Find in the pane", "⌘F", findInPane],

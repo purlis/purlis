@@ -255,7 +255,7 @@ async function afterStop(ask: Ask) {
   say({ says: `Stopped. Reading what \`${to}\` has now…`, state: "reading" });
   put((was) => ({ works: { ...was.works, [ask.id]: { act: "stop", working: "Stopping", since: performance.now() } } }));
   await wait(1200);
-  if (switches.halt === "lost") return say({ says: `Stopped, but the forge does not answer. Push may have been sent, so it stays off.`, state: "unknown" });
+  if (switches.halt === "lost") return say({ says: `Stopped, but GitHub does not answer. Push may have been sent, so it stays off.`, state: "unknown" });
   if (s >= SENDING[2][0]) { finish(ask.id, `Sent before the Stop: \`${to}\` has your push now`); return undefined; }
   return say({ says: `Stopped. Nothing was sent: \`${to}\` still has \`${HAD}\`.`, state: "known" });
 }

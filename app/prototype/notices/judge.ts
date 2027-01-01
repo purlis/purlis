@@ -203,7 +203,7 @@ function ofOutside(prog: string, args: readonly string[], facts: Facts, all: rea
     return destroys(only ? `${t(only)}, as ${prog === "tofu" ? "OpenTofu" : "Terraform"} runs it` : `everything ${prog === "tofu" ? "OpenTofu" : "Terraform"} runs from this folder`);
   }
   if (prog === "helm" && /^(uninstall|delete|del|un)$/.test(does ?? "") && what) return destroys(`${t(what)} from the cluster`);
-  if (prog === "gh" && does === "repo" && what === "delete") return destroys(`${name ? t(name) : "this repo"} on the forge, with its issues`);
+  if (prog === "gh" && does === "repo" && what === "delete") return destroys(`${name ? t(name) : "this repo"} on GitHub, with its issues`);
   if (prog === "gh" && does === "pr" && what === "merge" && args.includes("--admin")) return { is: "push", why: "It merges past the branch's rules: it has `--admin`", confirm: "Allow a merge past the rules?" };
   if ((/^(npm|pnpm|bun|cargo)$/.test(prog) && does === "publish") || (prog === "yarn" && (does === "publish" || (does === "npm" && what === "publish")))) {
     const to = prog === "cargo" ? "crates.io" : "npm";
@@ -266,7 +266,7 @@ export function warnings(line: string, facts: Facts): string[] {
   if (piped) out.push(`It runs what it downloads: ${t(`| ${piped.prog}`)}`); else if (fetched) out.push(`It runs what it downloads: ${t(fetched.prog)}`);
   if (all.some((one) => one.sudo)) out.push(`It has ${t("sudo")}`);
   if (all.some((one) => one.args.includes("--force") || (one.prog === "git" && one.args.includes("push") && one.args.includes("-f")))) out.push(`It has ${t("--force")}`);
-  else if (all.some((one) => one.prog === "git" && one.args.includes("push") && one.args.some((two) => /^\+\S/.test(two)))) out.push(`It overwrites what the forge has: ${t("+")}`);
+  else if (all.some((one) => one.prog === "git" && one.args.includes("push") && one.args.some((two) => /^\+\S/.test(two)))) out.push(`It overwrites what GitHub has: ${t("+")}`);
   const key = /\$\{?[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\b\}?/.exec(line)?.[0], host = all.flatMap((one) => one.args).map(hostIn).find(Boolean);
   if (key) out.push(host ? `It sends ${t(key)} to ${t(host)}` : `It uses ${t(key)}`);
   // A file that goes out: `-F name=@file`, `-d @file`, `-T file`.

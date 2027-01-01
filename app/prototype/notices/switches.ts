@@ -23,7 +23,7 @@ export const DEFS = {
   card: { says: "Ask", on: ["asks"], options: {} as Record<string, string> },
   look: { says: "The ask", on: ["asks", "hand", "line", "kinds"], options: { a: "A, four lines", b: "B, the place on its own row", c: "C, who asks first", last: "the card before" } },
   flow: { says: "A push", on: ["asks"], options: { b: "B, two presses", a: "A, three presses" } },
-  halt: { says: "After a Stop", on: ["asks", "hand"], options: { answers: "the forge answers", lost: "it does not answer" } },
+  halt: { says: "After a Stop", on: ["asks", "hand"], options: { answers: "GitHub answers", lost: "it does not answer" } },
   width: { says: "Card", on: ["asks"], options: { "280": "280 px", "264": "264 px, as in the column", "366": "366 px, a phone" } },
   after: { says: "Busy mark", on: ["asks", "buttons"], options: { "150": "after 150 ms", "300": "after 300 ms" } },
   press: { says: "Pressed", on: ["asks", "buttons"], options: { step: "1.27 to 1", strong: "1.5 to 1" } },

@@ -132,7 +132,7 @@ function face(ask: Ask): Face {
     case "settings": return ask.rules
       ? { line: "Allow two things on this machine", title: "Allow two things on this machine", what: "This project expects them", fold: "What they are", first: "Read them" }
       : { line: ask.q.replace(/\?$/, ""), title: ask.short, what: `One was added: ${raw(ask.command ?? "")}` };
-    case "save": return { line: ask.q, title: ask.q, what: "The forge refused it. Your changes are safe on this machine" };
+    case "save": return { line: ask.q, title: ask.q, what: "GitHub refused it. Your changes are safe on this machine" };
     case "runner": return { line: ask.q, title: ask.q, what: "No answer since 11:20" };
     default: return { line: ask.q, title: ask.q, what: ask.facts?.[0]?.says };
   }

@@ -83,7 +83,7 @@ export type S = {
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
   /** Rows taken out of a list, until Undo; whether purlis asks what it may send. */
-  hidden: string[]; reports: boolean;
+  hidden: string[]; /** The skill the studio stands on. */ skill?: string; reports: boolean;
   quiet: boolean; stopped: string[] | null; saved: boolean; branch: string | null; palette: boolean; hops: number;
 };
 let state: S;
@@ -667,8 +667,8 @@ export function showAsks() {
 }
 
 // ---- The second round --------------------------------------------------------------------------
-/** The save the forge refused: stopped until you act, so it is an ask, and the hand counts it. */
-const REFUSED: Ask = { id: "save", project: 0, chat: "", kind: "save", asks: "The project could not be saved", more: "The forge refused the push. Your changes are kept on this machine.", age: "5 h" };
+/** The save GitHub refused: stopped until you act, so it is an ask, and the hand counts it. */
+const REFUSED: Ask = { id: "save", project: 0, chat: "", kind: "save", asks: "The project could not be saved", more: "GitHub refused the push. Your changes are kept on this machine.", age: "5 h" };
 export function second(on: boolean) {
   isTwo = on;
   const has = state.asks.some((one) => one.id === "save");

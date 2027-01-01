@@ -51,7 +51,7 @@ if (part === "all" || part === "menus") {
     repo: [() => view("repos"), rowOf("repos", "design-kit"), null, true], branch: [() => view("repos"), rowOf("repos", "storefront/basket-survives-a-reload"), null, true],
     project: [async () => {}, async () => page.getByRole("button", { name: /^More for lantern/ }).first()], workspace: [async () => {}, async () => page.locator(".w-ws").filter({ hasText: "checkout-flow" }).first(), null, true],
     diff: [() => run(() => window.one.openPage("diff", "basket-survives-a-reload")), more(front)], saving: [() => run(() => window.one.openPage("saving", "all")), more(front)], report: [() => run(() => window.one.openPage("modal", "142")), more(front)],
-    vault: [() => run(() => window.one.openPage("vault", "Lantern staging")), more(front)], secret: [async () => { await run(() => { window.whole.set((s) => ({ it: { ...s.it, vault: "open" } })); window.one.openPage("vault", "Lantern staging"); }); }, more(front)],
+    vault: [() => run(() => window.one.openPage("vault", "staging-databases")), more(front)], secret: [async () => { await run(() => { window.whole.set((s) => ({ it: { ...s.it, vault: "open" } })); window.one.openPage("vault", "staging-databases"); }); }, more(front)],
     persona: [() => run(() => window.one.openPage("persona", "reviewer")), more(front)], studio: [() => run(() => window.one.openPage("skills", "all")), more(front)], skill: [() => run(() => window.one.openPage("skills", "all")), more(front)],
     pool: [async () => { await run(() => window.one.openSettings("you.machine.pools")); await wait(500); await page.locator('.r2-pools [role="row"]').first().click(); await wait(300); }, async () => page.getByRole("button", { name: /^More for pool/ })],
   };

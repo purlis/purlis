@@ -1260,13 +1260,24 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 
 /* The project itself, first in the row of places (238). Its dot lies on the house. */
 .w-root-slot { flex: 0 1 auto; min-inline-size: 72px; display: flex; margin-inline-end: var(--d4); }
-.w-window .w-root { max-inline-size: 220px; min-inline-size: 0; flex: 0 1 auto; gap: var(--d8); }
+.w-window .w-root { max-inline-size: 220px; min-inline-size: 0; flex: 0 1 auto; gap: var(--d4); }
 .w-window .w-root > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 .w-root > .w-project { flex: 0 1 auto; min-inline-size: 0; margin: 0; }
-.w-window .w-root > .calm-shape { position: absolute; inset: 3px auto auto 20px; margin: 0; }
+/* One place for a chip's dot: before its name. Its room is kept, so nothing moves when it comes. */
+.w-root-dot { flex: none; inline-size: 8px; display: inline-flex; justify-content: center; }
+.w-root-dot > .calm-shape { margin: 0; }
 .w-project-menu { position: absolute; inset: auto auto 0 8px; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
 .w-project-group[data-open] > .w-project-menu { position: static; flex: none; inline-size: auto; block-size: auto; overflow: visible; opacity: 1; pointer-events: auto; margin-block: var(--d4); }
 /* Each view of Asks carries its number (239): quieter than the word, its room is always there. */
 .w-parts[data-counts] > .w-seg { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: var(--d4); }
 .w-parts[data-counts] > .w-seg > span:first-child { flex: none; }
 .w-parts[data-counts] small, .w-scope-menu small { flex: none; min-inline-size: 2ch; font-size: inherit; font-variant-numeric: tabular-nums; text-align: start; color: var(--text-muted); font-weight: var(--w4, 400); }
+
+/* A todo: the box ticks, the words open it. */
+.w-window .w-todos > .w-todo { display: flex; gap: var(--d8); padding-block: 0; }
+.w-todo > button { flex: 1 1 0; min-inline-size: 0; min-block-size: var(--h28); padding: 5px 0; border: 0; background: none; color: inherit; font: inherit; line-height: var(--l18); text-align: start; overflow-wrap: anywhere; cursor: default; }
+.w-todo > button:hover { text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
+.w-todo[data-done] > button { color: var(--text-muted); text-decoration: line-through; }
+.w-todo:is(:hover, :focus-within) .one-log-more { opacity: 1; }
+/* The question over a pane: words, square and buttons on one middle line (the steward's 242). */
+[data-question="line"] .w-pane > .n-line .n-line-what { align-items: center; }

@@ -9,7 +9,7 @@ import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { hueIn, type Theme } from "../../src/theme/theme";
 import { tinted } from "../calm/themes";
-import { asksOf, ends, pressView, running, wouldStop, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S, onFoot } from "./store";
+import { asksOf, ends, get, pressView, running, wouldStop, say, set, showAsks, showSave, stopAll, wsOf, type Side, type S, onFoot } from "./store";
 import { Result } from "../notices/Panes";
 import { pressStop } from "./dialogs";
 import { Palette } from "./Palette";
@@ -174,7 +174,7 @@ function useKeys() {
 let back = new AbortController();
 /** A row's own menu, by its ⋯: the calm tree has no context menu of its own. */
 function menuOf(on: EventTarget | null) {
-  const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"]');
+  const row = (on as Element | null)?.closest?.<HTMLElement>('[role="row"], .w-todo');
   const icon = (on as Element | null)?.closest?.<HTMLElement>(".w-view-icon");
   const chip = (on as Element | null)?.closest?.<HTMLElement>(".w-ws-slot");
   // A tab has its pane's menu: it comes to the front, and the menu opens.
@@ -182,12 +182,20 @@ function menuOf(on: EventTarget | null) {
   if (tab) {
     if (!tab.hasAttribute("data-on")) tab.querySelector("button")?.click();
     const says = tab.querySelector(".w-tab-name")?.textContent;
-    setTimeout(() => [...document.querySelectorAll<HTMLElement>('button[aria-label^="More for "]')].find((one) => !one.closest(".w-ws-menu") && one.ariaLabel === `More for ${says}`)?.click(), 80);
+    setTimeout(() => [...document.querySelectorAll<HTMLElement>('button[aria-label^="More for "]')].find((one) => !one.closest(".w-ws-menu, [data-view]") && one.ariaLabel === `More for ${says}`)?.click(), 80);
     return true;
   }
   const square = (on as Element | null)?.closest?.<HTMLElement>(".w-project-now[aria-current]");
   if (square) { back.abort(); back = new AbortController(); square.parentElement!.querySelector<HTMLElement>(".w-project-menu button")?.click(); return true; }
-  const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
+  // Anywhere on a pane that has no menu of its own: the pane's. A field keeps the system's.
+  const pane = !row && !icon && !chip && !(on as Element | null)?.closest?.('input, textarea, [contenteditable="true"], a, .n-line, .n-over') && (on as Element | null)?.closest?.<HTMLElement>("[data-pane]");
+  if (pane) {
+    const label = `More for ${get().chats[pane.dataset.pane!]?.name}`, all = [pane, document].flatMap((where) => [...where.querySelectorAll<HTMLElement>('button[aria-label^="More for "]')]);
+    const found = all.find((one) => !one.closest(".w-ws-menu, [data-view]") && one.ariaLabel === label);
+    found?.click();
+    return found !== undefined;
+  }
+  const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button, .one-log-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
   // A way back that was never used, for the menu ended in a dialog, would take the keyboard out of the menu that opens now.
   back.abort(); back = new AbortController();
   const { signal } = back;
@@ -229,7 +237,7 @@ function TitleBar() {
       <span className="w-space" />
       {slot.saved ?? (s.saved
         ? <span className="w-saved">Project saved</span>
-        : refused ? <Button variant="ghost" size="md" tooltip={asking ? undefined : "The forge refused the push. Open its ask"} onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
+        : refused ? <Button variant="ghost" size="md" tooltip={asking ? undefined : "GitHub refused the push. Open its ask"} onPress={showSave}><span className="w-unsaved">Not saved</span></Button>
         : <Button variant="ghost" size="md" tooltip={two && asking ? undefined : "Two files of the project are not saved yet"} onPress={() => { set({ saved: true }); say("Saved the project"); }}>2 to save</Button>)}
       {/* The second round has it at the foot, at the other end of the window from the hand. */}
       {!two && (
@@ -292,7 +300,7 @@ function StatusBar() {
     const all = running(s, true).length;
     const n = wouldStop(s, inWs > 0 ? "ws" : true).length;
     const stop = s.stopped === null ? (
-      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {n}<span className="w-stop-where">in {inWs > 0 ? wsOf(s) : PROJECTS[s.project]}</span></button>
+      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : `all of ${PROJECTS[s.project]}`}`}><CircleStop aria-hidden="true" />Stop {n}<span className="w-stop-where">in {inWs > 0 ? wsOf(s) : `all of ${PROJECTS[s.project]}`}</span></button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped. Let chats start</button>
     );

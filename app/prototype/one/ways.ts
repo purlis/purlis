@@ -3,7 +3,7 @@
 import type { Group } from "../whole/ui";
 
 export type On = { name?: string; chat?: string; id?: string };
-export const way: { go: (row: number, on?: On) => void; page: (kind: "file" | "note", key: string) => void } = { go: () => {}, page: () => {} };
+export const way: { go: (row: number, on?: On) => void; page: (kind: "file" | "note", key: string) => void; settings: (page: string) => void } = { go: () => {}, page: () => {}, settings: () => {} };
 let left: number[] = [];
 const heard = new Set<() => void>();
 export const leftBy = { listen: (one: () => void) => { heard.add(one); return () => { heard.delete(one); }; }, get: () => left, put: (to: number[]) => { left = to; heard.forEach((one) => one()); } };
@@ -32,7 +32,7 @@ export const WAYS: Record<string, Way[][]> = {
 };
 /** What a page of Settings opens, beside its settings. */
 export const IN_SETTINGS: Record<string, [row: number, name: string, says: string][]> = {
-  "you.accounts": [[78, "GitHub", "Sign in…"], [79, "GitLab", "Sign in…"], [80, "Another forge", "Sign in with a token…"], [81, "CI files on GitHub", "Allow…"], [83, "Signing on this Mac", "Set up…"], [84, "The signing key of this Mac", "Remove…"], [85, "Studio Mac's signing key", "Remove…"], [86, "The agents' identity on github.com", "Remove…"], [87, "GitLab access for gitlab.com", "Remove…"]],
+  "you.accounts": [[78, "GitHub", "Sign in…"], [79, "GitLab", "Sign in…"], [80, "Another host", "Sign in with a token…"], [81, "CI files on GitHub", "Allow…"], [83, "Signing on this Mac", "Set up…"], [84, "The signing key of this Mac", "Remove…"], [85, "Studio Mac's signing key", "Remove…"], [86, "The agents' identity on github.com", "Remove…"], [87, "GitLab access for gitlab.com", "Remove…"]],
   "you.profiles": [[114, "claude-second", "Remove…"]],
   "you.machine.phones": [[112, "Another phone", "Pair a phone…"], [113, "Robin's phone", "Remove…"]],
   "you.machine": [[115, "Task screens are kept", "Stop keeping…"]],

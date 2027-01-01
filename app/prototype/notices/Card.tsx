@@ -59,7 +59,7 @@ export function AfterStop({ ask }: { ask: Ask }) {
   if (!one) return null;
   return (
     <div className="n-stopped" data-rest="" data-stopped="" tabIndex={-1} role="group" aria-label={one.says.replaceAll("`", "")}>
-      <p><Rich text={one.says} />{one.state === "unknown" && <> <button type="button" className="n-link" onClick={() => { askForge(ask); keyTo(() => document.querySelector<HTMLElement>(".n-view [data-stopped]") ?? document.querySelector<HTMLElement>(`[data-ask="${ask.id}"] [data-stopped]`)); }}>Ask the forge again</button></>}</p>
+      <p><Rich text={one.says} />{one.state === "unknown" && <> <button type="button" className="n-link" onClick={() => { askForge(ask); keyTo(() => document.querySelector<HTMLElement>(".n-view [data-stopped]") ?? document.querySelector<HTMLElement>(`[data-ask="${ask.id}"] [data-stopped]`)); }}>Ask GitHub again</button></>}</p>
     </div>
   );
 }
@@ -253,7 +253,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
             </Answers>
           )) : (
             <Answers ask={ask}>
-              {ask.signIn && <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening the forge" press={() => act(ask, "signin", "Opening the forge", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />}
+              {ask.signIn && <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening GitHub" press={() => act(ask, "signin", "Opening GitHub", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />}
               {(ask.files ?? ask.others) && !small && <AskAct ask={ask} name="view" data-yes={waits || undefined} says="View changes" working="Reading" press={() => view()} />}
               {ask.brief && <AskAct ask={ask} name="view" data-yes={waits || undefined} says="Read the brief" working="Opening" press={() => view()} />}
               {/* Off until it was read, and there from the start: it moves nothing as it comes. */}

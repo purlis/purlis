@@ -12,14 +12,15 @@ import { useAll } from "./ui";
 import { Placed } from "../one/placed";
 import { More } from "./ui";
 import { groupsOf, way } from "../one/ways";
+import { standOf } from "../one/stands";
 
 type Item = { id: string; name: string; says: string; needs?: boolean };
 const BOTH = 640;
-export function ListPage({ label, items, first, page }: { label: string; items: Item[]; first: string; page: (id: string) => ReactNode }) {
+export function ListPage({ label, items, first, at = false, page }: { label: string; items: Item[]; first: string; /** One of them was pressed elsewhere: its page is there at once. */ at?: boolean; page: (id: string) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [both, setBoth] = useState(true);
   const [on, setOn] = useState(first);
-  const [inPage, setIn] = useState(false);
+  const [inPage, setIn] = useState(at);
   useLayoutEffect(() => {
     const look = () => setBoth(box.current!.clientWidth >= BOTH);
     look();
@@ -65,6 +66,15 @@ const FILES: [string, string, string, string[]][] = [
 const MINE = "Prices are rounded half to even.", THEIRS = "Prices are rounded half up since November.";
 const KEPT: Record<string, string> = { mine: "Yours is kept", theirs: "The other is kept", both: "Both are kept" };
 export function Saving() {
+  const s = useAll();
+  return s.first || s.saved ? <Stands /> : <ToDecide />;
+}
+/** A project that went out: where it is and who can read it stands here, and is no dialog of its own (67.16). */
+function Stands() {
+  const to = standOf(useAll());
+  return <div className="pg-text"><h3>{to.title}</h3><p>{to.says}</p><p>Nothing waits to be saved.</p></div>;
+}
+function ToDecide() {
   const { kept } = useAll();
   const keep = (how: string) => { const before = { kept: get().kept }; set({ kept: how }); say(KEPT[how], before); };
   return (
@@ -92,14 +102,19 @@ const SKILLS: Record<string, { says: string; what: string; when: string; facts: 
   "Tidy the memory": { says: "Started 3 times", what: "Finds what is said twice and what is no longer true. Removes nothing without a yes.", when: "A person asks to tidy or prune the memory.", facts: [["Started when it should", "6 of 10"], ["Started when it should not", "1 of 8"], ["Used by", "steward"]] },
   "Write release notes": { says: "Never started", what: "Turns merged changes into notes a person reads.", when: "A person asks what a version brought.", facts: [["Started when it should", "Not tested"], ["Used by", "Nobody yet"]] },
 };
+Object.assign(SKILLS, {
+  "Explain a repo": { says: "Never started", what: "Walks a person through a repo: what is where, and how it runs.", when: "A person asks to explain or tour a repo.", facts: [["Started when it should", "Not tested"], ["Used by", "Nobody yet"]] },
+  "Plan a migration": { says: "Started once", what: "Writes the steps of a move, and how to go back from each.", when: "A person asks to plan a move of data or code.", facts: [["Started when it should", "7 of 10"], ["Started when it should not", "0 of 8"], ["Used by", "builder"]] },
+  "Take before and after pictures": { says: "Never started", what: "Takes the same page before a change and after it.", when: "A change is one that people see.", facts: [["Started when it should", "Not tested"], ["Used by", "Nobody yet"]] },
+});
 const GETS = "How chats get them";
 export const Studio = () => {
-  const { hidden } = useAll();
+  const { hidden, skill } = useAll();
   const [tests, setTests] = useState<Record<string, "now" | "done">>({});
   const test = (id: string) => { setTests((was) => ({ ...was, [id]: "now" })); say(`Testing: ${id}`); setTimeout(() => { setTests((was) => ({ ...was, [id]: "done" })); say(`Tested: ${id}`); }, 2600); };
   return (
   <ListPage
-    label="Skills" first="Tidy the memory"
+    key={skill} label="Skills" first={skill ?? "Tidy the memory"} at={skill !== undefined}
     items={[...Object.entries(SKILLS).filter(([id]) => !hidden.includes(id)).map(([id, one]) => ({ id, name: id, says: hidden.includes(`deprecated:${id}`) ? "Deprecated" : one.says })), { id: GETS, name: GETS, says: "24 listed, 6 hidden" }]}
     page={(id) => {
       if (id === GETS) return <><h3>Claude Code's skill budget</h3><Placed row={134} lines said="Changed. New chats get it; open chats offer a restart once." /><h3>The router</h3><Placed row={135} lines said="Changed. It is asked at a chat's start." /></>;

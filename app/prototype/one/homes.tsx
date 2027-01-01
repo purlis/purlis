@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Where a modal of today's app belongs when it is no dialog (137, "BETTER"): a page in a
 // tab, the palette's second step, a name typed where it stands, an act at once with Undo, or the one line of a pane.
+import { VAULTS, STAGING } from "../whole/texts";
 import { keepsBranch } from "./real";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
@@ -138,7 +139,7 @@ export function choicesOf(row: number): [string, string, () => void][] {
   // A link that asks, asks where it was chosen; the others open.
   if (row === 60) return LINKS.map(([text, says, asks]) => [text, says, () => (asks ? way.go(asks) : say(`Opened ${text}`))]);
   if (row === 32) { const s = get(); return s.order.map((id) => s.chats[id]).filter((one) => one.project === s.project && one.from === undefined && !one.id.startsWith("page:")).map((one) => [one.name.trim() || "No name", one.ws, () => say(how.done(one.name.trim() || "No name"))]); }
-  return MODALS.find((one) => one.row === row)!.lists.flatMap((one) => one.rows).map((one) => [one.text, one.says ?? "", () => { if (row === 90) openPage("vault", "Lantern staging"); else say(how.done(one.text)); }]);
+  return MODALS.find((one) => one.row === row)!.lists.flatMap((one) => one.rows).map((one) => [one.text, one.says ?? "", () => { if (row === 90) openPage("vault", one.text in VAULTS ? one.text : STAGING); else say(how.done(one.text)); }]);
 }
 
 // ---- Where each is -----------------------------------------------------------------------------------------------
@@ -182,7 +183,7 @@ export const HOMES: Record<number, { where: string; go: () => void }> = {
   65: { where: "Settings › Workspace › About", go: settled("workspace.about") },
   82: { where: "Settings › Accounts", go: settled("you.accounts") },
   90: { where: "⌘K's second step", go: () => second(90) },
-  94: { where: "Typed in its row", go: () => { set((was) => ({ it: { ...was.it, vault: "open" } })); openPage("vault", "Lantern staging"); setTimeout(() => renameSecret("CARD_TEST_KEY", "CARD_TEST_KEY", []), 500); } },
+  94: { where: "Typed in its row", go: () => { set((was) => ({ it: { ...was.it, vault: "open" } })); openPage("vault", STAGING); setTimeout(() => renameSecret("CARD_TEST_KEY", "CARD_TEST_KEY", []), 500); } },
   98: { where: "Settings › Pools", go: () => { settled("you.machine.pools")(); putSettings({ adding: true }); } },
   100: { where: "The new pool's own tab, Profiles", go: () => { settled("you.machine.pools")(); putSettings((was) => ({ adding: false, removed: was.removed.filter((one) => one !== "harbour"), pool: "harbour", tab: "profiles", inPool: true })); } },
   117: { where: "The persona's page", go: () => openPage("persona", "reviewer") },

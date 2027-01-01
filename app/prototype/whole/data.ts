@@ -110,7 +110,7 @@ export const DAYS: [string, number][] = [["Today", 1], ["Yesterday", 1], ["Earli
 export const memoriesIn = (size: Size) => world.MEMORIES.slice(0, size.noise ? 21 : 7).map((text, at) => ({ id: `m${at}`, text, day: at === 0 ? "Today" : at === 1 ? "Yesterday" : "Earlier", when: at < 2 ? "" : `${at + 1} Dec` }));
 export const todosIn = (size: Size) => [...world.MEMORIES].reverse().slice(0, size.noise ? 14 : 5).map((text, at) => ({ id: `t${at}`, text }));
 export const sessionsIn = (size: Size) => world.MEMORIES.slice(4, size.noise ? 22 : 9).map((text, at) => ({ id: `s${at}`, text, who: world.PERSONAS[at % 7], when: `${at + 1} d` }));
-export const SKILLS = ["Review a pull request", "Write a release note", "Tidy the memory", "Explain a repo", "Plan a migration", "Take before and after pictures"];
+export const SKILLS = ["Review a pull request", "Write release notes", "Tidy the memory", "Explain a repo", "Plan a migration", "Take before and after pictures"];
 
 /** `pushed`: how often, and when last. */
 export type Branch = { name: string; changed: number; stale?: boolean; pushed?: string };

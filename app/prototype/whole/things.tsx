@@ -8,19 +8,22 @@ import { TextEditor } from "../../src/editor/TextEditor";
 import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { Mark } from "../calm/parts";
-import { get, say, set, startAs, type S } from "./store";
+import { atRoot, get, say, set, startAs, type S } from "./store";
 import { Icon, More, useAll, useLook } from "./ui";
 import { groupsOf, way } from "../one/ways";
+import { STAGING, textOf, VAULTS } from "./texts";
 
 /** Typed in its row: `one/homes.tsx` puts itself here, as it reads this window's state and not the other way round. */
 export const naming = { file: (_name: string) => {}, secret: (_id: string, _name: string, _beside: string[]) => {} };
+export type VaultState = "waits" | "reads" | "open" | "locked";
 export type It = {
   /** A secret's new name, by its first. */
   names?: Record<string, string>;
   /** The file's text, what is on disk, and that something else wrote there since. */
   text: string; saved: string; changed: boolean;
   /** Put back after a launch, a vault is read only when asked. */
-  vault: "waits" | "reads" | "open";
+  vault: VaultState;
+  /** The other vaults, by name. */ vaults?: Record<string, VaultState>;
   /** The person has the browser. An agent was started by hand in the shell. */
   driving: boolean; byHand: boolean;
 };
@@ -34,25 +37,32 @@ const FILE = [
 export const FRESH: It = { text: FILE, saved: FILE, changed: false, vault: "waits", driving: false, byHand: false };
 export const putIt = (to: Partial<It>) => set((s) => ({ it: { ...s.it, ...to } }));
 export const KEEP = "page:file:src/basket/keep.ts";
+/** What is on disk of a file that was edited here, so that leaving it unsaved puts it back. */
+const disk = new Map<string, string>();
 
 export function FileIn({ id }: { id: string }) {
   const { it, texts } = useAll(), file = id.slice("page:file:".length), own = isFolder(get());
+  const keeps = !own && id === KEEP, shown = keeps ? it.text : texts[file] ?? (own ? "" : textOf(file, atRoot(get())));
   // It takes the keyboard as it is; a checker looks for the word.
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => { const on = box.current?.querySelector<HTMLElement>(".cm-content"); if (on) on.tabIndex = 0; }, []);
-  const change = (text: string) => own ? set((s) => ({ texts: { ...s.texts, [file]: text } })) : set((s) => ({ it: { ...s.it, text }, unsaved: [...s.unsaved.filter((one) => one !== id), ...(text === s.it.saved ? [] : [id])] }));
-  return <div ref={box} className="pg-edit"><TextEditor key={own ? file : KEEP} path={own ? file : "src/basket/keep.ts"} label={own ? file.split("/").at(-1)! : "keep.ts"} text={own ? texts[file] ?? "" : it.text} onChange={change} /></div>;
+  const change = (text: string) => own ? set((s) => ({ texts: { ...s.texts, [file]: text } })) : id !== KEEP ? (() => {
+    if (!disk.has(id)) disk.set(id, shown);
+    set((s) => ({ texts: { ...s.texts, [file]: text }, unsaved: [...s.unsaved.filter((one) => one !== id), ...(text === disk.get(id) ? [] : [id])] }));
+  })() : set((s) => ({ it: { ...s.it, text }, unsaved: [...s.unsaved.filter((one) => one !== id), ...(text === s.it.saved ? [] : [id])] }));
+  return <div ref={box} className="pg-edit"><TextEditor key={file} path={file} label={file.split("/").at(-1)!} text={shown} onChange={change} /></div>;
 }
 /** ⌘S, and Save in the head. A file that changed under the edit is never written over without a choice. */
 export function save(id: string) {
   const { it, unsaved } = get();
   if (!unsaved.includes(id)) return;
   if (id === KEEP && it.changed) return say("Not saved: the file changed on disk. Compare the two first");
+  if (disk.has(id)) disk.set(id, get().texts[id.slice("page:file:".length)] ?? "");
   set({ unsaved: unsaved.filter((one) => one !== id), ...(id === KEEP && { it: { ...it, saved: it.text } }) });
   say("Saved");
 }
 /** Closed without saving: the words go back to what is on disk. */
-export const discard = (ids: string[]) => set((s) => ({ unsaved: s.unsaved.filter((one) => !ids.includes(one)), ...(ids.includes(KEEP) && { it: { ...s.it, text: s.it.saved, changed: false } }) }));
+export const discard = (ids: string[]) => set((s) => ({ unsaved: s.unsaved.filter((one) => !ids.includes(one)), texts: { ...s.texts, ...Object.fromEntries(ids.filter((one) => disk.has(one)).map((one) => [one.slice("page:file:".length), disk.get(one)!])) }, ...(ids.includes(KEEP) && { it: { ...s.it, text: s.it.saved, changed: false } }) }));
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div className="pg-fact"><dt>{name}</dt><dd>{children}</dd></div>;
 export function PersonaIn({ who }: { who: string }) {
@@ -70,24 +80,26 @@ export function PersonaIn({ who }: { who: string }) {
   );
 }
 
-const SECRETS = [["CARD_TEST_KEY", "32", "24 Dec"], ["DATABASE_URL", "118", "2 Dec"], ["MAIL_TOKEN", "64", "19 Nov"], ["MAP_TILES_KEY", "40", "3 Nov"], ["WEBHOOK_SECRET", "48", "3 Nov"]];
-export function VaultIn() {
-  const { it } = useAll(), { vault } = it;
+/** How a vault stands now: each has its own state. */
+export const vaultNow = (it: It, name: string): VaultState => (name === STAGING ? it.vault : it.vaults?.[name] ?? VAULTS[name]?.starts ?? "waits");
+const putVault = (name: string, to: VaultState) => putIt(name === STAGING ? { vault: to } : { vaults: { ...get().it.vaults, [name]: to } });
+export function VaultIn({ name: of }: { name: string }) {
+  const { it } = useAll(), vault = vaultNow(it, of), secrets = VAULTS[of]?.secrets ?? [];
   const [asked, setAsked] = useState("");
   const [shown, setShown] = useState<string | null>(null);
   useEffect(() => { if (shown === null) return undefined; const timer = setTimeout(() => setShown(null), 30_000); return () => clearTimeout(timer); }, [shown]);
   if (vault !== "open") return (
     <div className="pg-say">
-      <b>Lantern staging was open when purlis last quit</b>
-      <p>Reading it uses its token, which macOS may ask you about, so purlis reads it only when you press Read.</p>
-      <Button pending={vault === "reads"} pendingSays="Reading" onPress={() => { putIt({ vault: "reads" }); setTimeout(() => putIt({ vault: "open" }), 1200); }}>Read Lantern staging</Button>
+      {vault === "locked" ? <><b>{of} is locked</b><p>The 1Password app is locked. Unlock it there, then read the vault.</p></>
+        : <><b>{of} was open when purlis last quit</b><p>Reading it uses its token, which macOS may ask you about, so purlis reads it only when you press Read.</p></>}
+      <Button pending={vault === "reads"} pendingSays="Reading" onPress={() => { putVault(of, "reads"); setTimeout(() => putVault(of, "open"), 1200); }}>Read {of}</Button>
     </div>
   );
-  const rows = SECRETS.map(([name, size, when]) => [it.names?.[name] ?? name, size, when, name] as const).filter(([name]) => name.toLowerCase().includes(asked.trim().toLowerCase()));
+  const rows = secrets.map(([name, size, when]) => [it.names?.[name] ?? name, size, when, name] as const).filter(([name]) => name.toLowerCase().includes(asked.trim().toLowerCase()));
   return (
     <div className="pg-vault">
-      <div className="pg-acts"><TextField type="search" size="md" icon={<Search aria-hidden="true" />} aria-label="Search secrets in Lantern staging" placeholder="Search 5 secrets" value={asked} onChange={setAsked} /><Button icon={<Plus aria-hidden="true" />} onPress={() => way.go(92)}>Add</Button></div>
-      {rows.length === 0 ? <p className="pg-none">Nothing in Lantern staging matches “{asked.trim()}”.</p> : (
+      <div className="pg-acts"><TextField type="search" size="md" icon={<Search aria-hidden="true" />} aria-label={`Search secrets in ${of}`} placeholder={`Search ${secrets.length} secrets`} value={asked} onChange={setAsked} /><Button icon={<Plus aria-hidden="true" />} onPress={() => way.go(92)}>Add</Button></div>
+      {rows.length === 0 ? <p className="pg-none">Nothing in {of} matches “{asked.trim()}”.</p> : (
         <table className="pg-secrets">
           <thead><tr><th>Name</th><th>Value</th><th>Updated</th><th><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>{rows.map(([name, size, when, was]) => (
@@ -120,8 +132,8 @@ export function BrowserIn() {
 }
 /** The one fact under each of their names. */
 export function factIn(kind: "file" | "vault" | "browser" | "shell", { it, unsaved }: S, id: string) {
-  if (kind === "file") return it.changed && id === KEEP ? "Changed on disk since your edit" : `${unsaved.includes(id) ? "Not saved, " : ""}${isFolder(get()) ? [get().first!.folder, ...id.slice("page:file:".length).split("/").slice(0, -1)].join("/") : "src/basket"}`;
-  if (kind === "vault") return it.vault === "open" ? "Vault in 1Password, 5 secrets" : it.vault === "reads" ? "Vault in 1Password, reading" : "Vault in 1Password, not read yet";
+  if (kind === "file") return it.changed && id === KEEP ? "Changed on disk since your edit" : `${unsaved.includes(id) ? "Not saved, " : ""}${isFolder(get()) ? [get().first!.folder, ...id.slice("page:file:".length).split("/").slice(0, -1)].join("/") : id.slice("page:file:".length).split("/").slice(0, -1).join("/") || "At the top of the repo"}`;
+  if (kind === "vault") { const name = id.slice("page:vault:".length), is = vaultNow(it, name), of = VAULTS[name]; return `Vault in ${of?.kind ?? "1Password"}, ${is === "open" ? `${of?.secrets.length ?? 0} secrets` : is === "reads" ? "reading" : is === "locked" ? "locked" : "not read yet"}`; }
   if (kind === "browser") return it.driving ? "You are driving, the agent is paused" : "Write the failing test first is using it";
   return it.byHand ? "Codex was started by hand here" : "Shell, no sandbox";
 }

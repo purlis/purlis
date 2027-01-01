@@ -38,7 +38,7 @@ const branch = page.locator('[data-view="repos"] [role="row"]').filter({ hasText
 await branch.click({ button: "right" }); await page.getByRole("menuitem", { name: "Merge…" }).click(); await wait(700);
 const question = page.locator('[role="dialog"], [role="alertdialog"]'), words = await question.innerText(), n = Number(/(\d+) commits? of/.exec(words)?.[1]);
 ok(words.startsWith("Merge ") && words.includes(named.replace(/\u2026.*/, "").slice(0, 12)) && n > 0, "Merge in the branch's menu asks first, for that branch", [named, words.slice(0, 300)]);
-ok(/The commits?\n/.test(words) && words.split(/The commits?\n/)[1]?.split("\n").filter((one) => one.trim()).length >= n, "and names every commit", words.slice(0, 600));
+ok(/The commits?\n/.test(words) && words.split(/The commits?\n/)[1].split("\n")[0].split(", ").length === n && words.indexOf("The commit") < words.indexOf("There is no undo"), "and names every commit", words.slice(0, 600));
 if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
 ok(errors.length === 0, "no error on the page", errors);
 await browser.close();

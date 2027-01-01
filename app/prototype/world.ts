@@ -247,8 +247,8 @@ export function noticedOf(project: number, size: Size): ChatNoticed[] {
 
 export function alertsOf(size: Size): AlertRow[] {
   const all: AlertRow[] = [
-    { severity: "warn", subject: "Git identity", detail: "This project's commits have no email address, so the forge can't tell whose they are.", workspaces: [], way: { kind: "fix", id: "git-identity" }, since: ago(30) },
-    { severity: "fail", subject: "Saving", detail: "The project could not be saved: the forge refused the push. Your changes are kept on this machine.", workspaces: ["infra"], way: { kind: "saving" }, since: ago(5) },
+    { severity: "warn", subject: "Git identity", detail: "This project's commits have no email address, so GitHub can't tell whose they are.", workspaces: [], way: { kind: "fix", id: "git-identity" }, since: ago(30) },
+    { severity: "fail", subject: "Saving", detail: "The project could not be saved: GitHub refused the push. Your changes are kept on this machine.", workspaces: ["infra"], way: { kind: "saving" }, since: ago(5) },
     { severity: "warn", subject: "Sandbox", detail: "Two hosts the project asks for are not allowed yet, so installs may fail.", workspaces: [], way: { kind: "settings", group: "project.sandbox", setting: null }, since: ago(50) },
     { severity: "warn", subject: "Memory", detail: "Memory of the workspace billing-and-invoices-migration-to-the-new-ledger is long: 412 notes. Chats read less of it each time.", workspaces: [WORKSPACES[3]], way: { kind: "fix", id: "memory-optimize" }, since: ago(90) },
     { severity: "warn", subject: "Skills", detail: "Nine skills are not linked into chats started from a terminal.", workspaces: [], way: { kind: "fix", id: "project-skills" }, since: ago(200) },
@@ -291,8 +291,8 @@ export function panelsOf(project: number, workspace: string, size: Size): Panels
 }
 
 export const vaults: VaultSummary[] = [
-  { name: "forge", provider: "keychain", count: 4, health: { ok: true, detail: "" }, reads_on_open: true },
-  { name: "staging-databases", provider: "1password", count: 12, health: { ok: true, detail: "" }, reads_on_open: false },
+  { name: "github", provider: "keychain", count: 4, health: { ok: true, detail: "" }, reads_on_open: true },
+  { name: "staging-databases", provider: "1password", count: 5, health: { ok: true, detail: "" }, reads_on_open: false },
   { name: "parcel-carriers", provider: "1password", count: null, health: { ok: false, detail: "The 1Password app is locked." }, reads_on_open: false },
 ];
 

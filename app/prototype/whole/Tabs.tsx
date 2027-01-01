@@ -51,7 +51,7 @@ export function furnish(asked: URLSearchParams) {
   set({ chats, tabs });
   // `opens=file|diff|note|persona|table|vault|browser|shell|saving|skills`, and `beside=1` for a split.
   const page = asked.get("opens");
-  const keys = { file: "src/basket/keep.ts", diff: "basket-survives-a-reload", note: "Baskets are kept for 30 days", persona: "steward", table: "all", saving: "all", skills: "all", vault: "Lantern staging", browser: "Your basket", shell: "web-shop" } as const;
+  const keys = { file: "src/basket/keep.ts", diff: "basket-survives-a-reload", note: "Baskets are kept for 30 days", persona: "steward", table: "all", saving: "all", skills: "all", vault: "staging-databases", browser: "Your basket", shell: "web-shop" } as const;
   if (page !== null && page in keys) openPage(page as keyof typeof keys, keys[page as keyof typeof keys], undefined, asked.has("beside"));
 }
 

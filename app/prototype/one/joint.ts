@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. What makes one window of three: how a scene begins, the two
 // warnings that stand both in Settings and in Asks, and Settings as a page over the work.
+import { way } from "./ways";
 import { holds, onLostEscape, topLayer } from "./layers";
 import { SCENES } from "../scenes";
 import { PERSONAS } from "../world";
@@ -125,6 +126,7 @@ export const drawLook = (to: Look) => put({ themes: { you: pickedOf(to), project
 export function openSettings(page?: string, row?: string) {
   if (page) goTo(page, row ?? null); else put({ open: true, words: "", setHere: false });
 }
+way.settings = (page) => openSettings(page);
 export const turnSettings = () => (now().open ? put({ open: false }) : openSettings());
 export function joined() {
   // A new chat starts as the project's default persona, from the moment that is set.

@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. The project you are in, as the rail's first icon: its letters on a square
 // filled with its colour. A press opens the others under it, in the rail, as one group: six at most, those that wait first,
 // then "+3" with every name and a field. A pointer that rests on it opens nothing.
+import { standOf } from "../one/stands";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Check, Plus, Search } from "lucide-react";
@@ -119,7 +120,7 @@ export function ProjectIcon() {
           {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={[...away].sort((a, b) => b.n - a.n)[0].style}><Shape state="needs" alone />{total > 1 && <b>{total > 9 ? "9+" : total}</b>}</i>}
         </button>
         {/* Its dots stand under it while the projects are open; the second mouse button opens the same menu at any time. */}
-        <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={groupsOf("project", { name: names[s.project] }).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }))} />
+        <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={groupsOf("project", { name: names[s.project] }).map((each) => ({ rows: each.rows.filter((row) => !/^Publish/.test(row.says) || !standOf(s).at) })).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }))} />
         {group && here.map((one) => (
           <button key={one.key} type="button" className="w-project-now" aria-label={waits(one.name, one.n)} {...tell(waits(one.name, one.n))} onClick={one.go}>
             <span className="w-own" aria-hidden="true" data-hand={one.n > 0 || undefined} data-initials={initials(one.name)} style={one.style} />

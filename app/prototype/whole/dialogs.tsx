@@ -359,10 +359,10 @@ function AddRepo() {
   const add = () => { if (!picked) return; find.done(); close(); addRepo(picked); };
   return (
     <Dialog title="Add a repo" subtitle={`To ${wsOf(get())}`} onClose={close} initialFocus="field"
-      summary={picked ? undefined : <span className="dg-why" id="dg-why">{shown.length ? "Choose one." : "Your forges have no repo of that name."}</span>}
+      summary={picked ? undefined : <span className="dg-why" id="dg-why">{shown.length ? "Choose one." : "GitHub has no repo of that name."}</span>}
       main={{ children: picked ? `Add ${picked}` : "Add", unavailable: !picked, "aria-describedby": picked ? undefined : "dg-why", onPress: add }}>
       <div className="dg-form">
-        <TextField label="Find a repo" value={find.value} spellCheck={false} onChange={find.set} help="Those your forge account can see" />
+        <TextField label="Find a repo" value={find.value} spellCheck={false} onChange={find.set} help="Those your GitHub account can see" />
         <RadioGroup aria-label="Repo" value={picked || null} onChange={choose} className="dg-radios">{shown.map((repo) => <Radio key={repo} value={repo}>{repo}</Radio>)}</RadioGroup>
         <p className="wi-quiet">It is cloned into this workspace. A repo that is a folder on this Mac: open that folder.</p>
       </div>

@@ -1,8 +1,10 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { vaultNow } from "./things";
+import { VAULTS } from "./texts";
 import { noRemote } from "./folder";
 import { isFolder } from "./folder";
 import { cutFor } from "./data";
-import { askFor } from "./dialogs";
+import { askFor, startWith } from "./dialogs";
 import { Shape, type State } from "../calm/Shape";
 import { mainSays } from "../one/onlyhere";
 import { Component, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -22,16 +24,16 @@ import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
 import { markOf, pieceBranches, rowSays } from "./finished";
 import { BRANCHES, DAYS, FILES, ROOT_FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { atRoot, get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isFork, isMade, listOf } from "./store";
+import { atRoot, get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isFork, isMade, listOf, startAs } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
 import { Away } from "../one/leaders";
 import { useQ } from "../notices/queue";
 import { Chats } from "./Chats";
 import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
-import { manyOn, openPage } from "./pages";
+import { manyOn, openPage, tick } from "./pages";
 import { Nothing } from "./rests";
-import { EVENTS, leftBy, way } from "../one/ways";
+import { EVENTS, leftBy, way, groupsOf } from "../one/ways";
 import { useHeldRows, useWaits } from "../one/waits";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
@@ -197,7 +199,7 @@ function ChatAskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
       <p>{ask.more}</p>
       <div className="w-answers">
         <Button onPress={saveAgain}>Save again</Button>
-        <Button variant="ghost" onPress={() => say("The forge said: main takes only pull requests")}>What it said</Button>
+        <Button variant="ghost" onPress={() => say("GitHub said: main takes only pull requests")}>What it said</Button>
       </div>
     </article>
   );
@@ -274,9 +276,9 @@ function Updates({ groups }: Props) {
   const log = choices.signs !== "was";
   return (
     <>
-      <Head name={viewOf("updates").name} groups={[{ rows: log ? [{ id: "gone", says: "Clear the list", act: () => setGone(true) }] : [
+      <Head name={viewOf("updates").name} groups={[{ rows: log ? [{ id: "clear", says: "Clear the list", act: () => setGone(true) }] : [
         { id: "read", says: "Mark all read", act: () => setRead(new Set(rows.map((one) => one.id))) },
-        { id: "gone", says: "Dismiss all", act: () => setGone(true) },
+        { id: "clear", says: "Dismiss all", act: () => setGone(true) },
       ] }, ...groups]}>{waits.says}</Head>
       <div className="w-scroll" ref={waits.box}>
         {log && <Away />}
@@ -342,6 +344,11 @@ function Reports() {
     </article>
   );
 }
+/** What only goes somewhere gives no right, so it has no wait (67.13). The notice stays until what it says is mended. */
+const GOES: Record<string, () => void> = {
+  "Add an email address": () => way.settings("you.accounts"), "Review the hosts": () => showEnd("right", "asks"),
+  "Shorten the memory": () => showEnd("right", "memory"), "Link the skills": () => showEnd("left", "skills"),
+};
 function Notices({ groups }: Props) {
   const s = useAll();
   const [gone, setGone] = useState<string[]>([]);
@@ -379,7 +386,7 @@ function Notices({ groups }: Props) {
             <h3>{one.subject}</h3>
             <p>{one.detail}</p>
             <div className="w-answers">
-              <Button {...(["doctor", "pin"].includes(one.id) ? { "data-reads": "" } : {})} onPress={() => { if (one.id === "doctor") return openPage("modal", "8"); if (one.id === "pin") return openPage("modal", "5"); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
+              <Button {...(["doctor", "pin"].includes(one.id) || GOES[one.way] ? { "data-reads": "" } : {})} onPress={() => { if (one.id === "doctor") return openPage("modal", "8"); if (one.id === "pin") return openPage("modal", "5"); const go = GOES[one.way]; if (go) return go(); away(one.id); say(`${one.subject}: mended`); }}>{one.way}</Button>
               <Button data-no="" variant="ghost" onPress={() => away(one.id)}>Dismiss</Button>
             </div>
           </article>
@@ -393,8 +400,11 @@ function Notices({ groups }: Props) {
     </>
   );
 }
+const RowMenu = ({ of, groups }: { of: string; groups: Group[] }) => <span className="one-log-more"><More label={`More for ${of}`} tab={false} groups={groups} /></span>;
+/** Gone from its list at once, with Undo; the words say what it was. */
+const dropped = (key: string, says: string) => { const was = get().hidden; set({ hidden: [...was, key] }); say(says, { hidden: was }, "foot"); };
 type Line = { id: string; text: string; when?: string; who?: string; day?: string };
-function Plain({ name, groups, rows, act, find, add }: { name: string; groups: Group[]; rows: Line[]; act: (id: string) => void; find?: boolean; add?: () => void }) {
+function Plain({ name, groups, rows, act, find, add, menu }: { name: string; groups: Group[]; rows: Line[]; /** What the second mouse button and the dots give for a row (67.7). */ menu: (one: Line) => Group[]; act: (id: string) => void; find?: boolean; add?: () => void }) {
   const { theme } = useLook();
   const [asked, setAsked] = useState("");
   const shown = rows.filter((one) => one.text.toLowerCase().includes(asked.toLowerCase()));
@@ -404,7 +414,7 @@ function Plain({ name, groups, rows, act, find, add }: { name: string; groups: G
         <ListRow key={one.id} id={one.id} textValue={one.text}>
           {one.who && <RowLead><Mark who={one.who} theme={theme} /></RowLead>}
           <RowLabel>{one.text}</RowLabel>
-          {one.when && <RowTrail>{one.when}</RowTrail>}
+          <RowTrail>{one.when}<RowMenu of={one.text} groups={menu(one)} /></RowTrail>
         </ListRow>
       ))}
     </List>
@@ -427,20 +437,22 @@ function Plain({ name, groups, rows, act, find, add }: { name: string; groups: G
 }
 function Memory({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Memory" groups={groups} rows={memoriesIn(s.size)} find act={(id) => openPage("note", memoriesIn(s.size).find((one) => one.id === id)!.text)} add={() => openPage("note", "New note", "Memory, not saved yet")} />;
+  const rows = (s.first ? [] : memoriesIn(s.size)).filter((one) => !s.hidden.includes(`memory:${one.id}`)), open = (id: string) => openPage("note", rows.find((one) => one.id === id)!.text);
+  return <Plain name="Memory" groups={groups} rows={rows} find act={open} menu={(one) => [{ rows: [{ id: "open", says: "Open", act: () => open(one.id) }, { id: "editor", says: "Open in your editor", act: () => say(`${one.text} is open in your editor`) }] }, { rows: [{ id: "drop", says: "Delete", danger: true, act: () => dropped(`memory:${one.id}`, `Deleted the memory “${one.text}”`) }] }]} add={() => openPage("note", "New note", "Memory, not saved yet")} />;
 }
 /** A chat that was closed is here until it is opened again. */
 const closedOf = (s: ReturnType<typeof get>) => Object.values(s.chats).filter((one) => one.project === s.project && !one.id.startsWith("page:") && !s.order.includes(one.id)).map((one) => ({ id: one.id, text: one.name.trim() || "No name", who: one.who, when: "closed" }));
 function Sessions({ groups }: Props) {
   const s = useAll();
-  return <Plain name="Sessions" groups={groups} rows={[...closedOf(s), ...(s.first ? [] : sessionsIn(s.size))]} find act={(id) => { if (s.chats[id]) return openChat(id); const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); }} />;
+  const open = (id: string) => { if (s.chats[id]) return openChat(id); const one = sessionsIn(s.size).find((record) => record.id === id)!; openPage("note", one.text, `Session record, ${one.who}`); };
+  return <Plain name="Sessions" groups={groups} rows={[...closedOf(s), ...(s.first ? [] : sessionsIn(s.size))]} find act={open} menu={(one) => [{ rows: [{ id: "open", says: "Open", act: () => open(one.id) }, ...(s.chats[one.id] ? [] : [{ id: "again", says: "Start from this record", act: () => startWith(`Go on with: ${one.text}`, one.text) }])] }]} />;
 }
-const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={(useAll().first ? ["steward"] : PERSONAS).map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} />;
-const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={(useAll().first ? [] : SKILLS).map((one) => ({ id: one, text: one }))} act={() => openPage("skills", "all")} add={() => way.go(122)} />;
-const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={(useAll().first ? [] : vaults).map((one) => ({ id: one.name, text: one.name, when: one.health?.ok === false ? "locked" : `${one.count} logins` }))} act={() => openPage("vault", "Lantern staging")} add={() => way.go(88)} />;
+const Personas = ({ groups }: Props) => <Plain name="Personas" groups={groups} rows={(useAll().first ? ["steward"] : PERSONAS).map((one) => ({ id: one, text: one, who: one }))} act={(id) => openPage("persona", id)} add={() => way.go(116)} menu={(one) => [{ rows: [{ id: "open", says: "Open", act: () => openPage("persona", one.id) }, { id: "start", says: `Start a chat as ${one.id}`, act: () => startAs(one.id) }, { id: "edit", says: "Edit", act: () => openPage("file", `personas/${one.id}/persona.md`) }] }, { rows: groupsOf("persona", { name: one.id })[1].rows }]} />;
+const studioAt = (skill: string) => { set({ skill }); openPage("skills", "all"); };
+const Skills = ({ groups }: Props) => <Plain name="Skills" groups={groups} rows={(useAll().first ? [] : SKILLS.filter((one) => !get().hidden.includes(one))).map((one) => ({ id: one, text: one }))} act={studioAt} add={() => way.go(122)} menu={(one) => [{ rows: [{ id: "open", says: "Open", act: () => studioAt(one.id) }] }, ...groupsOf("skill", { name: one.id })]} />;
+const Vaults = ({ groups }: Props) => <Plain name="Vaults" groups={groups} rows={(useAll().first ? [] : vaults).map((one) => ({ id: one.name, text: one.name, when: vaultNow(get().it, one.name) === "locked" ? "locked" : `${VAULTS[one.name].secrets.length} secrets` }))} act={(id) => openPage("vault", id)} add={() => way.go(88)} menu={(one) => [{ rows: [{ id: "open", says: "Open", act: () => openPage("vault", one.id) }, ...groupsOf("vault", { name: one.id })[0].rows.filter((row) => /signs in/.test(row.says))] }, { rows: groupsOf("vault", { name: one.id })[1].rows }]} />;
 function Todos({ groups }: Props) {
   const s = useAll();
-  const [done, setDone] = useState<string[]>([]);
   const [typed, setTyped] = useState<string | null>(null), [mine, setMine] = useState<{ id: string; text: string }[]>([]);
   const add = () => { if (typed?.trim()) setMine([{ id: `own${mine.length}`, text: typed.trim() }, ...mine]); setTyped(null); };
   return (
@@ -449,8 +461,13 @@ function Todos({ groups }: Props) {
       {typed !== null && <div className="w-line" onKeyDown={(event) => { if (event.key === "Enter") add(); if (event.key === "Escape") { event.stopPropagation(); setTyped(null); } }}><TextField autoFocus aria-label="New todo" placeholder="What is to be done" value={typed} onChange={setTyped} /></div>}
       <div className="w-scroll w-todos">
         {s.first && mine.length === 0 && <div className="w-empty"><p>No todos yet.</p></div>}
-        {[...mine, ...(s.first ? [] : todosIn(s.size))].map((one) => (
-          <Checkbox key={one.id} isSelected={done.includes(one.id)} onChange={(on) => setDone(on ? [...done, one.id] : done.filter((id) => id !== one.id))}>{one.text}</Checkbox>
+        {[...mine, ...(s.first ? [] : todosIn(s.size))].filter((one) => !s.hidden.includes(`todo:${one.text}`)).map((one) => (
+          <div key={one.id} className="w-todo" data-done={s.hidden.includes(`done:${one.text}`) || undefined}>
+            {/* Only the box ticks; the words open it (67.2). */}
+            <Checkbox aria-label={`Done: ${one.text}`} isSelected={s.hidden.includes(`done:${one.text}`)} onChange={() => tick(one.text)} />
+            <button type="button" onClick={() => openPage("note", one.text, "Todo")}>{one.text}</button>
+            <RowMenu of={one.text} groups={[{ rows: [{ id: "open", says: "Open", act: () => openPage("note", one.text, "Todo") }, { id: "start", says: "Start a chat on it", act: () => startWith(one.text, one.text) }, { id: "done", says: s.hidden.includes(`done:${one.text}`) ? "Open it again" : "Mark as done", act: () => tick(one.text) }] }, { rows: [{ id: "drop", says: "Delete", danger: true, act: () => dropped(`todo:${one.text}`, `Deleted the todo “${one.text}”`) }] }]} />
+          </div>
         ))}
       </div>
     </>

@@ -651,7 +651,7 @@ export const MODALS: Modal[] = [
           { text: "guards.merge from enforce to log: what it would refuse runs, and is logged." },
           { text: "sandbox from full to off: chats run with no sandbox." },
           {
-            text: "protected branch release/* from protected to lifted: chats may push to that branch through the forge route.",
+            text: "protected branch release/* from protected to lifted: chats may push to that branch through GitHub.",
           },
         ],
       },
@@ -3035,7 +3035,7 @@ export const MODALS: Modal[] = [
     source: "SavingMerge:281",
     title: "Merge the pull request #12 of storefront as it stands?",
     lines: [
-      "purlis merges it into main now, without waiting for its checks. 2 checks failed: unit tests, lint. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
+      "purlis merges it into main now, without waiting for its checks. 2 checks failed: unit tests, lint. A conflict, a review its branch requires and every other rule of GitHub still stop it. There is no undo.",
     ],
     lists: [{ label: "Checks that failed", rows: [{ text: "unit tests" }, { text: "lint" }] }],
     fields: [],
@@ -3048,7 +3048,7 @@ export const MODALS: Modal[] = [
     also: [
       {
         when: "No check has passed",
-        words: "purlis merges it into main now, without waiting for its checks. No check has passed on it: …. A conflict, a review its branch requires and every other rule of the forge still stop it. There is no undo.",
+        words: "purlis merges it into main now, without waiting for its checks. No check has passed on it: …. A conflict, a review its branch requires and every other rule of GitHub still stop it. There is no undo.",
       },
     ],
     comes: "Press Merge as it stands in Saving",
@@ -3120,7 +3120,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 78,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Steps and sign-ins",
     decision: { what: "keep", says: "KEEP; one shape for all five sign-ins" },
     source: "ForgeDeviceSignIn:126",
@@ -3168,7 +3168,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 79,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Steps and sign-ins",
     decision: { what: "merge", into: 78, says: "MERGE the shape with GitHub's" },
     source: "ForgeGitLabSignIn:101",
@@ -3208,7 +3208,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 80,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Steps and sign-ins",
     decision: {
       what: "merge",
@@ -3222,7 +3222,7 @@ export const MODALS: Modal[] = [
     lists: [],
     fields: [
       {
-        label: "Forge",
+        label: "Host",
         kind: "choice",
         sample: "GitHub",
         help: "",
@@ -3236,14 +3236,14 @@ export const MODALS: Modal[] = [
         label: "Host",
         kind: "text",
         sample: "github.com",
-        help: "The forge's address. Change it for a GitHub Enterprise server or a self-managed GitLab.",
+        help: "The host's address. Change it for a GitHub Enterprise server or a self-managed GitLab.",
         required: true,
       },
       {
         label: "Token",
         kind: "secret",
         sample: "",
-        help: "It goes to purlis once, is checked with the forge, and is kept in your system keychain. It never reaches a chat.",
+        help: "It goes to purlis once, is checked with the host, and is kept in your system keychain. It never reaches a chat.",
         required: true,
       },
     ],
@@ -3265,7 +3265,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 81,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Steps and sign-ins",
     decision: { what: "keep", says: "KEEP: it is another permission and says so" },
     source: "ForgeCiPermission:87",
@@ -3308,7 +3308,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 82,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Form",
     decision: { what: "better", says: "BETTER: a form on the Settings page" },
     source: "settings/oneLogin:111",
@@ -3318,7 +3318,7 @@ export const MODALS: Modal[] = [
     lists: [],
     fields: [
       {
-        label: "Forge",
+        label: "Host",
         kind: "choice",
         sample: "GitHub",
         help: "",
@@ -3340,7 +3340,7 @@ export const MODALS: Modal[] = [
         label: "Owner",
         kind: "text",
         sample: "",
-        help: "The organization or group you expect to own the application. The forge's page shows its owner when you sign in, and you check that it matches.",
+        help: "The organization or group you expect to own the application. GitHub's page shows its owner when you sign in, and you check that it matches.",
         required: true,
       },
     ],
@@ -3365,7 +3365,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 83,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Steps and sign-ins",
     decision: { what: "keep", says: "KEEP: steps in one dialog" },
     source: "SigningSetupDialog:535",
@@ -3450,7 +3450,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 84,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Destructive, with what is lost",
     decision: { what: "keep", says: "KEEP" },
     source: "settings/signing:346",
@@ -3479,7 +3479,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 85,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Destructive, with what is lost",
     decision: { what: "keep", says: "KEEP" },
     source: "settings/signing:504",
@@ -3499,7 +3499,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 86,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Destructive, with what is lost",
     decision: { what: "keep", says: "KEEP" },
     source: "AgentIdentityTab:151",
@@ -3519,7 +3519,7 @@ export const MODALS: Modal[] = [
   },
   {
     row: 87,
-    group: "Forge sign-ins and signing",
+    group: "Signing in to GitHub and GitLab",
     shape: "Destructive, with what is lost",
     decision: { what: "keep", says: "KEEP; the same shape as the one above" },
     source: "GitLabAccessTab:82",
@@ -4522,7 +4522,7 @@ export const MODALS: Modal[] = [
         label: "Token",
         kind: "secret",
         sample: "",
-        help: "purlis checks it with the forge, sends it to the machine and keeps no copy here. It never reaches a chat.",
+        help: "purlis checks it with the host, sends it to the machine and keeps no copy here. It never reaches a chat.",
         required: true,
       },
     ],

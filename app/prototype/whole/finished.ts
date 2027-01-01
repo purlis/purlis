@@ -240,8 +240,11 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (t.merged === "all" && t.doubt) return { says: `${[t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost 4 lines"].filter(Boolean).join(", ").replace(/^./, (one) => one.toUpperCase())}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
   if (t.merged === "all") return { says: "In main" };
-  const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", (t.proof.warn || t.piece.proof.is === "unknown") && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
-  return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
+  const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", (t.proof.warn || t.piece.proof.is === "unknown") && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter((one): one is string => Boolean(one)) : chat.news && FIVE[chat.id] && t.merged === "no" && t.proof.short ? [t.proof.short] : [];
+  // A warning is never cut in the middle of its point: what has no room is counted, the page says it all (the steward's 244).
+  const line = says.join(", "), short = line.length <= 34 ? line : `${says[0]}, ${says.length - 1} more`;
+  // That nobody knows how the tests ended is no alarm: with Codex every finished chat would have one.
+  return short && says.length ? { says: (says.length === 1 ? line : short).replace(/^./, (one) => one.toUpperCase()), warn: t.doubt && !(says.length === 1 && t.piece.proof.is === "unknown") } : undefined;
 }
 /** Finished, with something on its branch that is in no main. */
 export const notMerged = (s: S) => s.order.filter((id) => { const chat = s.chats[id]; if (!chat || chat.project !== s.project || chat.state !== "ended" || chat.from !== undefined || id.startsWith("page:")) return false; const t = truthOf(s, id); return t.branch !== undefined && t.merged !== "all" && t.piece.files.length > 0; });
