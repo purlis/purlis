@@ -1,4 +1,5 @@
 // PROTOTYPE (#10909), throwaway: never merged. Finished work in the chat's own pane: one honest sentence, the change, one main button.
+import { flushSync } from "react-dom";
 import { noRemote } from "./folder";
 import { NEXT, SEEN, SIGHT } from "../one/times";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
@@ -202,7 +203,7 @@ export function FinishedWork({ id }: { id: string }) {
                           onPointerDown={down(hunk, at_)} onPointerEnter={over(hunk, at_)} onPointerUp={up(one.file, hunk, at_)}>
                           <i>{no}</i><b aria-hidden="true">{sign === "new" ? "+" : sign === "gone" ? "-" : " "}</b><code>{text.slice(2) || " "}</code>
                           {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
-                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says, back_) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; setField(null); setMarked(null); if (back_) setTimeout(() => [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }), 20); }} />}
+                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says, back_) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; flushSync(() => { setField(null); setMarked(null); }); /* In the same moment: by a timer it came after the keyboard had been sent elsewhere. */ if (back_) [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }); }} />}
                         </li>
                       );
                     })}</ol>

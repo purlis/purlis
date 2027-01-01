@@ -29,7 +29,7 @@ const all = async (page, wait) => {
     }
     let boxes = await ends(page);
     if (boxes.length) { long += 1;
-      await page.evaluate((D) => { const d = [...document.querySelectorAll(D)].at(-1); ([...d.querySelectorAll("footer button, button")].at(0))?.focus(); }, D);
+      await page.evaluate((D) => { const d = [...document.querySelectorAll(D)].at(-1); [...d.querySelectorAll("button:not([aria-haspopup])")].at(-1)?.focus(); }, D);
       for (let n = 0; n < 14 && !(boxes = await ends(page)).every((one) => one.end); n += 1) { await page.keyboard.press(n < 4 ? "PageDown" : "End"); await wait(70); }
       if (!boxes.every((one) => one.end)) fault.unread.push([name, boxes]);
     }
