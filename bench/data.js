@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798785474204,
+  "lastUpdate": 1798787798189,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95634,6 +95634,48 @@ window.BENCHMARK_DATA = {
             "value": 102.6199685,
             "unit": "ms",
             "extra": "median of 5 runs: 101.490, 102.253, 102.620, 102.795, 103.389 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "11bcce81dac7f6067e26f5473497821b08cc3109",
+          "message": "A tall dialog is read to its end with the keyboard (#11105) (#11215)\n\n* A tall dialog is read to its last line by the keyboard: the failing tests (#11105)\n\nCarried from #11193 (88a19fd9e20c).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What scrolls in a dialog is a stop of the keyboard's, in every dialog (#11105)\n\nThe body of any dialog is a Tab stop while it scrolls, named by the title, so reachableBody goes. A box in a dialog that scrolls by itself is a ScrollBox, a stop by the same rule. A dialog never opens on one. An alert always has what describes it, and says what else is lost.\n\nCarried from #11193 (1aef3fcbe4f3).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review mends: one name per stop, and what git finds late is said (#11105)\n\nThe reading pane has a name of its own, so no two groups share one. Delete workspace says what git found when it lands after the question opened. The lists of a discarded folder are one part.\n\nCarried from #11193 (24cebcd059ad).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The keyboard stays in a dialog that comes to fit, and the reading text keeps its stop (#11105)\n\nThe keyboard moves to the dialog before the body stops being a stop: Chromium drops it otherwise. The privacy notice keeps its stop and ring on the text, in the body's place. Delete workspace says how much git found and the first three, not every line.\n\nCarried from #11193 (90ba0151cb15).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of an alert with nothing to finish gives it a description, as its type asks (#11105)\n\ngettingStuck.test.tsx reached main after #11193 was last brought up to it, and its alert had no description, which AlertDialogProps now refuses.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T05:43:00Z",
+          "tree_id": "3f4304e37bf4940290a6a65d6d6c7c34c6acf158",
+          "url": "https://github.com/purlis/purlis/commit/11bcce81dac7f6067e26f5473497821b08cc3109"
+        },
+        "date": 1798787778617,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.552719,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.539, 0.545, 0.553, 0.555, 0.564 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2223695,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.122, 16.180, 16.222, 16.291, 16.300 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.95859999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.925, 100.793, 100.959, 101.027, 101.886 ms"
           }
         ]
       }
