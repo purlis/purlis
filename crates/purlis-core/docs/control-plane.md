@@ -202,6 +202,13 @@ A solo user with one repo makes a plane in a directory of its own with
 `workspaces/default/<repo>/`. That is a full copy of the repo, with no file in common with the
 folder it came from, so it takes the repo's size on disk again.
 
+A repo added before purlis made full copies shares files with that folder, or reads some through
+it. On macOS and Linux the app gives each such repo its own, once, in the background: it waits
+while a chat or git works in the repo and where the disk would be left with little room, and
+changes no branch, stash or file of yours. It leaves a repo as it is where it is not certain that
+purlis added it from that folder, or where the folder is gone. The event log has one line for
+each, `repo.separated` or `repo.left_shared`.
+
 **Selecting a workspace with no tree is refused**, because it would put you on the same
 files as every other workspace — the thing workspaces exist to prevent. `purlis workspace
 create <name>` gives it one.

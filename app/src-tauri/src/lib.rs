@@ -312,6 +312,8 @@ mod secretasks;
 mod secretasksteps;
 mod secretfills;
 #[cfg(unix)]
+mod separating;
+#[cfg(unix)]
 mod sessionhost;
 mod sessions;
 mod setaside;
