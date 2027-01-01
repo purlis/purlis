@@ -15,6 +15,7 @@ mod it_is_sent_at_most_once_a_day;
 mod nothing_is_kept_or_sent_without_a_standing_yes;
 mod one_write_at_a_time_and_none_left_over;
 mod only_approved_fields_leave;
+mod posthog_receives_these_bytes;
 mod support;
 mod the_id_lasts_thirteen_months;
 mod the_phone_can_link_it;

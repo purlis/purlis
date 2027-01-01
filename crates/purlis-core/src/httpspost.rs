@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **One POST over purlis's own HTTPS client**, for what this machine sends after the person's yes:
-//! a report to the Report intake ([`crate::report::intake`]). It carries bytes and brings a status
-//! back, and knows no service. Its caller lists the call in the network log, under its own feature.
+//! a report to the Report intake ([`crate::report::intake`]), and Usage data. It carries bytes and
+//! brings a status back, and knows no service. Its caller lists the call in the network log, under
+//! its own feature.
 
 use std::time::Duration;
 

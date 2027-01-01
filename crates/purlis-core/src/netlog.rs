@@ -227,6 +227,7 @@ pub const WORDS: &[&str] = &[
     "namespaces",
     // The Report intake's endpoint (#5689): Sentry's `api/<project>/envelope/`.
     "envelope",
+    "batch",
     // GitLab's lock reads (G11, #7214).
     "protected_branches",
     "protected_tags",
