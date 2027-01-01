@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798784876369,
+  "lastUpdate": 1798785474204,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95592,6 +95592,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8119605,
             "unit": "ms",
             "extra": "median of 5 runs: 101.068, 101.183, 101.812, 102.574, 102.924 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dca9c103c5bb5ef8451710a163af5d3436acc321",
+          "message": "A pool's disk shows in the window, with a Notice when it is low (#10756) (#11181)\n\n* A pool's disk shows in the window, with a Notice when it is low (#10756)\n\nThe engine's half (older runners' homes, runner images) is a stub here, so\nits tests are seen failing before its code.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The look at the floor asks for what a refusal names\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The desktop reads what a pool's older runners and images hold from its engine (#10756)\n\nIts three tests failed on the stub in CI run 52993182240. Also: two private\ntypes get names no lint or other type refuses, and the story of a disk with\nroom reads the pool's state where it is said.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What holds a pool's disk takes the page's width (#10756)\n\nFacts take their width from their room, and the group gave them none, so\neach letter stood on its own line. The stories now check the width.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The pictures of a pool's disk, and of each pool page with it (#10756)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests for the rules of a pool's disk that none could catch (#10756)\n\nTwo are red until the change that follows the breaks: a disk that moves\nabout its floor is told of once, and a refusal during a window's walk names\nwhat was measured last.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations\n\nEach rule of a pool's disk is broken once, to see its test fail (#10756).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The breaks are taken out: the tree is b6bd2a104's again (#10756)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A low disk about its floor is told of once, and Show disk is left out where it shows (#10756)\n\n- A disk that moves about its floor is one fall, so a Notice put away stays\n  so until it falls a further step.\n- A refusal for want of room names what was measured last while a window has\n  it measured again.\n- On the tab that shows a pool's disk its Notice has no button to it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Show older runners is left out on their own tab too, and the picture of an almost full disk (#10756)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T05:09:41Z",
+          "tree_id": "b3deb00f486607269b89c88a6abf9582e76a4df6",
+          "url": "https://github.com/purlis/purlis/commit/dca9c103c5bb5ef8451710a163af5d3436acc321"
+        },
+        "date": 1798785450839,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.437821,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.430, 0.431, 0.438, 0.450, 0.455 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.659689,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.473, 16.544, 16.660, 16.696, 16.749 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.6199685,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.490, 102.253, 102.620, 102.795, 103.389 ms"
           }
         ]
       }
