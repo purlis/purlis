@@ -156,6 +156,37 @@ fn operator_from(image: &str) -> Option<String> {
     (OPERATOR.matches(&placeholder).count() == 1).then(|| OPERATOR.replace(&placeholder, image))
 }
 
+/// agent-sandbox's controller image, as its release's manifest names it before the tag.
+pub(super) const SANDBOX_CONTROLLER: &str =
+    "registry.k8s.io/agent-sandbox/agent-sandbox-controller";
+
+/// **What part `id` applies, as one manifest**, for a look that compares it with the cluster
+/// ([`super::clusterlook`]): agent-sandbox with its controller by the release's digest, purlis's
+/// policies then its definitions, or the operator from `image` with this version on it, where
+/// `None` leaves the placeholder that names no image. The signing key is no manifest.
+pub(super) fn manifest(id: PartId, image: Option<&str>) -> Option<String> {
+    match id {
+        PartId::Upstream => {
+            let tagged = format!("image: {SANDBOX_CONTROLLER}:{}\n", doctor_version());
+            let by_digest = format!(
+                "{}@{}\n",
+                tagged.trim_end(),
+                purlis_cluster_doctor::CONTROLLER_DIGEST
+            );
+            (RELEASE_MANIFEST.matches(&tagged).count() == 1)
+                .then(|| RELEASE_MANIFEST.replace(&tagged, &by_digest))
+        }
+        PartId::Definitions => Some(format!("{POLICY}\n---\n{CRDS}")),
+        PartId::SigningKey => None,
+        PartId::Operator => match image {
+            Some(image) => operator_from(image)
+                .as_deref()
+                .and_then(operator::with_version),
+            None => operator::with_version(OPERATOR),
+        },
+    }
+}
+
 /// Who the cluster says set a field with `kubectl set image`.
 const SET_IMAGE_MANAGER: &str = "kubectl-set";
 

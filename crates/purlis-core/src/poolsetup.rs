@@ -37,6 +37,7 @@ use crate::runners::{self, Refused};
 pub mod admin;
 pub mod asked;
 pub mod cluster;
+pub mod clusterlook;
 pub mod codesize;
 pub mod connecting;
 pub mod declined;
