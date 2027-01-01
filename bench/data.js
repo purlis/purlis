@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798821757847,
+  "lastUpdate": 1798823136971,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96642,6 +96642,48 @@ window.BENCHMARK_DATA = {
             "value": 100.7661785,
             "unit": "ms",
             "extra": "median of 5 runs: 100.192, 100.600, 100.766, 101.637, 102.068 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1948828a1756b76cba10024d90b0a39bb74359d4",
+          "message": "The macOS forge route job builds only when a change touches the route (#11226)\n\nIt was the merge queue's largest use of macOS runners (1,651 minutes over\n34 groups, 15%), and no required check reads it. Linux runs the same tests\non every Rust change.\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T15:29:26Z",
+          "tree_id": "30369b8fecf40b6c50ccbaa49e598091cc0d2995",
+          "url": "https://github.com/purlis/purlis/commit/1948828a1756b76cba10024d90b0a39bb74359d4"
+        },
+        "date": 1798823110820,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5620985000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.560, 0.562, 0.562, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2758665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.234, 16.276, 16.276, 16.379, 16.381 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.807491,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.193, 101.493, 101.807, 102.354, 105.900 ms"
           }
         ]
       }
