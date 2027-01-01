@@ -510,8 +510,8 @@ fn line_of(
     ws: &str,
     id: ulid::Ulid,
 ) -> Result<Line, RestoreStop> {
-    let read = Removed::at(state)
-        .read(ws, with.now, with.limits.keep_for)
+    let read = StateRecords::reading(state, with.plane)
+        .removed_of(ws, with.now, with.limits.keep_for)
         .map_err(unreadable)?;
     let entry = read
         .entries

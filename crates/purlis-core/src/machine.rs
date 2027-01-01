@@ -41,6 +41,8 @@
 //!   OB-17, ADR 0083 as amended for it). It is the updater's state, as the channel is, and it
 //!   is here for the channel's reasons. It is not an identifier: every machine that checked in
 //!   a week holds the same value, and it never leaves the device.
+//! - **whether the person turned that count off** ([`Store::weekly_off`], #10709), here for the
+//!   same reasons: the updater asks it as it claims the week. Absent until they do.
 //! - **the version a system notification last told the person is available**
 //!   ([`Store::update_told`], #10935), the updater's state too: one version is told of once,
 //!   across restarts. It never leaves the device.
@@ -1360,6 +1362,9 @@ pub struct Store {
     /// The ISO week this machine last fetched the weekly manifest in
     /// ([`crate::updates::weekly_due`], OB-17). Never sent anywhere.
     pub weekly: Option<crate::updates::IsoWeek>,
+    /// Whether the person turned the weekly count off here (#10709), so the updater never reads
+    /// the weekly manifest. Off only once they say so.
+    pub weekly_off: bool,
     /// The version a system notification last told the person is available (#10935), so the next
     /// check that finds it tells nothing. Never sent anywhere.
     pub update_told: Option<String>,
@@ -3234,6 +3239,12 @@ fn load(doc: &serde_json::Value, dropped: &mut Vec<Dropped>) -> Store {
             .get("weekly")
             .and_then(serde_json::Value::as_str)
             .and_then(crate::updates::IsoWeek::named),
+        // Anything there but `false` is off: of the two ways to misread it, this one counts nobody
+        // who said no.
+        weekly_off: !matches!(
+            doc["weeklyOff"],
+            serde_json::Value::Null | serde_json::Value::Bool(false)
+        ),
         update_told: doc
             .get("updateTold")
             .and_then(serde_json::Value::as_str)
@@ -3543,7 +3554,7 @@ fn words(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
 }
 
 /// The names [`OnDisk`] writes, and so the keys of the file this build knows.
-const STORE_KEYS: [&str; 12] = [
+const STORE_KEYS: [&str; 13] = [
     "version",
     "at",
     "recents",
@@ -3551,6 +3562,7 @@ const STORE_KEYS: [&str; 12] = [
     "channel",
     "device",
     "weekly",
+    "weeklyOff",
     "updateTold",
     "browsers",
     "flags",
@@ -3599,6 +3611,9 @@ struct OnDisk {
     /// Left out until the first weekly count, for the same reason.
     #[serde(skip_serializing_if = "Option::is_none")]
     weekly: Option<String>,
+    /// Left out while the weekly count is on, for the same reason (#10709).
+    #[serde(rename = "weeklyOff", skip_serializing_if = "is_false")]
+    weekly_off: bool,
     /// Left out until an update is told of, for the same reason (#10935).
     #[serde(rename = "updateTold", skip_serializing_if = "Option::is_none")]
     update_told: Option<String>,
@@ -3749,6 +3764,7 @@ impl From<&Store> for OnDisk {
                 rest: device.rest.clone(),
             }),
             weekly: store.weekly.map(|week| week.to_string()),
+            weekly_off: store.weekly_off,
             update_told: store.update_told.clone(),
             browsers: BrowsersOnDisk {
                 per_project: store.browsers.per_project,

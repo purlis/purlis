@@ -809,6 +809,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
     "usage_data",
     "answer_usage_data",
+    // Whether the updater takes the weekly count here (#10709, ADR 0083): the person's to say, as
+    // Usage data is.
+    "weekly_count",
+    "set_weekly_count",
     // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
     // chat may say for them.
     "changes_looked_at",

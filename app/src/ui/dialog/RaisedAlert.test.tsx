@@ -222,6 +222,8 @@ describe("an alert the app raises", () => {
     passes(SETTLE_MS);
     const note = screen.getByRole("textbox", { name: "Note" });
     note.focus();
+    // Pressed, and then held: a key repeats only after its press.
+    fireEvent.keyDown(note, { key: " ", code: "Space" });
     expect(fireEvent.keyDown(note, { key: " ", code: "Space", repeat: true })).toBe(true);
     expect(
       fireEvent.keyDown(answer("Keep my current rules"), { key: " ", code: "Space", repeat: true }),
@@ -261,6 +263,7 @@ describe("an alert the app raises", () => {
     expect(fireEvent.keyDown(note, { key: "Enter", code: "Enter", repeat: true })).toBe(false);
     const reason = screen.getByRole("textbox", { name: "Reason" });
     reason.focus();
+    fireEvent.keyDown(reason, { key: "Enter", code: "Enter" });
     expect(fireEvent.keyDown(reason, { key: "Enter", code: "Enter", repeat: true })).toBe(true);
     await act(() => new Promise((done) => setTimeout(done, 20)));
     expect(kept).not.toHaveBeenCalled();

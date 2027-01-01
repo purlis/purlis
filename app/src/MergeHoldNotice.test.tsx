@@ -7,7 +7,8 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { MergeHoldNotice } from "./MergeHoldNotice";
 import type { MergeShown, Shown } from "./bindings";
-import { SETTLE_MS } from "./noticeSettle";
+import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
+import { pressMadeAt } from "./pressMadeAt.testkit";
 
 /** An answer whose sending rejects outright, where a test says so; the real one otherwise. */
 const rejects = vi.hoisted(() => ({ with: undefined as Error | undefined }));
@@ -147,6 +148,17 @@ describe("a held merge on its chat's pane", () => {
     core();
     render(<MergeHoldNotice plane={PLANE} session={4} asks={[hold]} />);
     expect(screen.queryByRole("status", { name: "Merge held" })).toBeNull();
+  });
+
+  it("merges nothing at a press made before its question had stood, on a page held up (#11194)", async () => {
+    const sent = core();
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
+    await confirming();
+    const made = performance.now();
+    await read();
+    pressMadeAt(screen.getByRole("button", { name: "Merge" }), made);
+    expect(notice()).toHaveTextContent(NOTICE_MOVED_JUST_NOW);
+    expect(sent("merge_held_request")).toEqual([]);
   });
 
   it("asks once more before Merge acts, then merges the request at the head it was raised at", async () => {

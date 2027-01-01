@@ -1112,8 +1112,9 @@ pub trait QueuedHeads: Send + Sync {
     /// **A write that moves the commit `oid` of that repo is on its way to the forge** (#11212), until
     /// what this answers is dropped: no request is listed as queued at that commit meanwhile. Said
     /// before [`Self::waits_on_head`] is asked, so of a push and an enqueue that race, whichever is
-    /// second sees the first. Nothing where no enqueue could be listed.
-    fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<OnItsWay>;
+    /// second sees the first. **There is always an answer** (#11229): a write that could not be said
+    /// to be on its way would go on beside an enqueue.
+    fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> OnItsWay;
 
     /// The file the list is kept in, for the person to repair.
     fn list(&self) -> Option<std::path::PathBuf>;
@@ -2534,7 +2535,7 @@ impl ChatPolicy {
             Some(HeadWaits::QueueUnread) => Err(Refusal::HeadQueueUnread),
             Some(HeadWaits::Pressed) => Err(Refusal::HeadPressed),
             Some(HeadWaits::ListUnread) if has_a_request() => Err(Refusal::QueueListUnread),
-            Some(HeadWaits::ListUnread) | None => Ok(on_its_way),
+            Some(HeadWaits::ListUnread) | None => Ok(Some(on_its_way)),
         }
     }
 
