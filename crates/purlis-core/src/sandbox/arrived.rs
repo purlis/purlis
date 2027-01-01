@@ -211,11 +211,6 @@ fn is_git(path: &Path) -> bool {
 /// away and came back with other hooks is another one, though it is the same inode. Nothing here
 /// is opened but a regular file.
 fn stamp(dot_git: &Path) -> u64 {
-    stamp_with(dot_git, true)
-}
-
-/// [`stamp`], or what it is once the repository `borrows` no objects.
-fn stamp_with(dot_git: &Path, borrows: bool) -> u64 {
     let mut words = String::new();
     if is_regular(dot_git) {
         words.push_str(&small_file(dot_git).unwrap_or_default());
@@ -243,9 +238,6 @@ fn stamp_with(dot_git: &Path, borrows: bool) -> u64 {
             "objects/info/alternates",
             "info/attributes",
         ] {
-            if other == "objects/info/alternates" && !borrows {
-                continue;
-            }
             words.push_str(&small_file(&dot_git.join(other)).unwrap_or_default());
         }
         if let Ok(hooks) = std::fs::read_dir(dot_git.join("hooks")) {
@@ -826,50 +818,6 @@ pub(crate) fn app_made(plane: &Path, top: &Path) -> bool {
         .get(&key(top))
         .zip(Pin::of(&top.join(".git")))
         .is_some_and(|(made, now)| made.own == now.own)
-}
-
-/// **The app lets go of what the repository at `dot_git` borrows**: `let_go` removes its
-/// `alternates`. That file is part of what a `.git` is known by ([`stamp`]), so every record that
-/// knew it as it was just before knows it as it is after, and no chat is told of the app's own
-/// work. A record that knew it otherwise is left, as what changed before is still to be told.
-#[cfg(unix)]
-pub(crate) fn borrows_no_more(
-    plane: &Path,
-    dot_git: &Path,
-    let_go: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
-    if !dir(plane).is_dir() {
-        return let_go();
-    }
-    holding(plane, || {
-        let gone = || io::Error::new(io::ErrorKind::NotFound, "the repository went meanwhile");
-        let before = Pin::of(dot_git).ok_or_else(gone)?;
-        let after = stamp_with(dot_git, false);
-        if Pin::of(dot_git).ok_or_else(gone)?.inner != before.inner {
-            return Err(io::Error::other("the repository changed meanwhile"));
-        }
-        let_go()?;
-        let moved = |pins: &mut BTreeMap<String, Pin>| {
-            let mut any = false;
-            for pin in pins.values_mut().filter(|pin| pin.same_repository(&before)) {
-                pin.inner = after;
-                any = true;
-            }
-            any
-        };
-        let mut made = read_made(plane);
-        if moved(&mut made.repos) | moved(&mut made.names) {
-            let bytes = serde_json::to_vec(&made).map_err(io::Error::other)?;
-            crate::plane::write_private(plane, &dir(plane).join(MADE), &bytes)?;
-        }
-        for (chat, mut record) in records(plane) {
-            if moved(&mut record.baseline) | moved(&mut record.repos) | moved(&mut record.put_away)
-            {
-                write(plane, &file(plane, &chat)?, &record)?;
-            }
-        }
-        Ok(())
-    })
 }
 
 /// Where the kernel lists each process's mounts, as `<pid>/mountinfo`.

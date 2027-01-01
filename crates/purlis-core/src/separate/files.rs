@@ -11,14 +11,11 @@
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
 
 use super::Why;
-use crate::worktree::git;
 
 /// What a staging folder's name begins with.
 const STAGING: &str = "tmp_objdir-purlis-";
@@ -26,15 +23,22 @@ const STAGING: &str = "tmp_objdir-purlis-";
 /// How much is copied between two looks at whether to stop.
 const CHUNK: usize = 1024 * 1024;
 
-/// How long git may take to check one pack: it reads all of it.
-const CHECK_AT_MOST: Duration = Duration::from_secs(30 * 60);
-
 /// **Why a repo was not separated now.** The repo is whole either way.
 #[derive(Debug)]
 pub(super) enum Stopped {
     /// Another look may manage it.
     Later(String),
     Left(Why, u64),
+}
+
+impl Stopped {
+    /// This, where the whole repo needs `bytes`.
+    pub(super) fn needing(self, bytes: u64) -> Self {
+        match self {
+            Self::Left(why, _) => Self::Left(why, bytes),
+            later @ Self::Later(_) => later,
+        }
+    }
 }
 
 impl From<io::Error> for Stopped {
@@ -89,53 +93,6 @@ pub(super) fn below(folder: &Path) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(found)
-}
-
-/// What a file of an object folder holds, by its path there.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Holds {
-    /// Objects, or what a commit-graph split over two repositories needs.
-    Objects,
-    /// Nothing that is missed: an index of others, or a file git makes anew.
-    Nothing,
-    /// A pack that says others lack objects ([partial clones]).
-    ///
-    /// [partial clones]: https://git-scm.com/docs/partial-clone
-    SomeOnly,
-    /// A name this code does not know.
-    Unknown,
-}
-
-/// What the file at `rel` in an object folder holds.
-pub(super) fn holds_objects(rel: &Path) -> Holds {
-    let Some(rel) = rel.to_str() else {
-        return Holds::Unknown;
-    };
-    let hex = |text: &str, long: usize| {
-        text.len() == long && text.bytes().all(|byte| byte.is_ascii_hexdigit())
-    };
-    let parts: Vec<&str> = rel.split('/').collect();
-    match parts[..] {
-        ["pack", name] => match name.rsplit_once('.') {
-            _ if name.starts_with("tmp_") || name.starts_with(".tmp-") => Holds::Nothing,
-            Some((_, "pack" | "idx" | "rev")) if name.starts_with("pack-") => Holds::Objects,
-            Some((_, "promisor")) => Holds::SomeOnly,
-            _ => Holds::Nothing,
-        },
-        ["info", "commit-graphs", name] if name.ends_with(".graph") => Holds::Objects,
-        ["info", ..] => Holds::Nothing,
-        [fan, rest] if hex(fan, 2) && hex(rest, 38) => Holds::Objects,
-        [fan, rest] if hex(fan, 2) && hex(rest, 62) => Holds::Unknown,
-        _ => Holds::Nothing,
-    }
-}
-
-/// `files`, each pack's index after the pack: git knows a pack by its index.
-pub(super) fn indexes_last<'a>(files: impl Iterator<Item = &'a PathBuf>) -> Vec<&'a PathBuf> {
-    let (mut first, indexes): (Vec<_>, Vec<_>) =
-        files.partition(|rel| rel.extension().is_none_or(|kind| kind != "idx"));
-    first.extend(indexes);
-    first
 }
 
 /// Removes every staging folder an earlier look left in `objects`. Whoever calls holds the
@@ -213,66 +170,15 @@ impl Staging {
         }
     }
 
-    /// **Checks every object here by its own hash**: git checks each pack whole, gitoxide each
-    /// loose object.
-    pub(super) fn check(&self, repo: &Path, stopped: &dyn Fn() -> bool) -> Result<(), Stopped> {
-        let broken = || Stopped::Left(Why::FolderBroken, 0);
-        for file in below(&self.at(Path::new("pack")))? {
-            if stopped() {
-                return Err(Stopped::Later("purlis is stopping".into()));
-            }
-            let Some(kind) = file.extension() else {
-                continue;
-            };
-            // A pack and its index are one thing, and half of one holds nothing.
-            let other = match kind.to_str() {
-                Some("idx") => "pack",
-                Some("pack") => "idx",
-                _ => continue,
-            };
-            if !file.with_extension(other).is_file() {
-                return Err(broken());
-            }
-            if kind == "idx" {
-                let index = file.display().to_string();
-                let said = git::run(repo, &["verify-pack", "--", &index], CHECK_AT_MOST)
-                    .map_err(|why| Stopped::Later(why.to_string()))?;
-                match said.code {
-                    Some(0) => {}
-                    Some(_) => return Err(broken()),
-                    None => return Err(Stopped::Later("git's check did not end".into())),
-                }
-            }
-        }
-        gix::odb::loose::Store::at(self.0.path(), gix::hash::Kind::Sha1)
-            .verify_integrity(&mut gix::progress::Discard, &AtomicBool::new(false))
-            .map(drop)
-            .map_err(|_| broken())
-    }
-
-    /// Puts `rel` into `objects`, unless a file of that name is there: a name says what is in it.
-    pub(super) fn place(&self, rel: &Path, objects: &Path) -> Result<(), Stopped> {
-        let to = objects.join(rel);
-        let Some(folder) = to.parent() else {
-            return Ok(());
-        };
-        std::fs::create_dir_all(folder)?;
-        match renameat_with(CWD, self.at(rel), CWD, &to, RenameFlags::NOREPLACE) {
-            Ok(()) => Ok(sync_folder(folder)?),
-            Err(Errno::EXIST) => Ok(()),
-            Err(why) => Err(no_such_step(why)),
-        }
-    }
-
     /// **Swaps the file at `to`, which is `was`, for its copy here, in one step.** A rename would
     /// bring back a pack that git removed meanwhile; an exchange of a file that went fails, and
-    /// then nothing is done.
-    pub(super) fn swap(&self, rel: &Path, to: &Path, was: Id) -> Result<(), Stopped> {
+    /// then nothing is done. Answers whether it was swapped.
+    pub(super) fn swap(&self, rel: &Path, to: &Path, was: Id) -> Result<bool, Stopped> {
         let copy = self.at(rel);
         let exchange = || renameat_with(CWD, &copy, CWD, to, RenameFlags::EXCHANGE);
         match exchange() {
             Ok(()) => {}
-            Err(Errno::NOENT) => return Ok(()),
+            Err(Errno::NOENT) => return Ok(false),
             Err(why) => return Err(no_such_step(why)),
         }
         if Id::of(&std::fs::symlink_metadata(&copy)?) != was {
@@ -284,7 +190,7 @@ impl Staging {
             sync_folder(folder)?;
         }
         std::fs::remove_file(&copy)?;
-        Ok(())
+        Ok(true)
     }
 }
 

@@ -106,22 +106,28 @@ impl World {
         })
     }
 
-    /// The folder it was added from borrows its objects, one that no ref reaches among them.
-    fn of_a_borrower() -> (Self, String) {
-        let lost = RefCell::new(String::new());
+    /// The folder it was added from reads its objects from another, `lender`.
+    fn of_a_borrower() -> Self {
         let world = Self::added_from(|base| {
-            let lender = base.join("lender");
-            a_repo(&lender);
-            std::fs::write(base.join("lost"), "reached by its name alone").unwrap();
-            let file = base.join("lost").display().to_string();
-            let name = git(&lender, &["hash-object", "-w", &file]);
-            *lost.borrow_mut() = name.trim().to_owned();
+            a_repo(&base.join("lender"));
             git(base, &["clone", "-q", "--shared", "lender", "source"]);
-            git(&base.join("source"), &["remote", "remove", "origin"]);
-            base.join("source")
+            let source = base.join("source");
+            git(&source, &["remote", "remove", "origin"]);
+            for (key, value) in [("user.email", "t@e.invalid"), ("user.name", "t")] {
+                git(&source, &["config", key, value]);
+            }
+            std::fs::write(source.join("own"), "own").unwrap();
+            git(&source, &["add", "own"]);
+            git(&source, &["commit", "-q", "-m", "own"]);
+            source
         });
-        assert!(world.borrows(), "the repo borrows its objects");
-        (world, lost.into_inner())
+        assert!(world.alternates().exists(), "the repo borrows its objects");
+        assert!(world.in_common() > 0, "and has files in common too");
+        world
+    }
+
+    fn alternates(&self) -> PathBuf {
+        self.objects().join("info/alternates")
     }
 
     fn base(&self) -> PathBuf {
@@ -152,15 +158,34 @@ impl World {
 
     /// What was said of the repo so far: why it was left, or `None` where it was separated.
     fn said(&self) -> Vec<Option<Why>> {
-        self.said.borrow().iter().map(|line| line.left).collect()
+        self.said
+            .borrow()
+            .iter()
+            .map(|line| line.left.clone())
+            .collect()
     }
 
     fn objects(&self) -> PathBuf {
         self.repo.join(".git/objects")
     }
 
-    fn borrows(&self) -> bool {
-        self.objects().join("info/alternates").exists()
+    /// A pack the repo has in common with the folder.
+    fn a_pack_in_common(&self) -> PathBuf {
+        files::below(&self.objects().join("pack"))
+            .unwrap()
+            .into_iter()
+            .find(|file| file.extension().is_some_and(|kind| kind == "pack"))
+            .expect("a pack")
+    }
+
+    fn bytes_in_common(&self) -> u64 {
+        files::below(&self.objects())
+            .unwrap()
+            .iter()
+            .map(|file| std::fs::symlink_metadata(file).unwrap())
+            .filter(|meta| meta.nlink() > 1)
+            .map(|meta| meta.len())
+            .sum()
     }
 
     /// How many object files the repo has in common with the folder.
@@ -264,53 +289,144 @@ fn a_repo_that_has_files_in_common_with_its_folder_gets_its_own_and_nothing_else
 }
 
 #[test]
-fn a_repo_that_borrows_its_objects_has_each_itself_even_one_no_branch_reaches() {
-    let (world, lost) = World::of_a_borrower();
+fn a_repo_that_reads_files_from_another_folder_is_left_whole_and_said_once_in_plain_words() {
+    let world = World::of_a_borrower();
     world.work_in_it();
-    let lender = world.base().join("lender");
-    let (before, lent) = (world.all_but_objects(), everything(&lender));
+    let before = everything(&world.repo);
 
+    // Each look reads what the one before kept, as the next start does.
+    assert_eq!(world.look(), Rest::Nothing);
     assert_eq!(world.look(), Rest::Nothing);
 
-    assert!(!world.borrows());
-    assert_eq!(world.all_but_objects(), before);
-    assert_eq!(everything(&lender), lent, "the lender is only read");
-    assert_eq!(world.said(), [None]);
-    std::fs::remove_dir_all(&lender).unwrap();
-    std::fs::remove_dir_all(&world.source).unwrap();
-    world.is_whole();
+    assert_eq!(everything(&world.repo), before);
+    let lender = world.base().join("lender");
+    assert_eq!(world.said(), [Some(Why::ReadsFrom(lender.clone()))]);
     assert_eq!(
-        git(&world.repo, &["cat-file", "blob", &lost]),
-        "reached by its name alone"
+        world.said.borrow()[0].body()["says"],
+        format!(
+            "It still reads files from {}, so keep that folder. purlis leaves this repo alone.",
+            lender.display()
+        )
     );
 }
 
 #[test]
-fn a_repo_cut_off_at_any_moment_is_whole_and_the_next_look_finishes_it() {
-    for borrows in [false, true] {
-        let world = if borrows {
-            World::of_a_borrower().0
-        } else {
-            World::of_a_folder()
-        };
-        let mut cuts = 0;
-        loop {
-            let asked = Cell::new(0);
-            let rest = world.look_while(&|_| false, &|| false, &|| {
-                asked.set(asked.get() + 1);
-                asked.get() > cuts
-            });
-            world.is_whole();
-            if rest == Rest::Nothing {
-                break;
-            }
-            cuts += 1;
+fn a_repo_that_comes_to_read_from_another_folder_meanwhile_is_left_at_the_next_step() {
+    let world = World::of_a_folder();
+    let all = world.in_common();
+    let asked = Cell::new(0);
+    let working = |_: &str| {
+        asked.set(asked.get() + 1);
+        // Once before the first copy, and once before each swap: one is done by now.
+        if asked.get() == 3 {
+            let other = format!("{}\n", world.source.join(".git/objects").display());
+            std::fs::write(world.alternates(), other).unwrap();
         }
-        assert!(cuts > 5, "it was cut off {cuts} times");
-        assert_eq!(world.in_common(), 0);
-        assert!(!world.borrows());
-        assert_eq!(world.said(), [None], "it is said once, when it is done");
+        false
+    };
+
+    let rest = world.look_while(&working, &|| false, &|| false);
+
+    assert_eq!(rest, Rest::Nothing);
+    assert_eq!(world.in_common(), all - 1);
+    assert_eq!(world.said(), [Some(Why::ReadsFrom(world.source.clone()))]);
+    world.is_whole();
+}
+
+#[test]
+fn a_repo_cut_off_at_any_moment_is_whole_and_the_next_look_finishes_it() {
+    let world = World::of_a_folder();
+    let (mut cuts, shared) = (0, world.bytes_in_common());
+    loop {
+        let asked = Cell::new(0);
+        let rest = world.look_while(&|_| false, &|| false, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() > cuts
+        });
+        world.is_whole();
+        if rest == Rest::Nothing {
+            break;
+        }
+        cuts += 1;
     }
+    assert!(cuts > 5, "it was cut off {cuts} times");
+    assert_eq!(world.in_common(), 0);
+    assert_eq!(world.said(), [None], "it is said once, when it is done");
+    assert_eq!(world.said.borrow()[0].bytes, shared, "with the size of all");
+}
+
+#[test]
+fn a_repo_cut_off_between_a_swap_and_the_removal_of_the_old_file_is_whole() {
+    let world = World::of_a_folder();
+    let (pack, staging) = (
+        world.a_pack_in_common(),
+        world.objects().join("tmp_objdir-purlis-cut/pack"),
+    );
+    std::fs::create_dir_all(&staging).unwrap();
+    // As the swap leaves them: the copy at the name, and the old file in the staging folder.
+    let old = staging.join(pack.file_name().unwrap());
+    std::fs::rename(&pack, &old).unwrap();
+    std::fs::copy(&old, &pack).unwrap();
+    let source = everything(&world.source);
+    assert!(testgit::run(&world.repo, &["fsck", "--full"]).ok());
+
+    assert_eq!(world.look(), Rest::Nothing);
+
+    assert_eq!(world.in_common(), 0);
+    assert_eq!(everything(&world.source), source);
+    world.is_whole();
+}
+
+#[test]
+fn a_repo_that_shares_some_of_its_files_keeps_those_it_has_of_its_own() {
+    let world = World::of_a_folder();
+    let pack = world.a_pack_in_common();
+    let held = std::fs::read(&pack).unwrap();
+    std::fs::remove_file(&pack).unwrap();
+    std::fs::write(&pack, held).unwrap();
+    let own = id_of(&pack);
+
+    assert_eq!(world.look(), Rest::Nothing);
+
+    assert_eq!(id_of(&pack), own);
+    assert_eq!(world.in_common(), 0);
+    world.is_whole();
+}
+
+#[test]
+fn a_disk_that_fills_while_a_repo_is_copied_leaves_it_whole() {
+    let world = World::of_a_folder();
+    let asked = Cell::new(0);
+    let working = |_: &str| {
+        asked.set(asked.get() + 1);
+        // After the first file is copied.
+        if asked.get() == 2 {
+            FREE.set(0);
+        }
+        false
+    };
+
+    let rest = world.look_while(&working, &|| false, &|| false);
+
+    assert_eq!(rest, Rest::Later);
+    assert_eq!(world.said(), [Some(Why::NoRoom)]);
+    assert!(world.in_common() > 0, "the rest is left");
+    world.is_whole();
+}
+
+#[test]
+fn a_repo_found_in_use_at_look_after_look_is_said_once() {
+    let world = World::of_a_folder();
+    let lock = world.repo.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    for look in 1..=6 {
+        assert_eq!(world.look(), Rest::Later);
+        assert_eq!(world.said().len(), usize::from(look >= 4), "look {look}");
+    }
+    assert_eq!(world.said(), [Some(Why::InUse)]);
+    std::fs::remove_file(&lock).unwrap();
+    assert_eq!(world.look(), Rest::Nothing);
+    assert_eq!(world.said(), [Some(Why::InUse), None]);
 }
 
 #[test]
@@ -345,21 +461,6 @@ fn a_repo_that_would_leave_the_disk_little_room_is_left_and_tried_again() {
 }
 
 #[test]
-fn a_repo_whose_lender_is_gone_is_left_as_it_was_and_said() {
-    let (world, _) = World::of_a_borrower();
-    let (lender, away) = (world.base().join("lender"), world.base().join("away"));
-    std::fs::rename(&lender, &away).unwrap();
-    let before = everything(&world.repo.join(".git"));
-
-    world.look();
-
-    assert_eq!(everything(&world.repo.join(".git")), before);
-    assert_eq!(world.said(), [Some(Why::FolderGone)]);
-    std::fs::rename(&away, &lender).unwrap();
-    world.is_whole();
-}
-
-#[test]
 fn a_repo_whose_folder_is_gone_is_left_as_it_was_and_said() {
     let world = World::of_a_folder();
     std::fs::rename(&world.source, world.base().join("away")).unwrap();
@@ -372,23 +473,6 @@ fn a_repo_whose_folder_is_gone_is_left_as_it_was_and_said() {
     world.is_whole();
 }
 
-#[test]
-fn a_repo_goes_on_borrowing_from_a_lender_with_a_damaged_object() {
-    let (world, lost) = World::of_a_borrower();
-    let (fan, rest) = lost.split_at(2);
-    let objects = world.base().join("lender/.git/objects");
-    let damaged = objects.join(fan).join(rest);
-    std::fs::set_permissions(&damaged, std::fs::Permissions::from_mode(0o644)).unwrap();
-    std::fs::write(&damaged, "damaged").unwrap();
-    let before = everything(&world.objects());
-
-    world.look();
-
-    assert!(world.borrows());
-    assert_eq!(everything(&world.objects()), before);
-    assert_eq!(world.said(), [Some(Why::FolderBroken)]);
-}
-
 fn a_source(base: &Path) -> PathBuf {
     a_repo(&base.join("source"));
     base.join("source")
@@ -396,16 +480,14 @@ fn a_source(base: &Path) -> PathBuf {
 
 #[test]
 fn a_clone_a_person_made_is_left_as_it_is_and_said_once() {
-    for options in [&[][..], &["--shared"]] {
-        let world = World::with_clone(a_source, options);
-        let before = everything(&world.objects());
+    let world = World::with_clone(a_source, &[]);
+    let before = everything(&world.objects());
 
-        world.look();
-        world.look();
+    world.look();
+    world.look();
 
-        assert_eq!(everything(&world.objects()), before);
-        assert_eq!(world.said(), [Some(Why::NotCertain)], "{options:?}");
-    }
+    assert_eq!(everything(&world.objects()), before);
+    assert_eq!(world.said(), [Some(Why::NotCertain)]);
 }
 
 #[test]
@@ -449,17 +531,34 @@ fn it_waits_while_a_chat_works_in_the_workspace() {
 
 #[test]
 fn it_waits_while_git_works_in_the_repo_or_a_branch_folder_of_it() {
-    let world = World::of_a_folder();
-    world.work_in_it();
-    let shared = world.in_common();
-    for lock in ["index.lock", "worktrees/one/index.lock", "gc.pid"] {
+    let went_on: Vec<&str> = [
+        "index.lock",
+        "HEAD.lock",
+        "worktrees/one/index.lock",
+        "packed-refs.lock",
+        "config.lock",
+        "shallow.lock",
+        "gc.pid",
+        "objects/maintenance.lock",
+        "objects/info/commit-graph.lock",
+        "objects/pack/tmp_pack_1",
+        "objects/pack/.tmp-1-pack-1.pack",
+    ]
+    .into_iter()
+    .filter(|lock| {
+        let world = World::of_a_folder();
+        let one = world.base().join("one").display().to_string();
+        git(&world.repo, &["worktree", "add", "-q", "-b", "one", &one]);
+        let shared = world.in_common();
         let lock = world.repo.join(".git").join(lock);
         std::fs::write(&lock, "").unwrap();
-        assert_eq!(world.look(), Rest::Later, "{}", lock.display());
-        assert_eq!(world.in_common(), shared);
+        let waited = world.look() == Rest::Later && world.in_common() == shared;
         std::fs::remove_file(&lock).unwrap();
-    }
-    assert_eq!(world.look(), Rest::Nothing);
+        assert_eq!(world.look(), Rest::Nothing);
+        !waited
+    })
+    .collect();
+    assert_eq!(went_on, Vec::<&str>::new(), "it did not wait for these");
 }
 
 #[test]
@@ -485,44 +584,21 @@ fn it_waits_while_a_save_of_the_repo_runs() {
     assert_eq!(world.look(), Rest::Nothing);
 }
 
-/// A chat that started in the repo while it borrowed.
-fn a_chat_in(world: &World) {
+#[test]
+fn a_chat_is_told_of_no_file_that_can_run_later() {
     use crate::sandbox::arrived;
+    let world = World::of_a_folder();
     let watched = arrived::Watched {
         folders: vec![world.repo.clone()],
         ..arrived::Watched::default()
     };
     arrived::begin(&world.root, "chat-1", None, &watched).unwrap();
-}
-
-/// How many Notices of files that can run later the project has once the chat's turn ends.
-fn told_in(world: &World) -> usize {
-    crate::sandbox::arrived::look(&world.root, "chat-1", None).unwrap();
-    crate::sandbox::arrived::told(&world.root).len()
-}
-
-#[test]
-fn a_chat_is_not_told_that_the_app_let_go_of_what_a_repo_borrowed() {
-    let (world, _) = World::of_a_borrower();
-    a_chat_in(&world);
 
     world.look();
 
-    assert!(!world.borrows());
-    assert_eq!(told_in(&world), 0);
-}
-
-#[test]
-fn a_hook_that_came_before_the_app_let_go_is_still_told() {
-    let (world, _) = World::of_a_borrower();
-    a_chat_in(&world);
-    std::fs::create_dir_all(world.repo.join(".git/hooks")).unwrap();
-    std::fs::write(world.repo.join(".git/hooks/pre-push"), "#!/bin/sh\n").unwrap();
-
-    world.look();
-
-    assert!(!world.borrows());
-    assert_eq!(told_in(&world), 1);
+    assert_eq!(world.in_common(), 0);
+    arrived::look(&world.root, "chat-1", None).unwrap();
+    assert_eq!(arrived::told(&world.root).len(), 0);
 }
 
 /// Two object folders with one file in common, and no git.
@@ -552,7 +628,7 @@ fn a_swapped_file_is_another_one_with_the_same_contents_time_and_mode() {
 
     let staging = files::Staging::new(&ours).unwrap();
     staging.copy(&at, rel, &|| false).unwrap();
-    staging.swap(rel, &at, id).unwrap();
+    assert!(staging.swap(rel, &at, id).unwrap());
     drop(staging);
 
     assert_eq!(everything(&ours), was);
@@ -570,7 +646,7 @@ fn a_pack_git_removed_while_it_was_copied_is_not_brought_back() {
     staging.copy(&at, rel, &|| false).unwrap();
     std::fs::remove_file(&at).unwrap();
 
-    staging.swap(rel, &at, id).unwrap();
+    assert!(!staging.swap(rel, &at, id).unwrap());
 
     assert!(!at.exists());
 }

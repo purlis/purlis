@@ -24,8 +24,12 @@ use crate::planes::Held;
 /// From the project's open to the first look: opening reads the disk enough.
 const FIRST_LOOK: Duration = Duration::from_secs(2 * 60);
 
-/// Between two looks, while a repo waits.
+/// From the first look to the second, while a repo waits. Each later wait is twice as long, as a
+/// copy that could not be put in place is made again.
 const NEXT_LOOK: Duration = Duration::from_secs(10 * 60);
+
+/// The longest wait between two looks.
+const LATEST_LOOK: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// Between two askings whether a repo is still in use.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
@@ -73,9 +77,10 @@ fn run(
     woken: &Receiver<()>,
 ) {
     let waited = |long| matches!(woken.recv_timeout(long), Err(RecvTimeoutError::Timeout));
-    let mut next = FIRST_LOOK;
-    while waited(next) {
-        next = NEXT_LOOK;
+    let (mut wait, mut next) = (FIRST_LOOK, NEXT_LOOK);
+    while waited(wait) {
+        wait = next;
+        next = (next * 2).min(LATEST_LOOK);
         if look(held, state, stop, &waited) == Rest::Nothing {
             return;
         }
