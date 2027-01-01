@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798791437849,
+  "lastUpdate": 1798794217412,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -70456,6 +70456,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 136, 130, 123, 124, 128, 126, 122, 118, 139 ms; worst 139 ms; commit 9601d8bfad8c5efba3a52a3dbdcbd6389083a8e7, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5",
+          "message": "Server home seal: design note for #10610 (replaces #11186) (#11200)\n\n* Design: how a server home is sealed and unlocked (#10610)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6WNH0PY70DQ2ZXEQ1C2G7P\nPurlis-Persona: steward\n\n* Server home seal: remember an owed freeze, and ask before a handover not seen in order (#10610)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6WNH0PY70DQ2ZXEQ1C2G7P\nPurlis-Persona: steward\n\n* Server home seal: stop a device in two steps, check every link, and new tiers (#10610)\n\nSecond review of the design note. Docs only, and no ruling is changed.\n\n- Kept browser logins get a new key with each generation.\n- A freeze and a removal both stop the device first, take its copy out of the record and\n  sync before anyone is told. A full device forgets an owed one only on proof.\n- A device checks an unlocked home at every link, and an unlock finishes what was left undone.\n- The device that ordered a change signs its handover, and the question names it.\n- Tier rows follow docs/plane-format.md, and the ADR 0069 amendment names a new mark.\n- One more open question, (d), and two points to read beside the rulings.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZPF9BFESG6CERHP0EFJWD\nPurlis-Persona: steward\n\n* Server home seal: two more open questions, and one rule for a chat's sandbox (#10610)\n\n- (d) asks whether the first step of a freeze or a removal should change the seal's key, and\n  (e) whether the ruled list of what is outside the seal should be widened. The question about a\n  home that unlocked itself becomes (f).\n- A chat's sandbox reads no process outside the chat's own tree. The test for it is still to be\n  run on a native Linux host with a systemd user manager, when the seal is built.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZPF9BFESG6CERHP0EFJWD\nPurlis-Persona: steward\n\n* Server home seal: say what is written for question (d), and close the last gaps (#10610)\n\nThird review of the design note. Docs only: no ruling is changed, and questions (a) to (f) stay open.\n\n- The two steps are marked as written for (d)'s second option, and (d) lists what the first\n  option would rewrite. (e) says that the design needs the wider record, and gives the alternative.\n- Only a full device can say that a home is older, and the list is confirmed on one.\n- The wait for the ordering device's signature is at most 5 seconds. An unfreeze cut short is\n  finished at the next start. A lowered preset or cap takes the same two steps as a freeze.\n- The ADR 0069 amendment covers sections 2 and 5, the kept logins and the test's backed_up().\n- Plainer words for the phone and the window, with one label for one act.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n* Server home seal: ask whether a phone may unlock an older home, as question (g) (#10610)\n\nThe note is written for the option where it may, once the person says yes on the phone. The\nrecommendation is that it does not. Nothing is decided.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n* Server home seal: the open questions are decided, and the note is written to them (#10610)\n\n- The seal's key changes in the first step of a freeze or a removal. That step is a generation of\n  its own, with one handover. The kept logins are renewed in the second, which makes none.\n- The server proves which machine it is before a device sends it the key.\n- Every store in the table is sealed, and the list of what is outside the seal is widened.\n- The key is kept out of swap, and a phone does not unlock an older home.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB75ZJEJC54BCSTRBE1W2BFY\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T07:09:32Z",
+          "tree_id": "edf7f3192873d1bee964d8acc3aefb52fb701e99",
+          "url": "https://github.com/purlis/purlis/commit/cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5"
+        },
+        "date": 1798794198596,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 44, 43, 40, 46, 41, 41, 44, 39, 46 ms; worst 46 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 48, 44, 46, 45, 42, 44, 45, 43, 45 ms; worst 55 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 51, 48, 53, 49, 52, 48, 52, 47, 53 ms; worst 53 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 50, 51, 50, 49, 49, 52, 48, 52, 48 ms; worst 52 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 38, 48, 41, 42, 38, 43, 54, 46, 40 ms; worst 54 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 90.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 93, 112, 90, 89, 89, 89, 111, 92, 85, 91 ms; worst 112 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 35, 46, 44, 48, 43, 45, 38, 55, 37 ms; worst 55 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 126,
+            "unit": "ms",
+            "extra": "median of 10 switches: 124, 126, 126, 120, 123, 126, 127, 122, 127, 130 ms; worst 130 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 44, 41, 44, 44, 40, 39, 45, 43, 39 ms; worst 48 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 42, 37, 42, 41, 39, 39, 40, 38, 46 ms; worst 46 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 43, 42, 45, 42, 44, 42, 45, 43, 46 ms; worst 46 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 39, 41, 46, 41, 45, 40, 43, 38, 45 ms; worst 46 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 45, 46, 54, 34, 42, 44, 47, 43 ms; worst 54 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 81.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 90, 78, 81, 82, 94, 80, 77, 82, 79, 107 ms; worst 107 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 50, 44, 40, 43, 42, 47, 46, 56, 47 ms; worst 56 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 119.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 116, 119, 119, 101, 138, 129, 120, 119, 133 ms; worst 138 ms; commit cce50ae9660f7e5b2dfa2de8143e5f31937ff9a5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
