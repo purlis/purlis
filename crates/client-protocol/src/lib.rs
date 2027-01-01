@@ -56,8 +56,10 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// to it and a key said to be gone ([`Doing::UseApprovalKey`], [`Doing::ApprovalKeyGone`]), and a
 /// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]). 1.11 (#10585): that a
 /// screen or a read is on the computer because its chat began before what the home knows of its
-/// secrets ([`ScreenShown::OpenOnYourComputer`], [`Reading::OpenOnYourComputer`]).
-pub const VERSION: (u16, u16) = (1, 11);
+/// secrets ([`ScreenShown::OpenOnYourComputer`], [`Reading::OpenOnYourComputer`]). 1.12 (#10619): that what
+/// is not sent may be shown by itself soon (`waits` in these two and in
+/// [`Followed::OpenOnYourComputer`]), which a client before it reads past.
+pub const VERSION: (u16, u16) = (1, 12);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -186,7 +188,12 @@ pub enum Followed {
     },
     /// Not sent: purlis could not be sure every secret in it is masked. The client lets go of all it
     /// holds. The follow goes on, and a [`Self::Start`] may come.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether it is so only until the home knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
+    },
     /// The home cannot send it now, and why. The follow is over. What the client holds stays, and is
     /// no longer kept up to date.
     Refused { why: String },
@@ -215,7 +222,10 @@ impl std::fmt::Debug for Followed {
                 .field("cursor", cursor)
                 .field("entries", &entries.len())
                 .finish(),
-            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::OpenOnYourComputer { waits } => f
+                .debug_struct("OpenOnYourComputer")
+                .field("waits", waits)
+                .finish(),
             Self::Refused { why } => f.debug_struct("Refused").field("why", why).finish(),
             Self::Gone {} => f.write_str("Gone"),
         }
@@ -277,6 +287,10 @@ pub enum Reading {
         /// until they have.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
+        /// Whether it is so only until the home knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// Too large to send whole: open it on the computer.
     TooLarge {},
@@ -391,6 +405,10 @@ pub enum ScreenShown {
         /// screen comes once they have.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
+        /// Whether it is so only until the home knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// Larger than is sent. A later one may be shown.
     TooLarge {},
@@ -417,9 +435,10 @@ impl std::fmt::Debug for ScreenShown {
                 .field("cursor", cursor)
                 .field("learned", learned)
                 .finish(),
-            Self::OpenOnYourComputer { from_before } => f
+            Self::OpenOnYourComputer { from_before, waits } => f
                 .debug_struct("OpenOnYourComputer")
                 .field("from_before", from_before)
+                .field("waits", waits)
                 .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
@@ -694,7 +713,10 @@ impl FromHome {
             {
                 Self::ReadAnswer {
                     id,
-                    read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
+                    read: Box::new(Reading::OpenOnYourComputer {
+                        from_before: false,
+                        waits: false,
+                    }),
                 }
             }
             Self::ReadAnswer { id, read }
@@ -703,7 +725,10 @@ impl FromHome {
             {
                 Self::ReadAnswer {
                     id,
-                    read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
+                    read: Box::new(Reading::OpenOnYourComputer {
+                        from_before: false,
+                        waits: false,
+                    }),
                 }
             }
             Self::ReadAnswer { id, read } if minor < FOLLOWS.1 => Self::ReadAnswer {

@@ -5935,7 +5935,10 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                             move || Ok(here.read_for_a_phone(&read)),
                         )
                         .await
-                        .unwrap_or(PhoneRead::OpenOnYourComputer { from_before: false }),
+                        .unwrap_or(PhoneRead::OpenOnYourComputer {
+                            from_before: false,
+                            waits: false,
+                        }),
                         None => PhoneRead::Gone {},
                     };
                     let _ = client
@@ -5975,7 +5978,10 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         a_phones_screen(
                             &told,
                             number,
-                            PhoneScreen::OpenOnYourComputer { from_before: false },
+                            PhoneScreen::OpenOnYourComputer {
+                                from_before: false,
+                                waits: false,
+                            },
                         )
                         .await
                     });

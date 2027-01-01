@@ -342,7 +342,7 @@ struct Tells {
     /// The first one whose home ends the wait for one ([`HomeTold::is_awaited`]).
     awaited: u64,
     /// Since when one is waited for: none once one was heard.
-    waits: Option<SystemTime>,
+    waits: Option<Waits>,
     /// The project it is of, once it is followed.
     held: Weak<Held>,
     /// The person pressed Accept since the home was last told.
@@ -508,16 +508,19 @@ impl HomeTold {
         }
     }
 
-    /// Since when no phone reads a chat of the project, as its home was not heard yet.
-    pub(crate) fn waits(&self) -> Option<SystemTime> {
-        self.state().waits
+    /// Since when no phone reads a chat of the project, as its home was not heard yet, and why.
+    pub(crate) fn waits(&self) -> Option<Waits> {
+        self.state().waits.clone()
     }
 
     fn next_is_awaited(&self, mut state: MutexGuard<'_, Tells>) {
         state.awaited = state.next + 1;
         state.has_none = false;
         // One that is waited for again is waited for since the first time.
-        state.waits.get_or_insert_with(SystemTime::now);
+        state.waits.get_or_insert_with(|| Waits {
+            since: SystemTime::now(),
+            why: None,
+        });
         let held = state.held.upgrade();
         // Under the lock, so that no home before it ends this wait.
         if let Some(held) = &held {
@@ -861,11 +864,15 @@ impl HomeTold {
             Err(why) => {
                 // Told whole again in a moment, or to the home that comes after this one.
                 *said = Said::default();
-                self.state().accepted |= accepted;
                 // For how long no phone was shown any of them, where that is why.
-                let waited = self
-                    .waits()
-                    .map(|since| since.elapsed().unwrap_or_default().as_secs());
+                let waited = {
+                    let mut state = self.state();
+                    state.accepted |= accepted;
+                    state.waits.as_mut().map(|waits| {
+                        waits.why = Some(why.clone());
+                        waits.since.elapsed().unwrap_or_default().as_secs()
+                    })
+                };
                 tracing::warn!(
                     waited,
                     "purlis: this project's home was not told of its chats: {why}"
@@ -874,6 +881,43 @@ impl HomeTold {
             }
         }
     }
+}
+
+/// The wait for a project's home to be heard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Waits {
+    /// Since when. One that is waited for again is waited for since the first time.
+    pub(crate) since: SystemTime,
+    /// Why the last try failed, where one did.
+    pub(crate) why: Option<String>,
+}
+
+/// **That a paired phone shows none of a project's chats, until its home was heard** (#10619): what the
+/// window says where that takes a while.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct HomeWaits {
+    /// Since when, in seconds since 1970: a link that ends again does not move it.
+    pub since: u32,
+    /// Why the last try failed, where one did.
+    pub why: Option<String>,
+}
+
+/// Whether `plane`'s home was not heard yet, since when and why (#10619).
+#[tauri::command]
+#[specta::specta]
+pub fn home_waits(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: PlaneId,
+) -> Result<Option<HomeWaits>, String> {
+    let waits = planes.held(&plane)?.hooks().home().waits();
+    Ok(waits.map(|Waits { since, why }| HomeWaits {
+        since: since
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u32::try_from(since.as_secs()).unwrap_or(u32::MAX)
+            }),
+        why,
+    }))
 }
 
 /// What this window heard of its home.

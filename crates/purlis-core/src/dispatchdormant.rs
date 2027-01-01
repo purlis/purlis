@@ -186,24 +186,14 @@ pub struct Judged {
 ///
 /// Nothing is done where the personas cannot be listed.
 pub fn judged(root: &Path, also: &[String]) -> std::io::Result<Judged> {
-    let Some(personas) = personas_of(root) else {
+    let Some(Sorted {
+        away,
+        mut seen,
+        changed_hands,
+    }) = sorted(root, also)
+    else {
         return Ok(Judged::default());
     };
-    let there = |name: &str| personas.iter().any(|one| one == name);
-    let known = crate::sandbox::local::dispatch_known(root);
-    let mut away = Vec::new();
-    let mut seen = Vec::new();
-    let mut changed_hands = Vec::new();
-    for name in named(root, also) {
-        match known.iter().find(|one| one.name == name) {
-            _ if !there(&name) => away.push(name),
-            Some(one) if one.away && !same(root, one) => changed_hands.push(name),
-            _ => {
-                let now = definition_hash(root, &name).unwrap_or_default();
-                seen.push((name, now));
-            }
-        }
-    }
     crate::sandbox::local::mark_dispatch_away(root, &away, false)?;
     let aside = crate::sandbox::local::set_aside_dispatch(root, &|name| {
         changed_hands.iter().any(|one| one == name)
@@ -221,6 +211,54 @@ pub fn judged(root: &Path, also: &[String]) -> std::io::Result<Judged> {
         aside,
         changed_hands,
     })
+}
+
+/// Where the personas the grants name stand now, for [`judged`].
+struct Sorted {
+    /// No persona now.
+    away: Vec<String>,
+    /// A persona that is there, with its definition's hash.
+    seen: Vec<(String, String)>,
+    /// Seen gone, and another persona's now.
+    changed_hands: Vec<String>,
+}
+
+/// None where the personas cannot be listed.
+fn sorted(root: &Path, also: &[String]) -> Option<Sorted> {
+    let personas = personas_of(root)?;
+    let there = |name: &str| personas.iter().any(|one| one == name);
+    let known = crate::sandbox::local::dispatch_known(root);
+    let mut out = Sorted {
+        away: Vec::new(),
+        seen: Vec::new(),
+        changed_hands: Vec::new(),
+    };
+    for name in named(root, also) {
+        match known.iter().find(|one| one.name == name) {
+            _ if !there(&name) => out.away.push(name),
+            Some(one) if one.away && !same(root, one) => out.changed_hands.push(name),
+            _ => {
+                let now = definition_hash(root, &name).unwrap_or_default();
+                out.seen.push((name, now));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// **[`judged`], where no window is there to set a grant aside** (#2226): it writes the same marks and
+/// hashes and sets nothing aside. Answers the names that are another persona's now, whose grants no
+/// dispatch may go by until a window did. An error where the personas cannot be listed, or a mark cannot
+/// be written: then nothing may go by any grant.
+pub fn judged_with_no_window(root: &Path) -> std::io::Result<Vec<String>> {
+    let Some(sorted) = sorted(root, &[]) else {
+        return Err(std::io::Error::other(
+            "the project's personas could not be listed",
+        ));
+    };
+    crate::sandbox::local::mark_dispatch_away(root, &sorted.away, false)?;
+    crate::sandbox::local::know_dispatch_personas(root, &sorted.seen)?;
+    Ok(sorted.changed_hands)
 }
 
 /// **purlis is about to create the persona `name`**, which is no persona now: every grant of

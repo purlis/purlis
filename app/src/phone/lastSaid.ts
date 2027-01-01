@@ -55,7 +55,8 @@ export function plainly(text: string): string {
 /** What a chat said last, from the newest page of its conversation: in its latest turn alone, so
  *  an earlier turn's answer is never said to be its last. */
 export function lastIn(read: Read<Conversation>): LastSaid {
-  if (!read.masked) return { is: "withheld" };
+  // One that may be shown soon is read again, as one not answered is.
+  if (!read.masked) return { is: read.waits ? "failed" : "withheld" };
   const { entries } = read.shown;
   const latest = Math.max(0, ...entries.map((one) => one.turn ?? 0));
   for (const { kind, turn = 0 } of [...entries].reverse()) {

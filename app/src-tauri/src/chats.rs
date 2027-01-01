@@ -661,6 +661,15 @@ struct ToHear {
     is_let_go: bool,
 }
 
+/// Why a phone reads nothing of a chat ([`Chats::kept_from_a_phone`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeptFromAPhone {
+    /// The project's home has not answered this window yet: it may be read by itself once it has.
+    UntilTheHomeIsHeard,
+    /// It may repeat a value that is not masked.
+    AsItMayRepeatOne,
+}
+
 /// What became of a chat its host named.
 #[derive(Debug, Default, Clone, Copy)]
 struct Named {
@@ -855,8 +864,32 @@ fn facts_of_open(number: u32, one: &Running) -> purlis_core::decider::ChatFacts 
         from: one.chat.from.clone(),
         lineage: one.chat.lineage_root().map(str::to_owned),
         run_started: purlis_core::awareness::run_started(&one.chat.identity),
+        as_asker: Some(Box::new(purlis_core::decider::AsAsker {
+            cwd: one.chat.cwd.clone(),
+            profile: one.chat.profile.clone(),
+            run: one.chat.identity.run.clone(),
+            held: one.chat.held.clone(),
+            sandboxed: is_sandboxed(one),
+            unsandboxed: is_unsandboxed(one),
+            from_a_phone: one.chat.from_a_phone,
+        })),
         ..Default::default()
     }
+}
+
+/// Whether `running` is recorded as started without the sandbox ([`Chats::started_unsandboxed`]).
+fn is_unsandboxed(running: &Running) -> bool {
+    running.ran == Some(purlis_session_protocol::session::RunSandbox::Off)
+}
+
+/// Whether `running` is in the sandbox its start compiled, by both records
+/// ([`Chats::runs_sandboxed`]).
+fn is_sandboxed(running: &Running) -> bool {
+    running.confines.is_some()
+        && matches!(
+            running.ran,
+            Some(purlis_session_protocol::session::RunSandbox::By(_))
+        )
 }
 
 /// **Whether the plane's skills reach a chat starting now** (#3445, #3466): a chat
@@ -4718,7 +4751,27 @@ impl Chats {
     /// goes on from was, whether it is open or closed. Where any chat of this app was, so may one of
     /// which it cannot be told who it is or what it goes on from.
     pub(crate) fn may_repeat_one_not_masked(&self, session: u32) -> bool {
-        self.is_to_be_heard_of(session) || self.is_marked(session)
+        self.kept_from_a_phone(session).is_some()
+    }
+
+    /// **Why a phone reads nothing of chat `session`**, where that is so ([`Self::may_repeat_one_not_masked`]).
+    /// What is still to be heard is looked at once, and before the marks: a chat is marked before the home is
+    /// said to be heard. Once it was heard nothing waits for it, so a chat it named is kept as a marked one is,
+    /// until what it was named for is settled.
+    pub(crate) fn kept_from_a_phone(&self, session: u32) -> Option<KeptFromAPhone> {
+        let (waits, to_come, given) = {
+            let to_hear = lock(&self.to_hear);
+            let given = to_hear.given.clone();
+            (to_hear.awaits_the_home, to_hear.of_them(), given)
+        };
+        if self.is_marked(session) {
+            return Some(KeptFromAPhone::AsItMayRepeatOne);
+        }
+        if waits {
+            return Some(KeptFromAPhone::UntilTheHomeIsHeard);
+        }
+        self.is_named(session, &to_come, &given.iter().collect::<Vec<_>>())
+            .then_some(KeptFromAPhone::AsItMayRepeatOne)
     }
 
     /// The project's home is asked what it knows: until it answers, any chat may repeat a value this
@@ -4817,12 +4870,7 @@ impl Chats {
         }
     }
 
-    /// Whether what chat `session` may repeat is known only once the home was heard.
-    fn is_to_be_heard_of(&self, session: u32) -> bool {
-        self.may_be_named(&Of::Number(session))
-    }
-
-    /// [`Self::is_to_be_heard_of`], of the chat that words are `of`.
+    /// Whether what the chat that words are `of` may repeat is known only once the home was heard.
     fn may_be_named(&self, of: &Of) -> bool {
         let (to_come, given) = {
             let to_hear = lock(&self.to_hear);
@@ -11699,9 +11747,7 @@ impl Chats {
     /// a chat reattached under a sandbox that changed while no window was there (D-2006-11),
     /// which has no compiled sandbox recorded but is still held.
     pub fn started_unsandboxed(&self, session: u32) -> bool {
-        lock(&self.open).get(&session).is_some_and(|running| {
-            running.ran == Some(purlis_session_protocol::session::RunSandbox::Off)
-        })
+        lock(&self.open).get(&session).is_some_and(is_unsandboxed)
     }
 
     /// **Whether chat `session` is open and runs in the sandbox its start compiled, by both
@@ -11713,13 +11759,7 @@ impl Chats {
     /// does not hold (a chat its host composed, or one reattached under a sandbox that changed,
     /// D-2006-11) each count as unsandboxed.
     pub fn runs_sandboxed(&self, session: u32) -> bool {
-        lock(&self.open).get(&session).is_some_and(|running| {
-            running.confines.is_some()
-                && matches!(
-                    running.ran,
-                    Some(purlis_session_protocol::session::RunSandbox::By(_))
-                )
-        })
+        lock(&self.open).get(&session).is_some_and(is_sandboxed)
     }
 
     /// Chat `session` as though its start had compiled `confines` and its run were recorded as

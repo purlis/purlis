@@ -246,6 +246,7 @@ macro_rules! app_commands {
                 reconnecting::chats_reconnecting,
                 reconnecting::runner_links_down,
                 reconnecting::runner_link_now,
+                homefacts::home_waits,
                 freshkept::fresh_runners_kept,
                 freshkept::fetch_fresh_runner_again,
                 freshkept::discard_fresh_runner,

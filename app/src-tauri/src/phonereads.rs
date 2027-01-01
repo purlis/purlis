@@ -585,7 +585,10 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if read.what != PhoneReads::Conversation
         && let Some(from_before) = held_back(held.chats(), read.chat)
     {
-        return PhoneRead::OpenOnYourComputer { from_before };
+        return PhoneRead::OpenOnYourComputer {
+            from_before,
+            waits: false,
+        };
     }
     let until = Instant::now() + MOST_READ_TIME;
     let shown = match read.what {
@@ -610,7 +613,10 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     match shown {
         Some(shown) if fits(&shown) => shown,
         Some(_) => PhoneRead::TooLarge {},
-        None => PhoneRead::OpenOnYourComputer { from_before: false },
+        None => PhoneRead::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        },
     }
 }
 
@@ -816,8 +822,15 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    (!is_read(chats, chat) || chats.may_repeat_one_not_masked(chat))
-        .then_some(PhoneRead::OpenOnYourComputer { from_before: false })
+    let waits = if is_read(chats, chat) {
+        chats.kept_from_a_phone(chat)? == crate::chats::KeptFromAPhone::UntilTheHomeIsHeard
+    } else {
+        false
+    };
+    Some(PhoneRead::OpenOnYourComputer {
+        from_before: false,
+        waits,
+    })
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
@@ -1609,12 +1622,18 @@ mod tests {
         UNKNOWN_BEFORE.set(Some(began + 1));
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
         for what in [PhoneReads::Changes, PhoneReads::History] {
             assert_eq!(
                 reads(&held, lead, what),
-                PhoneRead::OpenOnYourComputer { from_before: true }
+                PhoneRead::OpenOnYourComputer {
+                    from_before: true,
+                    waits: false
+                }
             );
         }
         // An earlier process heard what it said last.
@@ -1634,7 +1653,10 @@ mod tests {
         UNKNOWN_BEFORE.set(Some(u64::MAX));
         assert_eq!(
             reads(&held, lead, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer { from_before: true },
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            },
             "it is one from before"
         );
         let shown = "It works with *** now.";
@@ -1687,7 +1709,10 @@ mod tests {
         ));
         assert_eq!(
             reads(&held, back, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
         assert_eq!(conversation_read(&held, back).0, ["The build is fixed."]);
 
@@ -1697,7 +1722,10 @@ mod tests {
         held.chats().resumed_from_for_tests(lead, &closed);
         assert_eq!(
             reads(&held, lead, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
     }
 
@@ -1720,7 +1748,10 @@ mod tests {
         held.chats().resumed_from_for_tests(lead, resumed);
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
 
         UNKNOWN_BEFORE.set(Some(began(resumed)));
@@ -1787,7 +1818,10 @@ mod tests {
         UNKNOWN_BEFORE.set(Some(began(first) + 1));
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
     }
 
@@ -1806,7 +1840,10 @@ mod tests {
 
             assert_eq!(
                 report(),
-                PhoneRead::OpenOnYourComputer { from_before: true },
+                PhoneRead::OpenOnYourComputer {
+                    from_before: true,
+                    waits: false
+                },
                 "{how}"
             );
             let (said, _) = conversation_read(&held, lead);
@@ -1842,7 +1879,10 @@ mod tests {
             answered(&held, chat, "The build is fixed.");
         }
         UNKNOWN_BEFORE.set(Some(u64::MAX - 1));
-        let withheld = PhoneRead::OpenOnYourComputer { from_before: true };
+        let withheld = PhoneRead::OpenOnYourComputer {
+            from_before: true,
+            waits: false,
+        };
         let report = |chat| reads(&held, chat, PhoneReads::Report);
         let listed = || from_before(&held);
         assert_eq!(
@@ -1938,7 +1978,10 @@ mod tests {
         for chat in [lead, task] {
             assert_eq!(
                 reads(&held, chat, PhoneReads::Report),
-                PhoneRead::OpenOnYourComputer { from_before: false }
+                PhoneRead::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false
+                }
             );
             assert_eq!(held_back(held.chats(), chat), Some(false));
             assert_eq!(began_with_all_known(held.chats(), chat), None);
@@ -1968,7 +2011,7 @@ mod tests {
         shown_on_phones(&held, lead, &id(lead), true).expect("it is listed");
         let both = [(lead, true), (task, false)];
         assert_eq!(listed(), both);
-        let are_kept = |how: &str| {
+        let are_kept = |how: &str, waits: bool| {
             assert!(listed().is_empty(), "{how}");
             for chat in [lead, task] {
                 for whole in [true, false] {
@@ -1976,7 +2019,10 @@ mod tests {
                     assert!(pressed.is_err(), "{how}");
                 }
                 for what in [PhoneReads::Report, PhoneReads::Changes, PhoneReads::History] {
-                    let withheld = PhoneRead::OpenOnYourComputer { from_before: false };
+                    let withheld = PhoneRead::OpenOnYourComputer {
+                        from_before: false,
+                        waits,
+                    };
                     assert_eq!(reads(&held, chat, what), withheld, "{how}");
                 }
                 assert_eq!(held_back(chats, chat), Some(false), "{how}");
@@ -1986,7 +2032,7 @@ mod tests {
         let none = std::collections::BTreeSet::new;
 
         chats.awaits_its_home();
-        are_kept("the home is waited for");
+        are_kept("the home is waited for", true);
         chats.home_is_heard(none());
         assert_eq!(listed(), both, "the press before still holds");
         assert!(is_read(lead) && !is_read(task));
@@ -1994,23 +2040,23 @@ mod tests {
         for chat in [lead, task] {
             chats.is_named_by_its_host(chat);
         }
-        are_kept("its host named it");
+        are_kept("its host named it", false);
         chats.asks_its_home();
         chats.home_is_heard(none());
         assert_eq!(listed(), both);
 
         let to_come = [lead, task].map(|chat| (chat, Some(id(chat))));
         chats.home_is_heard(to_come.into());
-        are_kept("its list is to come");
+        are_kept("its list is to come", false);
         chats.home_is_heard(none());
         assert_eq!(listed(), both);
 
         for chat in [lead, task] {
             chats.handed_one_not_masked(chat, None);
         }
-        are_kept("it is marked");
+        are_kept("it is marked", false);
         chats.home_is_heard(none());
-        are_kept("a mark stays");
+        are_kept("a mark stays", false);
     }
 
     #[test]
@@ -2021,7 +2067,10 @@ mod tests {
         let report = || reads(&held, lead, PhoneReads::Report);
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
         assert_eq!(held_back(held.chats(), lead), Some(true));
 
@@ -2030,7 +2079,10 @@ mod tests {
         assert!(from_before(&held).is_empty(), "there is none to press");
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: false }
+            PhoneRead::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
         );
         // The screen asks the same.
         assert_eq!(held_back(held.chats(), lead), Some(false));
@@ -2050,7 +2102,10 @@ mod tests {
         let report = || reads(&held, lead, PhoneReads::Report);
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
 
         shown_on_phones(&held, task, &resumed, true).expect("it is that chat");
@@ -2062,7 +2117,10 @@ mod tests {
         shown_on_phones(&held, lead, &own, false).expect("it is listed as shown");
         assert_eq!(
             report(),
-            PhoneRead::OpenOnYourComputer { from_before: true }
+            PhoneRead::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         );
         assert!(!purlis_core::secrets::seen::is_shown_whole(&resumed));
     }
@@ -2178,7 +2236,10 @@ mod tests {
         assert!(!finished());
         assert_eq!(
             reads(&held, task, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer { from_before: false }
+            PhoneRead::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
         );
 
         // The same of a chat a harness runs is told.
@@ -2378,6 +2439,73 @@ mod tests {
         about.into_iter().find(|one| one.chat == chat)
     }
 
+    /// #10619: a phone is told whether it may be shown a chat by itself soon.
+    #[test]
+    fn a_phone_is_told_where_a_chat_is_kept_from_it_only_until_the_home_is_heard() {
+        let (_dir, held, lead, task) = two_chats();
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        let read = |chat| reads(&held, chat, PhoneReads::Conversation);
+        let kept = |waits| PhoneRead::OpenOnYourComputer {
+            from_before: false,
+            waits,
+        };
+        held.chats().awaits_its_home();
+        assert_eq!([lead, task].map(read), [kept(true), kept(true)]);
+
+        // One that is marked is not shown once the home was heard either.
+        held.chats().handed_one_not_masked(task, None);
+        assert_eq!([lead, task].map(read), [kept(true), kept(false)]);
+
+        crate::homefacts::answers_for_tests(&held, purlis_core::decider::HomeHolds::default());
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+        assert_eq!(read(task), kept(false));
+
+        // Once the home answered nothing waits: what it names is refused until that is settled.
+        let its_id = held.chats().id_of(lead);
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::from([(lead, its_id)]));
+        assert_eq!(read(lead), kept(false));
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+        // And so is one its host names.
+        held.chats().is_named_by_its_host(lead);
+        assert_eq!(read(lead), kept(false));
+        held.chats().asks_its_home();
+        held.chats()
+            .home_is_heard(std::collections::BTreeSet::new());
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+    }
+
+    /// #10619: whether a chat is read and whether it waits are of one moment, however often the home is heard.
+    #[test]
+    fn a_chat_that_only_waits_is_never_said_to_be_refused_as_the_home_is_heard() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let chats = held.chats();
+        let run = chats.run_of(lead).expect("its run");
+        let waits = PhoneRead::OpenOnYourComputer {
+            from_before: false,
+            waits: true,
+        };
+        let is_over = std::sync::atomic::AtomicBool::new(false);
+        let other = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(std::sync::atomic::Ordering::SeqCst) {
+                    chats.awaits_its_home();
+                    chats.hears_the_home(std::collections::BTreeSet::new());
+                }
+            });
+            let mut said = (0..20_000).filter_map(|_| not_read(chats, lead, &run));
+            let other = said.find(|said| *said != waits);
+            is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+            other
+        });
+        assert_eq!(other, None);
+    }
+
     /// #10619: a value makes room as a phone's list is made, after it was asked whether the chat is in doubt.
     #[test]
     fn what_a_list_shows_of_a_chat_is_a_mask_where_a_value_is_let_go_of_as_it_is_made() {
@@ -2434,7 +2562,11 @@ mod tests {
         let not_read = every
             .into_iter()
             .filter(|what| {
-                reads(held, chat, *what) == PhoneRead::OpenOnYourComputer { from_before: false }
+                reads(held, chat, *what)
+                    == PhoneRead::OpenOnYourComputer {
+                        from_before: false,
+                        waits: false,
+                    }
             })
             .count();
         let line = told_about(held, &held.chats().open_now())
@@ -2698,7 +2830,10 @@ mod tests {
         let run = chats.run_of(task).expect("it is in a run");
         assert_eq!(
             not_read(chats, task, &run),
-            Some(PhoneRead::OpenOnYourComputer { from_before: false }),
+            Some(PhoneRead::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }),
             "a shell tab is not read"
         );
         // In no sandbox.

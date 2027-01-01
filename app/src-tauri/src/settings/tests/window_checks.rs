@@ -959,6 +959,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "hibernate_chat",
         ],
     ),
+    ("homefacts.rs", "reads, and writes nothing", &["home_waits"]),
     (
         "hostlost.rs",
         "a chat lost with its host",
