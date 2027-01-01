@@ -329,6 +329,39 @@ pub fn hidden_ref(id: ulid::Ulid) -> String {
     format!("{REMOVED}{id}")
 }
 
+/// **The hidden refs of the clone at `clone`**, each with the commit it is at (R-166): only a name
+/// that is [`REMOVED`] and a mark's whole id as purlis writes it, and never a ref that points at
+/// another, which purlis does not write.
+#[cfg(unix)]
+pub(crate) fn hidden_refs(clone: &Path) -> Result<Vec<(ulid::Ulid, String)>, String> {
+    let listed = git::run(
+        clone,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname) %(symref)",
+            REMOVED,
+        ],
+        git::READ,
+    )
+    .map_err(|why| why.to_string())?;
+    if !listed.ok() {
+        return Err(listed
+            .err
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned());
+    }
+    let one = |line: &str| {
+        let mut parts = line.split(' ');
+        let (name, commit, points) = (parts.next()?, parts.next()?, parts.next()?);
+        let id: ulid::Ulid = name.strip_prefix(REMOVED)?.parse().ok()?;
+        (points.is_empty() && name == hidden_ref(id)).then(|| (id, commit.to_owned()))
+    };
+    Ok(listed.out.lines().filter_map(one).collect())
+}
+
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dropped {

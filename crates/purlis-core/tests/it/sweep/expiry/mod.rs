@@ -151,6 +151,13 @@ impl Bench {
             .expire(&mut self.expiring, &mut self.steady, &|| false);
     }
 
+    /// `ms` later by both clocks, a run's expiry alone: no recovery and no sweep before it.
+    pub fn expire_after(&mut self, ms: u64) {
+        self.clock.advance(ms);
+        self.real
+            .expire(&mut self.expiring, &mut self.steady, &|| false);
+    }
+
     /// `ms` later by both clocks, one run.
     pub fn run_after(&mut self, ms: u64) {
         self.clock.advance(ms);

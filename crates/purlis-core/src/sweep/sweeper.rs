@@ -23,6 +23,8 @@
 //!   disk is low the folders on it are read again for it ([`Pressing`]): at once as it comes to a
 //!   level that clears, then every [`Limits::timer`]. Nothing goes until this computer's clock has
 //!   been steady for a while ([`super::clocks`]).
+//! - **What purlis keeps of its removals expires after a run** (R1.2, [`Steps::expire`]), once a
+//!   day at most, by the same clocks.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -821,6 +823,36 @@ impl Steps for Real {
             return self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
         }
         Vec::new()
+    }
+
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        // As recovery: nothing is read or written in a state a move has yet to carry (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        let limits = Limits::default();
+        let Some(at) = expiring.ran(&self.state, steady, &*self.time, &limits) else {
+            return;
+        };
+        let expired = super::expiry::run(
+            &super::expiry::Expires {
+                plane: &self.plane,
+                records: &self.records(),
+                limits: &limits,
+                isolation: &self.isolation,
+                stopped: &stopped,
+            },
+            at,
+        );
+        if expired != super::expiry::Expired::default() {
+            tracing::info!(?expired, "purlis: what it keeps of its removals expired");
+        }
     }
 
     #[cfg(unix)]
@@ -2031,6 +2063,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     // The clearing of build outputs (D4.2, #8207): when an age can be told, and which disks are
     // low.
     let mut steady = Steady::begun(time, &built.limits);
+    #[cfg(unix)]
+    let mut expiring = super::Expiring::default();
     let mut pressing = Pressing::default();
     let mut leaving = Leaving::default();
     let measure = built.measure.as_deref();
@@ -2116,6 +2150,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 if let Some(outcome) = outcome {
                     (act.tell)(outcome);
                 }
+            }
+            // The person's act is a run too (D25.2).
+            #[cfg(unix)]
+            if let Some(steps) = &steps
+                && held.standing() == Standing::Sweeps
+            {
+                counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
             }
             if let Some(data) = &built.data {
                 keep(shared, data, &built.plane, &mut kept);
@@ -2217,6 +2258,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 // use look old.
                 clocks_agree = steady.agree(time, &built.limits);
                 let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
+                #[cfg(unix)]
+                steps.expire(&mut expiring, &mut steady, &stopped);
                 (swept, again)
             });
             let ended = Timestamp::read(time);

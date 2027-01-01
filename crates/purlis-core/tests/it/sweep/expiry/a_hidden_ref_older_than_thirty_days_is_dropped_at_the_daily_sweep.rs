@@ -88,3 +88,38 @@ fn a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does() {
     b.run_after(DAY);
     assert!(!b.has(&held), "its folder is gone");
 }
+
+/// A removal still under way keeps its ref: its folder may yet be put back, its branch already
+/// deleted. Once the removal has ended, the ref goes by its age.
+#[test]
+fn a_hidden_ref_of_a_removal_still_under_way_stays() {
+    purlis_core::unsteered!();
+    let mut b = Bench::new(Trigger::ProjectOpened);
+    b.settled();
+    let born = START - 40 * DAY;
+    let mark = super::mark(&b.f.ws, "done", born, 1);
+    let held = b.hidden(born, 1);
+    let records = b.records();
+    records.step(&mark, marked(&mark)).unwrap();
+    records
+        .step(
+            &mark,
+            Step::GitRemoving {
+                ts: time(born).to_string(),
+            },
+        )
+        .unwrap();
+    b.expire_after(DAY);
+    assert!(b.has(&held), "the removal has not ended");
+    records
+        .step(
+            &mark,
+            Step::Deleted {
+                ts: time(b.wall()).to_string(),
+                bytes: 1,
+            },
+        )
+        .unwrap();
+    b.expire_after(DAY);
+    assert!(!b.has(&held), "it has");
+}

@@ -11213,37 +11213,56 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   owns. A month file or a workspace folder that is a link is never read, written or expired
   through. A chat's sandbox reads it and never writes it. Unix only: Windows has no Removed yet
   (D27.2).
+- **A removal set aside whose folder is still there** is listed whatever its age
+  (`sweep::intent::StateRecords::removed_of`, R-584): where its month's file is gone, or its line is
+  over 30 days old, its entry is rebuilt from its mark (below), with where the folder is and why. No
+  file is written for it, and it goes with the folder.
 - **Status:** **internal**. The store, its reader, its writer and its expiry are built
-  (`sweep::removed`, R1.1 #8139); nothing in a shipped path writes a line yet, since the removal
-  path that does is phase 2's A2, after these readers ship in a stable release (D27.3).
+  (`sweep::removed`, R1.1 #8139), and the removal path writes it.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds it. A move of the
   project carries its months to the new clone key, each added to one of the same name there
   (R-152, R-528); a copy carries none.
 - **Written by:** `sweep::removed::Removed::append`, `freed`, `branch_for` and `restored`: only
   the person's processes (the app, its brokered half, or their own terminal).
 - **Removed by:** `sweep::removed::expire`, which deletes a month's file whole once that month
-  ended more than 30 days ago, and only when the caller says the clocks agree (R1.2 builds that
-  verdict from `clock.json`). No file is rewritten. A file or folder it cannot expire is kept and
+  ended more than 30 days ago, in the daily pass below (`sweep::expiry`). No file is rewritten. A file or folder it cannot expire is kept and
   returned with its error.
 - **Git:** outside every project, in the data home.
 
 ### `<data>/app-state/<clone key>/folders-seen.json`, `sweep-consent.json` and `clock.json`
 - **Format:** three small JSON files beside Removed (design §3.6): the folders the sweep has seen,
   the person's answer to the first sweep, and the sweeper's clock (the last wall time seen and the
-  monotonic time elapsed). Their contents are fixed by the tickets that write them (phase 2's R1.2
-  and phase 3's B1); what is fixed here is how all three are read and written
+  monotonic time elapsed). `clock.json` is `{"v":1,"wall":<ms>,"observed":<ms>,"passed":<ms or
+  null>}` (R1.2 #8161, `sweep::Expiring`): the wall clock at the last run, how long purlis has run
+  by the monotonic clock since it last read a time over 30 days from the one kept, and the wall
+  clock at the last daily pass. Another `v` reads as empty. `folders-seen.json` is
+  `{"<ws>/<repo>/<piece>":{"stood":<time>}}`, and `sweep-consent.json`'s contents are fixed by the
+  ticket that writes it (phase 3's B1). What is fixed here is how all three are read and written
   (`sweep::small`): a file that is not there or cannot be read (torn, not JSON, a link, not a
   regular file, not this user's alone, in a folder others may reach) reads as empty, and every write is a temp file of its own renamed over the file,
   `0600`, in a folder of this user's alone, so a reader never sees half of one.
   `setting-hold.json` is not one of them: it reads unreadable as held (design §3.10).
 - **Status:** **internal**, decided, not yet written: the reader and the writer are built
   (R1.1 #8139). `sweep-consent.json` is for removing finished folders (#8194): clearing build
-  outputs asks for no yes and does not read it (#10749). Nothing writes any of the three yet.
+  outputs asks for no yes and does not read it (#10749). The sweeper writes `clock.json` after
+  every run; nothing writes the other two yet (phase 3).
+- **The daily pass** (R1.2 #8161, `sweep::expiry`, [ADR 0086's row
+  D4](adr/0086/2027-01-01-what-a-removal-keeps-is-bounded.md)): what purlis keeps of its removals
+  expires once a day at most, after a run of any trigger, where the wall and the monotonic clock
+  have run together for 30 minutes (an hour after they parted), an earlier run of the same launch saw
+  them so, and `observed` is 24 hours or more. `clock.json` missing or unreadable begins `observed`
+  again. Every age is read as at the pass before plus a day, so what goes was already older than 29
+  days then, and the first pass only notes its time. It drops the clones' hidden refs
+  (`refs/purlis/removed/<id>`) over 30 days old by their id, listed from git and not from Removed,
+  except one whose removal has not ended (still under way, or set aside with its folder there);
+  Removed's months; and the marks
+  below. It deletes only files and refs it names, and keeps what it cannot read or lock.
 - **Tier:** Machine, device-bound — this machine's own; nothing rebuilds them. A move of the
   project carries `folders-seen.json` alone, where the new clone key has none; never
   `sweep-consent.json`, which the person gives again, nor `clock.json`. A copy carries none.
   `folders-seen.json` holds when a chat last stood in each folder, which git does not record, and
-  its entries go with their folders at the daily full sweep; `sweep-consent.json` and
+  its entries go at the daily pass once git no longer lists their folders, and stay where that cannot
+  be told; `sweep-consent.json` and
   `clock.json` are never expired.
 - **Written by:** `sweep::small::write`, from the sweeper.
 - **Git:** outside every project, in the data home.
@@ -11377,7 +11396,14 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     not `released` or `deleted`, and not `set_aside` at a place that is gone). A chat's check of a
     folder is one `stat` of it (`sweep::intent::being_removed`). `recover` rebuilds `open/` from the
     mark files, adding or removing a marker only for a mark whose lock it can take, and settles a
-    mark left at `marked` alone with `released`.
+    mark left at `marked` alone with `released`. The daily pass rebuilds it the same way, and
+    settles none.
+- **Removed by:** the daily pass above (R1.2 #8161). A mark's files and its kept manifest go 30
+  days after it was minted and after the time its ending line says: `deleted`, `released`, or
+  `set_aside` once its entry is gone. One whose entry is there, one still under way and one that
+  cannot be read stay. They go by name, under the mark's lock and Restore's, the record next to last
+  and the lock last. A `<mark>.lock` with no mark file goes 30 days after its id's time, unless it is
+  held.
 - **Private:** the folders are `0700` and the files `0600`, this user's alone, opened through
   their folder's held descriptor and never through a link (`purlis_same_user::PrivateDirectory`).
   A chat's sandbox reads app state and never writes it. Unix only (D27.2).

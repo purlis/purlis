@@ -10,7 +10,8 @@
 //!   [`Limits::unused_after`]: what was written before the jump is then older than that by the
 //!   clock that is right now. A computer that slept parts them too, and waits the same.
 //!
-//! It keeps nothing on the disk: `clock.json`, which expiry needs beside it, is R1.2's.
+//! [`Steady`] keeps nothing on the disk. What purlis keeps of its removals asks more before it
+//! expires, [`Expiring`]: it holds the same two clocks against `<state>/clock.json` as well.
 
 use super::{Limits, Timestamp};
 use crate::forge::budget::Time;
@@ -56,14 +57,60 @@ impl Steady {
     }
 }
 
-/// **When what purlis keeps of its removals may expire** (R-167).
+/// **What `clock.json` holds** (R-167), its times in milliseconds: one small file, which each run
+/// writes over ([`super::small`]). A file of another `v`, or that is not there or cannot be read,
+/// says nothing.
+#[cfg(unix)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    v: u64,
+    /// The wall clock at the last run.
+    wall: u64,
+    /// How long purlis has run since it last knew no time near the one it reads, by the
+    /// monotonic clock.
+    observed: u64,
+    /// The wall clock at the last daily pass.
+    passed: Option<u64>,
+}
+
+/// The `v` of [`Kept`] this build writes.
+#[cfg(unix)]
+const KEPT_V: u64 = 1;
+
+/// **When what purlis keeps of its removals may expire** (R-167, design §3.6, D20.3): at most once
+/// every [`Limits::expire_every`], on a run where all of this holds:
+///
+/// - the clocks are [`Steady`];
+/// - an earlier run of this launch, [`Limits::timer`] or more before it by the monotonic clock, saw
+///   them together too, so never on a launch's first run;
+/// - purlis has run for [`Limits::observed_after_gap`] since the wall clock was last over
+///   [`Limits::clock_gap`] from the one `clock.json` held, which a file that says nothing counts as.
+///
+/// **Ages are then read at the pass before**, and [`Limits::expire_every`] later: what goes was
+/// already older than 29 days then, whatever the wall clock says now. So a clock that jumps and
+/// stays wrong has a day to be put right, whatever the jump's size, and the first pass ever only
+/// notes its time.
 #[cfg(unix)]
 #[derive(Debug, Default)]
-pub struct Expiring {}
+pub struct Expiring {
+    /// This launch's runs so far.
+    runs: Option<Runs>,
+}
+
+/// The runs of one launch that saw the clocks together, by the monotonic clock.
+#[cfg(unix)]
+#[derive(Debug)]
+struct Runs {
+    /// [`Steady`]'s own beginning: another one is a clock that moved.
+    from: (u64, u64),
+    first: u64,
+    last: u64,
+}
 
 #[cfg(unix)]
 impl Expiring {
-    /// Notes one run, and answers the time ages are read at where an expiry is due.
+    /// **Notes one run in `state`'s `clock.json`**, and answers the time ages are read at where an
+    /// expiry is due now. Where the file cannot be written, none is.
     pub fn ran(
         &mut self,
         state: &std::path::Path,
@@ -71,8 +118,49 @@ impl Expiring {
         time: &dyn Time,
         limits: &Limits,
     ) -> Option<jiff::Timestamp> {
-        let _ = (state, steady, time, limits);
-        None
+        use super::small::{self, Small};
+
+        let agree = steady.agree(time, limits);
+        let (wall, monotonic) = (time.wall(), time.monotonic());
+        let long = |ms: u64, least: std::time::Duration| u128::from(ms) >= least.as_millis();
+        let kept = Some(small::read::<Kept>(state, Small::Clock)).filter(|kept| kept.v == KEPT_V);
+
+        let before = self.runs.take();
+        let since = before
+            .as_ref()
+            .map_or(0, |runs| monotonic.saturating_sub(runs.last));
+        let first = before
+            .filter(|runs| runs.from == steady.from)
+            .map_or(monotonic, |runs| runs.first);
+        self.runs = Some(Runs {
+            from: steady.from,
+            first,
+            last: monotonic,
+        });
+
+        let observed = kept
+            .as_ref()
+            .filter(|kept| u128::from(wall.abs_diff(kept.wall)) <= limits.clock_gap.as_millis())
+            .map_or(0, |kept| kept.observed.saturating_add(since));
+        // A pass later than now was noted by a clock that has since been put right.
+        let passed = kept.and_then(|kept| kept.passed).filter(|at| *at <= wall);
+        let due = agree
+            && long(monotonic.saturating_sub(first), limits.timer)
+            && long(observed, limits.observed_after_gap)
+            && passed.is_none_or(|at| long(wall - at, limits.expire_every));
+        let now = Kept {
+            v: KEPT_V,
+            wall,
+            observed,
+            passed: if due { Some(wall) } else { passed },
+        };
+        if let Err(why) = small::write(state, Small::Clock, &now) {
+            tracing::warn!("purlis: clock.json could not be written, so nothing expires: {why}");
+            return None;
+        }
+        let every = u64::try_from(limits.expire_every.as_millis()).ok()?;
+        let at = passed.filter(|_| due)?.checked_add(every)?;
+        jiff::Timestamp::from_millisecond(i64::try_from(at).ok()?).ok()
     }
 }
 
