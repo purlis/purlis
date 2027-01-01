@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { HeldBack, HeldBackChat } from "../bindings";
-
-const listed = new Intl.ListFormat("en", { type: "conjunction" });
+import { namesSaid } from "../pools";
 
 /** How many chats a sentence names before it counts the rest. The question names each. */
 const NAMED = 4;
@@ -12,7 +11,7 @@ const NAMED = 4;
 function namesOf(chats: readonly HeldBackChat[]): string {
   const more = chats.length - NAMED;
   const names = chats.slice(0, NAMED).map(({ name }) => `“${name}”`);
-  return listed.format(more > 0 ? [...names, `${more} more`] : names);
+  return namesSaid(more > 0 ? [...names, `${more} more`] : names);
 }
 
 const notOpen = (count: number) =>
@@ -34,7 +33,7 @@ export function heldBackSaid(held: HeldBack): string {
         `any chat from before${open === "" ? "" : `, such as ${open}`}.`,
     );
   }
-  const of = listed.format([...projects, ...(not_open === 0 ? [] : [notOpen(not_open)])]);
+  const of = namesSaid([...projects, ...(not_open === 0 ? [] : [notOpen(not_open)])]);
   if (of !== "") {
     const open = namesOf(chats.filter((one) => one.asks_only));
     said.push(
@@ -51,5 +50,5 @@ export function othersSaid({ from_before, not_open }: HeldBack): string {
     ...(from_before ? ["any chat from before that you open later"] : []),
     ...(not_open === 0 ? [] : [`what the chats of ${notOpen(not_open)} ask`]),
   ];
-  return others.length === 0 ? "" : `Phones can then read ${listed.format(others)} too.`;
+  return others.length === 0 ? "" : `Phones can then read ${namesSaid(others)} too.`;
 }

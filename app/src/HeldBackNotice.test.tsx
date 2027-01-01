@@ -60,7 +60,7 @@ describe("phones that are shown less", () => {
   it("names each project it is so of, and counts those that are not open", () => {
     const projects = ["api", "website"];
     const said = heldBackSaid({ ...HELD, from_before: false, projects, not_open: 2 });
-    expect(said).toContain("the chats of api, website, and 2 projects not open here were given");
+    expect(said).toContain("the chats of api, website and 2 projects not open here were given");
     expect(said).not.toContain("from before");
     expect(heldBackSaid({ ...HELD, another_app: true })).toMatch(/Quit both, then start one\.$/);
   });
@@ -75,6 +75,6 @@ describe("phones that are shown less", () => {
     expect(docs).toMatch(/nothing of any chat from before, such as “Docs”\./);
     expect(docs).toMatch(/in place of what those chats ask: “Footer”\.$/);
     const many = ["a", "b", "c", "d", "e", "f"].map((name) => chat(name));
-    expect(heldBackSaid({ ...HELD, chats: many })).toContain("“a”, “b”, “c”, “d”, and 2 more.");
+    expect(heldBackSaid({ ...HELD, chats: many })).toContain("“a”, “b”, “c”, “d” and 2 more.");
   });
 });
