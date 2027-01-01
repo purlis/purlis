@@ -1010,16 +1010,37 @@ export const ConsentRewraps: Story = {
 };
 
 /**
- * **Holds the page's `performance.now()` where it is now** until the returned function lets it
- * go (#4685): what the press-settle guard reads as the time, so a press that took long to arrive
- * from outside the page is read as one made at once. Letting go twice is letting go once.
+ * **Holds the page's clock where it is now** until the returned function lets it go (#4685): both
+ * `performance.now()` and the time each event carries (`event.timeStamp`, #11194), which are what
+ * the press-settle guard measures between, so a press that took long to arrive from outside the
+ * page is read as one made at once. Letting go twice is letting go once.
  */
 function holdTheClock(): () => void {
   const real = performance.now;
+  const stamped = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+  if (stamped === undefined) throw new Error("no event here says when it was made");
   const at = real.call(performance);
   performance.now = () => at;
+  Object.defineProperty(Event.prototype, "timeStamp", { ...stamped, get: () => at });
   return () => {
     performance.now = real;
+    Object.defineProperty(Event.prototype, "timeStamp", stamped);
+  };
+}
+
+/** **Hears when the engine says each event of a press was made** (#11194), and when the page came
+ *  to it, until `stop`. */
+function hearsPresses() {
+  const heard: { type: string; made: number; came: number }[] = [];
+  const hear = ({ type, timeStamp }: Event) =>
+    heard.push({ type, made: timeStamp, came: performance.now() });
+  const types = ["pointerdown", "pointerup", "click"];
+  for (const type of types) window.addEventListener(type, hear, true);
+  return {
+    heard,
+    stop: () => {
+      for (const type of types) window.removeEventListener(type, hear, true);
+    },
   };
 }
 
@@ -1035,8 +1056,12 @@ function holdTheClock(): () => void {
  * out of the page to the test runner and Playwright, which waits for the Allow to be stable, and
  * comes back as the engine's own mouse. On a loaded runner that trip took longer than the settle
  * time, so the guard rightly let the press through: the consent had stood still for 1.5 s by
- * the clock the guard reads (`performance.now()`). Held, that clock says the press came at once,
+ * the clock the guard reads (`holdTheClock`). Held, that clock says the press came at once,
  * however long the trip; let go, the second press waits the settle time for real.
+ *
+ * **The second press also holds that the engine's own events say when they were made on that
+ * clock** (#11194): the guard counts a press from there, and one that said another time would wait
+ * for ever.
  */
 export const ConsentPressedByThePointer: Story = {
   args: { warnings: ["skills-missing", "vault-refused"] },
@@ -1057,7 +1082,19 @@ export const ConsentPressedByThePointer: Story = {
       expect(await canvas.findByText(NOTICE_MOVED_JUST_NOW)).toBeVisible();
 
       await new Promise((done) => setTimeout(done, SETTLE_MS + 100));
-      await mouse.click(allow);
+      const from = performance.now();
+      const presses = hearsPresses();
+      try {
+        await mouse.click(allow);
+      } finally {
+        presses.stop();
+      }
+      expect(presses.heard.map((one) => one.type)).toEqual(["pointerdown", "pointerup", "click"]);
+      for (const { type, made, came } of presses.heard) {
+        // Each clock is rounded by itself, to a millisecond at most.
+        expect(made, type).toBeGreaterThanOrEqual(from - 1);
+        expect(made, type).toBeLessThanOrEqual(came + 1);
+      }
     } finally {
       letGo();
       // **This story's picture is taken after its `play`, and of the band at rest**: the engine's

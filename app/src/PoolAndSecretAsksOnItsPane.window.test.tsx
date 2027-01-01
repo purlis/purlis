@@ -15,6 +15,8 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import type { Shown } from "./bindings";
+import { questionSettles } from "./approvePlane.testkit";
+import { aFramePassed } from "./frame.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetInboxOpen, inboxAwayAtLaunch } from "./test-inbox";
 import { forgetInbox } from "./inboxRules";
@@ -209,6 +211,9 @@ describe("a chat's pool and secret asks on its own pane", () => {
     expect(within(row).queryByRole("button", { name: /^Always allow/ })).toBeNull();
 
     await userEvent.click(within(frame()).getByRole("button", { name: "Other scopes…" }));
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    await questionSettles();
     await userEvent.click(within(frame()).getByRole("button", { name: /^Always allow/ }));
 
     const again = await within(frame()).findByRole("group", { name: covers });
@@ -218,6 +223,9 @@ describe("a chat's pool and secret asks on its own pane", () => {
       within(again).getByRole("button", { name: /^Always allow/ }),
     );
 
+    // Asked again in its place: that is read too.
+    await aFramePassed();
+    await questionSettles();
     await userEvent.click(within(again).getByRole("button", { name: /^Always allow/ }));
 
     await waitFor(() =>

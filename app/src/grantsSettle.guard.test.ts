@@ -21,7 +21,12 @@ import type { AskSource } from "./bindings";
  *
  * Read as text, so it holds that a file has the guard, not that each press asks it: that is
  * `Inbox.guard.window.test.tsx`'s, `HeldActsSettle.test.tsx`'s and `UnderNoticeSettle.test.tsx`'s,
- * by pressing, and `settings/Phones.test.tsx`'s for `settings/olderChats.tsx`.
+ * by pressing, `settings/Phones.test.tsx`'s for `settings/olderChats.tsx`, `UnderLineSettle.test.tsx`'s
+ * for what a Notice draws under its line, and `heldUpPress.settle.test.tsx`'s for a press the page
+ * came to late.
+ *
+ * And **no guard reads a clock of its own for the press** (#11194): each file that measures with
+ * `SETTLE_MS` asks `pressBegan()`, and takes the settle time from nothing else.
  */
 
 const SRC = join(process.cwd(), "src");
@@ -122,6 +127,20 @@ function files(dir: string): string[] {
   });
 }
 
+/** The lines of `text` that compare how long something stood with the settle time. */
+const measures = (text: string) =>
+  code(text)
+    .split("\n")
+    .filter((line) => /[<>]=? (SETTLE_MS|settleMs)\b/.test(line))
+    .map((line) => line.trim());
+
+const noticeSettle = () =>
+  // When a band last held something, which is no press's time.
+  readFileSync(join(SRC, "noticeSettle.ts"), "utf8").replace(
+    "now - kept.emptiedAt < SETTLE_MS",
+    "",
+  );
+
 const sources = () =>
   files(SRC).map((path) => ({ file: relative(SRC, path), text: readFileSync(path, "utf8") }));
 
@@ -144,6 +163,17 @@ describe("every row that grants waits to settle (#11015)", () => {
       )
       .map(([kind, file]) => `${kind}: its row in ${file} does not use useSettledPlace`);
     expect(without).toEqual([]);
+  });
+
+  it("counts every press from when it was made, by the one place that says so (#11194)", () => {
+    const ownClock = [...sources(), { file: "noticeSettle.ts", text: noticeSettle() }]
+      .filter(({ text }) => measures(text).some((one) => !/pressBegan\(\) - /.test(one)))
+      .map(({ file }) => file);
+    expect(ownClock).toEqual([]);
+    // It reads what it says it does: each guard there is, and one with a clock of its own.
+    expect(sources().filter(({ text }) => measures(text).length > 0).length).toBeGreaterThan(7);
+    const own = "if (performance.now() - drawn.at < SETTLE_MS) return;";
+    expect(measures(own)).toEqual([own]);
   });
 
   it("holds for every file that draws a grant, but those listed with why", () => {

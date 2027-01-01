@@ -71,13 +71,12 @@ const does = (cmd: string, gives: unknown) => {
 
 /** The Notices view's list, with the guard it provides. */
 function Listed({ children }: { children: ReactNode }) {
-  const { at, allows, said } = useNoticeSettle<HTMLDivElement>("moves");
+  const { at, allows } = useNoticeSettle<HTMLDivElement>("moves");
   return (
     <div ref={at}>
       <NoticeWayGuard value={allows}>
         <NoticeList>{children}</NoticeList>
       </NoticeWayGuard>
-      <p>{typeof said === "string" ? said : null}</p>
     </div>
   );
 }
