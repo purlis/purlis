@@ -645,3 +645,36 @@ fn a_refused_run_is_said_by_what_it_was_for() {
          timed out. Try again."
     );
 }
+
+/// The namespace is made with its label in one request, before the key: a run that ends in
+/// between leaves none that can't be told from somebody else's.
+#[cfg(unix)]
+#[test]
+fn the_operators_namespace_is_made_with_its_label_in_one_request_that_forces_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = stand_in::program(
+        dir.path(),
+        "kubectl",
+        &format!(
+            "#!/bin/sh\ncd '{}' || exit 9\nprintf '%s\\n' \"$*\" >> ran\n\
+             case \"$*\" in *' -f -') cat > applied; echo conflict >&2; exit 1 ;; esac\n",
+            dir.path().display()
+        ),
+    );
+    let kubectl = Kubectl::at(script).with_context("kind-team");
+    // Refused there, nothing more is done: no key goes into a namespace that isn't as it must be.
+    let refused = apply(&kubectl, PartId::SigningKey, None, NO_KEY).unwrap_err();
+    assert!(refused.to_string().contains("conflict"), "{refused}");
+    let at = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(
+        at("ran"),
+        "--context kind-team apply --server-side -f -\n",
+        "one request, and not forced"
+    );
+    // As the operator's manifest has it, so applying that later changes nothing.
+    assert!(
+        OPERATOR.contains(&format!("\n{}---\n", at("applied"))),
+        "{}",
+        at("applied")
+    );
+}

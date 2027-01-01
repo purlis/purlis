@@ -571,35 +571,13 @@ pub fn apply(
             define(&run)?;
         }
         PartId::SigningKey => {
-            let namespace = run(
-                "look for the namespace",
-                &[
-                    "get",
-                    "namespace",
-                    SYSTEM_NAMESPACE,
-                    "--ignore-not-found",
-                    "--output",
-                    "name",
-                ],
-                None,
-            )?;
-            if namespace.trim().is_empty() {
-                run(
-                    "make the namespace",
-                    &["create", "namespace", SYSTEM_NAMESPACE],
-                    None,
-                )?;
-            }
+            // One request, so nothing can stop between making it and labelling it: a namespace
+            // purlis made always says so. Never forced: another label somebody gave it stays, and
+            // the cluster says who holds it.
             run(
-                "label the namespace",
-                &[
-                    "label",
-                    "namespace",
-                    SYSTEM_NAMESPACE,
-                    "pod-security.kubernetes.io/enforce=restricted",
-                    "--overwrite",
-                ],
-                None,
+                "make the namespace",
+                &["apply", "--server-side", "-f", "-"],
+                Some(&system_namespace()),
             )?;
             // Looked for by its table alone, never read (`cluster::installed`).
             let there = run(
@@ -712,6 +690,15 @@ pub fn apply(
         }
     }
     Ok(())
+}
+
+/// The operator's namespace, as its manifest makes it: only pods that meet the restricted Pod
+/// Security Standard are admitted in it.
+fn system_namespace() -> String {
+    format!(
+        "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: {SYSTEM_NAMESPACE}\n  labels:\n    \
+         pod-security.kubernetes.io/enforce: restricted\n"
+    )
 }
 
 /// Applies purlis's policies, then its definitions.
