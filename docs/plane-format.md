@@ -11278,12 +11278,13 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
 
 ### `<data>/app-state/<clone key>/separated.json` and `separating.lock`
 - **Format:** `separated.json` is one JSON object, `{"v":1,"repos":{"<the clone's path in the
-  project>":{"git":<the inode of its .git>,"outcome":<outcome>,"tries":<n>,"given":<bytes>}}}`, `0600`, written whole: what
+  project>":{"git":<the inode of its .git>,"outcome":<outcome>,"tries":<tries>,"given":<bytes>}}}`, `0600`, written whole: what
   came of each repo that may share files with the folder it was added from (#11235,
   `purlis_core::separate`). `outcome` is `"separate"`, or `{"left":<why>}` with `not_certain`,
-  `folder_gone`, `no_room`, `disk_cannot_swap`, `in_use` or `{"reads_from":<a folder>}` for one
-  with an `alternates` file, and `null` before a look came to an end. `tries` counts the looks that
-  found it in use, of which the fourth is said, and `given` what looks that were cut off copied. A repo that is `separate`,
+  `folder_gone`, `no_room`, `disk_cannot_swap`, `in_use`, `cannot_read_or_write` or
+  `{"reads_from":<a folder>}` for one with an `alternates` file, and `null` before a look came to an
+  end. `tries` is `null`, or `["in_use"|"cannot_read_or_write",<n>]`: how many looks one after
+  another were put off for that reason, of which the fourth is said. `given` is what looks that were cut off copied. A repo that is `separate`,
   `not_certain` or `disk_cannot_swap` is not looked at again while its `.git` has that inode. The
   others are looked at again, and said again only where the outcome changed. A file not there, or
   unreadable, reads as empty. `separating.lock` is an empty file, `0600`, opened through no link,

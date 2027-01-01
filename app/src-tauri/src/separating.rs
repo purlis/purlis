@@ -34,6 +34,12 @@ const LATEST_LOOK: Duration = Duration::from_secs(2 * 60 * 60);
 /// Between two askings whether a repo is still in use.
 const ASK_AGAIN: Duration = Duration::from_secs(2);
 
+/// The wait before each look.
+fn waits() -> impl Iterator<Item = Duration> {
+    let later = std::iter::successors(Some(NEXT_LOOK), |wait| Some((*wait * 2).min(LATEST_LOOK)));
+    std::iter::once(FIRST_LOOK).chain(later)
+}
+
 /// How often a look asks again in all, before it leaves what is in use to the next one.
 const ASKS: u32 = 150;
 
@@ -77,11 +83,8 @@ fn run(
     woken: &Receiver<()>,
 ) {
     let waited = |long| matches!(woken.recv_timeout(long), Err(RecvTimeoutError::Timeout));
-    let (mut wait, mut next) = (FIRST_LOOK, NEXT_LOOK);
-    while waited(wait) {
-        wait = next;
-        next = (next * 2).min(LATEST_LOOK);
-        if look(held, state, stop, &waited) == Rest::Nothing {
+    for wait in waits() {
+        if !waited(wait) || look(held, state, stop, &waited) == Rest::Nothing {
             return;
         }
     }

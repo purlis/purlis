@@ -4,7 +4,9 @@
 //! **Whether purlis added a repo, and from which folder.**
 //!
 //! git itself writes the folder in the first line of a clone's reflog, `clone: from <folder>`.
-//! That a person did not type that clone is known in one of two ways:
+//! `origin` has to name it too: the folder itself, as git wrote it, or the folder's own HTTPS
+//! address, where purlis moved it to. That a person did not type that clone is known in one of two
+//! ways:
 //!
 //! - **purlis's own record** of the clones it made ([`crate::sandbox::arrived::app_made`]), which
 //!   no chat can write, names this very `.git`. It is kept only once a chat has run in the
@@ -15,14 +17,20 @@
 //!
 //! A repo with neither is not known to be purlis's, and is left alone.
 
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::held::Store;
+use crate::held::files::unheld;
 use crate::worktree::git;
 
 /// The most between a workspace and the repo it was made for. purlis starts the clone as soon as
 /// the workspace's files are written.
 const MADE_TOGETHER: Duration = Duration::from_secs(10);
+
+/// The most read of a reflog's first line.
+const FIRST_LINE: u64 = 64 * 1024;
 
 /// Where a clone was made from.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,47 +42,71 @@ pub(super) enum From {
     NotKnown,
 }
 
-/// Where the clone at `repo` was made from, as git wrote it when it cloned.
-pub(super) fn cloned_from(repo: &Path) -> From {
+/// Where the clone whose held git folder is `git` was made from, as git wrote it when it cloned.
+pub(super) fn cloned_from(git: &Store) -> io::Result<From> {
+    let mut first = Vec::new();
+    if let Some(logs) = git.sub("logs", false).map_err(unheld)?
+        && let Some((log, _)) = logs.open_checked("HEAD")?
+    {
+        BufReader::new(log.take(FIRST_LINE)).read_until(b'\n', &mut first)?;
+    }
     let from = || {
-        let log = std::fs::read(repo.join(".git/logs/HEAD")).ok()?;
-        let first = log.split(|byte| *byte == b'\n').next()?.to_vec();
-        let first = String::from_utf8(first).ok()?;
+        let first = std::str::from_utf8(&first).ok()?.trim_end_matches('\n');
         let (ids, said) = first.split_once('\t')?;
         let old = ids.split(' ').next()?;
         let begins = !old.is_empty() && old.bytes().all(|byte| byte == b'0');
         let from = said.strip_prefix("clone: from ")?;
         begins.then(|| from.to_owned())
     };
-    match from() {
+    Ok(match from() {
         Some(from) if Path::new(&from).is_absolute() => From::Folder(from.into()),
         Some(_) => From::Elsewhere,
         None => From::NotKnown,
-    }
+    })
 }
 
-/// The object folder of the repository whose work tree is `folder`, a linked one's among them.
-pub(super) fn objects_of(folder: &Path) -> Option<PathBuf> {
-    let git = match crate::gitconfig::discover(folder.to_str()?) {
-        crate::gitconfig::Discovered::Repository { git_dir, top } if Path::new(&top) == folder => {
+/// The object folder of the repository whose work tree is `folder`, a linked one's among them:
+/// `None` where there is none, and an error where that cannot be read.
+pub(super) fn objects_of(folder: &Path) -> io::Result<Option<PathBuf>> {
+    let there = |at: io::Result<PathBuf>| match at {
+        Ok(at) => Ok(Some(at)),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    };
+    let dot_git = folder.join(".git");
+    if there(std::fs::symlink_metadata(&dot_git).map(|_| dot_git))?.is_none() {
+        return Ok(None);
+    }
+    let discovered = folder.to_str().map(crate::gitconfig::discover);
+    let git = match discovered {
+        Some(crate::gitconfig::Discovered::Repository { git_dir, top })
+            if Path::new(&top) == folder =>
+        {
             PathBuf::from(git_dir)
         }
-        _ => return None,
+        _ => return Ok(None),
     };
     let common = match std::fs::read_to_string(git.join("commondir")) {
         Ok(common) => git.join(common.trim_end()),
         Err(_) => git,
     };
-    let objects = std::fs::canonicalize(common.join("objects")).ok()?;
-    objects.is_dir().then_some(objects)
+    there(std::fs::canonicalize(common.join("objects")))
 }
 
 /// Whether purlis made the clone at `repo`, in workspace `ws`, from `folder`.
 pub(super) fn by_purlis(plane: &Path, ws: &str, repo: &Path, folder: &Path) -> bool {
-    crate::sandbox::arrived::app_made(plane, repo) || marks(plane, ws, repo, folder)
+    let origin = git::run(repo, &["config", "--local", "remote.origin.url"], git::READ)
+        .ok()
+        .filter(git::Run::ok)
+        .map(|run| run.line().to_owned());
+    let Some(origin) = origin else { return false };
+    let moved = crate::planegit::origin_https(folder).is_some_and(|https| https == origin);
+    let recorded = || crate::sandbox::arrived::app_made(plane, repo);
+    (moved && marks(plane, ws, repo)) || ((moved || Path::new(&origin) == folder) && recorded())
 }
 
-fn marks(plane: &Path, ws: &str, repo: &Path, folder: &Path) -> bool {
+/// Whether what adding a repo leaves beside its moved `origin` is there.
+fn marks(plane: &Path, ws: &str, repo: &Path) -> bool {
     let born = |at: PathBuf| std::fs::symlink_metadata(at).and_then(|meta| meta.created());
     let workspace = crate::workspaces::Plane::open(plane)
         .workspace(ws)
@@ -84,13 +116,5 @@ fn marks(plane: &Path, ws: &str, repo: &Path, folder: &Path) -> bool {
         .zip(born(repo.join(".git")).ok())
         .and_then(|(workspace, git)| git.duration_since(workspace).ok())
         .is_some_and(|apart| apart <= MADE_TOGETHER);
-    let origin = || {
-        git::run(repo, &["config", "--local", "remote.origin.url"], git::READ)
-            .ok()
-            .filter(git::Run::ok)
-            .map(|run| run.line().to_owned())
-    };
-    together
-        && crate::planegit::origin_https(folder).is_some_and(|https| origin() == Some(https))
-        && crate::gitpolicy::check(repo, plane).is_empty()
+    together && crate::gitpolicy::check(repo, plane).is_empty()
 }

@@ -95,6 +95,12 @@ fn a_projects_older_repo_is_separated_only_once_its_chats_are_back() {
 }
 
 #[test]
+fn each_look_waits_twice_as_long_as_the_one_before_up_to_two_hours() {
+    let minutes: Vec<u64> = waits().take(8).map(|wait| wait.as_secs() / 60).collect();
+    assert_eq!(minutes, [2, 10, 20, 40, 80, 120, 120, 120]);
+}
+
+#[test]
 fn letting_go_of_a_project_wakes_its_thread_and_ends_it() {
     let (awake, woken) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));

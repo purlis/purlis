@@ -171,7 +171,7 @@ impl World {
 
     /// A pack the repo has in common with the folder.
     fn a_pack_in_common(&self) -> PathBuf {
-        files::below(&self.objects().join("pack"))
+        below(&self.objects().join("pack"))
             .unwrap()
             .into_iter()
             .find(|file| file.extension().is_some_and(|kind| kind == "pack"))
@@ -179,7 +179,7 @@ impl World {
     }
 
     fn bytes_in_common(&self) -> u64 {
-        files::below(&self.objects())
+        below(&self.objects())
             .unwrap()
             .iter()
             .map(|file| std::fs::symlink_metadata(file).unwrap())
@@ -191,10 +191,10 @@ impl World {
     /// How many object files the repo has in common with the folder.
     fn in_common(&self) -> usize {
         let ids = |folder: &Path| -> BTreeSet<Id> {
-            files::below(folder)
+            below(folder)
                 .unwrap()
                 .iter()
-                .map(|file| Id::of(&std::fs::symlink_metadata(file).unwrap()))
+                .map(|file| id_of(file))
                 .collect()
         };
         ids(&self.source.join(".git/objects"))
@@ -205,7 +205,7 @@ impl World {
     fn is_whole(&self) {
         let whole = testgit::run(&self.repo, &["fsck", "--full"]);
         assert!(whole.ok(), "{}", whole.err);
-        let left: Vec<PathBuf> = files::below(&self.objects())
+        let left: Vec<PathBuf> = below(&self.objects())
             .unwrap()
             .into_iter()
             .filter(|file| file.to_string_lossy().contains("tmp_"))
@@ -244,7 +244,7 @@ impl World {
             .map(|branch| self.base().join(branch))
             .chain([self.repo.clone()])
             .filter(|folder| folder.exists())
-            .flat_map(|folder| files::below(&folder).unwrap())
+            .flat_map(|folder| below(&folder).unwrap())
             .filter(|file| {
                 !file.starts_with(self.objects()) && !file.ends_with(crate::planegit::SAVE_LOCK)
             })
@@ -253,9 +253,23 @@ impl World {
     }
 }
 
+/// Every file below `folder`, following no link.
+fn below(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            found.extend(below(&entry.path())?);
+        } else {
+            found.push(entry.path());
+        }
+    }
+    Ok(found)
+}
+
 /// Every file below `folder`, with what it holds, when that was written, and its mode.
 fn everything(folder: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime, u32)> {
-    files::below(folder)
+    below(folder)
         .unwrap()
         .into_iter()
         .map(|file| {
@@ -360,7 +374,7 @@ fn a_repo_cut_off_between_a_swap_and_the_removal_of_the_old_file_is_whole() {
     let world = World::of_a_folder();
     let (pack, staging) = (
         world.a_pack_in_common(),
-        world.objects().join("tmp_objdir-purlis-cut/pack"),
+        world.objects().join("tmp_objdir-purlis-cut"),
     );
     std::fs::create_dir_all(&staging).unwrap();
     // As the swap leaves them: the copy at the name, and the old file in the staging folder.
@@ -430,9 +444,50 @@ fn a_repo_found_in_use_at_look_after_look_is_said_once() {
 }
 
 #[test]
+fn a_repo_put_off_for_one_reason_and_then_another_is_not_said_again_at_every_change() {
+    let world = World::of_a_folder();
+    std::fs::write(world.repo.join(".git/index.lock"), "").unwrap();
+    for _ in 1..=4 {
+        world.look();
+    }
+    for _ in 1..=3 {
+        FREE.set(0);
+        world.look();
+        FREE.set(SIZE);
+        world.look();
+    }
+    assert_eq!(world.said(), [Some(Why::InUse), Some(Why::NoRoom)]);
+}
+
+#[test]
+fn a_folder_that_may_not_be_read_or_written_is_said_as_that_and_not_as_in_use() {
+    let world = World::of_a_folder();
+    let shared = world.in_common();
+    for (closed, mode) in [(world.source.clone(), 0o000), (world.objects(), 0o555)] {
+        std::fs::remove_file(world.state.join(KEPT_FILE)).ok();
+        world.said.borrow_mut().clear();
+        let may = std::fs::metadata(&closed).unwrap().permissions();
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        let rests: Vec<Rest> = (1..=5).map(|_| world.look()).collect();
+        std::fs::set_permissions(&closed, may).unwrap();
+
+        assert_eq!(rests, [Rest::Later; 5]);
+        assert_eq!(world.said(), [Some(Why::CannotReadOrWrite)], "{closed:?}");
+        let body = world.said.borrow()[0].body();
+        assert_eq!(body["why"], "cannot_read_or_write");
+        let says = body["says"].as_str().unwrap();
+        assert!(says.contains("could not read or write"), "{says}");
+        assert_eq!(world.in_common(), shared);
+    }
+    assert_eq!(world.look(), Rest::Nothing);
+    assert_eq!(world.in_common(), 0);
+    world.is_whole();
+}
+
+#[test]
 fn what_a_crash_left_half_copied_is_cleared_by_the_next_look() {
     let world = World::of_a_folder();
-    let half = world.objects().join("tmp_objdir-purlis-crashed/pack");
+    let half = world.objects().join("tmp_objdir-purlis-crashed");
     std::fs::create_dir_all(&half).unwrap();
     std::fs::write(half.join("pack-half.pack"), "half").unwrap();
 
@@ -500,6 +555,21 @@ fn a_repo_the_app_recorded_as_its_own_is_known_without_any_other_mark() {
 
     assert_eq!(world.in_common(), 0);
     assert_eq!(world.said(), [None]);
+}
+
+#[test]
+fn a_repo_the_app_recorded_is_left_where_its_origin_is_not_the_folder() {
+    let world = World::with_clone(a_source, &[]);
+    std::fs::create_dir_all(crate::sandbox::arrived::dir(&world.root)).unwrap();
+    crate::sandbox::arrived::made_by_the_app(&world.root, &world.repo).unwrap();
+    let other = "https://github.com/acme/other.git";
+    git(&world.repo, &["remote", "set-url", "origin", other]);
+    let before = everything(&world.objects());
+
+    world.look();
+
+    assert_eq!(everything(&world.objects()), before);
+    assert_eq!(world.said(), [Some(Why::NotCertain)]);
 }
 
 #[test]
@@ -616,53 +686,202 @@ fn in_common() -> (tempfile::TempDir, PathBuf, PathBuf) {
 const PACK: &str = "pack/pack-1.pack";
 
 fn id_of(file: &Path) -> Id {
-    Id::of(&std::fs::symlink_metadata(file).unwrap())
+    let meta = std::fs::symlink_metadata(file).unwrap();
+    Id(meta.dev(), meta.ino())
+}
+
+/// The one file in the object folder `ours`, held.
+fn held(ours: &Path) -> (Objects, ObjectFile) {
+    let objects = Objects::at(ours).unwrap();
+    let [file] = <[ObjectFile; 1]>::try_from(objects.files().unwrap()).unwrap();
+    (objects, file)
+}
+
+/// Moves the folder `at` to `away` beside it, and puts a link to `other` at its name.
+fn link_in_place_of(at: &Path, other: &Path) -> PathBuf {
+    let away = at.with_file_name("away");
+    std::fs::rename(at, &away).unwrap();
+    std::os::unix::fs::symlink(other, at).unwrap();
+    away
 }
 
 #[test]
 fn a_swapped_file_is_another_one_with_the_same_contents_time_and_mode() {
     let (_dir, theirs, ours) = in_common();
-    let (rel, at) = (Path::new(PACK), ours.join(PACK));
+    let at = ours.join(PACK);
     std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o444)).unwrap();
     let (was, id) = (everything(&ours), id_of(&at));
 
-    let staging = files::Staging::new(&ours).unwrap();
-    staging.copy(&at, rel, &|| false).unwrap();
-    assert!(staging.swap(rel, &at, id).unwrap());
+    let (objects, file) = held(&ours);
+    let staging = objects.staging().unwrap();
+    let copied = staging.copy(&file, &|| false).unwrap().unwrap();
+    assert!(copied.swap().unwrap());
     drop(staging);
 
     assert_eq!(everything(&ours), was);
+    assert_eq!(std::fs::read_dir(&ours).unwrap().count(), 1);
     assert_ne!(id_of(&at), id);
-    let theirs = std::fs::symlink_metadata(theirs.join(rel)).unwrap();
-    assert_eq!((Id::of(&theirs), theirs.nlink()), (id, 1));
+    let theirs = theirs.join(PACK);
+    let names = std::fs::symlink_metadata(&theirs).unwrap().nlink();
+    assert_eq!((id_of(&theirs), names), (id, 1));
 }
 
 #[test]
 fn a_pack_git_removed_while_it_was_copied_is_not_brought_back() {
     let (_dir, _, ours) = in_common();
-    let (rel, at) = (Path::new(PACK), ours.join(PACK));
-    let id = id_of(&at);
-    let staging = files::Staging::new(&ours).unwrap();
-    staging.copy(&at, rel, &|| false).unwrap();
-    std::fs::remove_file(&at).unwrap();
+    let (objects, file) = held(&ours);
+    let staging = objects.staging().unwrap();
+    let copied = staging.copy(&file, &|| false).unwrap().unwrap();
+    std::fs::remove_file(ours.join(PACK)).unwrap();
 
-    assert!(!staging.swap(rel, &at, id).unwrap());
+    assert!(!copied.swap().unwrap());
 
-    assert!(!at.exists());
+    assert!(!ours.join(PACK).exists());
 }
 
 #[test]
-fn another_file_that_came_to_the_name_meanwhile_stays_there() {
-    let (_dir, _, ours) = in_common();
-    let (rel, at) = (Path::new(PACK), ours.join(PACK));
-    let id = id_of(&at);
-    let staging = files::Staging::new(&ours).unwrap();
-    staging.copy(&at, rel, &|| false).unwrap();
-    std::fs::remove_file(&at).unwrap();
-    std::fs::write(&at, "git's own").unwrap();
+fn another_file_that_came_to_the_name_meanwhile_stays_in_the_folder_it_came_to() {
+    let (_dir, theirs, ours) = in_common();
+    let (objects, file) = held(&ours);
+    let source = everything(&theirs);
+    let staging = objects.staging().unwrap();
+    let copied = staging.copy(&file, &|| false).unwrap().unwrap();
+    std::fs::remove_file(ours.join(PACK)).unwrap();
+    std::fs::write(ours.join(PACK), "git's own").unwrap();
+    let away = link_in_place_of(&ours.join("pack"), &theirs.join("pack"));
 
-    let swapped = staging.swap(rel, &at, id);
+    let swapped = copied.swap();
 
-    assert!(matches!(swapped, Err(Stopped::Later(_))));
-    assert_eq!(std::fs::read(&at).unwrap(), b"git's own");
+    assert!(matches!(swapped, Err(Stopped::Later(Why::InUse, _))));
+    assert_eq!(
+        std::fs::read(away.join("pack-1.pack")).unwrap(),
+        b"git's own"
+    );
+    assert_eq!(everything(&theirs), source);
+}
+
+#[test]
+fn a_copy_goes_to_the_staging_folder_that_is_held_whatever_is_at_its_name() {
+    let (dir, _, ours) = in_common();
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let (objects, file) = held(&ours);
+    let staging = objects.staging().unwrap();
+    let at = std::fs::read_dir(&ours)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains("tmp_objdir"))
+        .unwrap();
+    let away = link_in_place_of(&at, &other);
+
+    let copied = staging.copy(&file, &|| false).unwrap();
+
+    assert!(copied.is_some());
+    assert_eq!(below(&other).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(below(&away).unwrap(), [away.join("pack-1.pack")]);
+}
+
+#[test]
+fn a_file_is_read_in_a_folder_of_the_object_folder_and_through_no_link() {
+    let (dir, _, ours) = in_common();
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("pack-1.pack"), "another").unwrap();
+    let (objects, file) = held(&ours);
+    let staging = objects.staging().unwrap();
+    link_in_place_of(&ours.join("pack"), &other);
+
+    assert!(staging.copy(&file, &|| false).unwrap().is_none());
+
+    // Nor is a file at the name that is not the one listed.
+    std::fs::remove_file(ours.join("pack")).unwrap();
+    std::fs::rename(&other, ours.join("pack")).unwrap();
+    assert!(staging.copy(&file, &|| false).unwrap().is_none());
+}
+
+#[test]
+fn a_swap_is_made_in_the_folder_the_file_was_read_from() {
+    let (_dir, theirs, ours) = in_common();
+    let (objects, file) = held(&ours);
+    let staging = objects.staging().unwrap();
+    let copied = staging.copy(&file, &|| false).unwrap().unwrap();
+    let away = link_in_place_of(&ours.join("pack"), &theirs.join("pack"));
+
+    assert!(copied.swap().unwrap());
+
+    assert_eq!(id_of(&theirs.join(PACK)), file.id);
+    assert_ne!(id_of(&away.join("pack-1.pack")), file.id);
+}
+
+#[test]
+fn only_files_git_itself_names_are_taken() {
+    let dir = tempfile::tempdir().unwrap();
+    let (short, long) = ("a".repeat(38), "0".repeat(62));
+    let gits = [
+        format!("0f/{short}"),
+        format!("ab/{long}"),
+        "info/commit-graph".to_owned(),
+        "info/commit-graphs/graph-1.graph".to_owned(),
+        "pack/loose-1.pack".to_owned(),
+        "pack/multi-pack-index.d/multi-pack-index-1.midx".to_owned(),
+        "pack/pack-1.idx".to_owned(),
+    ];
+    let others = [
+        "ab/notes".to_owned(),
+        format!("abc/{short}"),
+        "other/pack-1.pack".to_owned(),
+        "pack/more/pack-1.pack".to_owned(),
+        "top".to_owned(),
+    ];
+    for name in gits.iter().chain(&others) {
+        let at = dir.path().join(name);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, name).unwrap();
+    }
+    let objects = Objects::at(dir.path()).unwrap();
+    let mut taken: Vec<String> = objects.files().unwrap().iter().map(|f| f.path()).collect();
+    taken.sort();
+    assert_eq!(taken, gits);
+}
+
+#[test]
+fn clearing_what_a_crash_left_follows_no_link() {
+    let (dir, _, ours) = in_common();
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("kept"), "kept").unwrap();
+    std::os::unix::fs::symlink(&other, ours.join("tmp_objdir-purlis-1")).unwrap();
+    let left = ours.join("tmp_objdir-purlis-2");
+    std::fs::create_dir_all(&left).unwrap();
+    std::os::unix::fs::symlink(&other, left.join("one")).unwrap();
+
+    Objects::at(&ours).unwrap().clear_staging().unwrap();
+
+    assert!(!left.exists());
+    assert_eq!(std::fs::read(other.join("kept")).unwrap(), b"kept");
+}
+
+#[test]
+fn an_alternates_reached_through_a_link_is_not_read_and_stops_the_look() {
+    let (dir, _, ours) = in_common();
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("alternates"), "/somewhere\n").unwrap();
+    let objects = Objects::at(&ours).unwrap();
+    assert!(reads_its_own(&objects).is_ok());
+
+    std::os::unix::fs::symlink(&other, ours.join("info")).unwrap();
+    let through = reads_its_own(&objects);
+    assert!(
+        matches!(through, Err(Stopped::Later(Why::CannotReadOrWrite, _))),
+        "{through:?}"
+    );
+
+    std::fs::remove_file(ours.join("info")).unwrap();
+    std::fs::create_dir(ours.join("info")).unwrap();
+    std::os::unix::fs::symlink(other.join("alternates"), ours.join("info/alternates")).unwrap();
+    assert!(matches!(
+        reads_its_own(&objects),
+        Err(Stopped::Later(Why::CannotReadOrWrite, _))
+    ));
 }

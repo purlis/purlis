@@ -12,7 +12,7 @@
 //! - **Nothing but the sharing changes.** No ref, index, config, reflog or work tree is written,
 //!   and git never repacks or prunes here: an object nothing reaches stays too.
 //! - **At every moment the repo is whole** ([`files`]): a shared file is swapped for its copy in one
-//!   step.
+//!   step, and every step works from folders held open.
 //! - **The folder it came from is only read.** A file in common has one name fewer once the repo
 //!   has its own; its contents and the folder's listing stay.
 //! - **It waits** while a chat is mid-turn in the workspace or git works in the repo, and begins
@@ -28,10 +28,11 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::held::Store;
 use crate::measure::Volume;
 use crate::repos::Repo;
 use crate::sweep::Limits;
@@ -39,7 +40,7 @@ use crate::sweep::Limits;
 mod added;
 mod files;
 
-use files::{Id, Stopped};
+use files::{Id, ObjectFile, Objects, Stopped};
 
 /// The kind of the event log's line for a repo that is a full copy of its own now.
 pub const SEPARATED_KIND: &str = "repo.separated";
@@ -53,7 +54,7 @@ pub const KEPT_FILE: &str = "separated.json";
 /// Held while a process separates the project's repos, in the project's app state.
 pub const LOCK_FILE: &str = "separating.lock";
 
-/// How many looks may find a repo in use before that is said.
+/// How many looks one after another may stop for the same reason before that is said.
 const TRIES: u32 = 4;
 
 /// How long a pack still being written counts as git working: one older was left by a git that
@@ -94,8 +95,11 @@ pub enum Why {
     NoRoom,
     /// Its disk cannot swap two files in one step.
     DiskCannotSwap,
-    /// It was in use, or could not be read, at every look so far. It is tried again.
+    /// It was in use at look after look. It is tried again.
     InUse,
+    /// A file or a folder of it, or of the folder it came from, could not be read or written at
+    /// look after look. It is tried again.
+    CannotReadOrWrite,
 }
 
 impl Why {
@@ -120,6 +124,10 @@ impl Why {
                 .to_owned(),
             Self::InUse => "It was in use each time purlis wanted to give it its own copy. purlis \
                 tries again later."
+                .to_owned(),
+            Self::CannotReadOrWrite => "purlis could not read or write its files, or those of the \
+                folder it was added from. Check that purlis may use both folders. purlis tries \
+                again later."
                 .to_owned(),
         }
     }
@@ -190,9 +198,9 @@ struct Came {
     git: u64,
     /// `None` while no look came to an end, and none was said.
     outcome: Option<Outcome>,
-    /// How many looks found it in use since.
+    /// Why the last look put it off, and how many one after another did for that.
     #[serde(default)]
-    tries: u32,
+    tries: Option<(Why, u32)>,
     /// The bytes looks that were cut off gave it.
     #[serde(default)]
     given: u64,
@@ -260,7 +268,7 @@ pub fn look(with: &With<'_>) -> Rest {
             let before = before.filter(|came| came.git == git.ino());
             let (outcome_before, mut tries, given_before) = match before {
                 Some(came) => (came.outcome, came.tries, came.given),
-                None => (None, 0, 0),
+                None => (None, None, 0),
             };
             if outcome_before.as_ref().is_some_and(Outcome::is_final) {
                 continue;
@@ -268,12 +276,20 @@ pub fn look(with: &With<'_>) -> Rest {
             let given = Cell::new(given_before);
             let (outcome, needs) = match separate(with, &ws, &repo, &given) {
                 Ok(()) => (Some(Outcome::Separate), 0),
-                Err(Stopped::Left(why, needs)) => (Some(Outcome::Left(why)), needs),
-                Err(Stopped::Later(why)) => {
-                    tracing::info!("purlis: {at} is separated later: {why}");
+                Err(Stopped::Left(why, needs)) => {
+                    tries = None;
+                    (Some(Outcome::Left(why)), needs)
+                }
+                Err(Stopped::Later(why, what)) => {
+                    tracing::info!("purlis: {at} is separated later: {what}");
                     rest = Rest::Later;
-                    tries += u32::from(!(with.stopped)());
-                    let said = (tries >= TRIES).then_some(Outcome::Left(Why::InUse));
+                    let mut said = None;
+                    if !(with.stopped)() {
+                        let before = tries.filter(|(before, _)| *before == why);
+                        let times = before.map_or(0, |(_, times)| times).saturating_add(1);
+                        said = (times >= TRIES).then(|| Outcome::Left(why.clone()));
+                        tries = Some((why, times));
+                    }
                     (said.or_else(|| outcome_before.clone()), 0)
                 }
             };
@@ -323,82 +339,88 @@ fn lock(state: &Path) -> io::Result<Option<crate::filelock::Held>> {
     }
 }
 
+/// The git folder of `repo`, in workspace `ws`, held: `None` where it has none of its own.
+fn git_of(plane: &Path, ws: &str, repo: &Repo) -> io::Result<Option<Store>> {
+    let workspace = plane.join(crate::sandbox::WORKSPACES).join(ws);
+    let Some(mut below) = repo
+        .path
+        .strip_prefix(workspace)
+        .ok()
+        .and_then(|below| below.iter().map(std::ffi::OsStr::to_str).collect())
+        .filter(|below: &Vec<&str>| !below.is_empty())
+    else {
+        return Ok(None);
+    };
+    below.push(".git");
+    crate::held::files::folder(plane, ws, &below, false)
+}
+
 /// **Separates `repo`**, adding to `given` the bytes it has of its own since.
 fn separate(with: &With<'_>, ws: &str, repo: &Repo, given: &Cell<u64>) -> Result<(), Stopped> {
+    let not_certain = || Stopped::Left(Why::NotCertain, 0);
+    let held = git_of(with.plane, ws, repo)?.ok_or_else(not_certain)?;
+    let objects = Objects::of(&held)?.ok_or_else(not_certain)?;
     let git = repo.path.join(".git");
-    let objects = git.join("objects");
-    if !files::is_folder(&git) || !files::is_folder(&objects) {
-        return Err(Stopped::Left(Why::NotCertain, 0));
-    }
-    files::clear_staging(&objects)?;
-    let shared = shared(with.plane, ws, repo, &objects)?;
+    objects.clear_staging()?;
+    let shared = shared(with.plane, ws, repo, &held, &objects)?;
     if shared.is_empty() {
         return Ok(());
     }
-    let mut needs = 0;
-    for (at, _) in &shared {
-        needs += files::size(at)?;
-    }
-    room(with, &objects, needs)?;
+    let needs = shared.iter().map(|file| file.size).sum();
+    room(with, &git, needs)?;
     drop(quiet(with, ws, &repo.path, &git)?);
 
-    let staging = files::Staging::new(&objects)?;
-    for (at, id) in &shared {
-        // git may have packed it away since.
-        let Ok(size) = files::size(at) else { continue };
-        room(with, &objects, size).map_err(|stopped| stopped.needing(needs))?;
-        let rel = at.strip_prefix(&objects).unwrap_or(at);
-        staging
-            .copy(at, rel, with.stopped)
+    let staging = objects.staging()?;
+    for file in &shared {
+        room(with, &git, file.size).map_err(|stopped| stopped.needing(needs))?;
+        let copied = staging
+            .copy(file, with.stopped)
             .map_err(|stopped| stopped.needing(needs))?;
+        // git may have packed it away since.
+        let Some(copied) = copied else { continue };
         let _held = quiet(with, ws, &repo.path, &git)?;
         reads_its_own(&objects)?;
-        if staging.swap(rel, at, *id)? {
-            given.set(given.get().saturating_add(size));
+        if copied.swap()? {
+            given.set(given.get().saturating_add(file.size));
         }
     }
     drop(staging);
-    if self::shared(with.plane, ws, repo, &objects)?.is_empty() {
+    if self::shared(with.plane, ws, repo, &held, &objects)?.is_empty() {
         Ok(())
     } else {
-        Err(Stopped::Later("git moved its files meanwhile".into()))
+        Err(Stopped::in_use("git moved its files meanwhile"))
     }
 }
 
-/// The object files of `repo` that are also those of the folder it came from.
+/// The object files of `repo`, whose git folder is `git`, that are also those of the folder it
+/// came from.
 fn shared(
     plane: &Path,
     ws: &str,
     repo: &Repo,
-    objects: &Path,
-) -> Result<Vec<(PathBuf, Id)>, Stopped> {
+    git: &Store,
+    objects: &Objects,
+) -> Result<Vec<ObjectFile>, Stopped> {
     reads_its_own(objects)?;
-    let mut linked: Vec<(PathBuf, Id)> = Vec::new();
-    for file in files::below(objects)? {
-        if let Ok(meta) = std::fs::symlink_metadata(&file)
-            && meta.is_file()
-            && meta.nlink() > 1
-        {
-            linked.push((file, Id::of(&meta)));
-        }
-    }
+    let mut linked = objects.files()?;
+    linked.retain(|file| file.names > 1);
     if linked.is_empty() {
         return Ok(linked);
     }
     let not_certain = || Stopped::Left(Why::NotCertain, 0);
-    let folder = match added::cloned_from(&repo.path) {
+    let folder = match added::cloned_from(git)? {
         added::From::Folder(folder) => folder,
         // Whoever shares its files since, it was never added from a folder.
         added::From::Elsewhere => return Ok(Vec::new()),
         added::From::NotKnown => return Err(not_certain()),
     };
-    let source = added::objects_of(&folder).ok_or(Stopped::Left(Why::FolderGone, 0))?;
-    let theirs: BTreeSet<Id> = files::below(&source)?
-        .iter()
-        .filter_map(|file| std::fs::symlink_metadata(file).ok())
-        .map(|meta| Id::of(&meta))
+    let source = added::objects_of(&folder)?.ok_or(Stopped::Left(Why::FolderGone, 0))?;
+    let theirs: BTreeSet<Id> = Objects::at(&source)?
+        .files()?
+        .into_iter()
+        .map(|file| file.id)
         .collect();
-    linked.retain(|(_, id)| theirs.contains(id));
+    linked.retain(|file| theirs.contains(&file.id));
     if !linked.is_empty() && !added::by_purlis(plane, ws, &repo.path, &folder) {
         return Err(not_certain());
     }
@@ -407,13 +429,9 @@ fn shared(
 
 /// `Ok` where the repository of `objects` reads no objects from another folder: it has no
 /// `alternates` file that names one. Asked before each step, since one may come meanwhile.
-fn reads_its_own(objects: &Path) -> Result<(), Stopped> {
+fn reads_its_own(objects: &Objects) -> Result<(), Stopped> {
     use std::os::unix::ffi::OsStrExt;
-    let bytes = match std::fs::read(objects.join("info/alternates")) {
-        Ok(bytes) => bytes,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(why) => return Err(why.into()),
-    };
+    let bytes = objects.alternates()?;
     let Some(first) = bytes
         .split(|byte| *byte == b'\n')
         .find(|line| !line.is_empty() && !line.starts_with(b"#"))
@@ -430,10 +448,10 @@ fn reads_its_own(objects: &Path) -> Result<(), Stopped> {
     Err(Stopped::Left(Why::ReadsFrom(folder.to_path_buf()), 0))
 }
 
-/// `Ok` where the disk of `objects` keeps what a waiting task starts at
+/// `Ok` where the disk of `git` keeps what a waiting task starts at
 /// ([`crate::sweep::DiskLimits::resume`]) once `bytes` more are on it.
-fn room(with: &With<'_>, objects: &Path, bytes: u64) -> Result<(), Stopped> {
-    let (free, size) = with.volume.free(objects)?;
+fn room(with: &With<'_>, git: &Path, bytes: u64) -> Result<(), Stopped> {
+    let (free, size) = with.volume.free(git)?;
     if free.saturating_sub(bytes) < with.limits.on_disk(size).resume() {
         return Err(Stopped::Left(Why::NoRoom, bytes));
     }
@@ -450,7 +468,7 @@ fn quiet(
 ) -> Result<crate::planegit::Claim, Stopped> {
     loop {
         if (with.stopped)() {
-            return Err(Stopped::Later("purlis is stopping".into()));
+            return Err(Stopped::in_use("purlis is stopping"));
         }
         if !(with.working)(ws)
             && !git_works(git)
@@ -459,7 +477,7 @@ fn quiet(
             return Ok(claim);
         }
         if !(with.pause)() {
-            return Err(Stopped::Later("a chat or git works in it".into()));
+            return Err(Stopped::in_use("a chat or git works in it"));
         }
     }
 }
