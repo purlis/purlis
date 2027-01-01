@@ -1321,3 +1321,6 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 
 /* A way on inside a dialog's words is a line of words, not the browser's own grey button. */
 .dg-says > .n-link { appearance: none; padding: 0; border: 0; background: none; color: var(--text-secondary); font: inherit; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; cursor: default; }
+
+/* Too narrow for all: the project's name gives way first, its square stands right below; the house and "3 more" stay whole. */
+@media (width < 700px) { .w-window .w-title-name { display: none; } }
