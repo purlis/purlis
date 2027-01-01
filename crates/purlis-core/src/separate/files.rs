@@ -129,7 +129,7 @@ impl Objects {
     }
 
     /// The folder `below` this one, held: `None` where there is none, or a link to one.
-    fn folder(&self, below: &str) -> io::Result<Option<Store>> {
+    fn folder_below(&self, below: &str) -> io::Result<Option<Store>> {
         let mut held: Option<Store> = None;
         for name in below.split('/') {
             let from = held.as_ref().unwrap_or(&self.0);
@@ -162,7 +162,7 @@ impl Objects {
         .chain(fan_out);
         let mut found = Vec::new();
         for folder in folders {
-            let Some(held) = self.folder(&folder)? else {
+            let Some(held) = self.folder_below(&folder)? else {
                 continue;
             };
             for name in names(&held)? {
@@ -204,7 +204,7 @@ impl Objects {
     pub(super) fn clear_staging(&self) -> io::Result<()> {
         for name in names(&self.0)? {
             if name.starts_with(STAGING)
-                && let Some(left) = self.folder(&name)?
+                && let Some(left) = self.folder_below(&name)?
             {
                 clear(&self.0, &name, &left);
             }
@@ -268,7 +268,7 @@ impl Staging<'_> {
         file: &ObjectFile,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<Copied<'_>>, Stopped> {
-        let Some(folder) = self.objects.folder(&file.folder)? else {
+        let Some(folder) = self.objects.folder_below(&file.folder)? else {
             return Ok(None);
         };
         let Some((mut source, entry)) = folder.open_checked(&file.name)? else {
