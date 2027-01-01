@@ -593,6 +593,7 @@ fn a_sandboxed_start_on_a_mac(
 /// One its project's home starts itself, and one over a link that is no window's.
 #[test]
 fn a_chat_started_with_no_window_runs_in_the_sandbox_or_is_not_started() {
+    purlis_core::unsteered!();
     let project = Project::on("opencode");
     let with_none = || purlis_core::start::Ready {
         sandbox: None,
