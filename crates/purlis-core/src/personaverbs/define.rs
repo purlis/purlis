@@ -491,7 +491,8 @@ fn mark_gone_after_removing(root: &Path, name: &str, say: Sink) {
 ///
 /// **Refused while a live run has adopted it** (V27d, ADR 0076 §10), `--force` or not: a run's
 /// persona is fixed for its life, and its files must outlast the run. The runs are the chats
-/// the app has open as it ([`crate::wscmd::rename::adopting_in_app`]).
+/// the app has open as it and those the project's home runs
+/// ([`crate::wscmd::rename::adopting_in_app`]).
 pub fn remove(
     root: &Path,
     name: &str,

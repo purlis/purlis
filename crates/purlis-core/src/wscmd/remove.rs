@@ -111,7 +111,8 @@ pub enum Discard<'a> {
 ///
 /// **Refused while a chat in it has a live run** (V27d, ADR 0076 §10), `--force` or not: a
 /// removal must not leave a program running in a deleted directory. The chats are the ones the
-/// app has open in it ([`wscmd::rename::open_in_app`]), as a rename is refused over them.
+/// app has open in it and those the project's home runs ([`wscmd::rename::open_in_app`]), as a
+/// rename is refused over them.
 pub fn remove(root: &Path, name: &str, force: bool, say: Sink) -> Removal {
     let discard = match force {
         true => Discard::Everything,
