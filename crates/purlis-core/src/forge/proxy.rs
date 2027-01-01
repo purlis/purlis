@@ -306,10 +306,6 @@ pub struct Forwarded {
     /// The branches of a push whose update must be a fast-forward (the chat holds them by the
     /// person's Allow), which the listener hands its push gate to read in the push's objects.
     pub(crate) fast_forward_only: Vec<String>,
-    /// The heads it moves, which no enqueue is listed at until the forge has answered (#11212): held
-    /// for as long as the request is, and read by nobody.
-    #[allow(dead_code, reason = "held only for its drop")]
-    on_its_way: Vec<policy::OnItsWay>,
     /// What the answer must never hold: the real credential, as it is sent and in the other forms
     /// a forge or a proxy may give it back. The listener reads the answer for these; memory only,
     /// and zeroed with the request.
@@ -326,7 +322,7 @@ pub struct Forwarded {
     pub kind: Option<Kind>,
 }
 
-/// The credential a request was given, and what it was given for.
+/// The credential a request was given, what it was given for, and what is held while it is sent.
 struct Given {
     /// What the credential source was asked.
     asked: CredentialRequest,
@@ -336,6 +332,9 @@ struct Given {
     /// What the request came to as a merge: [`Merging::Carried`] for one that goes without the
     /// person, whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
     merging: Merging,
+    /// The heads the request moves, which no enqueue is listed at until the forge has answered it
+    /// (#11212): held for as long as the request is, and read by nobody.
+    _on_its_way: Vec<policy::OnItsWay>,
 }
 
 impl Forwarded {
@@ -351,7 +350,6 @@ impl Forwarded {
             body: None,
             created: Vec::new(),
             fast_forward_only: Vec::new(),
-            on_its_way: Vec::new(),
             needles: Vec::new(),
             host: host.to_string(),
             repo: String::new(),
@@ -372,7 +370,6 @@ impl Forwarded {
             body: None,
             created: Vec::new(),
             fast_forward_only: Vec::new(),
-            on_its_way: Vec::new(),
             needles: self
                 .needles
                 .iter()
@@ -1325,7 +1322,6 @@ impl ForgeProxy {
                 body: allowed.canonical_body,
                 created: Vec::new(),
                 fast_forward_only: Vec::new(),
-                on_its_way: Vec::new(),
                 needles: Vec::new(),
                 host: allowed.host,
                 repo: allowed.repo,
@@ -1425,7 +1421,6 @@ impl ForgeProxy {
             body: allowed.canonical_body,
             created: allowed.created,
             fast_forward_only: allowed.fast_forward_only,
-            on_its_way: allowed.on_its_way,
             needles,
             host: allowed.host,
             repo: allowed.repo,
@@ -1434,6 +1429,7 @@ impl ForgeProxy {
                 asked: credential_asked,
                 sent,
                 merging,
+                _on_its_way: allowed.on_its_way,
             })),
         })
     }
