@@ -2808,8 +2808,8 @@ mod tests {
         append_text(dir.path(), "{\"given\":\n");
         let pushed = [cut_at("b"), made("other")];
         assert!(record_via(dir.path(), PROJECT, "old-owner", &pushed, ROUTE).is_err());
-        no_chats(dir.path(), "a push after a damaged give");
         is_the_chats(dir.path(), "other", "old-owner");
+        no_chats(dir.path(), "a push after a damaged give");
     }
 
     /// R-238: as of any owner, but that the branch still moves only forward.

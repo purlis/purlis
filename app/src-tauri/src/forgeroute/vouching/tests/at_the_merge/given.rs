@@ -114,6 +114,10 @@ fn a_givers_vouch_is_void_after_its_give_and_one_for_a_later_head_counts() {
     for chat in [STEWARD, RECEIVER] {
         let came = world.merges(chat);
         assert!(has_no_vouch(&came), "{chat}: {came:?}");
+        assert!(
+            matches!(&came, Came::Refused(said) if said.contains("This chat can't vouch for it.")),
+            "neither is told that it may, nor that it pushed it: {chat}: {came:?}"
+        );
     }
     assert_eq!(
         world.vouches_at(STEWARD, &head_sha()),

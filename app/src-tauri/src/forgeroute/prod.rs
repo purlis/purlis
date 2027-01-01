@@ -533,6 +533,10 @@ impl<'a> Judged<'a> {
         if pushed_the_head && self.the_person_started(chat) {
             return WhoCan::NoneAbove;
         }
+        if !pushed.pushed(chat) {
+            // It was given the branch, and is not told that it pushed it.
+            return WhoCan::Others;
+        }
         let its_own = self.dispatches.lineage(chat, 1);
         let asker = its_own
             .asker()
