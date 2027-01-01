@@ -65,6 +65,8 @@ pub struct Installed {
     pub definitions: bool,
     pub key: bool,
     pub operator: Operator,
+    /// The operator that is there, running or not: its image, and what installed it.
+    pub found: Option<super::install::operator::Found>,
     /// How many Claims there are, and how many people made them, where they could be counted:
     /// what an uninstall would end.
     pub claims: Option<(usize, usize)>,
@@ -470,14 +472,17 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         "--namespace",
         SYSTEM_NAMESPACE,
         "--ignore-not-found",
+        "--show-managed-fields",
         "--output",
         "json",
     ])?;
+    let mut found = None;
     let operator = if deployment.trim().is_empty() {
         Operator::Absent
     } else {
         let deployment: serde_json::Value = serde_json::from_str(&deployment)
             .map_err(|_| "kubectl get deployments did not answer JSON".to_owned())?;
+        found = super::install::operator::Found::of(&deployment);
         match (
             ready_of(&deployment),
             images_of(&deployment).into_iter().next(),
@@ -540,6 +545,7 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         definitions,
         key,
         operator,
+        found,
         claims,
         claims_in_force_in,
     })
@@ -1394,7 +1400,16 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         Some(Ok(_)) => {
             let parts = parts_of(facts, choices);
             if parts.iter().all(|part| part.done) {
-                return Reading::done("Installed");
+                return if an_update(&parts) {
+                    Reading {
+                        findings: vec![format!(
+                            "{ANOTHER_RUNS} Update the operator, below, puts this one in its place."
+                        )],
+                        ..Reading::done("Installed. The operator can be updated")
+                    }
+                } else {
+                    Reading::done("Installed")
+                };
             }
             Reading::to_do(
                 "Install puts purlis's cluster operator on the cluster with your own sign-in, a \
@@ -1409,6 +1424,35 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         ),
         None => Reading::to_do("", None),
     }
+}
+
+const ANOTHER_RUNS: &str = "The operator that runs on this cluster isn't the one this purlis \
+                            installs. An older one can refuse a new runner's pod.";
+
+/// Whether another operator runs than the one this purlis installs, and may be updated: never by
+/// itself, and nothing waits for it.
+fn an_update(parts: &[super::install::Part]) -> bool {
+    parts.iter().any(|part| {
+        part.done
+            && part
+                .next
+                .as_ref()
+                .is_some_and(|next| next.id == ActionId::InstallOperator)
+    })
+}
+
+/// **The way from the Pool step to the operator's update**, where there is one: a setup whose
+/// install is done opens past Install.
+pub(super) fn to_the_update(facts: &Facts, choices: &Choices) -> Option<super::Action> {
+    an_update(&parts_of(facts, choices))
+        .then(|| {
+            action(
+                ActionId::OpenInstall,
+                "See the update",
+                format!("{ANOTHER_RUNS} Install can update it."),
+            )
+        })
+        .flatten()
 }
 
 /// The words that point a command by hand at the kubeconfig file the setup reads
@@ -1441,7 +1485,7 @@ pub(super) fn parts_of(facts: &Facts, choices: &Choices) -> Vec<super::install::
         Some(Ok(installed)) => super::install::parts(
             facts.cluster.upstream_installed(),
             installed,
-            choices.operator_image.as_deref(),
+            super::install::image_for(choices.operator_image.as_deref()),
             &on_of(facts),
         ),
         _ => Vec::new(),
@@ -1513,7 +1557,10 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
                    them, from a checkout of purlis at this version. Run them yourself if you \
                    prefer, and purlis marks each part done."
                 .to_owned(),
-            text: super::install::all_by_hand(choices.operator_image.as_deref(), &on),
+            text: super::install::all_by_hand(
+                super::install::image_for(choices.operator_image.as_deref()),
+                &on,
+            ),
         }),
         _ => None,
     }

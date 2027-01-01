@@ -7,7 +7,8 @@
  * (#10265), for one pool and for several; a pool in each state #10240 lists: a newer runner, its
  * runner being changed, changed and not changed, an older runner that holds work, a profile signed
  * out, a cluster pool; a pool whose runner was removed outside purlis (#4149); one whose older
- * runners are kept unchecked; one on another machine that didn't answer its Remove, offering Forget
+ * runners are kept unchecked; a pool's disk with room, low, almost full, not read and read before
+ * its link went (#10756); one on another machine that didn't answer its Remove, offering Forget
  * it here; and the Add a pool dialog with its Image box showing the runner image it is offered.
  * Each is drawn, held to axe, walked by the keyboard, and pictured in every pictured theme cell
  * (`docs/component-stories.md`). The core is faked at its command boundary.
@@ -18,6 +19,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import type {
   PoolConnection,
+  PoolDiskShown,
   PoolMet,
   PoolSetupShown,
   ClusterPoolRow,
@@ -29,6 +31,7 @@ import type {
   PoolProfileRow,
   PoolRemoval,
   PoolRow,
+  PoolsDisk,
   PoolsShown,
   PoolVersion,
 } from "../bindings";
@@ -47,6 +50,7 @@ import {
   untilFocused,
   untilFocusInSight,
 } from "../stories.testkit";
+import { forgetTheReads } from "../reads";
 import { SettingGroup, SettingRow, SettingsLayout } from "./components";
 import type { LiveSetting } from "./groups";
 import { POOLS, poolsGroup } from "./pools";
@@ -107,6 +111,9 @@ type Kept = {
   setup?: PoolSetupShown;
   /** Every pool's limits and code settings, where a story draws them. */
   limits?: PoolLimitsPage;
+  /** What the core says of each pool's disk (#10756), as it is asked: a time in it is by the clock
+   *  then. */
+  disk?: () => PoolsDisk;
   /** What the runner of the pool so named answers, where it is not what the others do. */
   of?: Record<string, { link?: PoolLink; version?: PoolVersion; profiles?: PoolProfileRow[] }>;
 };
@@ -124,6 +131,7 @@ function theCore({
   removal = { state: "removed", left: null },
   setup,
   limits,
+  disk = () => ({ pools: [], low: [] }),
   of = {},
 }: Kept) {
   let kept = pools;
@@ -131,6 +139,7 @@ function theCore({
     (cmd, args) => {
       if (cmd === "remove_docker_pool") return removal;
       if (cmd === "pool_setup") return setup;
+      if (cmd === "pools_disk") return disk();
       if (cmd === "pool_limits" && limits !== undefined) return limits;
       if (cmd === "pool_setup_add") return { left: null, unpicked: null };
       if (cmd === "pool_connection")
@@ -221,6 +230,7 @@ const meta = {
   beforeEach: async ({ parameters }) => {
     const kept = (parameters.kept as Kept | undefined) ?? {};
     forgetPools();
+    forgetTheReads();
     theCore(kept);
     // The window's pools are held once for every story drawn in this page: a pool of the same
     // name another story's faked core answered for is asked again here, so its profiles' line is
@@ -1146,6 +1156,209 @@ export const RunnerStoppedOnAFullDisk: Story = {
     await within(group).findByText(/Docker's disk is full/);
     // Its version settles before the picture.
     await waitFor(() => expect(within(group).queryByText("Asking its runner…")).toBeNull());
+  },
+};
+
+/** What the core says of the disk of {@link BUILDS}: 210 GB free of 387 GB, but for `with_`. */
+const diskOf = (with_: Partial<PoolDiskShown> = {}): PoolDiskShown => ({
+  pool: BUILDS.name,
+  free: "210 GB of 387 GB",
+  rows: [
+    { label: "Build outputs", said: "96 GB", at: null },
+    { label: "Branch folders", said: "32 GB", at: null },
+    { label: "Repositories", said: "20 GB", at: null },
+    { label: "Caches", said: "12 GB", at: null },
+    { label: "Runner images", said: "4 GB", at: null },
+  ],
+  why: null,
+  at: new Date().toISOString(),
+  low: null,
+  almost_full: false,
+  ...with_,
+});
+
+/** The moment `minutes` before now, a little over so no minute turns as it is drawn. */
+const minutesAgo = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000 - 5_000).toISOString();
+
+/** The Disk of the pool shown, once its version has settled for the picture. */
+async function theDisk(canvas: ReturnType<typeof within>) {
+  const { group, detail } = await thePool(canvas, BUILDS.name);
+  await waitFor(() => expect(within(group).queryByText("Asking its runner…")).toBeNull());
+  const disk = within(detail).getByLabelText(/^What holds the disk/);
+  // As wide as the facts above it, so no word of it is broken.
+  const about = within(detail).getByLabelText(/^About pool/);
+  await expect(disk.getBoundingClientRect().width).toBeCloseTo(
+    about.getBoundingClientRect().width,
+    0,
+  );
+  return { group, detail, disk };
+}
+
+/** **A pool's disk with plenty free** (#10756): what is free of how much, then what holds the rest,
+ *  the largest first. Nothing in its line of the list. */
+export const DiskWithRoom: Story = {
+  parameters: {
+    kept: { pools: [BUILDS], disk: () => ({ pools: [diskOf()], low: [] }) } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { group, disk } = await theDisk(canvas);
+    await within(disk).findByText("210 GB of 387 GB");
+    await expect(within(disk).getByText("Build outputs")).toBeVisible();
+    await expect(
+      within(group).getByRole("button", { name: /^builds/ }),
+    ).toHaveAccessibleDescription("Linked");
+  },
+};
+
+/** **The disk is low, and older runners hold the most**: the Notice names them before anything
+ *  fails, and its button shows them. Its line in the list says so too. */
+export const DiskLow: Story = {
+  parameters: {
+    kept: {
+      pools: [BUILDS],
+      version: {
+        ...LEVEL,
+        draining: 1,
+        older: [],
+      },
+      disk: () => ({
+        pools: [
+          diskOf({
+            free: "21 GB of 387 GB, low",
+            rows: [
+              { label: "Older runners", said: "180 GB", at: null },
+              { label: "Build outputs", said: "110 GB", at: null },
+              { label: "Branch folders", said: "32 GB", at: null },
+              { label: "Repositories", said: "20 GB", at: null },
+              { label: "Caches", said: "12 GB", at: null },
+              { label: "Runner images", said: "8 GB", at: null },
+            ],
+            low: "Disk low, 21 GB free",
+          }),
+        ],
+        low: [
+          {
+            pools: ["builds"],
+            said: "Disk is low on builds: 21 GB free. Older runners hold 180 GB.",
+            almost_full: false,
+            older: true,
+            pool: "builds",
+            fall: 1,
+            at: null,
+          },
+        ],
+      }),
+    } satisfies Kept,
+  },
+  play: async ({ canvas, userEvent }) => {
+    const { group, detail } = await theDisk(canvas);
+    await within(group).findByText("Disk low, 21 GB free");
+    await within(detail).findByText(/Older runners hold 180 GB/);
+    const show = within(detail).getByRole("button", { name: "Show older runners" });
+    await tabInto(() => show);
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    const older = within(detail).getByRole("tab", { name: /^Older runners/ });
+    await waitFor(() => expect(older).toHaveAttribute("aria-selected", "true"));
+    await untilFocused(() => older, "the older runners' tab");
+    await userEvent.click(within(detail).getByRole("tab", { name: "Overview" }));
+    await within(detail).findByText("21 GB of 387 GB, low");
+  },
+};
+
+/** **The disk is almost full**, and what its own runner holds is the most: said in words as well as
+ *  its mark. */
+export const DiskAlmostFull: Story = {
+  parameters: {
+    kept: {
+      pools: [BUILDS],
+      disk: () => ({
+        pools: [
+          diskOf({
+            free: "3 GB of 387 GB, almost full",
+            rows: [
+              { label: "Build outputs", said: "298 GB", at: null },
+              { label: "Branch folders", said: "32 GB", at: null },
+              { label: "Repositories", said: "20 GB", at: null },
+              { label: "Caches", said: "12 GB", at: null },
+              { label: "Runner images", said: "4 GB", at: null },
+            ],
+            low: "Disk almost full, 3 GB free",
+            almost_full: true,
+          }),
+        ],
+        low: [
+          {
+            pools: ["builds"],
+            said: "Disk is almost full on builds: 3 GB free. Build outputs hold 298 GB.",
+            almost_full: true,
+            older: false,
+            pool: "builds",
+            fall: 2,
+            at: null,
+          },
+        ],
+      }),
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { group, detail } = await theDisk(canvas);
+    await within(group).findByText("Disk almost full, 3 GB free");
+    await within(detail).findByText(/Build outputs hold 298 GB/);
+    // The disk is in sight here, so nothing offers to show it.
+    await expect(within(detail).queryByRole("button", { name: "Show disk" })).toBeNull();
+  },
+};
+
+/** **A runner that can't be asked was never read**: only what the engine says has a size, and the
+ *  rest says so. */
+export const DiskNotRead: Story = {
+  parameters: {
+    kept: {
+      pools: [BUILDS],
+      disk: () => ({
+        pools: [
+          diskOf({
+            free: "not read",
+            rows: [
+              { label: "Older runners", said: "40 GB", at: null },
+              { label: "Runner images", said: "4 GB", at: null },
+              { label: "Build outputs", said: "not read", at: null },
+              { label: "Branch folders", said: "not read", at: null },
+              { label: "Caches", said: "not read", at: null },
+            ],
+            why: "this runner's version does not say what holds its disk.",
+            at: null,
+          }),
+        ],
+        low: [],
+      }),
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail, disk } = await theDisk(canvas);
+    await expect(await within(disk).findAllByText("not read")).toHaveLength(4);
+    await within(detail).findByText("This runner's version does not say what holds its disk.");
+  },
+};
+
+/** **A pool that lost its link keeps its last numbers**, and says when they were read. */
+export const DiskReadBefore: Story = {
+  parameters: {
+    kept: {
+      pools: [BUILDS],
+      link: { state: "suspended" },
+      disk: () => ({
+        pools: [diskOf({ at: minutesAgo(40), why: "purlis has no link to this runner now." })],
+        low: [],
+      }),
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail, disk } = await theDisk(canvas);
+    await within(disk).findByText("210 GB of 387 GB");
+    await within(detail).findByText("Read 40 minutes ago; purlis has no link to this runner now.");
   },
 };
 

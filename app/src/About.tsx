@@ -8,6 +8,7 @@ import { ExternalLink, ReleaseNotes } from "./ReleaseNotes";
 import { askLicencesTab, Licences } from "./LicencesView";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 import { StatusItem } from "./ui/status/StatusItem";
 import { gatherDiagnostics } from "./diagnostics";
 
@@ -217,7 +218,7 @@ function Said({ about }: { about: About }) {
   const version = <strong data-testid="about-version">{about.version}</strong>;
   const { build, notes } = about;
   return (
-    <div className="about-body">
+    <ScrollBox className="about-body" aria-label="This version">
       {build.kind === "release" ? (
         <p>
           This is purlis {version}
@@ -254,6 +255,6 @@ function Said({ about }: { about: About }) {
         Every version&apos;s notes are on the{" "}
         <ExternalLink href={RELEASES}>releases page</ExternalLink>.
       </p>
-    </div>
+    </ScrollBox>
   );
 }

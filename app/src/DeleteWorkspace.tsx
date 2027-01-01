@@ -10,21 +10,23 @@ import { AlertDialog } from "./ui/dialog/Dialog";
  *
  * **The core is what decides, and this surface is careful never to look like it does.**
  * `charter workspace remove` refuses over work that removing the workspace would discard —
- * `wscmd::work_at_risk`: a clone charter could not read, a dirty tree, unpushed commits, a
- * worktree holding commits reachable from no other ref — and that guard runs inside the
- * command, between the name check and `remove_dir_all`. So:
+ * `wscmd::work_at_risk`: a clone charter could not read, a dirty tree, commits on any branch or
+ * on none that were never pushed, a stash — and that guard runs inside the command, between the
+ * name check and `remove_dir_all`. So:
  *
  * - **What this lists is a preview and is drawn as one.** `workspace_at_risk` reads the same
  *   guard so that the operator knows before pressing what charter is going to say. It is not
  *   the decision; the delete asks again, in the core, against the disk at that moment. A
  *   window that treated the preview as the answer would be deciding on a reading taken while
  *   somebody read a dialog.
- * - **The first press never forces.** It runs the delete with `force: false`, and a refusal
+ * - **The first press never forces.** It runs the delete with nothing to discard, and a refusal
  *   comes back in the core's own words.
  * - **Forcing is a second press on a sentence that has been read.** The button does not exist
  *   until the refusal does, and it names what it will discard. This is `worktree.discard`'s
  *   rule in `actions.ts` — *"there is nothing to warn about until the refusal exists, and then
  *   the row appears beside it"* — and it is the reason no catalogue row carries a `force`.
+ *   **It sends the list it was drawn from**, and the core discards that and no more: work that
+ *   came since is refused over again, with the list as it is then (#11201).
  * - **And it names it out of the refusal, never out of the preview** (charter-app#182). Once
  *   there has been an attempt, the list above and the words on the button both come from
  *   `refusal.at_risk` — the reading the core made *inside* the delete. The preview is what is
@@ -62,7 +64,8 @@ export function DeleteWorkspace({
   unreadable?: string;
   refusal?: Refused;
   deleting: boolean;
-  onDelete: (force: boolean) => void;
+  /** `null` for the first answer; for the second, the lines the person was shown. */
+  onDelete: (discard: string[] | null) => void;
   onCancel: () => void;
 }) {
   // Cancel has the keyboard as it opens, as every alert dialog's does: this dialog deletes
@@ -96,6 +99,8 @@ export function DeleteWorkspace({
           branch folder made in it, its memory and its todos. There is no undo.
         </p>
       }
+      // What purlis found that nothing else holds, said with it (#11105).
+      alsoDescribedBy={[risky.length > 0 && "delete-workspace-discards"]}
       main={{
         children: deleting ? "Deleting…" : forces ? discarding(risky) : "Delete workspace",
         variant: "danger",
@@ -103,10 +108,16 @@ export function DeleteWorkspace({
         "aria-disabled": deleting || undefined,
         "aria-busy": deleting,
         onPress: () => {
-          if (!deleting) onDelete(forces);
+          if (!deleting) onDelete(forces ? risky.map((risk) => risk.said) : null);
         },
       }}
     >
+      {/* **How much git found, said as it lands** (#11105): it comes after the question opened, and
+          a description that changes then is not announced. The list below says each. */}
+      <span id="delete-workspace-discards" aria-live="polite" className="sr-only">
+        {risky.length > 0 && discardsSaid(risky)}
+      </span>
+
       {/* The three lines below are **about the preview**, so they stop being drawn the moment
           there has been an attempt: after one, what is on screen is the core's own reading and a
           sentence about how the guess was taken is noise at best and a contradiction at worst —
@@ -136,12 +147,12 @@ export function DeleteWorkspace({
       {risky.length > 0 && (
         <>
           <h3 className="ui-text-heading">What purlis would discard</h3>
-          {/* The core's sentences, one per row, and never a count. `svc: 2 unpushed commit(s)` is
-              what a terminal shows and what the refusal repeats — and once there has been a
-              refusal these rows ARE the refusal's own list. */}
+          {/* The core's sentences, one per row, and never a count: they are what a terminal shows
+              and what the refusal repeats — and once there has been a refusal these rows ARE the
+              refusal's own list. A repo can have several, and two may read the same. */}
           <ul className="at-risk" data-testid="at-risk">
-            {risky.map((risk) => (
-              <li key={risk.what}>{risk.said}</li>
+            {risky.map((risk, nth) => (
+              <li key={`${nth} ${risk.said}`}>{risk.said}</li>
             ))}
           </ul>
         </>
@@ -159,6 +170,19 @@ export function DeleteWorkspace({
   );
 }
 
+/** How many of what would be discarded are named aloud, before the rest are only counted. */
+const NAMED_ALOUD = 3;
+
+/** What would be discarded, short enough to hear before answering: how many, and the first few. */
+function discardsSaid(risky: readonly AtRisk[]): string {
+  const names = risky.slice(0, NAMED_ALOUD).map((risk) => risk.what);
+  const more = risky.length - names.length;
+  const where = `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return risky.length === 1
+    ? `purlis would discard the work in ${where}.`
+    : `purlis would discard the work in ${risky.length} places: ${where}.`;
+}
+
 /**
  * What the force button says, and it names what goes rather than saying "anyway".
  *
@@ -173,8 +197,9 @@ export function DeleteWorkspace({
  * button only where there is something to name.
  */
 function discarding(risky: readonly AtRisk[]): string {
-  const names = risky.map((risk) => risk.what).join(", ");
-  return risky.length === 1
+  const each = [...new Set(risky.map((risk) => risk.what))];
+  const names = each.join(", ");
+  return each.length === 1
     ? `Delete it anyway, discarding the work in ${names}`
-    : `Delete it anyway, discarding the work in ${risky.length}: ${names}`;
+    : `Delete it anyway, discarding the work in ${each.length}: ${names}`;
 }
