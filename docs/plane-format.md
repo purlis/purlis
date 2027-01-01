@@ -10040,6 +10040,10 @@ rewritten.
     `since` (epoch seconds, the first failure of the run) and `why` (a sentence fragment, at
     most 600 bytes). The standing says it and the Saving badge shows it; the next look retries,
     and a fetch that succeeds removes it
+  - `waiting`: only while a request is open and the moved target is not brought in because
+    something here is in its way: the sentence saying what, and what to do, at most 600 bytes.
+    The standing says it; a look that brings the target in, or finds the request mergeable,
+    removes it
 
 ### `skills-deleted/<stamp>-<name>/`
 - **Format:** one folder per deleted skill whose delete could not be a commit: one git does not
