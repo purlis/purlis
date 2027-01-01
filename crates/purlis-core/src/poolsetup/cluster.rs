@@ -587,6 +587,17 @@ pub struct Way<'a> {
     pub plugin_dir: Option<&'a std::path::Path>,
 }
 
+/// **How a cluster pool already made reaches its cluster**: by the copy of its kubeconfig's context
+/// that it keeps, as its runner does, whatever a draft says. That copy names each credential plugin
+/// by its whole path, so no folder is named for one.
+pub(super) fn way_of(pool: &crate::runners::ClusterPool) -> Way<'_> {
+    Way {
+        kubeconfig: Some(pool.kubeconfig()),
+        context: Some(pool.context()),
+        plugin_dir: None,
+    }
+}
+
 /// This machine's kubectl, as a [`Way`] reaches a cluster ([`reaching`]).
 #[derive(Debug, Clone)]
 pub struct Reaching {

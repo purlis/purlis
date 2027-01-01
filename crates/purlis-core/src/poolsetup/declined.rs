@@ -10,11 +10,9 @@
 //! status bar. Remote trains A adds the same five as `RemoteState`; each variant here maps 1:1,
 //! so switching is a `From` impl and the wire's names do not change.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 
-use super::{read_choices, runners, write_choices};
+use super::{On, runners, write_choices};
 use crate::runners::Refused;
 
 /// **A pool the add refused, and why**, in the words the person is shown.
@@ -24,7 +22,8 @@ pub struct Declined {
     /// **Where it was asked for**: the machine's route, a cluster's `cluster:<context>`, or empty
     /// for this machine. A pool is a name *there*: a pool of the same name made elsewhere is
     /// another pool, and forgets nothing of this refusal. Empty where a file older than this
-    /// field kept it, which only [`forget_kept`] clears.
+    /// field kept it, which only [`forget_kept`] clears. [`NO_ADDRESS`] where what was typed is no
+    /// address purlis can use, which is never kept.
     #[serde(default)]
     pub on: String,
     pub reason: String,
@@ -75,8 +74,9 @@ pub struct PoolStatus {
 
 /// **Where an add was asked for, as one spelling** (#7191): a route spelled with its socket
 /// (`ssh://me@lab/var/run/docker.sock`) and without (`ssh://me@lab`) is one machine, so a pool
-/// made by `purlis pool add` on one forgets the refusal kept on the other. Anything that is no
-/// route (empty for this machine, `cluster:<context>`) is kept as typed.
+/// made by `purlis pool add` on one forgets the refusal kept on the other. Empty for this machine
+/// and `cluster:<context>` are as they were given; anything else is [`NO_ADDRESS`], never what was
+/// typed.
 #[must_use]
 pub fn place(on: &str) -> String {
     let on = on.trim();
@@ -97,17 +97,40 @@ pub fn place(on: &str) -> String {
     if let Ok(route) = crate::tlsroute::Route::parse(on) {
         return format!("tcp://{}:{}", route.host(), route.port());
     }
-    on.to_owned()
+    if on.is_empty() || on == NO_ADDRESS || on.starts_with("cluster:") {
+        return on.to_owned();
+    }
+    NO_ADDRESS.to_owned()
+}
+
+/// The place of an add asked for at what is no address.
+pub const NO_ADDRESS: &str = "?";
+
+/// Why such an add was refused, in words that say nothing of what was typed.
+const NOT_AN_ADDRESS: &str = "the address it was asked for isn't one purlis can use. Give the \
+     machine as ssh://you@build-box or tcp://build-box:2376.";
+
+impl Declined {
+    /// Leaves out what may be a credential: an address that isn't one, with every word about it,
+    /// and a token in the words Docker or kubectl said.
+    pub(super) fn hold_no_credential(&mut self) {
+        let on = place(&self.on);
+        if on == NO_ADDRESS && self.on != NO_ADDRESS {
+            NOT_AN_ADDRESS.clone_into(&mut self.reason);
+        }
+        self.on = on;
+        self.reason = super::admin::held_free_of_secrets(&self.reason);
+    }
 }
 
 /// The longest a reason is kept: what the person reads, never a log.
 const REASON_MOST: usize = 600;
 
 /// **Keeps that the add of pool `pool`, asked for `on`, was refused**, for `why`, in place of any
-/// earlier refusal. The caller holds [`runners::lock`].
-fn keep_locked(config: &Path, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
-    let on = place(on);
-    let mut choices = read_choices(config)?;
+/// earlier refusal, in the draft it was asked in.
+pub fn keep<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
+    let to = to.into();
+    let mut choices = to.choices()?;
     let mut reason = crate::shown::short(&why.to_string());
     reason.truncate(
         reason
@@ -115,37 +138,32 @@ fn keep_locked(config: &Path, pool: &str, on: &str, why: &Refused) -> Result<(),
             .nth(REASON_MOST)
             .map_or(reason.len(), |(at, _)| at),
     );
-    choices.declined = Some(Declined {
+    let mut declined = Declined {
         pool: pool.to_owned(),
-        on,
+        on: on.to_owned(),
         reason,
-    });
-    write_choices(config, choices)
-}
-
-/// **Keeps that the add of pool `pool`, asked for `on`, was refused**, for `why`.
-pub fn keep(config: &Path, pool: &str, on: &str, why: &Refused) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    keep_locked(config, pool, on, why)
+    };
+    declined.hold_no_credential();
+    choices.declined = Some(declined);
+    write_choices(to.config, choices)
 }
 
 /// **Keeps the refusal of pool `pool`, unless this machine already keeps a pool of that name**: a
 /// name turned away for being taken is no refused pool, and the pool that stands is not Refused.
-/// Whether the name is kept is read under the same lock the refusal is written under.
-pub fn keep_unless_kept(config: &Path, pool: &str, on: &str, why: &Refused) {
-    let _locked = runners::lock(config);
-    let kept = runners::pool_names(config).is_ok_and(|kept| kept.iter().any(|one| one == pool));
+pub fn keep_unless_kept<'a>(to: impl Into<On<'a>>, pool: &str, on: &str, why: &Refused) {
+    let to = to.into();
+    let kept = runners::pool_names(to.config).is_ok_and(|kept| kept.iter().any(|one| one == pool));
     if !kept {
-        let _ = keep_locked(config, pool, on, why);
+        let _ = keep(to, pool, on, why);
     }
 }
 
 /// **Forgets the refusal of pool `pool` asked for `on`**, where one is kept for that very pool:
 /// it was made after all. A pool of another name, or of the same name elsewhere, clears nothing.
-pub fn forget(config: &Path, pool: &str, on: &str) -> Result<(), Refused> {
+pub fn forget<'a>(to: impl Into<On<'a>>, pool: &str, on: &str) -> Result<(), Refused> {
     let on = place(on);
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let to = to.into();
+    let mut choices = to.choices()?;
     if choices
         .declined
         .as_ref()
@@ -154,26 +172,26 @@ pub fn forget(config: &Path, pool: &str, on: &str) -> Result<(), Refused> {
         return Ok(());
     }
     choices.declined = None;
-    write_choices(config, choices)
+    write_choices(to.config, choices)
 }
 
 /// **What an add of pool `pool` on `on` answered, with the pool kept where it was refused**: an
 /// `Err` is kept as the pool's reason and handed back as it was; an add that made the pool
 /// (`was_made`) forgets that pool's refusal. A refusal that can't be kept is not allowed to hide
 /// the first.
-pub fn kept_after<T>(
-    config: &Path,
+pub fn kept_after<'a, T>(
+    to: impl Into<On<'a>>,
     pool: &str,
     on: &str,
     added: Result<T, Refused>,
     was_made: impl Fn(&T) -> bool,
 ) -> Result<T, Refused> {
     match &added {
-        Err(why) => keep_unless_kept(config, pool, on, why),
+        Err(why) => keep_unless_kept(to, pool, on, why),
         // Only an add that made the pool forgets a refusal: one that made nothing (a team's image
         // breaking the contract) leaves what was kept as it was.
         Ok(made) if was_made(made) => {
-            let _ = forget(config, pool, on);
+            let _ = forget(to, pool, on);
         }
         Ok(_) => {}
     }
@@ -182,14 +200,14 @@ pub fn kept_after<T>(
 
 /// **Forgets whatever refusal is kept**, whichever pool it is of: the person forgets the refused
 /// pool from the status bar, where no pool was made to forget by any other way.
-pub fn forget_kept(config: &Path) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn forget_kept<'a>(to: impl Into<On<'a>>) -> Result<(), Refused> {
+    let to = to.into();
+    let mut choices = to.choices()?;
     if choices.declined.is_none() {
         return Ok(());
     }
     choices.declined = None;
-    write_choices(config, choices)
+    write_choices(to.config, choices)
 }
 
 /// **The state of the pool Pool setup keeps**, where it keeps one refused, and only while the

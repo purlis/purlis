@@ -72,6 +72,9 @@ impl Route {
             ));
         };
         let rest = rest.strip_suffix('/').unwrap_or(rest);
+        if crate::sshroute::carries_a_password(text) {
+            return Err(crate::sshroute::PASSWORD_IN_IT.to_owned());
+        }
         if rest.contains('/') || rest.contains('@') {
             return Err(format!(
                 "{} isn't an address Docker's TLS API is reached at: it is tcp://host:port and \
@@ -904,4 +907,4 @@ pub fn engine_holds(
 pub mod pool;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
