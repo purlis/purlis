@@ -189,7 +189,7 @@ function DispatchesIn() {
   const tasks = s.order.map((id) => s.chats[id]).filter((one) => one?.project === s.project && one.from !== undefined).slice(0, 40);
   const here = panesOf(tabOf(s)!.tree);
   return (
-    <Table aria-label="Dispatches" className="pg-table" onRowAction={(key) => openChat(String(key))}>
+    <Table aria-label="Dispatches" className="pg-table pg-tasks" onRowAction={(key) => openChat(String(key))}>
       <TableHeader><TableColumn isRowHeader>Task</TableColumn><TableColumn>State</TableColumn><TableColumn>Given by</TableColumn></TableHeader>
       <TableBody empty="No chat has given another a task.">
         {tasks.map((one) => (

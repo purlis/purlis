@@ -30,7 +30,7 @@ ok((await css('.w-view[data-view="repos"] .calm-fact.calm-fact::before { block-s
 // 3: an act that gives a right looks as it waits, says why a press did not count, at the button, and counts after.
 await run(() => window.settings.put({ open: true, expects: "waits" })); await wait(400);
 await page.locator(".sf-pages").getByText("Sandbox", { exact: true }).first().click(); await wait(60);
-const allow = page.getByRole("button", { name: "Allow on this machine" });
+const allow = page.getByRole("button", { name: "Allow here" });
 const ground = () => allow.evaluate((one) => getComputedStyle(one).backgroundColor);
 await wait(250); const early = await ground(), at = await allow.boundingBox(); await page.mouse.click(at.x + 30, at.y + 12); await wait(120);
 const told = await run(() => { const word = document.querySelector(".n-told"), is = word.getBoundingClientRect(); return { says: word.textContent, x: is.left, y: is.top, over: [...document.querySelectorAll(".sf-row button")].some((one) => { const b = one.getBoundingClientRect(); return b.left < is.right && b.right > is.left && b.top < is.bottom && b.bottom > is.top; }) }; });

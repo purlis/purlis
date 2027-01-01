@@ -113,7 +113,7 @@ export function poolSheets(s: S, name: string, asked: string): Sheet[] {
   if (tab === "overview") {
     const out = outOf(s, pool);
     const todo: RowDef[] = [
-      ...(out.length > 0 ? [plain(id("signed-out"), "Sign-in needed", `${out.join(" and ")} is signed out on this pool, so its chats can't start here.`, <Button onPress={() => show("profiles", id(`profile-${out[0]}`))}>Show profiles</Button>)] : []),
+      ...(out.length > 0 ? [plain(id("signed-out"), "Sign-in needed", `${out.join(" and ")} ${out.length === 1 ? "is" : "are"} signed out on this pool, so its chats can't start here.`, <Button onPress={() => show("profiles", id(`profile-${out[0]}`))}>Show profiles</Button>)] : []),
       ...(olderOn(s, pool) ? [plain(id("holds"), "Holds work", `An older runner holds work that is only there: ${pool.older!.holds[0]}. And ${pool.older!.holds.length - 1} more.`, <Button onPress={() => show("older")}>Show older runners</Button>)] : []),
       ...(newerOn(s, pool) ? [{ id: id("newer"), words: "Update available newer runner image", draw: () => <Update pool={pool} /> }] : []),
     ];

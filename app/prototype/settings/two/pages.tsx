@@ -184,7 +184,7 @@ function Expects() {
       {s.expects === "allowed" ? <Allowed of="expects" again={() => void save({ id: "expects", now: { expects: "not-now" }, was: { expects: "allowed" }, says: "Taken back. No new chat has it.", undoable: false })} /> : (
         <Stays of="expects" css={DECIDE.css}>
           <div className="r2-pair">
-            <Button variant="grants" onPress={() => void allowExpected()}>Allow on this machine</Button>
+            <Button variant="grants" onPress={() => void allowExpected()}>Allow here</Button>
             {s.expects === "waits" && <Stays of="expects" css={DECIDE.css}><Button onPress={() => put({ expects: "not-now", said: "Not now. It stays on this page." })}>Not now</Button></Stays>}
           </div>
         </Stays>

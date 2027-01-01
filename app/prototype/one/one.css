@@ -225,6 +225,12 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .pg-table table { inline-size: 100%; table-layout: fixed; }
 .pg-table :is(th, td) { block-size: var(--h36); padding-block: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: transparent; }
 .pg-table :is(th, td):first-child { inline-size: 50%; }
+/* The column of states is as wide as its longest state; the two names share the rest. */
+.pg-tasks table { table-layout: auto; }
+.pg-tasks :is(th, td):first-child { inline-size: 55%; max-inline-size: 0; }
+.pg-tasks :is(th, td):nth-child(2) { inline-size: 1%; padding-inline-end: var(--d24); }
+.pg-tasks :is(th, td):nth-child(3) { inline-size: 45%; max-inline-size: 0; }
+.pg-tasks .pg-state > span { overflow: visible; }
 
 /* ---- A bad day --------------------------------------------------------------------------------------------- */
 .w-nothing > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
@@ -1127,6 +1133,10 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .pg-state > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; } .pg-state > .calm-shape { flex: none; }
 /* Two answers that do not fit side by side stand one under the other: nothing leaves its column. */
 .sf-control .r2-pair { flex-wrap: wrap; }
+/* A value ends where every other value ends, and its button is last; two answers stand side by side in every row. */
+.sf-control .r2-pair { justify-content: flex-end; margin-inline-start: auto; }
+.sf-control .r2-pair > .sf-said + [data-variant="ghost"]:last-child { margin-inline-end: calc(-1 * var(--d8)); }
+.sf-control .r2-pair:has(> button ~ *, > * > button):not(:has(> .sf-said)) { flex-wrap: nowrap; }
 /* Pages of one thing: segments, here as everywhere. */
 .r2-main [data-scope="page-tabs"][data-part="list"] { display: flex; gap: 0; padding: 2px; border: 0; border-radius: var(--radius-control); background: color-mix(in srgb, var(--text-primary) 6%, var(--ground-back)); }
 .r2-main [data-scope="page-tabs"][data-part="indicator"] { display: none; }
@@ -1152,3 +1162,5 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .n-one .w-answers[data-choices] > [data-scope="button"][data-hovered] { background: var(--step-1); }
 .fw-rest { padding-inline: var(--d16) 0; }
 .fw-rest .pg-file { margin: 0; }
+/* One inset round a list with a page beside it: as far under the pane's edge as from its sides. */
+.w-window .lp > .lp-list.dp-body { padding-block-start: var(--d8); }

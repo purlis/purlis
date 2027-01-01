@@ -39,13 +39,13 @@ async function look(page, facts) {
   const name = await page.evaluate((id) => window.whole.truth(id).branch, ID);
   const merge = await ask({ is: "modal", row: 70, name, chat: ID }), discard = await ask({ is: "modal", row: 71, name, chat: ID });
   const close = (has("loose") || unsent_) && !has("works") && !has("gone") ? await ask({ is: "leave", id: ID }) : "";
-  // "Since you looked" is short: the two that were never in sight stand in it, in sight at once. `hands` looks at that they stand there.
-  const unseen = has("unseen") && !has("back");
+  // In sight is not read: what stands in "Since you looked" is counted until it was in view for a second.
+  const unseen = has("unseen");
   const no = [], must = (says, is) => { if (!is) no.push(says); };
-  const loose = has("loose") && !has("gone"), merged = has("merged"), cut = has("cut"), doubt = merged ? run === "failed" : Boolean(run) || loose || has("later") || cut, unsent = has("comment") || has("words"), files = has("later") ? 1 : FILES;
+  const loose = has("loose") && !has("gone"), merged = has("merged"), cut = has("cut"), doubt = merged ? run === "failed" || run === "skipped" || cut : Boolean(run) || loose || has("later") || cut, unsent = has("comment") || has("words"), files = has("later") ? 1 : FILES;
   must("the head says the verdict", now.head.startsWith(run ? RUNS[run][0] : "npm test passed after the last edit") && now.warn === Boolean(run));
   must("read stands beside it", has("read") === /You read this at 22:17/.test(now.facts) || has("works"));
-  must("a test that lost lines alarms", (cut && !merged && !has("gone")) === /A test lost 4 lines: tax\.test\.ts/.test(now.facts));
+  must("a test that lost lines alarms", (cut && !has("gone")) === /A test lost 4 lines: tax\.test\.ts/.test(now.facts));
   must("after a merge it says where main is", !merged || (/on this Mac\./.test(now.facts) && /main is ahead by \d+/.test(now.facts)));
   must("working stands beside it", has("works") === /It works again/.test(now.facts));
   must("a runner that is gone stands beside it", has("gone") === /Its runner is gone/.test(now.facts));

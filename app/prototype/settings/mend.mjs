@@ -55,7 +55,7 @@ const MENDINGS = [
   ["2 after Allow and Not now too", "page=project.sandbox", async () => {
     await press(row("expects").getByRole("button", { name: "Not now" }));
     await inRow("Not now", "expects");
-    await press(row("expects").getByRole("button", { name: "Allow on this machine" }));
+    await press(row("expects").getByRole("button", { name: "Allow here" }));
     await inRow("Allow", "expects");
   }],
   ["2 after Add too: a host's, a grant's, and Accept", "page=project.sandbox", async () => {
@@ -99,7 +99,7 @@ const MENDINGS = [
     await mine.getByRole("button", { name: /^Changed\. Reset to 8/ }).waitFor();
   }],
   ["5 an Allow is taken back at its row, and does not come back to the hand", "page=project.sandbox", async () => {
-    for (const [id, allow] of [["expects", "Allow on this machine"], ["devops", "Allow again"]]) {
+    for (const [id, allow] of [["expects", "Allow here"], ["devops", "Allow again"]]) {
       await press(row(id).getByRole("button", { name: allow }));
       const had = await asks();
       await press(row(id).getByRole("button", { name: /^Take back/ }));

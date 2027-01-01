@@ -53,7 +53,7 @@ await on("", 1440, 900, async (page, wait) => {
   const at = await page.evaluate(() => { const on = document.activeElement, line = on?.closest("li[data-line]"); return line ? line.outerHTML.slice(0, 200) : null; });
   check("words typed are kept when something else is pressed", kept?.includes("Keep this one"), kept); check("and the keyboard stays where the person pressed", !at, at);
   await page.evaluate(() => window.whole.open("0:9104")); await wait(600);
-  await fw.locator("[data-line]").nth(0).click(); await wait(250); await page.keyboard.type("And this"); await page.keyboard.press("Enter"); await wait(300);
+  await fw.locator("[data-line]").nth(0).click(); await wait(250); await page.keyboard.type("And this"); await page.keyboard.press("Enter"); await wait(900);
   check("after Return it goes back to its line", await page.evaluate(() => !!document.activeElement?.closest("li[data-line]")), null);
   const t = () => page.evaluate(() => window.whole.truth("0:9104").unopened.length), had = await t();
   check("31 files were not opened", had === 31, had);

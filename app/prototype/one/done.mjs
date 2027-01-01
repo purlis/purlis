@@ -56,7 +56,7 @@ await step("failed", async () => {
 });
 await step("41 files", async () => {
   const now = await state(); await shot("9-41-files");
-  check("41 files, 31 of them folded in one line", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("31 generated and lock files").count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
+  check("41 files: 30 generated ones in one line, the lock file beside them", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("30 generated files", { exact: true }).count() === 1 && await fw.locator('section[aria-label="package-lock.json"]').count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(500); const no = await state(); await shot("11-not-merged");
   check("what would surely be refused is said in the line under the field, before any question, and no button changes", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-foot > p").innerText()) && /^Done/.test(no.main) && await fw.getByRole("button", { name: "Merge…" }).count() === 1, no);
   await fw.getByRole("button", { name: "Ask it to fix" }).click(); await wait(400); check("it fills the field and sends nothing", /Merge main into .*then run npm test again/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
