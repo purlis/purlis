@@ -187,6 +187,8 @@ export const READ_BY_RUST = [
   "app/src/ReposView.tracer.json",
   // Core's words test writes the long branch's name that `ExplorerHead.stories` draws (#8804).
   "app/src/aLongBranchNamed.json",
+  // purlis-core's build script reads where a person writes to have Usage data deleted (#10712).
+  "app/src/settings/UsageDataRows.tsx",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
