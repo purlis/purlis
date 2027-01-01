@@ -423,7 +423,7 @@ export const Inbox = memo(function Inbox({
   const parted =
     read === undefined
       ? undefined
-      : withDrafts(read, held, drafts.turnOf, [
+      : withDrafts(read, held, drafts.nthOf, [
           ...(snoozing?.snoozed ?? []),
           ...(cooling?.asks ?? []),
         ]);

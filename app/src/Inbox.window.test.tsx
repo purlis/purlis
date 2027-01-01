@@ -2775,6 +2775,32 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(replyBox()).toHaveValue("Yes");
   });
 
+  it("never goes to a later turn's wait, though the chat says the same words", async () => {
+    const first = { ...QUESTION, turn: 1, last_message: "Done. Anything else?" };
+    const later = { ...first, turn: 2 };
+    const calls = core({ asks_waiting: { asks: [later] } });
+    const { again } = draw([first]);
+    await userEvent.type(replyBox(), "Yes");
+    again([later]);
+
+    const boxes = screen.getAllByRole("textbox", { name: "Reply to steward 6" });
+    expect(boxes.map((box) => (box as HTMLTextAreaElement).value).sort()).toEqual(["", "Yes"]);
+    await userEvent.type(
+      boxes.find((box) => !box.hasAttribute("readonly")) as HTMLElement,
+      "No{Enter}",
+    );
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("No")]));
+  });
+
+  it("is not sent to a later turn the list has not drawn yet", async () => {
+    const calls = core({ asks_waiting: { asks: [{ ...QUESTION, turn: 2 }] } });
+    draw([{ ...QUESTION, turn: 1 }]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+
+    expect(await screen.findByText(MOVED_ON)).toBeTruthy();
+    expect(sent(calls)).toEqual([]);
+  });
+
   it("keeps the words and the reason after a refused send", async () => {
     core({ asks_waiting: { asks: [] } });
     const { again } = draw([QUESTION]);

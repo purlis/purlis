@@ -21,14 +21,14 @@ export type ChatGroup = {
 };
 
 /**
- * **An ask as Asks lists it** (#11265): `turn` sets apart a later wait of the same name from one
+ * **An ask as Asks lists it** (#11265): `nth` sets apart a later wait of the same name from one
  * whose half-written reply is still kept, and `gone` marks that kept one, which nothing sends.
  */
-export type Listed = Shown & { turn?: number; gone?: boolean };
+export type Listed = Shown & { nth?: number; gone?: boolean };
 
 /** The key an ask is known by across reads of its project's list. */
 export const askKey = (ask: Listed) =>
-  `${ask.session}\u0000${ask.ask}${ask.turn === undefined ? "" : `\u0000${ask.turn}`}`;
+  `${ask.session}\u0000${ask.ask}${ask.nth === undefined ? "" : `\u0000${ask.nth}`}`;
 
 /**
  * **The key an ask is known by in Asks, which lists every open project's** (#1921): its own

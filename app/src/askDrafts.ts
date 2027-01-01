@@ -14,27 +14,31 @@ import { askKey, type Listed } from "./inboxRules";
 /** An ask whose box holds words, as it was when the first of them was typed. */
 export type Held = { ask: Listed; gone: boolean };
 
-/** One name for an ask's wait, whichever turn of it. */
-const waitOf = (ask: Shown) => askKey({ ...ask, turn: undefined } as Listed);
+/** One name for an ask's wait, however many of that name there have been. */
+const waitOf = (ask: Shown) => askKey({ ...ask, nth: undefined } as Listed);
 
 const holdsWords = (text: string) => text.trim() !== "";
 
 /**
  * **Whether `now` is still the wait `was` was typed for.** A chat's wait on a reply has one name
- * for every message it says, so a new message is a new wait: words typed for one are never sent
- * as the answer to the next.
+ * after every turn, so the turn tells them apart: words typed for one are never sent as the
+ * answer to the next, even where the chat says the same again. Within a turn, a message read
+ * late is the same wait, and a different one is not.
  */
-export const sameWait = (was: Shown, now: Shown) =>
-  was.session === now.session &&
-  was.ask === now.ask &&
-  (was.source !== "question" || was.last_message == null || was.last_message === now.last_message);
+export const sameWait = (was: Shown, now: Shown) => {
+  if (was.session !== now.session || was.ask !== now.ask) return false;
+  if (was.source !== "question") return true;
+  if ((was.turn ?? null) !== (now.turn ?? null)) return false;
+  const said = was.last_message ?? null;
+  return said === (now.last_message ?? null) || (said === null && was.turn != null);
+};
 
 export function createDrafts() {
   const texts = new Map<string, string>();
   /** The sends on their way, and whether each box was written afresh since. */
   const flights = new Map<string, { sent: string; afresh: boolean }>();
   /** How many of each wait's boxes have gone: a later wait of the same name is a row of its own. */
-  const turns = new Map<string, number>();
+  const counts = new Map<string, number>();
   let held: readonly Held[] = [];
   const readers = new Set<() => void>();
   const write = (ask: Listed, text: string) => {
@@ -75,12 +79,12 @@ export function createDrafts() {
       if (!held.some((one) => !one.gone && keys.has(askKey(one.ask)))) return;
       held = held.map((one) => {
         if (one.gone || !keys.has(askKey(one.ask))) return one;
-        turns.set(waitOf(one.ask), (one.ask.turn ?? 0) + 1);
+        counts.set(waitOf(one.ask), (one.ask.nth ?? 0) + 1);
         return { ...one, gone: true };
       });
       for (const changed of readers) changed();
     },
-    turnOf: (ask: Shown) => turns.get(waitOf(ask)) ?? 0,
+    nthOf: (ask: Shown) => counts.get(waitOf(ask)) ?? 0,
   };
 }
 
@@ -88,13 +92,13 @@ export type Drafts = ReturnType<typeof createDrafts>;
 
 /**
  * **A project's asks, with the ones gone from it whose boxes hold words**: `live`, each stamped
- * with its turn where an earlier wait of its name is kept, and `kept`, marked `gone`. An ask in
+ * with its number where an earlier wait of its name is kept, and `kept`, marked `gone`. An ask in
  * `aside`, snoozed or cooling off, still waits: its words are held, unlisted, until it is back.
  */
 export function withDrafts(
   asks: readonly Shown[],
   held: readonly Held[],
-  turnOf: (ask: Shown) => number,
+  nthOf: (ask: Shown) => number,
   aside: readonly Shown[],
 ): { live: readonly Listed[]; kept: readonly Listed[] } {
   const matched = new Set<Held>();
@@ -102,11 +106,11 @@ export function withDrafts(
     const here = held.filter((one) => waitOf(one.ask) === waitOf(ask));
     const mine = here.find((one) => !one.gone && sameWait(one.ask, ask));
     if (mine !== undefined) matched.add(mine);
-    const turn =
+    const nth =
       mine === undefined
-        ? Math.max(turnOf(ask), ...here.map((one) => (one.ask.turn ?? 0) + 1))
-        : (mine.ask.turn ?? 0);
-    return turn === 0 ? ask : { ...ask, turn };
+        ? Math.max(nthOf(ask), ...here.map((one) => (one.ask.nth ?? 0) + 1))
+        : (mine.ask.nth ?? 0);
+    return nth === 0 ? ask : { ...ask, nth };
   });
   const kept = held
     .filter((one) => !matched.has(one))
