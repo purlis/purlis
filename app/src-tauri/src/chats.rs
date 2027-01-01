@@ -661,6 +661,15 @@ struct ToHear {
     is_let_go: bool,
 }
 
+/// Why a phone reads nothing of a chat ([`Chats::kept_from_a_phone`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeptFromAPhone {
+    /// The project's home has not answered this window yet: it may be read by itself once it has.
+    UntilTheHomeIsHeard,
+    /// It may repeat a value that is not masked.
+    AsItMayRepeatOne,
+}
+
 /// What became of a chat its host named.
 #[derive(Debug, Default, Clone, Copy)]
 struct Named {
@@ -4718,7 +4727,27 @@ impl Chats {
     /// goes on from was, whether it is open or closed. Where any chat of this app was, so may one of
     /// which it cannot be told who it is or what it goes on from.
     pub(crate) fn may_repeat_one_not_masked(&self, session: u32) -> bool {
-        self.is_to_be_heard_of(session) || self.is_marked(session)
+        self.kept_from_a_phone(session).is_some()
+    }
+
+    /// **Why a phone reads nothing of chat `session`**, where that is so ([`Self::may_repeat_one_not_masked`]).
+    /// What is still to be heard is looked at once, and before the marks: a chat is marked before the home is
+    /// said to be heard. Once it was heard nothing waits for it, so a chat it named is kept as a marked one is,
+    /// until what it was named for is settled.
+    pub(crate) fn kept_from_a_phone(&self, session: u32) -> Option<KeptFromAPhone> {
+        let (waits, to_come, given) = {
+            let to_hear = lock(&self.to_hear);
+            let given = to_hear.given.clone();
+            (to_hear.awaits_the_home, to_hear.of_them(), given)
+        };
+        if self.is_marked(session) {
+            return Some(KeptFromAPhone::AsItMayRepeatOne);
+        }
+        if waits {
+            return Some(KeptFromAPhone::UntilTheHomeIsHeard);
+        }
+        self.is_named(session, &to_come, &given.iter().collect::<Vec<_>>())
+            .then_some(KeptFromAPhone::AsItMayRepeatOne)
     }
 
     /// The project's home is asked what it knows: until it answers, any chat may repeat a value this
@@ -4817,12 +4846,7 @@ impl Chats {
         }
     }
 
-    /// Whether what chat `session` may repeat is known only once the home was heard.
-    fn is_to_be_heard_of(&self, session: u32) -> bool {
-        self.may_be_named(&Of::Number(session))
-    }
-
-    /// [`Self::is_to_be_heard_of`], of the chat that words are `of`.
+    /// Whether what the chat that words are `of` may repeat is known only once the home was heard.
     fn may_be_named(&self, of: &Of) -> bool {
         let (to_come, given) = {
             let to_hear = lock(&self.to_hear);

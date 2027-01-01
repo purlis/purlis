@@ -962,9 +962,16 @@ use crate::view::{Limits, Views};
 /// (#10756, D-DISK-13, [`Command::DiskHeld`], [`KNOWS_DISK_HELD`]), with the build outputs in its
 /// branch folders beside them ([`HolderKind::BuildOutputs`]). A host before it refuses the ask
 /// `unknown_command`, which the window reads as not known.
+///
+/// 1.143 has a window say of a chat's screen, a read of it or its conversation that it is kept from the
+/// phone only until the window knows what the chat may show (#10619, ADR 0138 as amended 2026-12-31):
+/// `waits` in [`crate::phones::PhoneScreen::OpenOnYourComputer`], in
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`] and in
+/// [`crate::phones::PhoneConversation::OpenOnYourComputer`]. An older end passes over it, and its phone is
+/// told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 142,
+    minor: 143,
 };
 
 /// The version that first lets a branch folder go once its desktop has fetched its work
