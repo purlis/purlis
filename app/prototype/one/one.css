@@ -1145,3 +1145,10 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-seg:focus-visible, .w-window .w-project-group > .w-project-now:focus-visible { outline-offset: -2px; }
 /* What a row can do is read as easily as its name. */
 .calm-more button, .calm-more svg { color: var(--text-secondary); }
+
+/* A chat's own choices are rows in its own words, set apart by a line at their left: never purlis's buttons (attack 37, S5). */
+.w-window .n-one .w-answers[data-choices] { display: flex; flex-direction: column; align-items: stretch; gap: var(--d4); padding-inline-start: var(--d12); border-inline-start: 2px solid var(--border-strong); }
+.w-window .n-one .w-answers[data-choices] > [data-scope="button"] { justify-content: flex-start; text-align: start; background: transparent; block-size: auto; min-block-size: var(--h28); white-space: normal; padding-inline: var(--d8); }
+.w-window .n-one .w-answers[data-choices] > [data-scope="button"][data-hovered] { background: var(--step-1); }
+.fw-rest { padding-inline: var(--d16) 0; }
+.fw-rest .pg-file { margin: 0; }

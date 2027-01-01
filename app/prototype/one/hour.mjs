@@ -64,7 +64,7 @@ async function live(name, words, answer, more = "") {
   await versions(/^Go back to .*Before "/); const back = await page_(); ok(/You went back at \d\d:\d\d/.test(back.proof) && /no longer in your folder/.test(back.all) && !(await page.locator('.fw [data-is="gone"]').count()), "after Go back the page says so, and shows no red line", back.all.slice(0, 300));
   await page.screenshot({ path: `${shots}/hour-back-${theme}.png` });
   await versions(/^Undo going back/); ok(/changed while this chat worked/.test((await page_()).all), "undone again: the changes are in the folder", (await page_()).all.slice(0, 300));
-  await run(() => window.whole.ask({ is: "modal", row: 16 })); await wait(500); const asks = await run(() => document.querySelector('[role="dialog"], [role="alertdialog"]')?.innerText ?? ""); ok(/Publish notes's whole history/.test(asks), "Publish names the open project", asks.slice(0, 160));
+  await run(() => window.whole.ask({ is: "modal", row: 16 })); await wait(500); const asks = await run(() => document.querySelector('[role="dialog"], [role="alertdialog"]')?.innerText ?? ""); ok(/Publish notes to GitHub\?/.test(asks), "Publish names the open project", asks.slice(0, 160));
   ok(errors.length === 0, "no error on the page", errors); await browser.close();
 }
 { // Text 20 in a small window, with Asks folded.

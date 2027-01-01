@@ -56,7 +56,7 @@ async function look(page, facts) {
   must("Merge is there in every view while something is not in main", has("gone") || run === "failed" || merged !== now.merge);
   must("never in sight stays counted", !unseen || has("works") || /2 of 7 files/.test(has("read") ? now.facts : now.foot));
   must("row and tab wear one mark, a tick only without a doubt", now.mark === (has("works") ? "working" : doubt ? "doubt" : "ended") && now.tab === now.mark && (now.mark !== "doubt" || /done, with a doubt/.test(now.said)));
-  must("the row says each doubt", has("works") || (has("later") ? /1 change not in main/.test(now.row) : merged ? (run === "failed") === /Tests failed, in main/.test(now.row) : ((!run || now.row.toLowerCase().includes(RUNS[run][1].toLowerCase())) && loose === /unsaved work/i.test(now.row) && cut === /a test lost lines/i.test(now.row))));
+  must("the row says each doubt", has("works") || (has("later") ? /1 change not in main/.test(now.row) : merged ? (run === "failed" || run === "skipped" || cut) === /, in main/.test(now.row) : ((!run || now.row.toLowerCase().includes(RUNS[run][1].toLowerCase())) && loose === /not committed/i.test(now.row) && cut === /a test lost lines/i.test(now.row))));
   must("words that were not sent are the next press", !unsent || has("gone") || /^Send/.test(now.main));
   must("no blue on a button that leaves a doubt", !/^Done/.test(now.main) || !doubt || now.blue !== "primary");
   must("a failure keeps its own button", run !== "failed" || has("read") || has("works") || unsent || has("gone") || /what failed|Ask it to fix/.test(now.main));

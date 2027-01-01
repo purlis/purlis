@@ -6,7 +6,7 @@ import { faceOf, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
-import { get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope, heldBack } from "../whole/store";
+import { backIn, foldOver, get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope, heldBack } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
@@ -79,6 +79,8 @@ function agreed(ids: readonly (string | null)[]) {
   for (const id of new Set(ids)) {
     const chat = id === null ? undefined : now[id];
     if (!chat) continue;
+    // Stopped, its question may still be answered: it stays stopped until somebody does.
+    if (chat.doing === "Stopped by you" && chat.state === "idle" && state.asks.some((one) => one.chat === id)) continue;
     if (state.asks.some((one) => one.chat === id)) now[chat.id] = { ...chat, state: "needs", doing: rest[chat.id] ? CASES[rest[chat.id]].head : "Needs you" };
     else if (chat.state === "needs") now[chat.id] = { ...chat, ...(rest[chat.id] && !PLANT ? { state: CASES[rest[chat.id]].state, doing: CASES[rest[chat.id]].head } : stopped !== null && heldBack(get(), chat) ? { state: "idle", doing: "Stopped by you" } : { state: "working", doing: "Thinking" }) };
   }
@@ -155,6 +157,8 @@ export const belongs = (ask: Ask, s: S, scope: Scope) => {
 /** What a scope shows: its own, and above them whatever in the project is about to run out or is grave (150). */
 export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && (urgent(one) || grave(one)))));
 /** What runs out soon in the other projects: the hand counts it, wherever the person is (attack 26). */
+/** ONE COUNT: what needs the person, for the hand, Asks and its heading. */
+export const needsYou = (asks: readonly Ask[], s: S, project = s.project) => asks.filter((one) => one.project === project).length + soonAway(asks, s).length + backIn(s, project).length;
 export const soonAway = (asks: readonly Ask[], s: S): Ask[] => asks.filter((one) => one.project !== s.project && urgent(one)).sort((a, b) => a.until! - b.until!);
 /** The narrowest view that holds all the hand counted here: a press on the hand opens it (189). */
 export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one)) && inScope(state.asks, get(), one).length === inScope(state.asks, get(), "project").length) ?? "project";
@@ -293,6 +297,7 @@ export const openView = (ask: Ask, from: "asks" | "pane") => act(ask, "view", "R
   const other = state.forge.moved === "other";
   const moved = readAgain(ask);
   opened(ask.id);
+  foldOver();
   put((was) => ({ shows: { ask: ask.id, from }, troubles: moved === undefined ? was.troubles : { ...was.troubles, [ask.id]: other ? "The branch moved since you were asked. `ci.yml` has other lines now: they are the ones below." : "main moved since you were asked. The changed lines are the same." } }));
 });
 const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -373,6 +378,9 @@ export function add(ask: Ask) {
 export function finish(id: string, says: string, how: Ended["how"] = "answered", at = here()) {
   const ask = state.asks.find((one) => one.id === id);
   if (!ask) return;
+  const own = ask.chat === null ? undefined : get().chats[ask.chat];
+  // An answer to a chat that was stopped starts it again, and that is said where "Stopped" stood.
+  if (how === "answered" && own?.doing === "Stopped by you" && get().stopped === null && !get().rest[own.id]) setWindow((was) => ({ chats: { ...was.chats, [own.id]: { ...was.chats[own.id], state: "working", doing: "Your answer started it again" } }, result: null }));
   if (how === "answered") hold(at);
   const who = ask.chat === null ? "" : `, ${get().chats[ask.chat]?.name ?? ""}`;
   put((was) => ({

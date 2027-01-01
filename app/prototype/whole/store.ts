@@ -694,3 +694,6 @@ export function tileAll(columns: number) {
   set({ tabs: [...state.tabs.filter((one) => !mine.includes(one)), tab], front: { ...state.front, [`${state.project}/${wsOf(state)}`]: tab.id } });
   say(`${ids.length} chats side by side`, before);
 }
+
+/** A column that lies over the work folds when a page to be read opens: nothing is read through it. */
+export const foldOver = () => { const over = [...document.querySelectorAll<HTMLElement>(".w-side[data-over]")].map((one) => one.dataset.side!); if (over.length) set((now) => ({ shut: { ...now.shut, ...Object.fromEntries(over.map((one) => [one, true])) } })); };

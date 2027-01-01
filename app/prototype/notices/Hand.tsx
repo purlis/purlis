@@ -2,12 +2,12 @@
 import { useEffect, useRef, useState, type ComponentPropsWithRef } from "react";
 import { Hand } from "lucide-react";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
-import { backIn, ends, get, set, showEnd, wsOf } from "../whole/store";
+import { ends, get, set, showEnd, wsOf } from "../whole/store";
 import { PROJECTS } from "../world";
 import { useAll, useLook } from "../whole/ui";
 import { reduced } from "./Act";
 import { goBack, keyTo } from "./place";
-import { inOrder, inScope, narrowest, put, q, soonAway, urgent, useQ } from "./queue";
+import { needsYou, inOrder, inScope, narrowest, put, q, soonAway, urgent, useQ } from "./queue";
 import { Left } from "./Card";
 import { switches } from "./switches";
 
@@ -97,11 +97,13 @@ function useRunsOut(): { id: string; time: string } | null {
   const [now, setNow] = useState<{ id: string; time: string } | null>(null);
   useEffect(() => {
     const look = () => {
-      const s = get(), first = q().asks.filter((one) => urgent(one) && !q().works[one.id]).sort((a, b) => a.until! - b.until!)[0], left = first ? Math.ceil((first.until! - Date.now()) / 1000) : 0;
-      const to = first && left > 0 && !(first.project === s.project && rowInSight(first.id)) ? { id: first.id, time: left < 100 ? `${left} s` : `${Math.round(left / 60)} min` } : null;
+      const s = get(), all = q().asks.filter((one) => urgent(one) && !q().works[one.id]).sort((a, b) => a.until! - b.until!);
+      // The first that is NOT in sight: one in sight says its own time.
+      const first = all.find((one) => !(one.project === s.project && rowInSight(one.id))), left = first ? Math.ceil((first.until! - Date.now()) / 1000) : 0;
+      const to = first && left > 0 ? { id: first.id, time: left < 100 ? `${left} s` : `${Math.round(left / 60)} min` } : null;
       setNow((was) => (was?.id === to?.id && was?.time === to?.time ? was : to));
       // Its beginning was said when it came. Once more near the end, wherever its row is.
-      if (first && left > 0 && left <= 15 && !warned.has(first.id)) { warned.add(first.id); put({ said: `${first.short.replaceAll("`", "")}: it runs out in ${left} seconds` }); }
+      for (const one of all) { const rest = Math.ceil((one.until! - Date.now()) / 1000); if (rest > 0 && rest <= 15 && !warned.has(one.id)) { warned.add(one.id); put({ said: `${one.short.replaceAll("`", "")}: it runs out in ${rest} seconds` }); } }
     };
     look();
     const timer = setInterval(look, 500);
@@ -128,7 +130,7 @@ export function TheHand() {
   const by = new Map<string, number>();
   for (const one of mine) { const ws = one.chat === null ? "This project's setup" : s.chats[one.chat]?.ws ?? ""; by.set(ws, (by.get(ws) ?? 0) + 1); }
   const list = [...by].sort(([a, n], [b, m]) => Number(b === wsOf(s)) - Number(a === wsOf(s)) || m - n);
-  const run = soonAway(all.asks, s), n = mine.length + run.length + backIn(s, s.project).length;
+  const run = soonAway(all.asks, s), n = needsYou(all.asks, s);
   const soon = mine.find((one) => urgent(one)) ?? run[0];
   // Nothing opens by hover (#10903): the hand's tooltip is its name and its key.
   const tip = choices.card === "ask" ? "Asks, ⌘⇧I" : n === 0 ? (far > 0 ? `Nothing here. ${far} in other projects` : "Nothing needs you") : (

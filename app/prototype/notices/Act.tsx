@@ -142,7 +142,7 @@ export function AskAct({ ask, name, says, working = says, done, job, press, unav
     />
   );
 }
-/** How far a slow one is: its seconds from the second one, its step and a way to stop from the tenth. */
+/** How far a slow one is: its step and a way to stop, from the second second. Never its seconds: words that change each second are noise. */
 export function useFar(ask: Ask) {
   const work = useQ().works[ask.id];
   const [, tick] = useState(0);
@@ -154,5 +154,5 @@ export function useFar(ask: Ask) {
   if (!work) return undefined;
   const s = Math.floor((performance.now() - work.since) / 1000);
   const step = [...(work.steps ?? [])].reverse().find(([from]) => s >= from)?.[1];
-  return { work, s, says: s < 2 ? "" : step ? `${step}, ${s} s` : `${s} s`, stop: s >= 10 ? work.stop : undefined };
+  return { work, s, says: s < 2 ? "" : step ?? "Still at it", stop: work.stop };
 }

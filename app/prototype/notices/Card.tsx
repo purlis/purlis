@@ -386,7 +386,7 @@ export function Changes({ ask }: { ask: Ask }) {
       <footer>
         {why && <Trouble says={why} />}
         <AfterStop ask={ask} />
-        {sure ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
+        {sure && all.works[ask.id]?.act !== "yes" ? <OnceMore ask={ask} cancel={() => { setSure(false); hold(); }} /> : (
           <>
             {ask.brief ? <><p className="n-again" data-heard="">Starts a task as reviewer, with reviewer's tools and access.</p><NotYet says={yes.says} waits={waits} missing={missing} /></> : halted ? null : straight && opened && (fresh?.waits && !(left.length > 1) ? (
               <p className="n-again n-unseen">{fresh.lines.length === 1 ? "1 line is" : `${fresh.lines.length} lines are`} new since you read <button type="button" className="n-link" onClick={() => show(fresh.path)}>{fresh.path.split("/").at(-1)}</button>. Push comes once {fresh.lines.length === 1 ? "it was" : "they were"} in view for 2 s.</p>

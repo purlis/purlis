@@ -9,7 +9,8 @@ import { askFor, startWith } from "./dialogs";
 import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, seenOf, send, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { useRead } from "../notices/sight";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unopenedSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -59,20 +60,15 @@ export function FinishedWork({ id }: { id: string }) {
   const files = since ? [...fin.since!, ...now.filter((one) => fin.left?.includes(one.file) && !fin.since!.some((two) => two.file === one.file))] : now;
   const mine = keptOf(id);
   const box = useRef<HTMLDivElement>(null);
-  const [shut, setShut] = useState(mine.shut), [viewed, setViewed] = useState(mine.viewed), [rest, setRest] = useState(false), [whole, setWhole] = useState(false);
+  const [shut, setShut] = useState(mine.shut), [viewed, setViewed] = useState(mine.viewed), [rest, setRest] = useState(false), [made_, setMade] = useState(0), [whole, setWhole] = useState(false);
   const [seen, setSeen] = useState(0), [note, setNote] = useState("");
   const [field, setField] = useState<{ file: string; hunk: string; line: string; from: number; to: number; had?: Comment } | null>(null);
   const [marked, setMarked] = useState<{ hunk: string; from: number; to: number } | null>(null);
   Object.assign(mine, { shut, viewed });
   useEffect(() => { said = setNote; return () => { said = null; }; }, []);
   useLayoutEffect(() => { box.current!.scrollTop = mine.top; }, [mine]);
-  // What was in sight: a file counts once its last line was.
-  useEffect(() => {
-    const root = box.current!;
-    const look = new IntersectionObserver((all) => { for (const one of all) if (one.isIntersecting) seenOf(id).add((one.target as HTMLElement).dataset.end!); setSeen((n) => n + 1); }, { root });
-    for (const one of root.querySelectorAll("[data-end]")) look.observe(one);
-    return () => look.disconnect();
-  }, [mine, id, fin.since, shut, files.map((one) => one.file).join()]);
+  // What was read, by the one reader of "in view": a file counts once every line of it could be read.
+  useRead(box, (name) => seenOf(id).has(name), (names) => { for (const one of names) seenOf(id).add(one); setSeen((n) => n + 1); });
   const fold = (file: string) => setShut((was) => (was.includes(file) ? was.filter((one) => one !== file) : [...was, file]));
   const open = (file: string, hunk: Hunk, from: number, to = from, had?: Comment) => setField({ file, hunk: hunk.id.replace(/s$/, ""), line: hunk.lines[Math.min(from, to)], from: Math.min(from, to), to: Math.max(from, to), had });
 
@@ -99,10 +95,10 @@ export function FinishedWork({ id }: { id: string }) {
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
             : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
   // A second press within a double press goes nowhere: the button says something else by then.
-  const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says === "" || sameSpot(says)) onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
-  const hands = since ? files.length : t.many, unseen = t.unseen.length, waits = notMerged(s);
+  const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says !== "" && !sameSpot(says)) setNote("Not counted. It came just now. Press again."); else onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
+  const hands = since ? files.length : t.many, unseen = t.unseen.length, closed = unopenedSays(t), waits = notMerged(s);
   const last = !next && state !== "new" && state !== "failed" && state !== "asks";
-  const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(t.many, "file")} not in sight yet.`].filter(Boolean).join(" "));
+  const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unseen > 0 && `${unseen} of ${some(t.many, "file")} not read yet.`, fresh && closed && `${closed}.`].filter(Boolean).join(" "));
   void seen;
   // A line about the last press goes with what it spoke of.
   const had = useRef(state);
@@ -140,13 +136,13 @@ export function FinishedWork({ id }: { id: string }) {
   // Beside the verdict, never in its place: every line of these is one fact more.
   const facts: { says: string; warn?: boolean }[] = [
     ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
-    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} never in sight` : ""}.` }] : []),
+    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} never in sight` : ""}${closed ? `, ${closed}` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
-    ...(!fin.gone && t.merged !== "all" ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
+    ...(!fin.gone ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
     ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
   // The tick says that nothing is doubtful, and that what is read was in sight.
-  const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unseen > 0);
+  const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && (unseen > 0 || closed !== ""));
   const hide = t.plant === "read" && !fresh && t.read, head = hide ? { says: `You read this at ${t.read}`, warn: false } : t.proof;
   const leaves = main[0].startsWith("Done");
   const more = [
@@ -197,7 +193,7 @@ export function FinishedWork({ id }: { id: string }) {
                 return (
                   <div key={hunk.id} className="pg-hunk fw-hunk">
                     {hunk.at && <div><span>{hunk.at}</span>{since && fin.sent.filter((two) => two.is === "gone" && two.file === one.file && two.hunk === hunk.id.replace(/s$/, "")).map((two) => <span key={two.id} className="fw-chip" data-is="gone"><MessageSquare aria-hidden="true" /><b>The line is gone</b> {two.says}</span>)}</div>}
-                    <ol className="pg-code">{hunk.lines.map((text, at_) => {
+                    <ol className="pg-code" data-read-part={one.file} data-read-key={`${one.file}\n${hunk.id}\n${hunk.lines.length}`}>{hunk.lines.map((text, at_) => {
                       const sign = text[0] === "+" ? "new" : text[0] === "-" ? "gone" : undefined, no = sign === "gone" ? "" : line++;
                       const here = [...at(fin.comments, one.file, hunk, text), ...(back ? at(fin.sent, one.file, hunk, text) : [])];
                       const writing = field && field.hunk === hunk.id.replace(/s$/, "") && field.file === one.file && field.to === at_;
@@ -206,21 +202,22 @@ export function FinishedWork({ id }: { id: string }) {
                           onPointerDown={down(hunk, at_)} onPointerEnter={over(hunk, at_)} onPointerUp={up(one.file, hunk, at_)}>
                           <i>{no}</i><b aria-hidden="true">{sign === "new" ? "+" : sign === "gone" ? "-" : " "}</b><code>{text.slice(2) || " "}</code>
                           {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
-                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; setField(null); setMarked(null); setTimeout(() => [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }), 20); }} />}
+                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} done={(says, back_) => { keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; setField(null); setMarked(null); if (back_) setTimeout(() => [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }), 20); }} />}
                         </li>
                       );
                     })}</ol>
                   </div>
                 );
               })}
-              {is && <i data-end={one.file} aria-hidden="true" />}
+              
             </section>
           );
         })}
+        {piece.rest && !since && piece.rest.filter(isLock).map((file) => <Made key={file} file={file} />)}
         {piece.rest && !since && (
-          <section className="pg-file" aria-label="Generated and lock files">
-            <h3><button type="button" aria-expanded={rest} onClick={() => setRest(!rest)}><ChevronRight aria-hidden="true" /><span className="fw-gen">{piece.rest.length} generated and lock files</span></button></h3>
-            {rest && <ul className="fw-rest">{piece.rest.map((file) => <li key={file}>{file}</li>)}</ul>}
+          <section className="pg-file" aria-label="Generated files">
+            <h3><button type="button" aria-expanded={rest} onClick={() => setRest(!rest)}><ChevronRight aria-hidden="true" /><span className="fw-gen">{some(piece.rest.filter((one) => !isLock(one)).length, "generated file")}</span></button>{rest && <Button size="sm" variant="ghost" onPress={() => setMade((n) => n + 1)}>Open all</Button>}</h3>
+            {rest && <div className="fw-rest">{piece.rest.filter((one) => !isLock(one)).map((file) => <Made key={`${file}${made_}`} file={file} on={made_ > 0} />)}</div>}
           </section>
         )}
       </div>
@@ -228,15 +225,26 @@ export function FinishedWork({ id }: { id: string }) {
         <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })} />
         <span className="fw-acts" data-tips="below">
           {state === "read" && fin.read && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Undo</Button>}
-          {state === "failed" ? <Button variant="ghost" data-done="" onPress={() => void go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>
-            : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
+          {state === "failed" ? null : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
               : canMerge && !tight && <Button variant="ghost" onPress={merge}>Merge…</Button>}
           {more.length > 0 && <More label="More for this work" groups={[{ rows: more }]} />}
           <Act variant={leaves && t.doubt ? "secondary" : "primary"} data-main="" counts={false} says={main[0]} working={state === "send" && !fin.gone ? "Sending" : main[0]} work={() => go(main[1], main[0])} />
+          {/* At the right edge for every piece: going on is never where a chat is sent back to work. */}
+          {state === "failed" && <Button variant="ghost" data-done="" onPress={() => void go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>}
         </span>
         <p role="status">{under}{refused && !unsent && !note && refused.fix && <> <button type="button" className="n-link" onClick={() => fix(refused.fix!)}>Ask it to fix</button></>}{!note && last && !next && waits.length > 0 && <> <button type="button" className="n-link" onClick={() => set((now_) => ({ find: { ids: waits, says: "Finished, not merged" }, left: { ...now_.left, top: "chats" }, shut: { ...now_.shut, left: false } }))}>{waits.length} not merged</button></>}</p>
       </footer>
     </div>
+  );
+}
+/** A file a program wrote: folded, and not read until it was opened. */
+function Made({ file, on = false }: { file: string; on?: boolean }) {
+  const [open, turn] = useState(on), lines = isLock(file) ? ["    \"node_modules/money\": {", "-     \"version\": \"2.4.0\",", "+     \"version\": \"2.4.1\",", "      \"license\": \"MIT\""] : ["  // Written by the schema. Do not edit.", `- export type Customer = { id: string };`, `+ export type Buyer = { id: string };`];
+  return (
+    <section className="pg-file" aria-label={file}>
+      <h3><button type="button" aria-expanded={open} onClick={() => turn(!open)}><ChevronRight aria-hidden="true" /><span>{file}</span><small>+1 −1</small></button></h3>
+      {open && <div className="pg-hunk fw-hunk"><ol className="pg-code" data-read-part={file} data-read-key={file}>{lines.map((text, n) => <li key={n} data-is={text[0] === "+" ? "new" : text[0] === "-" ? "gone" : undefined}><i /><b aria-hidden="true">{text[0]}</b><code>{text.slice(2)}</code></li>)}</ol></div>}
+    </section>
   );
 }
 /** The agent's own words: two lines, and all of them when asked for. */
@@ -246,12 +254,13 @@ function Says({ text, whole, turn }: { text: string; whole: boolean; turn: () =>
   return <><span ref={box} className="fw-says" data-whole={whole || undefined}>{text}</span>{(cut || whole) && <button type="button" className="n-link" aria-expanded={whole} onClick={turn}>{whole ? "Show less" : "Show all"}</button>}</>;
 }
 /** In the margin, over what is there: no line moves. Closing keeps the words; empty words are no comment. */
-function Write({ was, lines, done }: { was: string; lines: number; done: (says: string) => void }) {
+function Write({ was, lines, done }: { was: string; lines: number; done: (says: string, back: boolean) => void }) {
   const [says, setSays] = useState(was), field = useRef<HTMLTextAreaElement>(null), over = useRef(false);
-  const end = (words: string) => { if (over.current) return; over.current = true; done(words); };
+  // It goes back to its line only after Return, Keep or Escape: a press elsewhere has the keyboard already.
+  const end = (words: string, back = true) => { if (over.current) return; over.current = true; done(words, back); };
   useEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.closest(".fw-write")?.scrollIntoView({ block: "nearest" }); }, []);
   return (
-    <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says); }}>
+    <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says, false); }}>
       <textarea ref={field} rows={2} aria-label={lines > 1 ? `Comment on ${lines} lines` : "Comment on this line"} placeholder={lines > 1 ? `About these ${lines} lines` : "About this line"} value={says} onChange={(event) => setSays(event.target.value)}
         onKeyDown={(event) => { if (event.metaKey) return; if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
       <span>{was && <Button size="sm" variant="ghost" onPress={() => end("")}>Remove</Button>}<Button size="sm" onPress={() => end(says)}>Keep</Button></span>

@@ -233,9 +233,10 @@ addEventListener("pointerdown", () => { mine += 1; }, true);
 /** An ask comes into view from its first line, however large the text is. */
 function reach(to: HTMLElement) {
   const list = to.closest(".n-asks");
-  if (!to.matches("[data-ask], [data-ghost]") || !list) return to.focus({ preventScroll: !byKey });
+  // What gets the keyboard comes into view, always. A terminal scrolls itself.
+  if (!to.matches("[data-ask], [data-ghost]") || !list) { to.focus({ preventScroll: true }); if (!to.closest(".n-term")) to.scrollIntoView({ block: "nearest" }); return; }
   to.focus({ preventScroll: true });
-  if (byKey) to.scrollIntoView({ block: to.offsetHeight > list.clientHeight - 24 ? "start" : "nearest" });
+  to.scrollIntoView({ block: to.offsetHeight > list.clientHeight - 24 ? "start" : "nearest" });
 }
 /** Asked for again until it is there or the person presses anything: what just closed may hand the
  *  keyboard back a moment later. */

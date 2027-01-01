@@ -3,7 +3,7 @@
 import { changedHere, isFolder, mergeApart, textsOf } from "./folder";
 import { branchOf, isBack, worksOn, type Chat } from "./data";
 import type { State } from "../calm/Shape";
-import { frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
+import { foldOver, frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
 
 export type Hunk = { id: string; at: string; from: number; lines: string[] };
 export type Changed = { file: string; /** Why it stands first. */ note?: string; hunks: Hunk[] };
@@ -138,7 +138,7 @@ export const seenOf = (id: string) => { const had = SEEN.get(id) ?? new Set<stri
 export type Truth = {
   id: string; name: string; branch?: string; repo: string; piece: Piece; plant: string | null;
   /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean };
-  works: boolean; unseen: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[];
+  works: boolean; unseen: string[]; /** Generated and lock files nobody opened: a name in sight is no file in sight. */ unopened: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[];
   merged: "no" | "some" | "all"; later: string[]; behind: number; read?: string; gone?: "pushed" | "only"; /** What was on a runner that is gone. */ lost: string[];
   /** The person went back to a version from before it. */ undone: boolean; discarded: boolean;
   /** Something of the work is not as one would wish: the triangle, and no blue button that leaves. */ doubt: boolean;
@@ -158,9 +158,9 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
   const branch = branchOf(chat)?.name, since = isFolder(s) || !branch ? 0 : Object.entries(s.fin).filter(([other, one]) => other !== id && one.merged && (one.tick ?? 0) > (fin.tick ?? 0) && FIVE[other] && five).length;
   return {
     id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state) && !(chat.state === "needs" && s.rest[id]),
-    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
+    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
     merged, later, cut, behind: (fin.upToDate ? 0 : had.newer ?? 0) + since, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
-    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && piece.proof.is === "failed") || (merged === "no" && (proof.warn || unsaved || cut.length > 0))),
+    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || unsaved || cut.length > 0))),
   };
 }
 const names = (all: string[], most = 3) => { const some_ = all.slice(0, most), rest = all.length - some_.length; return rest ? `${some_.join(", ")} and ${rest} more` : some_.length < 2 ? some_.join("") : `${some_.slice(0, -1).join(", ")} and ${some_.at(-1)}`; };
@@ -179,8 +179,13 @@ export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/")
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
   const n = t.piece.proof.n ?? 1, unseen = t.unseen.length, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
-  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", unseen ? `${some(unseen, "file")} not seen` : ""].filter(Boolean);
-  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unseen ? `${unseen} of ${some(t.many, "file")} never in sight` : ""].filter(Boolean), short: short.length ? ` with ${short.join(" and ")}` : "" };
+  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", unseen ? `${some(unseen, "file")} not seen` : "", t.unopened.length ? `${some(t.unopened.length, "file")} not opened` : ""].filter(Boolean);
+  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unseen ? `${unseen} of ${some(t.many, "file")} never in sight` : "", unopenedSays(t)].filter(Boolean), short: short.length ? ` with ${short.join(" and ")}` : "" };
+}
+export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
+export function unopenedSays(t: Truth): string {
+  const locks = t.unopened.filter(isLock), n = t.unopened.length - locks.length;
+  return t.unopened.length ? `${[...locks, ...(n ? [some(n, "generated file")] : [])].join(" and ")} not opened` : "";
 }
 /** What exists nowhere else, first and by name, before a question that destroys it or puts it out of sight. */
 export const looseSays = (t: Pick<Truth, "loose">, then: string) => (t.loose.length ? `${some(t.loose.length, "file")} not committed ${then.replace(/^(goes|stays)/, (one) => (t.loose.length === 1 ? one : one === "goes" ? "go" : "stay"))}: ${names(t.loose)}.` : "");
@@ -192,7 +197,7 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (chat.state !== "ended") return undefined;
   const t = truthOf(s, chat.id);
   if (t.gone === "only") return { says: "Lost with its runner", warn: true };
-  if (t.merged === "all" && t.doubt) return { says: `${t.proof.short}, in main`, warn: true };
+  if (t.merged === "all" && t.doubt) return { says: `${[t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost 4 lines"].filter(Boolean).join(", ").replace(/^./, (one) => one.toUpperCase())}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
   const says = t.doubt ? [t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
   return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
@@ -221,6 +226,7 @@ export function openFinished(id: string) {
   if (!isFinished(s.chats[id])) return;
   if (was !== undefined && was !== id && !isFinished(s.chats[was]) && !s.fin[was]?.read) set({ walk: was });
   putFin(id, { on: "changes", seen: clock() });
+  foldOver();
 }
 
 // ---- Done, next --------------------------------------------------------------------------------------------------------

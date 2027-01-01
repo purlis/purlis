@@ -209,6 +209,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const who = from === "asks" && <Asker ask={ask} />;
   /** A: four lines, always in this order, and one Details under which all the rest is. */
   const four = look === "a";
+  /** What a chat wrote never speaks with purlis's voice: its name comes first, and its choices are rows in its own words. */
+  const own = ask.choices !== undefined;
   const Kind = ICON[ask.kind] ?? MessageCircle;
   const more = face.fold !== undefined || ask.details !== undefined;
   const toggle = () => (open || face.first === undefined || opened ? setOpen(!open) : unfold());
@@ -223,7 +225,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
   return (
     <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-held={isHeld(ask) || undefined} data-rest="" tabIndex={-1}>
-      {look === "c" && who}
+      {(look === "c" || own) && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
         <h3>{from === "asks" && twin(ask) && `${get().chats[ask.chat!].name}: `}{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
@@ -237,7 +239,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       {never && <p className="n-never" data-heard="">{never}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
       {!four && folded}
-      {look !== "c" && who}
+      {look !== "c" && !own && who}
       {four && face.why && <p className="n-why" data-heard="">“{plain(face.why)}”</p>}
       <New ask={ask} />
       {four && read && folded}
@@ -246,7 +248,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>
-          {sure ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : never && !ask.choices ? (
+          {sure && working?.act !== "yes" ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : never && !ask.choices ? (
             <Answers ask={ask}>
               {ask.chat && <Button data-reads="" onPress={() => openChat(ask.chat!)}>Open chat</Button>}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
