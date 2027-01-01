@@ -262,7 +262,7 @@ test("plan does not wait for the gate, and what signs, uploads or publishes runs
     assert.ok(!plan.some((line) => line.startsWith(`    ${key}:`)), `plan has \`${key}:\``);
   }
   assert.equal(value(job("keys"), 4, "needs"), "plan");
-  assert.equal(value(job("build"), 4, "needs"), "[plan, keys]");
+  assert.equal(value(job("build"), 4, "needs"), "[plan, keys, operator-image]");
   const condition = value(job("runner-image"), 4, "if");
   assert.equal(value(job("runner-image"), 4, "needs"), "[gate, plan, keys]");
   for (const [green, publish, runs] of [
@@ -385,6 +385,7 @@ test("every job has a deadline, so a hung one cannot hold the dev builds' group 
     "gate",
     "plan",
     "keys",
+    "operator-image",
     "build",
     "build-signer",
     "sign-macos",
@@ -424,7 +425,8 @@ test("every job has a deadline, so a hung one cannot hold the dev builds' group 
     // is the other: it waits for this commit's `ci`, which took up to 111 minutes on a push to
     // main in the first week of November 2026.
     // `runner-binary-aarch64` is the third: it compiles, then waits for the same `ci` (R2).
-    const most = { build: 150, gate: 150, "runner-binary-aarch64": 150 }[name] ?? 90;
+    // `operator-image` waits up to 100 minutes for a stable release's own operator image.
+    const most = { build: 150, gate: 150, "runner-binary-aarch64": 150, "operator-image": 110 }[name] ?? 90;
     assert.ok(Number.isInteger(minutes) && minutes >= 10 && minutes <= most, `${name}: ${minutes}`);
     minutesOf.set(name, minutes);
   }
