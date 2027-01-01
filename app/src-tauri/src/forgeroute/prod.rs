@@ -527,7 +527,7 @@ impl<'a> Judged<'a> {
         if !pushed.has(chat) {
             return WhoCan::Others;
         }
-        let pushed_the_head = pushed.owner.is_some_and(|owner| {
+        let pushed_the_head = pushed.owner.as_ref().is_some_and(|owner| {
             owner.is_head_owner() && owner.project == self.project_id && owner.chat == chat
         });
         if pushed_the_head && self.the_person_started(chat) {
