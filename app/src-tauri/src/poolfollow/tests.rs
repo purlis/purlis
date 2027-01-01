@@ -1668,8 +1668,8 @@ fn a_pruned_draining_runner_whose_conversations_are_all_carried_stays_unchecked(
 
     let log = std::fs::read_to_string(config.path().join("log")).unwrap();
     assert!(log.contains("--name purlis-runner-first-carry"), "{log}");
-    assert!(!first_is_held(config.path()), "{said:?}");
     assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(!first_is_held(config.path()), "{said:?}");
     assert_eq!(
         not_checked_on(&machine.config, "first"),
         [("first".to_owned(), NotChecked::HomeOnly)]
