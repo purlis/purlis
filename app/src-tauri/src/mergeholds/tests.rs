@@ -344,7 +344,9 @@ impl Project for Fake {
         self.waits_at_record.lock().unwrap().push(waits);
         self.recorded.lock().unwrap().push((chat, stop));
     }
-    fn keep_update(&self, chat: u32, key: String, says: String) {
+    fn keep_update(&self, chat: Option<u32>, key: String, says: String) {
+        // No chat is number 0.
+        let chat = chat.unwrap_or_default();
         self.updates.lock().unwrap().push((chat, key, says));
     }
     fn tell_chat(&self, chat: u32, outcome: Outcome) {
@@ -2749,6 +2751,95 @@ fn a_list_that_does_not_read_is_left_for_the_person_and_read_again() {
         assert_eq!(closed(HEAD), was);
         assert_eq!(closed(MOVED), Some(HeadWaits::Queued));
     }
+}
+
+/// #11212: a request a press queued, or one found queued, that is said not ready at its head is told
+/// to the person, about the chat that asked where it is open. One a chat's merge queued is told from
+/// that merge's line, and one at another head, of another request or not queued is told of nobody.
+#[test]
+fn a_request_no_chats_merge_queued_is_told_to_the_person_as_it_is_said_not_ready() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    let says = |host: &str, number, head: &str| {
+        super::queued_said_not_ready(&project, host, "O/R", number, head);
+        std::mem::take(&mut *project.updates.lock().unwrap())
+    };
+    assert_eq!(says("github.com", 12, HEAD), []);
+
+    let asked = super::Asker {
+        session: Some(4),
+        id: None,
+    };
+    project
+        .holds
+        .queue(&request_at(HEAD), &github(), Some(asked));
+    let said = format!(
+        "Request 12 of `o/r`, queued at `{}`, was said not ready after it was queued. It can still \
+         merge.",
+        &HEAD[..12]
+    );
+    let key = format!("merge-to-check:o/r:12:{HEAD}:ended");
+    assert_eq!(
+        says("github.com", 12, HEAD),
+        [(4, key.clone(), said.clone())]
+    );
+    assert_eq!(says("github.com", 13, HEAD), []);
+    assert_eq!(says("github.com", 12, &"d".repeat(40)), []);
+    assert_eq!(says("gitlab.com", 12, HEAD), []);
+
+    let found = Fake::new();
+    found.holds.queue(&request_at(HEAD), &github(), None);
+    super::queued_said_not_ready(&found, "github.com", "o/r", 12, HEAD);
+    assert_eq!(*found.updates.lock().unwrap(), [(0, key, said)]);
+
+    let carried = Fake::new();
+    let merge = purlis_core::enforcement::CarriedMerge {
+        repo: "github.com/o/r",
+        request: 12,
+        head: HEAD,
+        base: "main",
+        ..Default::default()
+    };
+    assert!(carried.holds.queue_carried(&github(), "01CHAT", &merge));
+    super::queued_said_not_ready(&carried, "github.com", "o/r", 12, HEAD);
+    assert_eq!(*carried.updates.lock().unwrap(), []);
+}
+
+/// #11212: while the list does not read, no request is known not to be in it, so a retarget waits,
+/// open or closed; one that did read is said as queued. Repaired, only the queued one's waits.
+#[test]
+fn a_retarget_waits_while_the_list_of_queued_requests_does_not_read() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    let root = project.root.clone();
+    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    let file = store.file(&root);
+    let good = std::fs::read_to_string(&file).expect("the list");
+    let closed = |number| super::kept_queued(&store, &root, "github.com", 443, "o/r", number);
+    let open = |project: &Fake, number| super::waits_in(project, "github.com", 443, "o/r", number);
+    assert_eq!(closed(13), None);
+    assert_eq!(open(&project, 13), None);
+
+    // One of its two requests reads.
+    let line = good
+        .split_once("\"queued\":[")
+        .and_then(|(_, rest)| rest.strip_suffix("]}"))
+        .expect("its one request");
+    let half = good.replace(line, &format!("{line},{}", line.replace(HEAD, "x")));
+    std::fs::write(&file, half).expect("written");
+    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    assert_eq!(closed(12), Some(MergeWaits::Queued));
+    assert_eq!(open(&project, 12), Some(MergeWaits::Queued));
+    assert_eq!(closed(13), Some(MergeWaits::ListUnread));
+    assert_eq!(open(&project, 13), Some(MergeWaits::ListUnread));
+
+    std::fs::write(&file, &good).expect("repaired");
+    assert_eq!(closed(13), None);
+    assert_eq!(open(&project, 13), None);
+    assert_eq!(open(&project, 12), Some(MergeWaits::Queued));
 }
 
 /// #9491, 4: the request is kept as queued before its ask goes, on a press and on the watch, so

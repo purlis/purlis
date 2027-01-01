@@ -4138,7 +4138,8 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(!running_child_branch(&records, PARENT, CHILD, "task/other"));
     // Only while lineage is allowed, and where no torn record names the child.
     let torn = [("01K6TORN".to_owned(), format!("{{\"id\":\"{CHILD}"))];
-    let other = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
+    let other = [("01K6TORN".to_owned(), WORKED_BY_ANOTHER.to_owned())];
+    let nameless = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
     let under = |allowed, unread: &[(String, String)]| {
         lineage_merges_under(allowed, &records, unread, PARENT, CHILD, CUT)
     };
@@ -4146,6 +4147,7 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(under(true, &other));
     assert!(!under(false, &[]));
     assert!(!under(true, &torn));
+    assert!(!under(true, &nameless), "it may name the child");
     let changed = |change: &dyn Fn(&mut Record)| {
         let mut record = records[0].clone();
         change(&mut record);
@@ -4214,12 +4216,20 @@ fn a_torn_record_that_names_the_child_is_no_lineage() {
     // One that names someone else leaves the child's lineage as it was.
     let other = vec![(
         "01K6TORN000000000000000001".to_owned(),
-        "{\"v\":".to_owned(),
+        WORKED_BY_ANOTHER.to_owned(),
     )];
     assert!(lineage_allows_under(
         true, &records, &other, PARENT, CHILD, CUT
     ));
+    // One cut short before it says whom it names may name the child.
+    let nameless = vec![("01K6TORN2".to_owned(), "{\"v\":".to_owned())];
+    assert!(!lineage_allows_under(
+        true, &records, &nameless, PARENT, CHILD, CUT
+    ));
 }
+
+/// A record cut short after it says it was worked by a chat no test here names.
+const WORKED_BY_ANOTHER: &str = r#"{"v":1,"worker":{"id":"01K6AB0VE00000000000000077"},"task":"#;
 
 #[test]
 fn a_task_with_no_workspace_on_either_side_is_no_lineage() {

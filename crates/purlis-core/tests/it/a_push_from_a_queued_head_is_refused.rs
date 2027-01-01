@@ -291,3 +291,28 @@ fn a_requests_head_is_not_updated_while_the_list_does_not_read() {
     }
     assert!(world.looked_for.lock().unwrap().is_empty());
 }
+
+/// #11212: a retarget refused while the list does not read names the file to the chat it is of, and to
+/// no other caller.
+#[test]
+fn a_retarget_refused_while_the_list_does_not_read_names_the_file() {
+    purlis_core::unsteered!();
+    let world = world(Some(HeadWaits::ListUnread), None);
+    let s = &world.scene;
+    let head = RequestHead::new("PATCH", "api.github.com", 443, "/repos/acme/app/pulls/7");
+    let said = |sentinel: &str| {
+        let sent = headers(Auth::Bearer(sentinel));
+        s.proxy
+            .refused_said(&s.a, &head, &sent, Refusal::RetargetWhileListUnread)
+    };
+    assert_eq!(
+        said(s.a_sentinel.expose()).as_deref(),
+        Some(
+            "purlis can't read its list of requests in a merge queue \
+             (`/data/merge-queued/0a1b.json`), and this request may be in it, so its base was not \
+             changed. Only the person can repair it; tell them so."
+        )
+    );
+    let told = said(s.b_sentinel.expose()).unwrap_or_default();
+    assert!(!told.contains(LIST), "another caller is told no path");
+}

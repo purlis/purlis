@@ -78,6 +78,10 @@ pub enum Refusal {
     /// [`Refusal::RetargetWhileQueued`], where the request's merge ask went and the forge has not
     /// yet answered whether the request was queued since (#9592): it is refused until it does.
     RetargetWhileQueueBeingRead,
+    /// [`Refusal::RetargetWhileQueued`], while purlis's list of queued requests does not read
+    /// (#11212): the request may be in it. What the chat is told names the file
+    /// ([`super::ForgeProxy::refused_said`]).
+    RetargetWhileListUnread,
     /// **A write to a branch from a commit that is the head of a request in a merge queue or
     /// train** (#10670): a push, an update-branch or a rebase. The forge drops the request from its
     /// queue, or lands what nobody vouched for.
@@ -356,6 +360,9 @@ const HEAD_QUEUED_ADVICE: &str = "this branch is at the head of a request in a m
 const HEAD_QUEUE_UNREAD_ADVICE: &str = "this branch was last seen in a merge queue, and the forge doesn't say if it still is, so nothing was sent. The person can let it go in the window.";
 /// What a chat refused [`Refusal::QueueListUnread`] is told where the file has no name to give.
 const QUEUE_LIST_UNREAD_ADVICE: &str = "purlis can't read its list of requests in a merge queue, so nothing was sent. Only the person can repair it; tell them so.";
+/// What a chat refused [`Refusal::RetargetWhileListUnread`] is told where the file has no name to
+/// give.
+const RETARGET_LIST_UNREAD_ADVICE: &str = "purlis can't read its list of requests in a merge queue, and this request may be in it, so its base was not changed. Only the person can repair it; tell them so.";
 
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
@@ -380,6 +387,7 @@ impl Refusal {
             Self::RetargetWhileQueueBeingRead => Some(
                 "purlis is still checking with the forge whether this request is queued, so a chat does not change its base: try again shortly",
             ),
+            Self::RetargetWhileListUnread => Some(RETARGET_LIST_UNREAD_ADVICE),
             Self::HeadQueued => Some(HEAD_QUEUED_ADVICE),
             Self::HeadQueueUnread => Some(HEAD_QUEUE_UNREAD_ADVICE),
             Self::QueueListUnread => Some(QUEUE_LIST_UNREAD_ADVICE),
@@ -1120,6 +1128,9 @@ pub enum MergeWaits {
     /// The request's merge ask went, and the forge has not yet answered whether the request was
     /// queued since (#9592).
     QueueBeingRead,
+    /// The list of queued requests does not read, so whether the request is queued is not known
+    /// (#11212).
+    ListUnread,
 }
 
 impl MergeWaits {
@@ -1130,6 +1141,7 @@ impl MergeWaits {
             MergeWaits::Queued => Refusal::RetargetWhileQueued,
             MergeWaits::QueueUnread => Refusal::RetargetWhileQueueUnread,
             MergeWaits::QueueBeingRead => Refusal::RetargetWhileQueueBeingRead,
+            MergeWaits::ListUnread => Refusal::RetargetWhileListUnread,
         }
     }
 }

@@ -342,7 +342,8 @@ pub(crate) fn queued_at(
 }
 
 /// **Whether request `number` of `repo` on the forge at `host` and `port` is kept as queued for the
-/// project at `root`, which is not open** (#9491): [`MergeHolds::waits_on`] of what `store` keeps.
+/// project at `root`, which is not open** (#9491): [`MergeHolds::waits_on`] of what `store` keeps. A
+/// list that does not read may hold any request it does not show (#11212).
 pub fn kept_queued(
     store: &mergequeued::Store,
     root: &Path,
@@ -351,13 +352,18 @@ pub fn kept_queued(
     repo: &str,
     number: u64,
 ) -> Option<MergeWaits> {
-    store
-        .read(root)
-        .unwrap_or_else(|unread| unread.known)
+    let (kept, otherwise) = match store.read(root) {
+        Ok(kept) => (kept, None),
+        Err(unread) => (unread.known, Some(MergeWaits::ListUnread)),
+    };
+    let listed = kept
         .iter()
         .map(|one| &one.queued)
-        .any(|one| names(&one.key, repo, number) && is_at(&one.on, host, port))
-        .then_some(MergeWaits::Queued)
+        .any(|one| names(&one.key, repo, number) && is_at(&one.on, host, port));
+    if listed {
+        return Some(MergeWaits::Queued);
+    }
+    otherwise
 }
 
 /// Whether `one` is at commit `oid` of `repo` on the forge at `host` and `port`.
@@ -584,9 +590,11 @@ impl MergeHolds {
     /// counts, whatever its host. **A request a press is at the forge for counts** for the whole
     /// press, though its chat has closed or asked again at another head (#9463, #9491), and **so
     /// does one a press or the watch found in a merge queue or train**, until the watch reads that
-    /// it landed or left it.
+    /// it landed or left it. **While the list of those does not read, every request does** (#11212):
+    /// any may be in it.
     pub fn waits_on(&self, host: &str, port: u16, repo: &str, number: u64) -> Option<MergeWaits> {
         let is = |one: &Queued| names(&one.key, repo, number) && is_at(&one.on, host, port);
+        let reads = self.list_reads();
         // In the order a request goes from one to the next: each is recorded in the next before
         // it leaves the last, so none is missed on the way.
         let asked = self.holds.every().iter().any(|one| {
@@ -603,13 +611,11 @@ impl MergeHolds {
         if asked {
             return Some(MergeWaits::Asked);
         }
-        self.queued().iter().find(|one| is(&one.at)).map(|one| {
-            if one.unread >= UNREAD_ROUNDS {
-                MergeWaits::QueueUnread
-            } else {
-                MergeWaits::Queued
-            }
-        })
+        match self.queued().iter().find(|one| is(&one.at)) {
+            Some(one) if one.unread >= UNREAD_ROUNDS => Some(MergeWaits::QueueUnread),
+            Some(_) => Some(MergeWaits::Queued),
+            None => (!reads).then_some(MergeWaits::ListUnread),
+        }
     }
 
     /// The requests found in a merge queue or train (#9463).
@@ -1089,6 +1095,41 @@ pub(crate) fn waits_in(
     waits
 }
 
+/// **Request `number` of `repo` on the forge at `host` was said not ready at `head`** (#11212): where
+/// it is queued there with no merge of a chat's behind it, as the person's own press queues one, the
+/// person has an Update that says so.
+pub(crate) fn queued_said_not_ready(
+    project: &dyn Project,
+    host: &str,
+    repo: &str,
+    number: u64,
+    head: &str,
+) {
+    let on_host = |on: &OnForge| {
+        purlis_core::forge::confirmed::address_of(&on.forge.host)
+            .0
+            .eq_ignore_ascii_case(host)
+    };
+    let queued = project.holds().queued();
+    let Some(one) = queued.iter().find(|one| {
+        one.carried.is_empty()
+            && names(&one.at.key, repo, number)
+            && one.at.key.head.as_str().eq_ignore_ascii_case(head)
+            && on_host(&one.at.on)
+    }) else {
+        return;
+    };
+    let request = purlis_core::enforcement::CarriedMerge {
+        repo: &format!("{host}/{}", one.at.on.path),
+        request: number,
+        head,
+        ..Default::default()
+    };
+    let (key, says) = purlis_core::forge::mergeending::queued_by_no_chat_said_not_ready(&request);
+    let asked = one.chats.iter().find_map(|chat| chat.open_in(project));
+    project.keep_update(asked, key, says);
+}
+
 /// **What waits on commit `oid` of `repo` in `project`** (#10670), as the forge route asks it before a
 /// chat's push or update-branch: [`MergeHolds::waits_on_head`]. A refusal for a request the forge
 /// does not say of tells the window again, as [`waits_in`]'s does.
@@ -1202,9 +1243,9 @@ pub(crate) trait Project {
     }
     /// Writes one stop of chat `chat` into the event log.
     fn record(&self, chat: u32, stop: Stop);
-    /// **Keeps an Update in the Inbox about chat `chat`** (#9463): `key` names it, so one said
-    /// twice is kept once, and `says` is the line. It outlives the ask's row.
-    fn keep_update(&self, chat: u32, key: String, says: String);
+    /// **Keeps an Update in the Inbox about chat `chat`**, or about none that is open (#9463): `key`
+    /// names it, so one said twice is kept once, and `says` is the line. It outlives the ask's row.
+    fn keep_update(&self, chat: Option<u32>, key: String, says: String);
     /// **Tells chat `chat`, on its next turn, the outcome of an Ask of its** (#9463), in
     /// [`purlis_core::askoutcome::Outcome::line`]'s words.
     fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome);
@@ -1378,13 +1419,16 @@ impl Project for Held {
         })
     }
 
-    fn keep_update(&self, chat: u32, key: String, says: String) {
+    fn keep_update(&self, chat: Option<u32>, key: String, says: String) {
         self.tell_question_update(purlis_core::inboxupdates::Update {
             key,
             kind: purlis_core::inboxupdates::Kind::MergeToCheck,
             at: crate::sandboxing::now_secs(),
-            session: Some(chat),
-            chain: self.chats().shown_name(chat).into_iter().collect(),
+            session: chat,
+            chain: chat
+                .and_then(|chat| self.chats().shown_name(chat))
+                .into_iter()
+                .collect(),
             says,
             read: false,
             dismissed: false,
@@ -2614,7 +2658,7 @@ pub(crate) struct Surprise {
 /// row. The chat's next turn is told the merge is not what it asked for ([`Pressed::told`]).
 fn told(project: &dyn Project, session: u32, key: &MergeKey, surprise: &Surprise) {
     project.keep_update(
-        session,
+        Some(session),
         format!(
             "merge-to-check:{}:{}:{}",
             key.repo.as_str(),

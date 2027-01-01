@@ -469,6 +469,50 @@ fn a_queued_request_said_not_ready_is_told_to_the_chat_that_queued_it_and_the_pe
     assert_eq!(world.endings(world.steward), ["queued", "merged"]);
 }
 
+/// #11212: a request the person's own press queued, said not ready since, is told to the person as a
+/// chat's own is, once, and as no merge made without them.
+#[test]
+fn a_request_the_persons_press_queued_said_not_ready_is_told_to_the_person() {
+    let world = Lineage::new(merges_as_the_app_does());
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let (status, said) = world.enqueues(world.steward, &request, &request.head);
+    assert_eq!(
+        (status, world.asked()),
+        (403, vec![world.steward]),
+        "{said}"
+    );
+    world.the_person_merges(world.steward, &request);
+    let entries = world.fake.merge_queue().entries("main");
+    assert_eq!(entries.len(), 1, "the press queued it");
+    world.keeps_no_update();
+
+    let clone = world.held.root().join("workspaces/alpha").join(CLONE);
+    let another = a_chat_as(&world.held, &world.plane.root, Some("steward"), &clone);
+    for _ in 0..2 {
+        let not_ready = purlis_core::forge::requestvouch::Verdict::NotReady;
+        world
+            .says(another, &request, &request.head, not_ready)
+            .expect("it may say so");
+    }
+
+    let kept = world.updates();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        kept[0].says,
+        format!(
+            "Request {} of `acme/app`, queued at `{}`, was said not ready after it was queued. It \
+             can still merge.",
+            request.number,
+            &request.head[..12]
+        )
+    );
+    assert_eq!(json!(kept[0].kind), "merge-to-check");
+    assert_eq!(kept[0].session, Some(world.steward));
+    assert!(world.endings(world.steward).is_empty());
+}
+
 /// R-125: a merge ask that waited as purlis stopped is told to its chat as lost, once, as the project
 /// opens again.
 #[test]

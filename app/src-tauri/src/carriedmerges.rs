@@ -172,13 +172,16 @@ fn is_at(line: &Logged, repo: &str, number: u64, head: &str) -> bool {
 
 /// **Request `number` of `repo` on the forge at `host` was said not ready at `head`** (R-056): where
 /// a chat's merge queued it there and has no last ending, the person has an Update that says so,
-/// and that chat is told. The merge has not ended, so its log gets no line.
+/// and that chat is told. The merge has not ended, so its log gets no line. **One queued with no such
+/// merge**, as by the person's own press, is told to the person alone (#11212).
 pub(crate) fn said_not_ready(held: &Held, host: &str, repo: &str, number: u64, head: &str) {
     let named = format!("{host}/{repo}");
-    for line in unended(held.root()) {
-        if !is_queued(&line) || !is_at(&line, &named, number, head) {
-            continue;
-        }
+    let mut lines = unended(held.root());
+    lines.retain(|line| is_queued(line) && is_at(line, &named, number, head));
+    if lines.is_empty() {
+        return crate::mergeholds::queued_said_not_ready(held, host, repo, number, head);
+    }
+    for line in lines {
         let Some(merge) = merge_of(&line) else {
             continue;
         };

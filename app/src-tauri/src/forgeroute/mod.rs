@@ -3095,6 +3095,10 @@ fn refusal_words(refusal: Refusal) -> &'static str {
             "purlis is still checking whether the request is queued, so its base is not changed \
              from a chat"
         }
+        Refusal::RetargetWhileListUnread => {
+            "purlis can't read its list of requests in a merge queue, and the request may be in it, \
+             so its base is not changed from a chat"
+        }
         Refusal::HeadQueued => {
             "the branch is at the head of a request in a merge queue, so it is not moved from a chat"
         }

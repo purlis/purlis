@@ -2218,8 +2218,9 @@ and its tab says so (#3787).
 - **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing, or with a request that
   names no valid repo, head or base, is **unread** (#10670), never nothing queued: purlis says so in
   the log, uses the requests that do read, and never writes over it. Until the person repairs or
-  deletes it, a chat's push to a branch with an open request is refused, naming the file. purlis
-  reads it again at each such push and each round of the watch.
+  deletes it, a chat's push to a branch with an open request is refused, naming the file, and so is
+  its change of any request's base (#11212). purlis reads it again at each such push or change and
+  each round of the watch.
 - **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
   rebuildable: with its ask gone, nothing else names the request. Never synced and never in a
   plane.

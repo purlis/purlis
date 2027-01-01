@@ -606,10 +606,15 @@ impl ForgeProxy {
         if refusal == Refusal::NoCredential {
             return None;
         }
-        if refusal == Refusal::QueueListUnread {
+        let unread_list: Option<fn(&std::path::Path) -> String> = match refusal {
+            Refusal::QueueListUnread => Some(said::queue_list_unread),
+            Refusal::RetargetWhileListUnread => Some(said::retarget_list_unread),
+            _ => None,
+        };
+        if let Some(says) = unread_list {
             let list = self.queued_heads.as_ref()?.list()?;
             return Some(if self.sentinels.proves(chat, headers) {
-                said::queue_list_unread(&list)
+                says(&list)
             } else {
                 said::UNPROVEN.to_owned()
             });

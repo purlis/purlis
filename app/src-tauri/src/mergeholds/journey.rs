@@ -571,7 +571,7 @@ impl Project for Journey {
     fn record(&self, _chat: u32, stop: Stop) {
         self.recorded.lock().unwrap().push(stop);
     }
-    fn keep_update(&self, _chat: u32, _key: String, _says: String) {}
+    fn keep_update(&self, _chat: Option<u32>, _key: String, _says: String) {}
     fn tell_chat(&self, chat: u32, outcome: purlis_core::askoutcome::Outcome) {
         self.told.lock().unwrap().push((chat, outcome));
     }

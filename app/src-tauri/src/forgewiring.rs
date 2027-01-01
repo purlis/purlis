@@ -1245,7 +1245,15 @@ pub(crate) fn merge_waits_in(
     number: u64,
 ) -> Option<purlis_core::forge::proxy::MergeWaits> {
     match planes.held_at(project) {
-        Some(held) => crate::mergeholds::waits_in(&*held, host, port, repo, number),
+        Some(held) => {
+            let unread = held.merge_holds().list_is_unread();
+            let waits = crate::mergeholds::waits_in(&*held, host, port, repo, number);
+            // A list read again after the person repaired it is watched from here on (#11212).
+            if unread {
+                crate::mergeholds::opened(&Arc::downgrade(&held));
+            }
+            waits
+        }
         None => planes.queued_merges().and_then(|store| {
             crate::mergeholds::kept_queued(store, project, host, port, repo, number)
         }),
