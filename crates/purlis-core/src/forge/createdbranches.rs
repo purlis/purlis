@@ -621,6 +621,12 @@ pub struct Owner {
 }
 
 impl Owner {
+    /// **Whether it is the head owner**: a push through the route stands for it, or a give. The
+    /// person's Allow, and a line with no marker, make none.
+    pub fn is_head_owner(&self) -> bool {
+        self.via == Some(Via::Route) || self.given.is_some()
+    }
+
     /// The tip it left, for a chat that may move the branch from it.
     fn own_tip(self) -> OwnedTip {
         OwnedTip {
@@ -702,6 +708,18 @@ impl Pushes {
         owner_that_stands(text, host, repo_id, branch).map_err(|_| NewestUnread)
     }
 
+    /// **The head owner of `branch`** ([`Owner::is_head_owner`]), for a give: unread as it is for a
+    /// merge, where the branch's newest push can't be told.
+    pub(super) fn head_owner(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Option<Owner>, NewestUnread> {
+        let owner = self.newest_owner(host, repo_id, branch)?;
+        Ok(owner.filter(Owner::is_head_owner))
+    }
+
     /// **What holds the base of the merge of `head` from `chat` of `project_id`** (#10663): the
     /// line that stands for it is any other chat's, a task of this one's included, or it can't be
     /// told whose it is. `None` where it is this chat's own, or no chat's. `name_of` says what a
@@ -779,7 +797,7 @@ impl Pushes {
 }
 
 /// The branch's newest push can't be told ([`Pushes::newest_owner`]).
-struct NewestUnread;
+pub(super) struct NewestUnread;
 
 /// Who the line of `text` that stands for `branch` makes its owner: an error where it is a give
 /// that does not read whole.
@@ -854,6 +872,11 @@ pub struct Pushers {
 }
 
 impl Pushers {
+    /// Every chat with a push line on the branch, standing or not.
+    pub(super) fn chats(&self) -> impl Iterator<Item = &str> {
+        self.chats.iter().map(String::as_str)
+    }
+
     /// Whether chat `chat` has a push line on the branch, standing or not.
     pub fn has(&self, chat: &str) -> bool {
         self.chats.iter().any(|pushed| pushed == chat)

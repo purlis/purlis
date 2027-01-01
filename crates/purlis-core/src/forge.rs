@@ -41,6 +41,7 @@ pub mod accounts;
 pub mod agentidentity;
 pub mod apptoken;
 pub mod backend;
+pub mod branchgive;
 pub mod budget;
 pub mod checks;
 pub mod cli;
