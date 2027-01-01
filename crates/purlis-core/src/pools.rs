@@ -2166,15 +2166,37 @@ fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
     }
 }
 
-/// The newest runner of `kept`'s pool that drains and was made after it, where there is one: the
-/// rows are in the order the runners were made.
-fn newer_draining(config_root: &Path, kept: &Kept) -> Result<Option<String>, Refused> {
-    Ok(runners::draining(config_root)?
+/// **Why `kept`'s conversations wait for a newer older runner's of its pool** (#10753, #10831), and
+/// what the person can do with that one, or `None` where none has to go first. A chat that moved on
+/// with its pool has its later turns on the newer one, and an older copy would stand in their place.
+/// A look and the person's Bring back both ask this, before anything is copied.
+///
+/// One whose conversations are all on the pool's runner now blocks nothing, though it may stay for
+/// work no fetch brings or unchecked ([`carried_homes`]). The newest that may still hold some is
+/// named: the rows are in the order the runners were made.
+fn newer_goes_first(config_root: &Path, kept: &Kept, to: &Kept) -> Result<Option<String>, Refused> {
+    let draining = runners::draining(config_root)?;
+    let carried = carried_homes();
+    let newer = draining
         .iter()
         .rev()
         .take_while(|one| one.name() != kept.name())
-        .find(|one| one.pool() == kept.pool())
-        .map(|one| one.name().to_owned()))
+        .filter(|one| one.pool() == kept.pool())
+        .find(|one| one.held || !carried.contains_key(&carried_between(config_root, one, to)));
+    Ok(newer.map(|newer| {
+        let next = if newer.held {
+            "bring them back or discard them in Devices first"
+        } else {
+            "it goes by itself once its chats have ended and its work is fetched, and if it stays, \
+             let it go in Devices or remove it in Settings › Pools"
+        };
+        format!(
+            "runner {} of pool {} is newer and may hold later turns of the same chats, so its \
+             conversations go first: {next}",
+            newer.name(),
+            newer.pool()
+        )
+    }))
 }
 
 /// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks. A carry no
@@ -2266,22 +2288,21 @@ pub fn carry_conversations(
         return Ok(Carry::Waits(why));
     }
     let still = stands_still(docker, &before)?;
-    let carried_at = (whose.clone(), to.made.container.as_str().to_owned());
+    let carried_at = carried_between(config_root, &before, &to);
     if !before.held && still.is_some() && carried_homes().get(&carried_at) == Some(&still) {
         return Ok(Carry::All { found: 0 });
     }
     // One held is not read by this: its copy finds what it holds.
     if !look_in_its_home(config_root, docker, name, false)? {
+        // One that runs may have a chat yet to write its first turn.
+        if still.is_some() {
+            carried_homes().insert(carried_at, still);
+        }
         return Ok(Carry::All { found: 0 });
     }
-    // **The newest older runner goes first**: a chat that moved on with its pool has its later turns
-    // there, and a copy of an earlier runner's would stand in their place.
-    if let Some(newer) = newer_draining(config_root, &before)? {
-        return Ok(Carry::Waits(format!(
-            "newer runner {newer} of pool {} may hold later turns of the same chats, so its \
-             conversations go first",
-            before.pool()
-        )));
+    // **The newest older runner goes first.**
+    if let Some(why) = newer_goes_first(config_root, &before, &to)? {
+        return Ok(Carry::Waits(why));
     }
     // A held one may have no home left, and a mount would make one.
     let gone = docker.gone(&before.made).map_err(other)?;
@@ -2345,13 +2366,13 @@ pub fn carry_conversations(
     if copied.left == 0 && rule.is_none() && (copied.found > 0 || !now.held) {
         conversation_carries().cleared(&whose);
         released(config_root, docker, &now, &locked)?;
-        if still.is_some() {
-            carried_homes().insert(carried_at, still);
-        }
+        // One that ran had no chat as it was copied, and a draining runner takes none.
+        carried_homes().insert(carried_at, still);
         return Ok(Carry::All {
             found: copied.found,
         });
     }
+    carried_homes().remove(&carried_at);
     if how.hold && !now.held {
         runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     }
@@ -2423,9 +2444,22 @@ fn stands_still(docker: &Docker, kept: &Kept) -> Result<Option<u64>, Refused> {
         .and_then(|ran| ran.finished))
 }
 
-/// The homes whose conversations were carried, each to one runner, and since when each stands
-/// still ([`stands_still`]). In memory: a restart looks at each again.
+/// The homes with no conversation left to carry, each to one runner, and since when each stands
+/// still ([`stands_still`]), `None` for one that ran as it was carried. In memory: a restart looks
+/// at each again.
 type CarriedHomes = std::collections::HashMap<(Whose, String), Option<u64>>;
+
+/// Where [`carried_homes`] keeps what was carried from `from`'s home to `to`: by their containers'
+/// ids, which no other runner ever has.
+fn carried_between(config_root: &Path, from: &Kept, to: &Kept) -> (Whose, String) {
+    (
+        (
+            config_root.to_path_buf(),
+            from.made.container.as_str().to_owned(),
+        ),
+        to.made.container.as_str().to_owned(),
+    )
+}
 
 fn carried_homes() -> std::sync::MutexGuard<'static, CarriedHomes> {
     static CARRIED: std::sync::LazyLock<std::sync::Mutex<CarriedHomes>> =
@@ -2578,7 +2612,8 @@ pub struct BroughtBack {
 /// again, as a link can start it, is stopped first, so nothing changes under the copy: no chat
 /// starts on a draining runner, so a stop ends none. Refused for a runner not held, and, as a carry
 /// of sign-ins is ([`carry_sign_ins`]), where a chat ran on either runner without the sandbox or
-/// they run as different users.
+/// they run as different users. **Refused too while a newer older runner of its pool may hold later
+/// turns of the same chats** ([`newer_goes_first`], #10831), before anything is stopped or copied.
 pub fn bring_back(
     config_root: &Path,
     docker: &Docker,
@@ -2619,6 +2654,9 @@ pub fn bring_back(
             to.name(),
             to.made.runner.user().spelled()
         )));
+    }
+    if let Some(why) = newer_goes_first(config_root, &kept, &to)? {
+        return Err(Refused::Other(why));
     }
     let gone = docker
         .gone(&kept.made)

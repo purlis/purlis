@@ -217,7 +217,7 @@ fn for_a_phone(shown: PhoneConversation) -> Option<Followed> {
             cursor: cursor_for_a_phone(cursor),
             entries: entries_for(entries).collect(),
         },
-        PhoneConversation::OpenOnYourComputer {} => Followed::OpenOnYourComputer {},
+        PhoneConversation::OpenOnYourComputer { waits } => Followed::OpenOnYourComputer { waits },
         PhoneConversation::Refused { why } => Followed::Refused { why },
         PhoneConversation::Gone {} => Followed::Gone {},
     })

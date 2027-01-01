@@ -2209,7 +2209,8 @@ and its tab says so (#3787).
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
   the app's watch of a merge ask finds it there, or **before a chat's enqueue without the person is
   sent** (#10664, #11202), and is written again as a chat is named on it. Such an enqueue goes only
-  once its request is written, and is held for the person where it can't be; its request is taken out
+  once its request is written, and is held for the person where it can't be, or while a chat's push,
+  update-branch or rebase from its `head` is at the forge (#11212); its request is taken out
   again where the forge refuses it, and stays where the forge does not answer.
   It goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
@@ -2220,8 +2221,9 @@ and its tab says so (#3787).
 - **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing, or with a request that
   names no valid repo, head or base, is **unread** (#10670), never nothing queued: purlis says so in
   the log, uses the requests that do read, and never writes over it. Until the person repairs or
-  deletes it, a chat's push to a branch with an open request is refused, naming the file. purlis
-  reads it again at each such push and each round of the watch.
+  deletes it, a chat's push to a branch with an open request is refused, naming the file, and so is
+  its change of any request's base (#11212). purlis reads it again at each such push or change and
+  each round of the watch.
 - **Tier:** Machine, device-bound — what this machine's app saw on the forge, and not
   rebuildable: with its ask gone, nothing else names the request. Never synced and never in a
   plane.

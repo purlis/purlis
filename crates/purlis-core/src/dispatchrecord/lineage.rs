@@ -198,14 +198,14 @@ impl Lineage {
     }
 
     /// Whether every file of the store was read or opened, and none that does not read as a record
-    /// names the chat this was loaded for: whether [`Self::above`]'s *no* is what the store says,
-    /// and not only what it could not.
+    /// names the chat this was loaded for or leaves unsaid which chat worked it: whether
+    /// [`Self::above`]'s *no* is what the store says, and not only what it could not.
     pub fn reads(&self) -> bool {
         self.whole
             && !self
                 .unread
                 .iter()
-                .any(|(_, text)| text.contains(&self.chat))
+                .any(|(_, text)| super::may_be_worked_by(text, &self.chat))
     }
 
     /// **Whether no dispatch in the store started the chat this was loaded for**, and the store says
@@ -273,7 +273,8 @@ impl Lineage {
     pub fn waits_for(&self, open: impl Fn(&str) -> bool) -> WaitsFor {
         let chain = self.asked_by();
         let named = |text: &str| {
-            text.contains(&self.chat) || chain.iter().any(|one| text.contains(&one.id))
+            super::may_be_worked_by(text, &self.chat)
+                || chain.iter().any(|one| text.contains(&one.id))
         };
         let Some(asker) = chain.first() else {
             return WaitsFor::NotKnown;
@@ -369,7 +370,7 @@ impl Lineage {
         if !self.above(parent) {
             let chain = self.asked_by();
             let on_the_way = |text: &str| {
-                text.contains(chat)
+                super::may_be_worked_by(text, chat)
                     || chain
                         .iter()
                         .take_while(|one| one.id != parent)

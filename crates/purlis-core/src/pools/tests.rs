@@ -5942,6 +5942,284 @@ fn a_held_runner_goes_once_its_conversations_are_all_brought_back() {
     assert!(runners::named(config.path(), "first").unwrap().is_none());
 }
 
+/// A pool `first` with two older runners, both stopped in Docker, and a home for each of its three:
+/// `first`, the newer older one and the pool's runner now. The one chat, [`THE_CHAT`], is in the
+/// first's home with one turn, and in the newer one's with the turns `newer_holds`.
+#[cfg(unix)]
+struct TwoOlder {
+    config: tempfile::TempDir,
+    fake: FakeDocker,
+    newer: String,
+    homes: [tempfile::TempDir; 3],
+}
+
+#[cfg(unix)]
+const THE_CHAT: &str =
+    ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e.jsonl";
+
+/// The id of the newer older runner's container: what was carried is kept by it.
+#[cfg(unix)]
+const NEWER_ID: &str = "2eee0000000000000000000000000000000000000000000000000000000000bb";
+
+#[cfg(unix)]
+impl TwoOlder {
+    fn new(newer_holds: Option<&str>) -> TwoOlder {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        let newer = a_pool_draining_since_the_mark(config.path(), &fake);
+        let newest = NEW.replace("fedcba98", "aaaaaaaa");
+        let image = crate::dockerpool::Image::pinned(&newest).unwrap();
+        let now = crate::dockerpool::successor_name("first", &image);
+        let answers = Pinned {
+            device: "01JB0RUNNER0000000000000002".into(),
+            ..successor_answers()
+        };
+        makes(&fake, &now, &newest, &answers);
+        follow(config.path(), &fake.docker(), "first", &image, &desktop()).unwrap();
+        // Made since the mark: a look carries from no other.
+        runners::note_locked(
+            config.path(),
+            &newer,
+            |kept| {
+                kept.made.container = crate::dockerpool::ContainerId::new(NEWER_ID).unwrap();
+                kept.engine = Some("engine-a".to_owned());
+                kept.home_created = Some(HOME_CREATED.to_owned());
+            },
+            &runners::lock(config.path()),
+        )
+        .unwrap();
+        hold(config.path(), "first").unwrap();
+        let homes = [0, 1, 2].map(|_| tempfile::tempdir().unwrap());
+        // Each runner keeps the chat's profile, so its conversation has a place on each.
+        for home in &homes {
+            let profile = home.path().join(".local/share/purlis/profiles/work/config");
+            std::fs::create_dir_all(profile).unwrap();
+        }
+        for (home, turns) in homes.iter().zip([Some("one\n"), newer_holds]) {
+            let Some(turns) = turns else { continue };
+            let at = home.path().join(THE_CHAT);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, turns).unwrap();
+        }
+        let volumes =
+            ["first", &newer, &now].map(|name| format!("purlis-runner-{name}-19f34e7e-home"));
+        fake.has_homes(&[0, 1, 2].map(|at| (volumes[at].as_str(), homes[at].path())));
+        TwoOlder {
+            config,
+            fake,
+            newer,
+            homes,
+        }
+    }
+
+    /// Docker answers for the older runner `name`, stopped, from now on, and its log is emptied.
+    fn answers_for(&self, name: &str) {
+        let (image, id) = if name == "first" {
+            (IMAGE_OF_FIRST, ID)
+        } else {
+            (NEW, NEWER_ID)
+        };
+        makes(&self.fake, name, image, &successor_answers());
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["Id"] = id.into();
+        inspect[0]["State"]["Running"] = false.into();
+        inspect[0]["State"]["FinishedAt"] = "2026-11-01T00:00:00Z".into();
+        self.fake.set("inspect", &inspect.to_string());
+        self.fake.set("containers", &format!("{id}\n"));
+        self.fake.set("log", "");
+    }
+
+    /// **Bring back conversations** pressed on the older runner `name`.
+    fn pressed(&self, name: &str) -> Result<BroughtBack, Refused> {
+        self.answers_for(name);
+        bring_back(self.config.path(), &self.fake.docker(), name, None)
+    }
+
+    /// What a look carries of the older runner `name`.
+    fn looked(&self, name: &str) -> Carry {
+        self.answers_for(name);
+        carry_conversations(self.config.path(), &self.fake.docker(), name, &AS_A_LOOK).unwrap()
+    }
+
+    /// The newer older runner's state in Docker is `state` from now on.
+    fn newer_is(&self, state: serde_json::Value) {
+        self.answers_for(&self.newer);
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["State"] = state;
+        self.fake.set("inspect", &inspect.to_string());
+    }
+
+    /// The press on the earlier runner is refused for the newer one, and nothing is copied.
+    fn waits_for_the_newer(&self) {
+        let before = self.turns_now();
+        let refused = self.pressed("first").unwrap_err().to_string();
+        assert!(refused.contains(&self.newer), "{refused}");
+        assert_eq!(self.turns_now(), before);
+    }
+
+    /// The chat's turns on the pool's runner.
+    fn turns_now(&self) -> Option<String> {
+        std::fs::read_to_string(self.homes[2].path().join(THE_CHAT)).ok()
+    }
+}
+
+/// **Bring back on an earlier older runner never puts an old copy of a chat first** (#10831): with
+/// the same chat on two older runners of a pool, the press on the earlier is refused, naming the
+/// newer, by the rule a look waits by, and nothing is stopped or copied. Once the newer one's
+/// conversations are back, the earlier one's come too, and the chat's later turns are still there.
+#[cfg(unix)]
+#[test]
+fn bringing_back_from_an_earlier_runner_waits_for_a_newer_ones_later_turns() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    hold(two.config.path(), &two.newer).unwrap();
+
+    let pressed = two.pressed("first");
+
+    assert_eq!(two.turns_now(), None, "the old copy is not put first");
+    let refused = pressed.unwrap_err().to_string();
+    assert!(refused.contains(&two.newer), "{refused}");
+    let log = two.fake.file("log");
+    for never in ["container stop", "target=/to", "container rm", "volume rm"] {
+        assert!(!log.contains(never), "{never} in {log}");
+    }
+    assert!(first_kept(two.config.path()).held);
+    let look = two.looked("first");
+    assert!(
+        matches!(&look, Carry::Waits(why) if *why == refused),
+        "one rule: {look:?}, {refused}"
+    );
+
+    for name in [two.newer.as_str(), "first"] {
+        let brought = two.pressed(name).unwrap();
+        assert_eq!((brought.found, brought.left), (1, 0), "{name}");
+        assert_eq!(two.turns_now().as_deref(), Some("one\ntwo\n"), "{name}");
+        assert!(
+            runners::named(two.config.path(), name).unwrap().is_none(),
+            "{name}"
+        );
+    }
+}
+
+/// **The refusal says what the person can do with the newer runner** (#10831), as it may be stuck
+/// itself: one held is brought back or discarded, and one not held, which may not answer or may not
+/// be checked, is let go or removed.
+#[cfg(unix)]
+#[test]
+fn a_press_refused_for_a_newer_runner_says_what_to_do_with_that_one() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+
+    let not_held = two.pressed("first").unwrap_err().to_string();
+    hold(two.config.path(), &two.newer).unwrap();
+    let held = two.pressed("first").unwrap_err().to_string();
+
+    assert!(
+        not_held.contains("let it go in Devices") && not_held.contains("Settings › Pools"),
+        "{not_held}"
+    );
+    assert!(
+        held.contains("bring them back or discard them in Devices"),
+        "{held}"
+    );
+}
+
+/// **A newer runner with nothing left to carry keeps no earlier one waiting** (#10831), though it is
+/// still there, as one kept for work no fetch brings or not checked is: a look carried its
+/// conversations, or found none.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_whose_conversations_are_carried_blocks_no_press_and_no_look() {
+    for (newer_holds, found, then) in [(Some("one\ntwo\n"), 1, "one\ntwo\n"), (None, 0, "one\n")] {
+        for press in [true, false] {
+            let two = TwoOlder::new(newer_holds);
+            assert!(two.pressed("first").is_err(), "not looked at yet");
+            assert_eq!(two.looked(&two.newer), Carry::All { found });
+
+            if press {
+                assert_eq!(two.pressed("first").unwrap().left, 0);
+            } else {
+                assert_eq!(two.looked("first"), Carry::All { found: 1 });
+            }
+
+            assert_eq!(two.turns_now().as_deref(), Some(then));
+            assert!(
+                runners::named(two.config.path(), &two.newer)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+}
+
+/// **A newer older runner of another pool keeps no press waiting** (#10831): a chat's later turns
+/// are only ever on a runner of its own pool.
+#[cfg(unix)]
+#[test]
+fn bringing_back_waits_for_no_runner_of_another_pool() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    runners::note_locked(
+        two.config.path(),
+        &two.newer,
+        |kept| kept.of = Some("other".to_owned()),
+        &runners::lock(two.config.path()),
+    )
+    .unwrap();
+
+    assert_eq!(two.pressed("first").unwrap().left, 0);
+
+    assert_eq!(two.turns_now().as_deref(), Some("one\n"));
+}
+
+/// **A newer runner carried once goes first again when it is held, or when a later carry leaves
+/// something** (#10831): what was noted of it then no longer says that nothing is only there.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_carried_once_goes_first_again_when_held_or_when_some_is_left() {
+    let held = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(held.looked(&held.newer), Carry::All { found: 1 });
+    hold(held.config.path(), &held.newer).unwrap();
+    held.waits_for_the_newer();
+
+    let left = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(left.looked(&left.newer), Carry::All { found: 1 });
+    // It ran again since, and its chat's file went on.
+    std::fs::write(left.homes[1].path().join(THE_CHAT), "one\ntwo\nthree\n").unwrap();
+    left.newer_is(serde_json::json!({ "Running": false, "FinishedAt": "2026-11-02T00:00:00Z" }));
+    let not_held = Carrying {
+        hold: false,
+        ..AS_A_LOOK
+    };
+    let carry = carry_conversations(
+        left.config.path(),
+        &left.fake.docker(),
+        &left.newer,
+        &not_held,
+    )
+    .unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    left.waits_for_the_newer();
+}
+
+/// **An empty home of a newer runner that runs is not taken as carried** (#10831): a chat on it may
+/// not have written its first turn yet.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_that_runs_with_an_empty_home_is_not_taken_as_carried() {
+    let two = TwoOlder::new(None);
+    two.newer_is(serde_json::json!({ "Running": true }));
+    let carry = carry_conversations(
+        two.config.path(),
+        &two.fake.docker(),
+        &two.newer,
+        &AS_A_LOOK,
+    )
+    .unwrap();
+    assert_eq!(carry, Carry::All { found: 0 });
+
+    two.waits_for_the_newer();
+}
+
 /// **Nothing is brought back from or to a runner a chat ran on without the sandbox**, as no
 /// sign-in is carried: the press is refused, and the runner stays held.
 #[test]

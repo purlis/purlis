@@ -152,6 +152,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "got_stuck",
             "hibernated_chats",
             "hide_window",
+            "home_waits",
             "ignore_needs_you",
             "inbox_shown",
             "install_update",

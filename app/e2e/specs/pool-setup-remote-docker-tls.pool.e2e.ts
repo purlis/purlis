@@ -32,7 +32,8 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * fixture. Without it the spec says so and fails: that job always serves one.
  */
 
-const POOL = "scenario-remote-tls";
+// Its own for each try: a retry finds the pool the first try made still there.
+const POOL = `scenario-remote-tls-${process.pid}`;
 /** The runner image, by digest, in the registry inside dind (`tests/remote-docker/up.sh`). */
 const IMAGE = process.env.PURLIS_E2E_REMOTE_POOL_IMAGE ?? "";
 /** dind's client files, as `up.sh` copied them to this machine. */

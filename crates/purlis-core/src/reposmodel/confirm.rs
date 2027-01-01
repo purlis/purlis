@@ -24,21 +24,36 @@ use crate::counts::counted;
 use crate::sweep::sweeper::Seen;
 use crate::sweep::{BranchFate, Folder, Limits};
 
-/// **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
-/// until its own ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub mod clearing;
+
+/// **What a list is asked for** (R-311). `Remove` and `ClearBuildOutputs` are built; each other
+/// is refused by name until its own ticket.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ConfirmAction {
     /// Finished folders alone.
+    #[default]
     Remove,
     PutAway,
+    /// The build outputs of any folder, which stays.
     ClearBuildOutputs,
     MarkDone,
     CanGo,
 }
 
 impl ConfirmAction {
+    /// The refusal of an action not built yet (phase 4 of #7990), in words no window draws; `None`
+    /// for one that is.
+    pub(crate) fn not_built(self) -> Option<String> {
+        match self {
+            Self::Remove | Self::ClearBuildOutputs => None,
+            Self::PutAway | Self::MarkDone | Self::CanGo => {
+                Some(format!("{} is not available yet", self.name()))
+            }
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Remove => "Remove",
@@ -54,6 +69,8 @@ impl ConfirmAction {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConfirmList {
+    /// What it is a list for: the act does this and nothing else.
+    pub action: ConfirmAction,
     /// By workspace, in the model's order; in each, the largest first and unknown sizes last.
     pub goes: Vec<Going>,
     /// By workspace, in the order they were asked.
@@ -199,17 +216,18 @@ fn listed(ws: &str, row: &FolderRow, seen: &Seen) -> Listed {
 }
 
 impl ConfirmList {
-    /// **The list for `action` over the rows `ids` of `ws`** (R-311). An action not built yet
-    /// (phase 4 of #7990) is refused by its name, in words no window draws.
+    /// **The list for `action` over the rows `ids` of `ws`** (R-311); `uses` is what keeps build
+    /// outputs now. An action not built yet (phase 4 of #7990) is refused by its name.
     pub fn preview(
         model: &ReposModel,
         seen: &Seen,
         ws: &str,
         action: ConfirmAction,
         ids: &[String],
+        uses: &clearing::Uses<'_>,
     ) -> Result<Self, String> {
-        if action != ConfirmAction::Remove {
-            return Err(format!("{} is not available yet", action.name()));
+        if let Some(why) = action.not_built() {
+            return Err(why);
         }
         let mut asked: Vec<(&str, &str)> = Vec::new();
         for id in ids {
@@ -223,11 +241,14 @@ impl ConfirmList {
             let (repo, name) = key.split_once('/').unwrap_or(("", key));
             (folder_name(None, Some(name), None), repo.to_owned())
         };
-        Ok(Self::of(
-            model,
-            asked.into_iter().map(|(ws, id)| (ws, id, named(id))),
-            seen,
-        ))
+        let asked = asked.into_iter().map(|(ws, id)| (ws, id, named(id)));
+        Ok(if action == ConfirmAction::ClearBuildOutputs {
+            Self::of(model, asked, (action, &[]), &|ws, row| {
+                clearing::listed(ws, row, seen, uses)
+            })
+        } else {
+            Self::removing(model, asked, seen)
+        })
     }
 
     /// **The first proposal's list** (R-186, R-313): every finished folder of every workspace,
@@ -243,7 +264,7 @@ impl ConfirmList {
                 .filter_map(LeftBehind::going)
                 .map(Listed::Goes),
         );
-        Self::in_order(model, each)
+        Self::in_order(ConfirmAction::Remove, model, each)
     }
 
     /// **This list's rows as they stand now** (R-191), each that changed since marked: one that
@@ -267,7 +288,7 @@ impl ConfirmList {
                     (one.name.clone(), one.repo.clone()),
                 )
             }));
-        let mut now = Self::of(model, was, seen);
+        let mut now = Self::removing(model, was, seen);
         for one in &mut now.goes {
             one.changed = self
                 .going(&one.workspace, &one.id)
@@ -311,12 +332,23 @@ impl ConfirmList {
         format!("at least {bytes} back · {unmeasured}")
     }
 
-    /// The rows `asked`, by workspace and id, each with what to call it where `model` has no
-    /// such row: that one stays.
-    fn of<'a>(
+    /// The list for Remove over the rows `asked`.
+    fn removing<'a>(
         model: &ReposModel,
         asked: impl Iterator<Item = (&'a str, &'a str, (String, String))>,
         seen: &Seen,
+    ) -> Self {
+        let left = (ConfirmAction::Remove, &*seen.left_behind);
+        Self::of(model, asked, left, &|ws, row| listed(ws, row, seen))
+    }
+
+    /// The rows `asked`, by workspace and id, each on the side `listed` puts it, with what to
+    /// call it where `model` has no such row: that one stays, unless it is a branch `left_behind`.
+    fn of<'a>(
+        model: &ReposModel,
+        asked: impl Iterator<Item = (&'a str, &'a str, (String, String))>,
+        (action, left_behind): (ConfirmAction, &[LeftBehind]),
+        listed: &dyn Fn(&str, &FolderRow) -> Listed,
     ) -> Self {
         let rows: HashMap<(&str, &str), &FolderRow> = rows(model)
             .map(|(ws, row)| ((ws, row.id.as_str()), row))
@@ -324,10 +356,9 @@ impl ConfirmList {
         let each = asked
             .map(|(ws, id, (name, repo))| {
                 if let Some(row) = rows.get(&(ws, id)) {
-                    return listed(ws, row, seen);
+                    return listed(ws, row);
                 }
-                let left = seen
-                    .left_behind
+                let left = left_behind
                     .iter()
                     .find(|one| one.ws == ws && one.id().as_deref() == Some(id));
                 match left.and_then(LeftBehind::going) {
@@ -343,10 +374,10 @@ impl ConfirmList {
                 }
             })
             .collect();
-        Self::in_order(model, each)
+        Self::in_order(action, model, each)
     }
 
-    fn in_order(model: &ReposModel, each: Vec<Listed>) -> Self {
+    fn in_order(action: ConfirmAction, model: &ReposModel, each: Vec<Listed>) -> Self {
         let (mut goes, mut stays) = (Vec::new(), Vec::new());
         for one in each {
             match one {
@@ -376,6 +407,7 @@ impl ConfirmList {
             .fold(0.0, |all, one| all + one);
         let unmeasured = goes.iter().filter(|one| one.bytes.is_none()).count();
         Self {
+            action,
             goes,
             stays,
             bytes,

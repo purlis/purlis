@@ -457,7 +457,9 @@ export const commands = {
 	/**
 	 *  **Carries out `list`, as it was shown** (F2.2, R-191): answered at once. Every folder is
 	 *  judged again first: one that changed is kept with its reason, and where something would go
-	 *  that `list` did not show going, nothing is removed and the new list comes back.
+	 *  that `list` did not show going, nothing is removed and the new list comes back. A list for
+	 *  Clear build outputs removes no folder: only those it showed going lose their outputs, and one
+	 *  of a single row is that row's own Clear, refused in words where nothing went (#10750).
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
@@ -1544,6 +1546,13 @@ export const commands = {
 	 *  on `chats-reconnecting`.
 	 */
 	runnerLinkNow: (plane: PlaneId, pool: string) => typedError<null, string>(__TAURI_INVOKE("runner_link_now", { plane, pool })),
+	/**  Whether `plane`'s home was not heard yet, since when and why (#10619). */
+	homeWaits: (plane: PlaneId) => typedError<{
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+} | null, string>(__TAURI_INVOKE("home_waits", { plane })),
 	/**  The fresh runners of `plane` kept now: what the window's Notice starts from. */
 	freshRunnersKept: (plane: PlaneId) => typedError<FreshKept[], string>(__TAURI_INVOKE("fresh_runners_kept", { plane })),
 	/**
@@ -7673,13 +7682,17 @@ export type AnswerSpread = {
 /**
  *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
  *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
- *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing. A Clear build
+ *  outputs removes no row: those that lost some are `cleared`, and one that lost some and kept
+ *  others is in `kept` or `failed` too.
  */
 export type Applied = {
 	removed: InWorkspace[],
 	kept: ([InWorkspace, Reason])[],
 	lines: InWorkspace[],
 	failed: ([InWorkspace, FailWhy])[],
+	/**  The rows whose build outputs went (#10750). Each folder stays. */
+	cleared: InWorkspace[],
 };
 
 /**
@@ -10256,15 +10269,19 @@ export type Commit = {
 };
 
 /**
- *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
- *  until its own ticket.
+ *  **What a list is asked for** (R-311). `Remove` and `ClearBuildOutputs` are built; each other
+ *  is refused by name until its own ticket.
  */
 export type ConfirmAction = 
 /**  Finished folders alone. */
-"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+"remove" | "put_away" | 
+/**  The build outputs of any folder, which stays. */
+"clear_build_outputs" | "mark_done" | "can_go";
 
 /**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
 export type ConfirmList = {
+	/**  What it is a list for: the act does this and nothing else. */
+	action: ConfirmAction,
 	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
 	goes: Going[],
 	/**  By workspace, in the order they were asked. */
@@ -13252,6 +13269,17 @@ export type Hibernation =
 { outcome: "hibernated" } | 
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
+
+/**
+ *  **That a paired phone shows none of a project's chats, until its home was heard** (#10619): what the
+ *  window says where that takes a while.
+ */
+export type HomeWaits = {
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+};
 
 /**  What came of giving a machine a token. */
 export type HostForgeGiven = {

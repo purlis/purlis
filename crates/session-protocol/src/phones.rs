@@ -342,6 +342,10 @@ pub enum PhoneScreen {
         /// (1.137, #10585).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
+        /// Whether it is so only until the window knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// Not sent: larger than a phone is sent.
     TooLarge {},
@@ -369,9 +373,10 @@ impl std::fmt::Debug for PhoneScreen {
                 .field("learned", learned)
                 .finish(),
             Self::Unchanged {} => f.write_str("Unchanged"),
-            Self::OpenOnYourComputer { from_before } => f
+            Self::OpenOnYourComputer { from_before, waits } => f
                 .debug_struct("OpenOnYourComputer")
                 .field("from_before", from_before)
+                .field("waits", waits)
                 .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
@@ -434,6 +439,10 @@ pub enum PhoneRead {
         /// (1.137, #10585).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         from_before: bool,
+        /// Whether it is so only until the window knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
     },
     /// Not sent: larger than [`MOST_READ_BYTES`].
     TooLarge {},
@@ -467,9 +476,10 @@ impl std::fmt::Debug for PhoneRead {
                 .field("rows", &rows.len())
                 .field("earlier", earlier)
                 .finish(),
-            Self::OpenOnYourComputer { from_before } => f
+            Self::OpenOnYourComputer { from_before, waits } => f
                 .debug_struct("OpenOnYourComputer")
                 .field("from_before", from_before)
+                .field("waits", waits)
                 .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
@@ -540,7 +550,12 @@ pub enum PhoneConversation {
     Unchanged {},
     /// Not sent: the window could not be sure every secret in it is masked. It takes the place of a
     /// batch not taken.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether it is so only until the window knows what the chat may show: it may be shown by
+        /// itself then (#10619).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        waits: bool,
+    },
     /// The window cannot send it now, and why. The follow is over.
     Refused { why: String },
     /// The chat, or the run the phone saw, is there no more. The follow is over, and the phone is
@@ -569,7 +584,10 @@ impl std::fmt::Debug for PhoneConversation {
                 .field("entries", &entries.len())
                 .finish(),
             Self::Unchanged {} => f.write_str("Unchanged"),
-            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::OpenOnYourComputer { waits } => f
+                .debug_struct("OpenOnYourComputer")
+                .field("waits", waits)
+                .finish(),
             Self::Refused { why } => f.debug_struct("Refused").field("why", why).finish(),
             Self::Gone {} => f.write_str("Gone"),
         }
