@@ -12,6 +12,8 @@
 //!    and pairs a phone, and nowhere else.
 //! 4. The core names it where a step of setting up is refused, which only tells a fact (#10710):
 //!    the window's process alone hears one.
+//! 5. The service and its address are named in one file, and its key is read as the build is made and
+//!    never as it runs (#10712). So no setting, extension or variable can name another.
 
 use std::path::Path;
 
@@ -93,6 +95,77 @@ fn nothing_but_the_window_names_usage_data() {
         }
     }
     assert!(cli > 10, "the walk missed the purlis binary");
+}
+
+/// Every Rust file that holds `word`, in any case, from the repository's root.
+fn files_naming(word: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for tree in ["crates", "app/src-tauri", "ios"] {
+        rust_files(&root.join(tree), &mut files);
+    }
+    let mut naming: Vec<String> = files
+        .iter()
+        .filter(|file| {
+            let text = std::fs::read_to_string(file).expect("a Rust file");
+            text.to_lowercase().contains(&word.to_lowercase())
+        })
+        .map(|file| {
+            let at = file.strip_prefix(&root).expect("under the root");
+            at.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
+    naming.sort();
+    naming
+}
+
+/// Another service is another adapter and one line of the core: nothing that tells a fact changes.
+#[test]
+fn the_service_is_named_where_it_is_chosen_and_nowhere_a_fact_is_told() {
+    purlis_core::unsteered!();
+    assert_eq!(
+        files_naming(concat!("post", "hog")),
+        [
+            "crates/purlis-core/build/usage_data_key.rs",
+            "crates/purlis-core/src/usagedata.rs",
+            "crates/purlis-core/src/usagedata/tests.rs",
+            "crates/purlis-core/tests/it/a_build_given_the_usage_data_key_needs_a_finished_notice.rs",
+            // This list.
+            "crates/purlis-core/tests/it/usage_data_is_answered_in_the_window_alone.rs",
+            "crates/usage-data/src/lib.rs",
+            "crates/usage-data/src/posthog.rs",
+            "crates/usage-data/tests/it/main.rs",
+            "crates/usage-data/tests/it/posthog_receives_these_bytes.rs",
+        ]
+    );
+    assert_eq!(
+        files_naming(concat!("i.post", "hog.com")),
+        [
+            "crates/usage-data/src/posthog.rs",
+            "crates/usage-data/tests/it/posthog_receives_these_bytes.rs",
+        ]
+    );
+}
+
+#[test]
+fn the_key_is_read_as_the_build_is_made_and_never_as_it_runs() {
+    purlis_core::unsteered!();
+    let key = concat!("PURLIS_USAGE_DATA", "_KEY");
+    assert_eq!(
+        files_naming(key),
+        [
+            // It stops a build; it ships in none.
+            "crates/purlis-core/build.rs",
+            "crates/purlis-core/build/usage_data_key.rs",
+            "crates/purlis-core/src/usagedata.rs",
+        ]
+    );
+    let core = include_str!("../../src/usagedata.rs");
+    assert_eq!(core.matches(key).count(), 1);
+    assert!(core.contains(&format!("option_env!(\"{key}\")")));
+    for at_run_time in ["env::var", "envvar::", "std::env::args"] {
+        assert!(!core.contains(at_run_time), "{at_run_time}");
+    }
 }
 
 /// What hears of a blocked step is set by the app as it starts, and by nothing else: a chat's own
