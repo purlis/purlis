@@ -1149,6 +1149,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pools_pin_changed",
     // A pool's runner with no room (#10752): the Notice is the person's, who alone opens the pool.
     "pools_no_room",
+    // Each pool's disk and the Notice of a low one (#10756): the person's, for the same reason.
+    "pools_disk",
     // The profiles to sign in again on a pool's new runner (#10174): the Notice is the
     // person's, who alone signs in there.
     "pools_sign_in_again",

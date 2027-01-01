@@ -401,7 +401,7 @@ impl OnARunner {
             self.holders.forget();
         } else if at_the_floor {
             // Known by the time a send or a start is refused for it.
-            self.held_by(root);
+            self.held_by(root, false);
         }
         let coming_in = self.coming_in(projects, now);
         // Caches are deleted here and not by the deleting child, which takes a while: a send or a
@@ -1031,8 +1031,29 @@ impl purlis_host::Clears for OnARunner {
 
     fn holders(&self, projects: &Path) -> Option<Vec<purlis_session_protocol::session::Holder>> {
         match std::fs::canonicalize(projects) {
-            Ok(projects) => self.held_by(&projects),
+            Ok(projects) => self.held_by(&projects, false),
             Err(_) => Some(Vec::new()),
+        }
+    }
+
+    fn disk_held(
+        &self,
+        projects: &Path,
+        measure: bool,
+    ) -> purlis_session_protocol::session::DiskHeld {
+        let read = self.with.volume.free(projects).ok();
+        let read = read.filter(|(_, size)| *size > 0);
+        let holders = if measure {
+            std::fs::canonicalize(projects)
+                .ok()
+                .and_then(|projects| self.held_by(&projects, true))
+        } else {
+            self.holders.last()
+        };
+        purlis_session_protocol::session::DiskHeld {
+            free: read.map(|(free, _)| free),
+            size: read.map(|(_, size)| size),
+            holders,
         }
     }
 }

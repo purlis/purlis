@@ -73,7 +73,7 @@ impl Docker {
 
     /// Whether the engine holds `image`, and the bytes it says it holds: `None` only where its list
     /// of images was read and has none of that digest.
-    fn image_held(&self, image: &Image) -> Result<Option<Option<u64>>, Refused> {
+    pub(crate) fn image_held(&self, image: &Image) -> Result<Option<Option<u64>>, Refused> {
         match self.json_or_late(
             &["image", "inspect", image.as_str()],
             "docker image inspect",

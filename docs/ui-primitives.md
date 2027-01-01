@@ -266,7 +266,8 @@ beside the settings set: the one way to draw a standing line in a project's wind
 primitive, only a native element and native buttons (`tabIndex={0}` on each, for #186), so the
 argument above about props being the primitive's own does not apply; its props are the line's
 own words instead. What it adds is a type that refuses a line with no way out: `fixes`, `link`,
-`copy` or `onDismiss`, at least one, and always a `cause`. `at="pane"` draws it in its pane's
+`copy` or `onDismiss`, at least one, and always a `cause`. Only a `quiet` copy of one, on the page
+its way out leads to, may have none (#10756). `at="pane"` draws it in its pane's
 band of warnings, inside the pane above its terminal and never over it (#1647, #3142); the default, `at="inbox"`, lists it
 in the project's Inbox (#1695).
 `Notice.guard.test.ts` fails on a hand-built one. A fix whose press is still on its way

@@ -26,6 +26,8 @@
 //! that were never pushed, which for the one person standing in their own project is the work
 //! they were in the middle of.
 //!
+//! It is a full copy: it has no file in common with the source, and borrows nothing from it.
+//!
 //! The clone's `origin` is then repointed at the SOURCE's own origin, rewritten to HTTPS by
 //! that forge's rule (`planegit::origin_https`) because golden rule 0 is that git talks over
 //! a token and never SSH. Left pointing at the source directory it would look right and fail
@@ -39,9 +41,14 @@
 //! write they did not type is the whole subject of ADR 0035.
 
 use std::path::Path;
+use std::time::Duration;
 
 use super::{Run, first_clone_name, planefile};
 use crate::worktree::git;
+
+/// The most the copy of a folder's repo may take. git says nothing while it copies files, so its
+/// silence cannot be told from being stuck. A history of 5.8 GiB took 33 seconds on a busy Mac.
+const COPY_AT_MOST: Duration = Duration::from_secs(30 * 60);
 
 /// Clone `source` into the plane's first workspace. Returns the exit status, and says
 /// everything it did through `run`. Python's `_clone_first_workspace`.
@@ -107,7 +114,24 @@ pub(super) fn into_workspace(
     // the port is stricter, and it cannot change what git does to any path that is not one.
     // Through the network entry point, as every clone is (#1853): a folder is given no
     // credential and is not listed in the network log.
-    let cloned = git::run_network(root, None, &["clone", "--quiet", "--", &src_arg, &dest_arg]);
+    //
+    // **A full copy of its own**: `--no-hardlinks` copies the files, and `--dissociate` brings in
+    // the commits the folder borrows from another one. A large history takes longer than a
+    // network call is given.
+    let cloned = git::run_network_within(
+        root,
+        None,
+        &[
+            "clone",
+            "--quiet",
+            "--no-hardlinks",
+            "--dissociate",
+            "--",
+            &src_arg,
+            &dest_arg,
+        ],
+        COPY_AT_MOST,
+    );
     let failed = match &cloned {
         Ok(done) if done.ok() => None,
         Ok(done) => Some(done.err.trim().to_owned()),
