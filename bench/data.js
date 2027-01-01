@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798797315534,
+  "lastUpdate": 1798798198610,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95886,6 +95886,48 @@ window.BENCHMARK_DATA = {
             "value": 101.19806750000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.058, 101.079, 101.198, 101.206, 102.230 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0faf162e7f05a2951832c81b49e5d1d160da3d7f",
+          "message": "A retry of the Docker pool scenario starts clean (#11228)\n\n* A retry of the Docker pool scenario starts clean\n\nConnect lists the person's machines after its page is drawn. The walk took a\npage with no list yet for one that never has any, picked nothing, and waited\n20 s for an address box the list had since hidden. It now chooses Another\nmachine and types the address until the page has kept it, and a walk to a\nnamed machine waits for it to be listed.\n\nThe next walk began under the Settings the failed one left, so the strip's own\nEmpty tab, drawn as Settings went, counted as a tab it added. A walk now leaves\nSettings first. Each try of the spec names its own pools, since the retry finds\nthe first try's still there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The other Docker and Podman pool specs name a pool per try too\n\nA retry of any of them met the pool its first try made, as the SSH walk's did.\nThe cluster spec keeps its name: its retry stops earlier, at the install its\nfirst try finished.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T08:05:38Z",
+          "tree_id": "21d3e64d6f248a8b6497e9c617ed2ed08f6866ff",
+          "url": "https://github.com/purlis/purlis/commit/0faf162e7f05a2951832c81b49e5d1d160da3d7f"
+        },
+        "date": 1798798174365,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.575585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.573, 0.575, 0.576, 0.577, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3582565,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.291, 16.342, 16.358, 16.400, 16.472 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.00515899999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.214, 100.570, 101.005, 101.836, 102.976 ms"
           }
         ]
       }
