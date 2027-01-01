@@ -651,15 +651,9 @@ fn kept_commit(clone: &Path, line: &Line) -> Result<(), RestoreStop> {
     }
 }
 
-/// What step 3 decided: whether Restore makes the branch, and whether its tip moved.
-struct Plan {
-    makes_branch: bool,
-    tip_moved: bool,
-}
-
 /// **Step 3's checks, in git**: nothing at the place, the branch open nowhere and not taken, the
-/// commit kept, the disk with room. Nothing is written.
-fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, RestoreStop> {
+/// commit kept, the disk with room. Nothing is written. Answers whether Restore makes the branch.
+fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<bool, RestoreStop> {
     let mut rows = listing(clone)?;
     // git's record of a folder that is no longer at the place is not a folder there: the
     // checkout clears it first ([`worktree::readd`]).
@@ -669,7 +663,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
             name: line.piece.clone(),
         });
     }
-    let plan = match &line.branch {
+    let makes_branch = match &line.branch {
         Some(branch) => {
             if let Some(row) = rows
                 .iter()
@@ -686,10 +680,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                 Some(tip)
                     if line.fate == BranchFate::Kept || tip.eq_ignore_ascii_case(&line.sha) =>
                 {
-                    Plan {
-                        makes_branch: false,
-                        tip_moved: !tip.eq_ignore_ascii_case(&line.sha),
-                    }
+                    false
                 }
                 Some(_) => {
                     return Err(RestoreStop::BranchTaken {
@@ -698,19 +689,13 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                 }
                 None => {
                     kept_commit(clone, line)?;
-                    Plan {
-                        makes_branch: true,
-                        tip_moved: false,
-                    }
+                    true
                 }
             }
         }
         None => {
             kept_commit(clone, line)?;
-            Plan {
-                makes_branch: false,
-                tip_moved: false,
-            }
+            false
         }
     };
     let (free, _) = with.volume.free(clone).map_err(unreadable)?;
@@ -725,7 +710,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
             needs: line.checkout_bytes,
         });
     }
-    Ok(plan)
+    Ok(makes_branch)
 }
 
 /// A line of `line`'s restore record, appended.
@@ -805,21 +790,19 @@ fn cut_again(
     cut: &dyn Fn(Point) -> bool,
 ) -> Result<Restored, RestoreStop> {
     let clone = clone_of(with.plane, line)?;
-    let plan = plan(with, &clone, line)?;
+    let makes_branch = plan(with, &clone, line)?;
     record(
         records,
         line,
         RestoreStep::Restoring {
             ts: with.now.to_string(),
-            makes_branch: plan.makes_branch,
+            makes_branch,
         },
     )?;
     if cut(Point::Restoring) {
         return Err(cut_short());
     }
-    if plan.makes_branch
-        && let Some(branch) = &line.branch
-    {
+    if makes_branch && let Some(branch) = &line.branch {
         // Create-only: the old value all zeros refuses a name taken since step 3.
         let zeros = "0".repeat(line.sha.len());
         let made = git::run(
@@ -855,7 +838,7 @@ fn cut_again(
         if stands(&line.path).unwrap_or(true) {
             tracing::warn!("purlis: a Restore's checkout stopped after its folder: {refused}");
             let folder = format!("the folder `{}`", name_said(&line.piece));
-            let left = match (&line.branch, plan.makes_branch) {
+            let left = match (&line.branch, makes_branch) {
                 (Some(branch), true) => {
                     format!("{folder} and the branch `{}`", name_said(branch))
                 }
@@ -863,7 +846,7 @@ fn cut_again(
             };
             return Err(RestoreStop::Partway { left });
         }
-        if plan.makes_branch
+        if makes_branch
             && let Some(branch) = &line.branch
             && !unmake_branch(&clone, line, branch)
         {
