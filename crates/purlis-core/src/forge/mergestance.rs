@@ -855,6 +855,7 @@ template = \"watch\"\n",
                 away: false,
                 chat: None,
                 teller: Arc::new(TellsNobody),
+                for_a_task: Box::new(|| false),
             },
         );
         commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
@@ -888,6 +889,7 @@ template = \"watch\"\n",
                     away: false,
                     chat: None,
                     teller: Arc::new(TellsNobody),
+                    for_a_task: Box::new(|| false),
                 },
             )
         };
