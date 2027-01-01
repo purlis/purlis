@@ -1395,6 +1395,7 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
   const { drafts, text, setText, busy, refusal: said } = useDraft(ask);
   const box = useRef<HTMLTextAreaElement>(null);
   const who = chainSaid(ask.chain);
+  const [copied, copy] = useCopy();
   const send = () => {
     const bytes = replyBytes(text);
     if (bytes === undefined || drafts.busy(ask) || ask.gone) return;
@@ -1484,9 +1485,10 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
       {(said !== undefined || kept) && (
         <p className="inbox-refused" role="status">
           {said ?? GONE_REPLY}
+          {kept && copied !== undefined && ` ${copied}`}
         </p>
       )}
-      {kept && <KeptWords text={text} onDiscard={() => drafts.write(ask, "")} />}
+      {kept && <KeptWords onCopy={() => copy(text)} onDiscard={() => drafts.write(ask, "")} />}
     </Form>
   );
 }
@@ -1532,6 +1534,7 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: s
     },
   });
   const { asked, text, setText, sending, refused, setRefused, send, box } = answering;
+  const [copied, copy] = useCopy();
   const kept = ask.gone === true && !sending;
   // A kept box is drawn whatever the task asks now: its words are for a question that closed.
   if (ask.gone !== true) {
@@ -1587,9 +1590,10 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: s
       {(refused !== undefined || kept) && (
         <p className="inbox-refused" role="status">
           {kept ? (refusal ?? CLOSED_QUESTION) : refused}
+          {kept && copied !== undefined && ` ${copied}`}
         </p>
       )}
-      {kept && <KeptWords text={text} onDiscard={() => drafts.write(ask, "")} />}
+      {kept && <KeptWords onCopy={() => copy(text)} onDiscard={() => drafts.write(ask, "")} />}
     </Form>
   );
 }
@@ -1602,15 +1606,31 @@ export const GONE_REPLY =
 export const CLOSED_QUESTION =
   "This question is closed, so your answer can't be sent. What you typed is kept.";
 
+/** What a kept box says once its words are on the clipboard, and where they are not. */
+export const COPIED = "The text is on the clipboard.";
+export const NOT_COPIED = "purlis could not copy the text. Select it and copy it from here.";
+
+/** Puts text on the clipboard, and what came of it. */
+function useCopy(): [string | undefined, (text: string) => void] {
+  const [copied, setCopied] = useState<string>();
+  const copy = (text: string) => {
+    setCopied(undefined);
+    const put = navigator.clipboard?.writeText(text);
+    if (put === undefined) return setCopied(NOT_COPIED);
+    void put.then(
+      () => setCopied(COPIED),
+      () => setCopied(NOT_COPIED),
+    );
+  };
+  return [copied, copy];
+}
+
 /** **The ways out of a box that can no longer be sent** (#11265): copy its words, or throw them
  *  away. */
-function KeptWords({ text, onDiscard }: { text: string; onDiscard: () => void }) {
+function KeptWords({ onCopy, onDiscard }: { onCopy: () => void; onDiscard: () => void }) {
   return (
     <ButtonRow size="sm">
-      <Button
-        size="sm"
-        onPress={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
-      >
+      <Button size="sm" onPress={onCopy}>
         Copy
       </Button>
       <Button size="sm" variant="ghost" onPress={onDiscard}>

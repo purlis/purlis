@@ -9,6 +9,8 @@ import {
   ALLOWED_LATELY,
   ASKS,
   CLOSED_QUESTION,
+  COPIED,
+  NOT_COPIED,
   GONE_REPLY,
   Inbox,
   MOVED_JUST_NOW,
@@ -2940,6 +2942,21 @@ describe("a half-written reply is never lost (#11265)", () => {
     await userEvent.type(box, "{Enter}");
 
     expect(calls.filter((one) => one.cmd === "answer_task_question")).toEqual([]);
+  });
+
+  it("says what its Copy did, and that it failed where it did", async () => {
+    core();
+    const person = userEvent.setup();
+    const { again } = draw([QUESTION]);
+    await person.type(replyBox(), "Yes, but");
+    again([]);
+
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText(COPIED, { exact: false })).toBeTruthy();
+
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("refused"));
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText(NOT_COPIED, { exact: false })).toBeTruthy();
   });
 
   it("keeps what was typed while a reply was being sent", async () => {
