@@ -136,7 +136,7 @@ export function FinishedWork({ id }: { id: string }) {
   // Beside the verdict, never in its place: every line of these is one fact more.
   const facts: { says: string; warn?: boolean }[] = [
     ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
-    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} never in sight` : ""}${closed ? `, ${closed}` : ""}.` }] : []),
+    ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unseen > 0 ? `, ${unseen} of ${some(t.many, "file")} not read` : ""}${closed ? `, ${closed}` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
     ...(!fin.gone ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
     ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),

@@ -179,8 +179,8 @@ export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/")
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
   const n = t.piece.proof.n ?? 1, unseen = t.unseen.length, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
-  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", unseen ? `${some(unseen, "file")} not seen` : "", t.unopened.length ? `${some(t.unopened.length, "file")} not opened` : ""].filter(Boolean);
-  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unseen ? `${unseen} of ${some(t.many, "file")} never in sight` : "", unopenedSays(t)].filter(Boolean), short: short.length ? ` with ${short.join(" and ")}` : "" };
+  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", unseen ? `${some(unseen, "file")} not read` : "", t.unopened.length ? `${some(t.unopened.length, "file")} not opened` : ""].filter(Boolean);
+  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unseen ? `${unseen} of ${some(t.many, "file")} not read` : "", unopenedSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
 }
 export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
 export function unopenedSays(t: Truth): string {

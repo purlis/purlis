@@ -63,7 +63,7 @@ await step("41 files", async () => {
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
   await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false, upToDate: true } } }))); await wait(200);
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");
-  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); const asks = await box.innerText(); check("Merge counts as the page does and names every doubt, and so does its button", /with 41 changed files/.test(asks) && /npm test passed, 1 test skipped/.test(asks) && /of 41 files never in sight/.test(asks) && /Merge with 1 skipped test and \d+ files? not seen/.test(asks), asks);
+  const box = page.locator('[role="dialog"], [role="alertdialog"]').last(); const asks = await box.innerText(); check("Merge counts as the page does and names every doubt, and so does its button", /with 41 changed files/.test(asks) && /npm test passed, 1 test skipped/.test(asks) && /of 41 files not read/.test(asks) && /Merge with 1 skipped test and \d+ files? not seen/.test(asks), asks);
   await page.keyboard.press("Escape"); await wait(600); await main.click(); await wait(800);
 });
 await step("no repo", async () => {

@@ -58,7 +58,7 @@ const cut = () => run(() => [...document.querySelectorAll(".pg-table td span, .p
   .concat([...document.querySelectorAll(".pg-state")].filter((one) => one.scrollWidth > one.clientWidth + 1).map((one) => one.textContent)));
 await run(() => { document.querySelector(".pg-table").style.width = "420px"; }); await wait(100);
 ok((await cut()).length === 0, "a state that is cut ends in …", await cut());
-ok((await css(".pg-state > span { overflow: visible !important; min-inline-size: max-content !important; }", cut)).length > 0, "  planted: a hard cut is seen");
+ok((await css(".pg-state > span { overflow: visible !important; min-inline-size: max-content !important; } .pg-state { inline-size: 40px !important; }", cut)).length > 0, "  planted: a hard cut is seen");
 
 // One letter for a persona, in dialogs too. 5: letters and weights of a dialog's fields.
 const marks = () => run(() => [...new Set([...document.querySelectorAll(".calm-who")].map((one) => getComputedStyle(one, "::before").content.replaceAll('"', "")))].filter((one) => one.length !== 1 && one !== "none"));
