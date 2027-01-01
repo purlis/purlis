@@ -562,6 +562,99 @@ describe("PoolSetup", () => {
     }
   });
 
+  // Two pools set up on the same machine: nothing but the draft tells them apart (ADR 0144).
+  const draftOf = (draft: string | null) => ({ ...CHOSEN, draft, name: "dev-box" });
+  const comesBack = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+  };
+  const pressCreate = async () => {
+    const create = await screen.findByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+  };
+
+  it("says a pool is being made, and why it wasn't, on the draft it is made from and on no other", async () => {
+    let now = draftOf("01mine");
+    let refuse: (why: string) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((_, no) => (refuse = no)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await pressCreate();
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01mine",
+      }),
+    );
+    expect(screen.getByText(/^Making the pool and its runner/)).toBeTruthy();
+
+    // Another draft is shown in its place, on the same page and then on a new one.
+    now = draftOf("01theirs");
+    await comesBack();
+    await waitFor(() => expect(screen.queryByText(/^Making the pool and its runner/)).toBeNull());
+    expect(screen.getByRole("button", { name: "Create the pool" })).toBeTruthy();
+    unmount();
+    const theirs = render(<PoolSetup plane="p" />);
+    await screen.findByRole("textbox", { name: /Name/ });
+    expect(screen.queryByText(/^Making the pool and its runner/)).toBeNull();
+
+    await act(async () => refuse("its image can't be pulled"));
+    await comesBack();
+    expect(screen.queryByText("its image can't be pulled")).toBeNull();
+
+    // It waits for its own draft.
+    theirs.unmount();
+    now = draftOf("01mine");
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText("its image can't be pulled")).toBeTruthy();
+  });
+
+  it("shows no draft why another one's pool wasn't made", async () => {
+    let now = draftOf("01mine");
+    core(() => now, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await pressCreate();
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    now = draftOf("01theirs");
+    await comesBack();
+    await waitFor(() =>
+      expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull(),
+    );
+  });
+
+  it("still says the pool is being made once the name typed for it has started its draft", async () => {
+    let now = { ...CHOSEN, draft: null as string | null, name: null as string | null };
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        now = draftOf("01first");
+        return "01first";
+      },
+      pool_setup_create: () => new Promise(() => {}),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await pressCreate();
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+      }),
+    );
+    expect(screen.getByText(/^Making the pool and its runner/)).toBeTruthy();
+
+    unmount();
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+  });
+
   it("keeps what was typed when the pool is refused, and says why", async () => {
     const calls = core(() => CHOSEN, {
       pool_setup_create: () => {

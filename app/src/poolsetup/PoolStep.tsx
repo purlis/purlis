@@ -67,7 +67,13 @@ export type Adding = {
   refused?: string;
   /** What a team's image breaks, where the last Create stopped on it. */
   breaks?: readonly string[];
-  set: (to: { making: boolean; refused?: string; breaks?: readonly string[] }) => void;
+  /** Says it of draft `of`, the one shown where none is named. */
+  set: (
+    to: { making: boolean; refused?: string; breaks?: readonly string[] },
+    of?: string | null,
+  ) => void;
+  /** The name typed started draft `draft`, where none was shown. */
+  started?: (draft: string) => void;
   /** The name typed, undefined until something is typed. */
   typed: string | undefined;
   type: (to: string) => void;
@@ -393,6 +399,10 @@ export function PoolStep({
   const holds = useRef({ draft: shownDraft, name: shown.name });
   // The draft a name typed here started, where none was shown.
   const started = useRef<string | null>(null);
+  const startedDraft = useRef(adding.started);
+  useEffect(() => {
+    startedDraft.current = adding.started;
+  }, [adding.started]);
   useEffect(() => {
     if (holds.current.draft !== shownDraft) holds.current = { draft: shownDraft, name: shown.name };
   }, [shownDraft, shown.name]);
@@ -410,7 +420,10 @@ export function PoolStep({
         const { draft, name: was } = holds.current;
         const answer = await commands.poolSetupName(draft, was, name);
         if (answer.status === "ok") {
-          if (draft === null) started.current = answer.data;
+          if (draft === null && answer.data !== null) {
+            started.current = answer.data;
+            startedDraft.current?.(answer.data);
+          }
           holds.current = { draft: answer.data, name };
           return;
         }
@@ -546,13 +559,15 @@ export function PoolStep({
     // This press's Start (#8489): the steps its make takes are read by it while it waits.
     const start = mintStartId();
     pressed.current = start;
-    adding.set({ making: true });
+    adding.set({ making: true }, from);
     // Docker may have changed since this step was read: what is made is held to now.
     const now = await commands.poolSetup(plane);
-    if (now.status === "error") return adding.set({ making: false, refused: now.error });
+    // The draft pressed in, or the one its name has started since.
+    const mine = () => from ?? started.current;
+    if (now.status === "error") return adding.set({ making: false, refused: now.error }, mine());
     const where = now.data.steps.find((one) => one.id === "where");
     if (where?.state !== "done") {
-      adding.set({ making: false });
+      adding.set({ making: false }, mine());
       changed();
       return;
     }
@@ -561,7 +576,9 @@ export function PoolStep({
     const replaced = () => {
       const { draft } = holds.current;
       if (draft === from || (from === null && draft === started.current)) return false;
-      adding.set({ making: false, refused: SETUP_REPLACED });
+      adding.set({ making: false }, mine());
+      // Of the one in its place, which is shown next.
+      adding.set({ making: false, refused: SETUP_REPLACED }, draft);
       changed();
       return true;
     };
@@ -574,11 +591,14 @@ export function PoolStep({
       await kept.current;
       if (replaced()) return;
     }
-    const answer = await commands.poolSetupCreate(holds.current.draft, wanted, start);
-    if (answer.status === "error") return adding.set({ making: false, refused: answer.error });
+    // What it answers is said of the draft it was asked of, whichever is shown by then.
+    const { draft } = holds.current;
+    const answer = await commands.poolSetupCreate(draft, wanted, start);
+    if (answer.status === "error")
+      return adding.set({ making: false, refused: answer.error }, draft);
     if (answer.data.breaks.length > 0)
-      return adding.set({ making: false, breaks: answer.data.breaks });
-    adding.set({ making: false });
+      return adding.set({ making: false, breaks: answer.data.breaks }, draft);
+    adding.set({ making: false }, draft);
     // The rest of the window lists the new pool too.
     await rereadPools();
     changed();
