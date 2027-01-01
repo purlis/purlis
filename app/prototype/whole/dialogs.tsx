@@ -3,14 +3,12 @@
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
 import { mainWent, discardOf, isFive, looseSays, mergeOf, putFin, truthOf } from "./finished";
 import { branchOf, cutFor } from "./data";
-import { ChevronDown } from "lucide-react";
 import { HandTo, Help, Versions } from "./moves";
 import { going, real } from "../one/real";
-import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
+import { keepPlace, placeInHand, PlacePicks, placeWarns } from "./startat";
 import type { StartsAt } from "./data";
 import { useRef, useState, type ReactNode } from "react";
 import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
-import { Button } from "../../src/ui/button/Button";
 import { AlertDialog, Dialog } from "../../src/ui/dialog/Dialog";
 import { TextArea, TextField } from "../../src/ui/field/Field";
 import { Select } from "../../src/ui/select/Select";
@@ -92,7 +90,7 @@ const rowSoon = () => { setTimeout(toRow, 60); };
 const Choose = ({ label, children }: { label: string; children: ReactNode }) => <div className="dg-field"><span aria-hidden="true">{label}</span>{children}</div>;
 const all = (list: readonly string[]) => list.map((one) => ({ value: one, label: one }));
 
-const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"], "A shell": [] };
+const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's default", "Opus", "Sonnet"], Codex: ["Codex's default"] };
 /** What the last chat was started with: the form begins with it, and a line typed in an empty tab starts with it at once.
  *  "Without the sandbox" is never kept, and neither is a runner that does not answer. */
 const last = { who: "steward", harness: "Claude Code", model: MODELS["Claude Code"][0], where: "mac" };
@@ -125,14 +123,11 @@ export function startWith(says: string, name = "", at: StartsAt = placeInHand(),
   return id;
 }
 function Start({ program = last.harness, at: asked, picked }: { program?: string; at?: StartsAt; picked?: Choices }) {
-  const [who, setWho] = useState(picked?.who ?? last.who);
-  const [harness, setHarness] = useState(program);
+  const [by, setBy] = useState<Choices>(() => picked ?? { ...lastChoices(), harness: program }), { who, harness, where } = by;
   const [model, setModel] = useState(program === last.harness ? last.model : MODELS[program][0] ?? "");
-  const [where, setWhere] = useState(picked?.where ?? last.where);
   const [name, setName] = useState("");
   const words = useDraft("first-words");
   const [at, setAt] = useState<StartsAt>(() => asked ?? placeInHand(came));
-  const [more, setMore] = useState(picked !== undefined);
   const first = words.value;
   const models = MODELS[harness];
   const [bare, setOpen] = useState(false), [reason, setReason] = useState("");
@@ -141,14 +136,12 @@ function Start({ program = last.harness, at: asked, picked }: { program?: string
   // A program nobody has approved yet, and a start without the sandbox, are grants: pressed, never found by a key.
   const fresh = harness === "Codex", grants = fresh || open;
   const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
-  // What is not the usual, in words, so that nothing hides in the folded line.
-  const differs = [who !== "steward" && `as ${who}`, harness !== "Claude Code" && `on ${harness}`, name.trim() && `named "${name.trim()}"`, models.length > 0 && model !== models[0] && model, where !== "mac" && `on ${where}`, open && "without the sandbox"].filter(Boolean);
   const start = () => {
     close();
     words.done();
     Object.assign(last, { who, harness, model, where });
     keepPlace(at);
-    const id = startWith(first, name, at);
+    const id = startWith(first, name, at, who, harness);
     if (id && open) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], open: true } } }));
   };
   return (
@@ -156,28 +149,19 @@ function Start({ program = last.harness, at: asked, picked }: { program?: string
       main={{ children: grants ? yes : <>{yes}<kbd aria-hidden="true">⌘↩</kbd></>, ...(grants ? { variant: "grants" as const } : { byReturn: false, byChord: true }), onPress: start }}>
       <div className="dg-form">
         <TextArea label="First words" value={first} onChange={words.set} rows={3} help={words.back ? "Your words from before are kept." : undefined} placeholder="What should it do? Leave it empty to write in the chat." />
-        <StartsAtChoice value={at} onChange={setAt} />
-        <div className="dg-place">
-          <Button inline variant="ghost" aria-expanded={more} onPress={() => setMore(!more)}><span className="dg-place-says">{differs.length > 0 ? `More: ${differs.join(", ")}` : "More: persona, harness, model, name, where it runs, sandbox"}</span><ChevronDown aria-hidden="true" /></Button>
+        {/* The same five as on the new chat page, in its order, and nothing folded away (build 229). */}
+        <div className="pg-new-picks" role="group" aria-label="Who does it, and where">
+          <WhoPicks value={by} onChange={(to) => { if (to.harness !== harness) setModel(MODELS[to.harness][0] ?? ""); setBy(to); }} />
+          <PlacePicks value={at} onChange={setAt} />
         </div>
-        {more && <>
-          <div className="dg-two">
-            <Choose label="Persona"><Select aria-label="Persona" value={who} options={all(get().first ? ["steward"] : PERSONAS)} onValueChange={setWho} /></Choose>
-            <Choose label="Harness"><Select aria-label="Harness" value={harness} options={all(Object.keys(MODELS))} onValueChange={(to) => { setHarness(to); setModel(MODELS[to][0] ?? ""); }} /></Choose>
-          </div>
-          {/* It keeps its place where it is off, and says why. */}
-          <div className="dg-two">
-            <Choose label="Model"><Select aria-label="Model" value={models.length ? model : ""} placeholder="A shell has no model" isDisabled={models.length === 0} options={all(models)} onValueChange={setModel} /></Choose>
-            <TextField label="Name" value={name} onChange={setName} spellCheck={false} help="Empty: from your first words." />
-          </div>
-          <RadioGroup aria-label="Where it runs" value={where} onChange={setWhere} className="dg-radios">
-            <span className="dg-label" aria-hidden="true">Where it runs</span>
-            <Radio value="mac">This Mac</Radio>
-            {(get().first ? [] : RUNNERS).map((one) => <Radio key={one.id} value={one.id} isDisabled={one.dead} description={one.says}>{one.id}</Radio>)}
-          </RadioGroup>
-          <Checkbox isSelected={open} onChange={setOpen} isDisabled={pool} description={pool ? `A chat on ${where} always runs in the sandbox.` : "This one chat could reach every host and your vaults. Its tab says so, and purlis records it. After a relaunch or a resume, the sandbox is back."}>Start without the sandbox</Checkbox>
-          {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this Mac with the record that this chat ran without the sandbox." />}
-        </>}
+        {placeWarns(at) && <p className="pg-new-warns" role="status">{placeWarns(at)}</p>}
+        <div className="dg-two">
+          <Choose label="Model"><Select aria-label="Model" value={model} options={all(models)} onValueChange={setModel} /></Choose>
+          <TextField label="Name" value={name} onChange={setName} spellCheck={false} help="Empty: from your first words." />
+        </div>
+        {/* It keeps its place where it is off, and says why. */}
+        <Checkbox isSelected={open} onChange={setOpen} isDisabled={pool} description={pool ? `A chat on ${where} always runs in the sandbox.` : "This one chat could reach every host and your vaults. Its tab says so, and purlis records it. After a relaunch or a resume, the sandbox is back."}>Start without the sandbox</Checkbox>
+        {open && <TextField label="Why, if you want it recorded" value={reason} onChange={setReason} help="Optional. Kept on this Mac with the record that this chat ran without the sandbox." />}
         {fresh && <p className="sh-refused">purlis has not run this profile before. It would run: <code>codex --model lantern-large</code></p>}
       </div>
     </Dialog>

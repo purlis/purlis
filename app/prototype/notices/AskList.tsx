@@ -223,6 +223,14 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const mark = () => { const el = box.current; if (!el) return; const top = el.getBoundingClientRect().top, one = [...el.querySelectorAll<HTMLElement>("[data-ask]")].find((two) => two.getBoundingClientRect().top >= top - 1); first.current = one ? { id: one.dataset.ask!, top: one.getBoundingClientRect().top - top } : null; };
   useEffect(() => { const el = box.current!; el.addEventListener("scroll", mark); return () => el.removeEventListener("scroll", mark); }, []);
   useLayoutEffect(mark);
+  // The part below took room and gave it back: the list stands again where the hand had put it, not where it was cut off (attack 45, 5).
+  useEffect(() => {
+    const el = box.current!; let wanted = el.scrollTop, cut = -1;
+    const on = () => { if (el.scrollTop !== cut) { wanted = el.scrollTop; cut = -1; } };
+    const seen = new ResizeObserver(() => { if (el.scrollTop < wanted) { el.scrollTop = wanted; cut = el.scrollTop < wanted ? el.scrollTop : -1; } });
+    el.addEventListener("scroll", on); seen.observe(el);
+    return () => { el.removeEventListener("scroll", on); seen.disconnect(); };
+  }, []);
   useLayoutEffect(look);
   useEffect(() => {
     const el = box.current!;

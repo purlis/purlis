@@ -1,8 +1,9 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
 import { sized } from "../one/still";
+import { useWaits } from "../one/waits";
 import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./finished";
 import { doneByKey } from "./Brought";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Archive, ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
 import { finishedOf } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
@@ -26,7 +27,7 @@ type Only = "needs" | "working" | "news" | "wrong" | null;
 const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "Went wrong" } as const;
 
 /** What was unfolded in each workspace, and how far it was scrolled: another one and back is where it was. */
-const places = new Map<string, { folds: Set<string> | null; top: number }>();
+const places = new Map<string, { folds: Set<string> | null; top: number; /** The chat that was in front when the list stood here last: the same one is not brought into sight again. */ chief?: string }>();
 /** The bar at the foot, as in one.css. */
 const BAR = 36;
 /** The list fades over this much at its foot while more stands below: the row in front stands whole above it. */
@@ -52,7 +53,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   const tab = tabOf(s);
   const asking = two && choices.card === "ask";
   const beside = useMemo(() => (choices.pick === "was" || !tab ? {} : besideIn(tab)), [choices.pick, tab]);
-  const nodes = useMemo(() => {
+  const every = useMemo(() => {
     const mine = order.map((id) => chats[id]).filter((one) => one !== undefined && one.project === project && (all || listedIn(s, ws, one.id)));
     // Another workspace's chat says which, at the row's end; one on screen in another workspace says that, for a press goes there.
     const placed = (one: Chat, home = ws): Node["place"] => {
@@ -131,13 +132,13 @@ export function Chats({ groups }: { groups: Group[] }) {
   const [kept, setKept] = useState<Record<string, Set<string> | null>>(() => ({ [place]: places.get(place)?.folds ?? null }));
   const folds = place in kept ? kept[place] : places.get(place)?.folds ?? null;
   // A heading over more than three is folded at first; what was turned by hand stays so.
-  const heads = nodes.filter((one) => one.head);
+  const heads = every.filter((one) => one.head);
   const [turned, setTurned] = useState<Record<string, boolean>>({});
   const headOpen = (one: Node) => turned[`${ws}/${one.id}`] ?? (one.under?.length ?? 0) <= 3;
   const setFolds = (to: Set<string>) => {
     const other = heads.filter((one) => to.has(one.id) !== headOpen(one));
     if (other.length) setTurned((was) => ({ ...was, ...Object.fromEntries(other.map((one) => [`${ws}/${one.id}`, to.has(one.id)])) }));
-    places.set(place, { folds: to, top: places.get(place)?.top ?? 0 }); setKept((was) => ({ ...was, [place]: to }));
+    places.set(place, { ...places.get(place), folds: to, top: places.get(place)?.top ?? 0 }); setKept((was) => ({ ...was, [place]: to }));
   };
   const headsOpen = heads.filter(headOpen).map((one) => one.id).join();
   const open = useMemo(() => new Set([...(folds ? [...folds].filter((id) => !id.startsWith("for:")) : [...family, `ws/${ws}`]), ...headsOpen.split(",").filter(Boolean)]), [folds, family, ws, headsOpen]);
@@ -170,6 +171,10 @@ export function Chats({ groups }: { groups: Group[] }) {
 
   const withPlace = (id: string, list: string[] | undefined) => id.startsWith("for:") ? [...(order.includes(id.slice(4)) ? ["Go to the chat that asked"] : []), open.has(id) ? "Fold" : "Unfold"]
     : chats[id] !== undefined && chats[id].ws !== ws ? [`Open in ${chats[id].ws}`, ...(list ?? [...(asking ? ["Details"] : []), "Open in a new tab", "Open beside", "Stop", "Hibernate", "Close"])] : list;
+  // While the hand is here, a chat that comes in waits outside (attack 45). Only what would be a row: under a fold nothing moves.
+  const rows = useMemo(() => { const out: string[] = [], walk = (list: readonly Node[]) => { for (const one of list) { out.push(one.id); if (open.has(one.id) && one.under) walk(one.under); } }; walk(every); return out; }, [every, open]);
+  const waits = useWaits(`${place} ${asked} ${only} ${these === null}`, rows), { away } = waits;
+  const nodes = useMemo(() => { const keep = (list: readonly Node[]): Node[] => list.filter((one) => !away.has(one.id)).map((one) => (one.under ? { ...one, under: keep(one.under) } : one)); return away.size ? keep(every) : every; }, [every, away]);
   // Every row that is unfolded, drawn or not, and how many wait at it.
   const flat = useMemo(() => {
     const out: { id: string; waits: number }[] = [];
@@ -180,7 +185,8 @@ export function Chats({ groups }: { groups: Group[] }) {
   }, [nodes, open]);
   const inPart = flat.length > MANY;
   // What waits out of sight, as one line under the list.
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null), { box: waitBox } = waits;
+  const both = useCallback((el: HTMLDivElement | null) => { scroller.current = el; waitBox(el); }, [waitBox]);
   const scrolls = () => scroller.current && (scroller.current.querySelector<HTMLElement>('[data-in-part] [data-scope="tree"][data-part="body"]') ?? scroller.current);
   const [below, setBelow] = useState(0);
   const lastSeen = () => {
@@ -214,7 +220,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   useEffect(() => {
     const box = scroller.current;
     if (!box) return undefined;
-    const go = () => { const to = scrolls(); if (to && !standing.current) places.set(place, { folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
+    const go = () => { const to = scrolls(); if (to && !standing.current) places.set(place, { ...places.get(place), folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
     const seen = new ResizeObserver(() => newest.current());
     seen.observe(box);
     // Scrolling does not bubble, and with many rows it is the tree that scrolls.
@@ -242,12 +248,13 @@ export function Chats({ groups }: { groups: Group[] }) {
   useLayoutEffect(() => {
     const box = scroller.current;
     if (!box) return undefined;
-    const kept = stoodIn.current === place ? null : places.get(place)?.top ?? 0;
+    const kept = stoodIn.current === place ? null : places.get(place)?.top ?? 0, same = kept !== null && chief !== undefined && places.get(place)?.chief === chief;
     stoodIn.current = place;
     standing.current = true;
     const stand = () => {
       const to = scrolls(); if (!to) return;
       if (kept !== null && Math.abs(to.scrollTop - kept) > 1) to.scrollTop = kept;
+      if (same) return;
       const row = chief && box.querySelector<HTMLElement>(`[data-row="${CSS.escape(chief)}"]`), at = chief ? flat.findIndex((one) => one.id === chief) : -1;
       if (!row) { if (at >= 0 && inPart) to.scrollTop = (at / flat.length) * to.scrollHeight - to.clientHeight / 2; return; }
       const own = row.getBoundingClientRect(), its = box.getBoundingClientRect();
@@ -256,7 +263,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     stand();
     const seen = sized(stand), to = scrolls();
     for (const one of [box, to, to?.firstElementChild]) if (one) seen.observe(one);
-    const done = () => { seen.disconnect(); standing.current = false; const on = scrolls(); if (on) places.set(place, { folds: places.get(place)?.folds ?? null, top: on.scrollTop }); };
+    const done = () => { seen.disconnect(); standing.current = false; const on = scrolls(); if (on) places.set(place, { folds: places.get(place)?.folds ?? null, top: on.scrollTop, chief }); };
     const timer = setTimeout(done, 200);
     return () => { clearTimeout(timer); seen.disconnect(); standing.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -340,8 +347,8 @@ export function Chats({ groups }: { groups: Group[] }) {
         {choices.head === "title" && <><h2>Chats</h2>{plus}{more}</>}
         {choices.head === "field" && <>{field}{plus}{more}</>}
         {choices.head === "line" && (showField
-          ? <>{field}<Icon aria-label="Close the search" icon={<X aria-hidden="true" />} onPress={() => { clear(); setFinding(false); }} /></>
-          : <><h2>Chats</h2><span className="w-on-hover">{more}</span><Icon aria-label="Find a chat" icon={<Search aria-hidden="true" />} onPress={() => setFinding(true)} />{plus}</>)}
+          ? <>{field}{waits.says}<Icon aria-label="Close the search" icon={<X aria-hidden="true" />} onPress={() => { clear(); setFinding(false); }} /></>
+          : <><h2>Chats</h2>{waits.says}<span className="w-on-hover">{more}</span><Icon aria-label="Find a chat" icon={<Search aria-hidden="true" />} onPress={() => setFinding(true)} />{plus}</>)}
       </header>
       {choices.head === "title" && <div className="w-line">{field}</div>}
       {two && (near || chosen !== "") && picks}
@@ -351,7 +358,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       {these && asked === "" && only === null && (
         <div className="w-line w-only-these" role="group" aria-label="Shown now"><span role="status">{these.says}</span><Button size="sm" variant="ghost" onPress={() => { setThese(null); toTerminal(); }}>Show all chats</Button></div>
       )}
-      <div className="w-scroll" ref={scroller}>
+      <div className="w-scroll" ref={both}>
         {nodes.length === 0 ? (
           <div className="w-empty">
             <p>{asked || only ? "No chat matches." : "No chats here yet."}</p>

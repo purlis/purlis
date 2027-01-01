@@ -30,6 +30,7 @@ import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
 import { manyOn, openPage } from "./pages";
 import { Nothing } from "./rests";
 import { EVENTS, leftBy, way } from "../one/ways";
+import { useWaits } from "../one/waits";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -257,7 +258,9 @@ function Updates({ groups }: Props) {
   const [last, setLast] = useState<string | null>(null);
   const real = s.first !== null, rows = useMemo(() => (real ? [] : updatesIn(s.project, s.size)), [s.project, s.size, real]);
   const known = useQ();
-  const answers = [...known.ended.filter((one) => one.how === "answered"), ...known.ranOut].filter((one) => one.ask.project === s.project).sort((a, b) => b.at - a.at);
+  const every = [...known.ended.filter((one) => one.how === "answered"), ...known.ranOut].filter((one) => one.ask.project === s.project).sort((a, b) => b.at - a.at), pasts = s.past.filter((one) => one.project === s.project);
+  const waits = useWaits(`log ${s.project}`, [...every.map((one) => `answer/${one.ask.id}`), ...pasts.map((one) => `past/${one.at}${one.says}`)], true);
+  const answers = every.filter((one) => !waits.away.has(`answer/${one.ask.id}`));
   // A record waits for nobody: nothing in it is unread.
   const log = choices.signs !== "was";
   return (
@@ -265,8 +268,8 @@ function Updates({ groups }: Props) {
       <Head name={viewOf("updates").name} groups={[{ rows: log ? [{ id: "gone", says: "Clear the list", act: () => setGone(true) }] : [
         { id: "read", says: "Mark all read", act: () => setRead(new Set(rows.map((one) => one.id))) },
         { id: "gone", says: "Dismiss all", act: () => setGone(true) },
-      ] }, ...groups]} />
-      <div className="w-scroll">
+      ] }, ...groups]}>{waits.says}</Head>
+      <div className="w-scroll" ref={waits.box}>
         {log && <Away />}
         {gone || (rows.length === 0 && answers.length === 0 && s.past.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
           <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? s.past.find((one) => `past/${one.at}${one.says}` === id)?.chat ?? ""); }}>
@@ -282,7 +285,7 @@ function Updates({ groups }: Props) {
                 </RowTrail>
               </ListRow>
             ))}
-            {s.past.filter((one) => one.project === s.project).map((one) => (
+            {pasts.filter((one) => !waits.away.has(`past/${one.at}${one.says}`)).map((one) => (
               <ListRow key={`past/${one.at}${one.says}`} id={`past/${one.at}${one.says}`} textValue={one.says} data-two="" data-wraps={one.second ? undefined : ""} data-answered="" data-past="">
                 <RowLead>{one.chat && s.chats[one.chat] ? <Mark who={s.chats[one.chat].who} state="ended" theme={theme} /> : <span className="w-log-tick"><Check aria-hidden="true" /></span>}</RowLead>
                 {one.second ? <Two first={one.says} second={one.second} /> : <RowLabel><span className="w-first">{one.says}</span></RowLabel>}
@@ -337,7 +340,8 @@ function Notices({ groups }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   // The refused save is an ask in the second round, so it is not said here too.
   const rows = (s.first ? [] : noticesIn(s.size)).filter((one) => !gone.includes(one.id) && !(two && one.id === "n1")).sort((a, b) => Number(b.wrong) - Number(a.wrong));
-  const came = useSyncExternalStore(leftBy.listen, leftBy.get).map((row) => EVENTS.find((one) => one.row === row)!);
+  const left = useSyncExternalStore(leftBy.listen, leftBy.get), waits = useWaits("notices", left.map(String), true);
+  const came = left.filter((row) => !waits.away.has(String(row))).map((row) => EVENTS.find((one) => one.row === row)!);
   const drop = (row: number) => leftBy.put(leftBy.get().filter((one) => one !== row));
   const away = (id: string) => {
     setGone([...gone, id]);
@@ -345,8 +349,8 @@ function Notices({ groups }: Props) {
   };
   return (
     <>
-      <Head name="Notices" groups={groups} />
-      <div className="w-scroll w-cards">
+      <Head name="Notices" groups={groups}>{waits.says}</Head>
+      <div className="w-scroll w-cards" ref={waits.box}>
         {s.reports && <Reports />}
         {came.map((one) => open !== `came/${one.row}` ? (
           <button type="button" className="w-row" key={one.row} data-came={one.row} aria-expanded="false" onClick={() => setOpen(`came/${one.row}`)}>

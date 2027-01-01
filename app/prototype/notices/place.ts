@@ -218,6 +218,13 @@ addEventListener("focusin", (event) => {
   const on = event.target as Element, card = byKey && on.closest?.(".w-answers") ? on.closest<HTMLElement>("[data-ask]") : null, list = card?.closest(".n-asks");
   if (card && list && card.offsetHeight <= list.clientHeight - 8) card.scrollIntoView({ block: "nearest" });
 });
+/** The next ask has the keyboard out of sight, for a hand answered the last one: the first key brings it in. */
+addEventListener("keydown", (event) => {
+  const on = document.activeElement, list = on?.matches("[data-ask]") ? on.closest(".n-asks") : null;
+  if (!list || event.metaKey || event.ctrlKey) return;
+  const at = on!.getBoundingClientRect(), view = list.getBoundingClientRect();
+  if (at.top > view.bottom - 24 || at.bottom < view.top + 24) { on!.scrollIntoView({ block: "nearest" }); event.preventDefault(); event.stopPropagation(); }
+}, true);
 /** Where the pointer is now. */
 export const pointerAt = () => pointer;
 
@@ -236,6 +243,8 @@ function reach(to: HTMLElement) {
   // What gets the keyboard comes into view, always. A terminal scrolls itself.
   if (!to.matches("[data-ask], [data-ghost]") || !list) { to.focus({ preventScroll: true }); if (!to.closest(".n-term")) to.scrollIntoView({ block: "nearest" }); return; }
   to.focus({ preventScroll: true });
+  // By the pointer the picture stays: another answer must not come under the hand (attack 45). What asks to be shown scrolls itself.
+  if (!byKey) return;
   to.scrollIntoView({ block: to.offsetHeight > list.clientHeight - 24 ? "start" : "nearest" });
 }
 /** Asked for again until it is there or the person presses anything: what just closed may hand the

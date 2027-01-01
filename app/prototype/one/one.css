@@ -1245,3 +1245,13 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 /* The rail says what is open by its ground alone. */
 [data-few-edges] .w-window .w-view-icon[data-lit="away"]::after { content: none; }
 .pg-new-warns { margin: 0; color: var(--text-secondary); font-size: var(--t12); }
+
+/* What came in while the hand was in the list: said in its heading, where it covers and moves nothing. */
+.w-new { flex: none; block-size: 24px; padding-inline: var(--d8); border: 0; border-radius: var(--radius-control); background: none; color: var(--text-secondary); font: inherit; font-size: var(--t12); white-space: nowrap; cursor: default; }
+.w-new:hover { background: var(--step-2); color: var(--text-primary); }
+
+/* A label stands clear of the ring of its field. */
+:is(.pg-new, .wi-step, .dg-form) [data-scope="field"][data-part="label"] { margin-block-end: var(--d4); }
+/* In the window the five stand in one line too, and Model's label level with Name's. */
+.dg-form > .pg-new-picks > .dg-field { min-inline-size: 92px; }
+.dg-form > .dg-two > .dg-field > span { margin-block-end: var(--d4); }

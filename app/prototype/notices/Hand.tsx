@@ -75,7 +75,7 @@ export function inWalk() {
   if (next) {
     walked.add(next.id);
     openAsks(scope);
-    return keyTo(() => document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${next.id}"]`));
+    return keyTo(() => { const card = document.querySelector<HTMLElement>(`[data-view="asks"] [data-ask="${next.id}"]`); card?.scrollIntoView({ block: "nearest" }); return card; });
   }
   if (!on?.matches(".w-rest") && (!inside || document.querySelector('[data-view="asks"] .w-rest'))) {
     openAsks(scope);

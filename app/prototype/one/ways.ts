@@ -78,4 +78,4 @@ export const LINKS: [text: string, says: string, row?: number][] = [
   ["https://docs.example.com/basket", "Link, asks first", 56], ["storefront/releases", "Link purlis does not open", 57],
   ["/work/notes/prices.md", "File outside this workspace, asks first", 58], ["docs.example.com", "Its words name another place, asks first", 59],
 ];
-(window as never as { ways: object }).ways = { way, WAYS, IN_SETTINGS, EVENTS, LINKS, NEXT };
+(window as never as { ways: object }).ways = { way, WAYS, IN_SETTINGS, EVENTS, LINKS, NEXT, get leftBy() { return leftBy; } };
