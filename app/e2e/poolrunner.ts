@@ -21,11 +21,15 @@ export interface Runner {
 const ONE_CALL_MS = 60_000;
 
 /** What `argv` printed, or why it failed in its own words. */
-export function ran(argv: readonly string[], input?: string): string {
+export function ran(
+  argv: readonly string[],
+  input?: string,
+  timeout: number = ONE_CALL_MS,
+): string {
   const [program, ...args] = argv;
   return execFileSync(program, args, {
     encoding: "utf8",
-    timeout: ONE_CALL_MS,
+    timeout,
     input,
     // Podman here is rootless, and finds its containers by this folder.
     env: {
