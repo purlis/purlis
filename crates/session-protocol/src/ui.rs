@@ -624,6 +624,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "folder_reveal",
     // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
     "folders_apply",
+    // A removed folder restored, and a gone one cut again (R2.2, R-315): the person's alone.
+    "folder_restore",
+    "folder_recut",
     // Start anyway on a task that waits for disk (D5, R-264, R-315): the person's alone.
     "task_start_anyway",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).

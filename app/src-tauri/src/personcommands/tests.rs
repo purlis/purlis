@@ -65,6 +65,33 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "folder_restore",
         "folder_restore",
     ),
+    // `folder_recut`'s (R2.2, #8153), and the sweeper's hand-over of both: what the commands
+    // call, and its thread's own step that carries them out.
+    (
+        "crates/purlis-core/src/sweep/restore.rs",
+        "folder_recut",
+        "folder_recut",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/restoring.rs",
+        "folder_restore",
+        "folder_restore",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/restoring.rs",
+        "folder_recut",
+        "folder_recut",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/restoring.rs",
+        "carried_out",
+        "folder_restore",
+    ),
+    (
+        "crates/purlis-core/src/sweep/sweeper/restoring.rs",
+        "carried_out",
+        "folder_recut",
+    ),
     // `folder_reveal`'s core entry's definition (A4.3, R-124).
     (
         "crates/purlis-core/src/sweep/intent.rs",

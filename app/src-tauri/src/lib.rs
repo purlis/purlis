@@ -125,6 +125,7 @@ mod findfiles;
 mod finished;
 mod firstrun;
 mod firsttask;
+mod folderback;
 mod foldersapply;
 mod forgeaccounts;
 mod forgepkce;

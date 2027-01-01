@@ -461,6 +461,17 @@ export const commands = {
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
+	 *  **Restores the folder of removal `removed_id`** of workspace `ws` (R-171): answered at once.
+	 *  Refused here where either names nothing purlis could have removed.
+	 */
+	folderRestore: (plane: PlaneId, ws: string, removedId: string) => typedError<Accepted, string>(__TAURI_INVOKE("folder_restore", { plane, ws, removedId })),
+	/**
+	 *  **Makes a folder for `branch`** of `repo` in workspace `ws`, which has none (R-315): answered at
+	 *  once. Refused here where a name is not one purlis accepts, or its folder would be outside the
+	 *  workspace.
+	 */
+	folderRecut: (plane: PlaneId, ws: string, repo: string, branch: string) => typedError<Accepted, string>(__TAURI_INVOKE("folder_recut", { plane, ws, repo, branch })),
+	/**
 	 *  **Starts task `number`, which waits for disk, now** (R-265): it alone, whatever its disk has free.
 	 *  Refused where it does not wait. Its cut and its start follow, and the chats' list says how it
 	 *  went, as it does of every task.
