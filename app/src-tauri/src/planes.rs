@@ -5147,7 +5147,10 @@ fn no_host_yet() -> Hosting {
 
 /// A project's permission asks, for the session host that holds them (#9756), and what a paired
 /// phone's screens show of it (#9913).
-struct AsksOf(std::sync::Weak<Held>, crate::phonereads::FirstSeen);
+pub(crate) struct AsksOf(
+    pub(crate) std::sync::Weak<Held>,
+    pub(crate) crate::phonereads::FirstSeen,
+);
 
 impl crate::hostedasks::AsksHere for AsksOf {
     fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
