@@ -1028,16 +1028,32 @@ function holdTheClock(): () => void {
   };
 }
 
-/** **Hears when the engine says each event of a press was made** (#11194), and when the page came
- *  to it, until `stop`. */
+/** How long {@link hearsPresses} holds the page up, and how long into that its press is let go. */
+const HELD_UP_MS = 1_000;
+const LET_GO_MS = 300;
+
+/**
+ * **Hears when the engine says each event of a press was made** (#11194), and when the page came to
+ * it, until `stop`. The page is held up from just after the pointer goes down, so a press let go
+ * {@link LET_GO_MS} later waits in the engine's queue: `freed` says when the page was let go on.
+ */
 function hearsPresses() {
   const heard: { type: string; made: number; came: number }[] = [];
-  const hear = ({ type, timeStamp }: Event) =>
+  const page = { freed: Infinity };
+  const hear = ({ type, timeStamp }: Event) => {
     heard.push({ type, made: timeStamp, came: performance.now() });
+    if (type !== "pointerdown") return;
+    setTimeout(() => {
+      const until = performance.now() + HELD_UP_MS;
+      while (performance.now() < until);
+      page.freed = performance.now();
+    });
+  };
   const types = ["pointerdown", "pointerup", "click"];
   for (const type of types) window.addEventListener(type, hear, true);
   return {
     heard,
+    page,
     stop: () => {
       for (const type of types) window.removeEventListener(type, hear, true);
     },
@@ -1059,9 +1075,10 @@ function hearsPresses() {
  * the clock the guard reads (`holdTheClock`). Held, that clock says the press came at once,
  * however long the trip; let go, the second press waits the settle time for real.
  *
- * **The second press also holds that the engine's own events say when they were made on that
- * clock** (#11194): the guard counts a press from there, and one that said another time would wait
- * for ever.
+ * **The second press also holds that the engine dates its events as the hand makes them, and on
+ * that clock** (#11194), which the guard counts a press from: the page is held up while the button
+ * is down, and the release it comes to late says a time from before the page was let go on. An
+ * engine that dated an event as the page handles it would say one from after.
  */
 export const ConsentPressedByThePointer: Story = {
   args: { warnings: ["skills-missing", "vault-refused"] },
@@ -1085,7 +1102,7 @@ export const ConsentPressedByThePointer: Story = {
       const from = performance.now();
       const presses = hearsPresses();
       try {
-        await mouse.click(allow);
+        await mouse.click(allow, { delay: LET_GO_MS });
       } finally {
         presses.stop();
       }
@@ -1095,6 +1112,9 @@ export const ConsentPressedByThePointer: Story = {
         expect(made, type).toBeGreaterThanOrEqual(from - 1);
         expect(made, type).toBeLessThanOrEqual(came + 1);
       }
+      const release = presses.heard[1];
+      expect(release?.came).toBeGreaterThanOrEqual(presses.page.freed);
+      expect(release?.made).toBeLessThan(presses.page.freed - 100);
     } finally {
       letGo();
       // **This story's picture is taken after its `play`, and of the band at rest**: the engine's

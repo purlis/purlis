@@ -13,7 +13,7 @@ import { NoticeWayGuard, SETTLE_MS, useNoticeSettle } from "./noticeSettle";
 import { PassOnNotice } from "./PassOnNotice";
 import { AskPage } from "./phone/AskPage";
 import { INSTALL, sampleUnlock } from "./phone/sample";
-import { pressMadeAt } from "./pressMadeAt.testkit";
+import { movesCalmly, pressMadeAt } from "./pressMadeAt.testkit";
 import { WATCH } from "./projectPolicy.fixture";
 import { forgetPolicies } from "./projectPolicy";
 import { SandboxBlockNotice } from "./SandboxBlockNotice";
@@ -44,6 +44,8 @@ let answers: Record<string, () => unknown> = {};
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date", "performance"] });
   vi.advanceTimersByTime(10_000);
+  // The events' clock is the page's, whatever the test before this one had it be.
+  movesCalmly((ms) => vi.advanceTimersByTime(ms));
   done = [];
   answers = {};
   mockIPC((cmd) => answers[cmd]?.() ?? null);
@@ -306,14 +308,52 @@ describe.each(GUARDS)("$guard settle guard", ({ draws }) => {
     },
   );
 
-  it.each([
-    ["no time at all", () => 0],
-    ["a time on another clock", () => Date.now() + 1e12],
-  ])("waits at a press whose event says %s, however long its answer stood", async (_, at) => {
+  // WebKit's events drift from `performance.now()` on a page open for long (WebKit bug 217099).
+  const APART = [
+    ["5 ms ahead", 5],
+    ["5 s ahead", 5_000],
+    ["5 ms behind", -5],
+    ["5 s behind", -5_000],
+  ] as const;
+
+  it.each(APART)(
+    "counts a press on an answer that stood, by the second at the latest, where events are dated %s",
+    async (_, ahead) => {
+      const way = await draws();
+      await frame();
+      passes(SETTLE_MS + 500);
+      pressMadeAt(way, performance.now() + ahead);
+      await act(async () => {});
+      if (done.length === 0) {
+        passes(SETTLE_MS);
+        pressMadeAt(way, performance.now() + ahead);
+      }
+      await waitFor(() => expect(done).toHaveLength(1), SOON);
+    },
+  );
+
+  it.each(APART)(
+    "counts a held-up press from when it was made where events are dated %s",
+    async (_, ahead) => {
+      movesCalmly(passes, ahead);
+      const way = await draws();
+      await frame();
+      const made = performance.now() + 100 + ahead;
+      passes(SETTLE_MS + 500);
+      pressMadeAt(way, made);
+      await act(async () => {});
+      expect(done).toEqual([]);
+
+      pressMadeAt(way, performance.now() + ahead);
+      await waitFor(() => expect(done).toHaveLength(1), SOON);
+    },
+  );
+
+  it("waits at a press whose event alone says no time, however long its answer stood", async () => {
     const way = await draws();
     await frame();
     passes(SETTLE_MS * 10);
-    pressMadeAt(way, at());
+    pressMadeAt(way, 0);
     await act(async () => {});
     expect(done).toEqual([]);
 

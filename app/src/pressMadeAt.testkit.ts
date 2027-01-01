@@ -4,6 +4,20 @@
 import { createEvent, fireEvent } from "@testing-library/react";
 
 /**
+ * **The pointer moves twice, a while apart, on a page that is not held up** (#11194), each event
+ * dated `ahead` of the page's clock: what the page hears before most presses, and learns from how
+ * far the events' clock is from its own. `passes` lets time go by.
+ */
+export function movesCalmly(passes: (ms: number) => void, ahead = 0) {
+  for (const wait of [1_100, 0]) {
+    const event = createEvent.pointerMove(document.body, { pointerId: 1, pointerType: "mouse" });
+    Object.defineProperty(event, "timeStamp", { value: performance.now() + ahead });
+    fireEvent(document.body, event);
+    passes(wait);
+  }
+}
+
+/**
  * **A press the hand made at `at`, handled now** (#11194): each of its events carries the time the
  * hand made it, as a browser's do, however long the page took to come to it. A test holds the page
  * up by letting its clock go on between the two.
