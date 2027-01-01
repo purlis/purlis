@@ -2294,7 +2294,7 @@ and its tab says so (#3787).
 
 - **Format:** `remembered/marked-chats` in purlis's data home on the machine ([ADR 0138 as amended
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
-  one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
+  one JSON object for the app: `v` (1, or 2 where there is a `refused_in`); `chats`, the ids of the chats marked, the newest 4,096;
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
   begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
   not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
@@ -2304,10 +2304,17 @@ and its tab says so (#3787).
   chats each of them reached, 8,192 in all at most, `in_doubt`, those of the lists that reached some that
   are not known, and `others`, true where they reached some whose last record is gone since ([as amended
   2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). A list that is kept and is
-  not in `reached` has reached some that are not known. It holds no value, and nothing of one.
+  not in `reached` has reached some that are not known. `refused_in` names the projects of which a chat read a
+  value that was not taken, each by the digest `push-asks` names its file by, or `*` for any, and `gone_on` the
+  last 16 times the person went on though marks may be missing: `at`, in milliseconds since 1970, and `by`, the
+  name of their account on this computer ([as amended
+  2026-12-31](adr/0138/2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)). It holds no value, and
+  nothing of one.
+
 - **Another version of the app:** a file with no `reached` is read with every mark it has, and with no list
   known. An app that knows this file and not `reached` reads its marks, and writes them again with no
-  `reached`, so the next start of this one knows of no list. No mark is lost either way. **An app that knows
+  `reached`, so the next start of this one knows of no list. No mark is lost either way. One of `v` 2 is another
+  version's to an app from before `refused_in`, which takes every mark as missing. **An app that knows
   neither this file nor `remembered/values`, 0.5.1 and older, leaves no trace here**: what its chats were told
   and gave each other while it ran is not known to a later start, which reads both files as they were.
 - **Platforms:** all. It has no key and no epoch.
@@ -2321,9 +2328,14 @@ and its tab says so (#3787).
   given after all. A chat is written there too, and stays, where it may repeat a value that only the
   running app and its session host mask
   ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
-  The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
+  The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied, and
+  where it cannot be emptied either an empty file beside the folder, `remembered-lost`, says so until a write
+  lands. The sandbox holds that one too. The app holds `remembered/marked-chats.lock` while it runs, and one that
+  finds it held writes nothing.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
-  file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
+  file, or one with a `remembered-lost` beside its folder, reads as `some_missing` with `*` in `refused_in`:
+  every chat not in `begun_since` then counts as marked, and no home is given what the app masks, until the
+  person goes on. Of a marked chat,
   and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and
   nothing else it may repeat.
 - **Tier:** Machine, device-bound — never synced, and never in a plane.
@@ -2343,7 +2355,8 @@ and its tab says so (#3787).
   value is looked for by, or has marked each chat that told one in `remembered/marked-chats`.
 - **Status:** **internal**. A host that starts and finds it relies on no masks, of any project, for as
   long as the file is there: a permission ask of a chat is shown to a paired device as a mask. That start
-  does not remove it. Where it cannot be made, the host that could not make it does the same until it
+  does not remove it, and the person's press in the window does ([ADR 0138 as amended
+  2026-12-31](adr/0138/2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)). Where it cannot be made, the host that could not make it does the same until it
   ends, and the chats it was for are marked.
 - **Tier:** Machine, device-bound — never synced, and never in a plane.
 - **Written by:** `purlis_core::decider`, in the session host's process.

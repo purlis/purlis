@@ -269,7 +269,8 @@ describe("the filtered nav, by keyboard", () => {
     // neither group's own label or help: both groups stay, each narrowed to that one setting.
     // This machine's own help has it ("where updates come from"), so it stays whole, and the
     // Chats list keeps Where you answer (#4565), and Reports its Crash reports ("where it
-    // crashed", #5688). Usage data's own help has it ("where you got stuck", #10708).
+    // crashed", #5688). Usage data's own help has it ("where you got stuck", #10708), and
+    // Phones keeps What phones aren't shown (#10619).
     await userEvent.type(box(), "wher");
     expect(inNav()).toEqual([
       "Text",
@@ -278,6 +279,7 @@ describe("the filtered nav, by keyboard", () => {
       "Reports",
       "Usage data",
       "This machine",
+      "Phones",
     ]);
     expect(screen.getByRole("slider", { name: /window text size/i })).toBeInTheDocument();
     expect(screen.queryByRole("slider", { name: /terminal text size/i })).not.toBeInTheDocument();

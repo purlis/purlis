@@ -751,6 +751,8 @@ export const commands = {
 	phoneChatStates: __WINDOW_ONLY_RESULT,
 	chatsFromBefore: __WINDOW_ONLY_RESULT,
 	showChatOnPhones: __WINDOW_ONLY_RESULT,
+	phonesHeldBack: __WINDOW_ONLY_RESULT,
+	showPhonesAgain: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -9156,6 +9158,40 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+};
+
+/**  **What paired devices are shown less for**, as Settings says it. */
+export type HeldBack = {
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+};
+
+/**  **An open chat that phones are shown more of after the press.** */
+export type HeldBackChat = {
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Only what it asks is shown as a mask now. Else phones are shown nothing of it. */
+	asks_only: boolean,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
