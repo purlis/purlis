@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798845226329,
+  "lastUpdate": 1798845819281,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97020,6 +97020,48 @@ window.BENCHMARK_DATA = {
             "value": 102.466084,
             "unit": "ms",
             "extra": "median of 5 runs: 100.744, 102.445, 102.466, 102.863, 102.917 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "641eeca43f0f861388260c2efda3ee45da3cb374",
+          "message": "Usage data: test the lines that tell a phone's, an ask's and a browser's use (#11042) (#11270)\n\n* Usage data: test the lines that tell a phone's, an ask's and a browser's use (#11042)\n\nA test drives each caller: ask_answered, AsksOf::carry and deliver, and the\nwindow's two browser commands, whose work moved into functions a test can call\nwithout a window. A refused phone answer or message is shown to tell nothing.\nThe cost of telling one use is written down beside the code.\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MB91DE3CCJCA4ZYSJV12XRPZ\nPurlis-Persona: steward\n\n* Usage data: the tests of an answered ask (#11042)\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MB91DE3CCJCA4ZYSJV12XRPZ\nPurlis-Persona: steward\n\n* TEMPORARY: take each Usage data call out in turn (#11042)\n\nRemoved by the next commit. Its test fails on purpose, to print the table.\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MB91DE3CCJCA4ZYSJV12XRPZ\nPurlis-Persona: steward\n\n* Usage data: the phone answer test raises its chat's own harness's ask, and the new tests are listed where Usage data may be named (#11042)\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MB91DE3CCJCA4ZYSJV12XRPZ\nPurlis-Persona: steward\n\n* Usage data: an ask answered on a phone is told (#11042)\n\nThe host names a phone's answer phone:<device>, and the app compared it with the\nword phone alone, so no such answer was ever told. The temporary proof code of\nthe two commits before is taken out.\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MB91DE3CCJCA4ZYSJV12XRPZ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T21:47:27Z",
+          "tree_id": "e10ebcd8cfd109789af0a7d65da2753fa6fded83",
+          "url": "https://github.com/purlis/purlis/commit/641eeca43f0f861388260c2efda3ee45da3cb374"
+        },
+        "date": 1798845794323,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.569234,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.549, 0.562, 0.569, 0.580, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2072,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.134, 16.196, 16.207, 16.313, 16.322 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.314971,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.042, 101.094, 101.315, 101.460, 102.442 ms"
           }
         ]
       }
