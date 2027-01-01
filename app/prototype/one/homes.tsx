@@ -62,7 +62,7 @@ function Field({ css, label, value, taken = [], done }: Typed) {
       <input ref={box} aria-label={label} aria-invalid={wrong !== "" || undefined} aria-describedby={wrong ? "hm-wrong" : undefined} value={words} spellCheck={false} dir="auto"
         onChange={(event) => { setWords(event.target.value); setWrong(""); }}
         onBlur={(event) => { const box = event.currentTarget; if (performance.now() - since.current < 1000 && !box.matches(":active") && words === value) return void setTimeout(() => box.focus()); if (wrong) { over.current = true; type(null); } else end(words.trim() !== ""); }}
-        onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") { event.preventDefault(); end(true); } if (event.key === "Escape") { event.preventDefault(); end(false); } }} />
+        onKeyDown={(event) => { event.stopPropagation(); if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(() => document.querySelector<HTMLElement>(place)?.focus(), 60); }} />
       {wrong && <p id="hm-wrong" role="alert">{wrong}</p>}
     </div>
   );

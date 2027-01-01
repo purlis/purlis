@@ -198,10 +198,11 @@ export function Chats({ groups }: { groups: Group[] }) {
     const at = flat.findIndex((one, n) => n > lastSeen() && one.waits > 0);
     if (at < 0) return;
     const find = () => scroller.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(flat[at].id)}"]`);
-    if (find()) return find()!.scrollIntoView({ block: "center" });
+    const go = () => { const to = find(); to?.scrollIntoView({ block: "center" }); to?.focus({ preventScroll: true }); };
+    if (find()) return go();
     const box = scrolls()!;
     box.scrollTop = (at / flat.length) * box.scrollHeight - box.clientHeight / 2;
-    setTimeout(() => find()?.scrollIntoView({ block: "center" }), 60);
+    setTimeout(go, 60);
   };
   const standing = useRef(false);
   const newest = useRef(look);

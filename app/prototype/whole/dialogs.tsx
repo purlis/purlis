@@ -219,7 +219,7 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
-    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: "Stop everything", onPress: () => { close(); stopAll(false); } }}>
+    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: `Stop all ${wouldStop(s, false).length}`, onPress: () => { close(); stopAll(false); } }}>
       <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Browsers they opened close too. Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
@@ -288,7 +288,7 @@ function End({ id }: { id: string }) {
     rowSoon();
   };
   return (
-    <AlertDialog title={`End chat ${chat.name}?`} onClose={close} initialFocus={chat.state === "working" ? undefined : "main"}
+    <AlertDialog title={`End chat ${chat.name}?`} onClose={close}
       description={<>
         {open.length > 0 && <p className="dg-open">It asks: {open[0].q.replaceAll("`", "")}{open.length > 1 ? ` And ${open.length - 1} more.` : ""} {half ? "Your answer is not sent." : "Nobody has answered."}</p>}
         {(typed || notes > 0) && <p className="dg-open">{[typed && "Words you wrote to it", notes > 0 && `${notes} ${notes === 1 ? "comment" : "comments"}`].filter(Boolean).join(" and ")} {typed || notes > 1 ? "are" : "is"} not sent.</p>}
@@ -352,7 +352,7 @@ function AddRepo() {
       main={{ children: picked ? `Add ${picked}` : "Add", unavailable: !picked, "aria-describedby": picked ? undefined : "dg-why", onPress: add }}>
       <div className="dg-form">
         <TextField label="Find a repo" value={find.value} spellCheck={false} onChange={find.set} help="Those your forge account can see" />
-        <RadioGroup aria-label="Repo" value={picked} onChange={choose} className="dg-radios">{shown.map((repo) => <Radio key={repo} value={repo}>{repo}</Radio>)}</RadioGroup>
+        <RadioGroup aria-label="Repo" value={picked || null} onChange={choose} className="dg-radios">{shown.map((repo) => <Radio key={repo} value={repo}>{repo}</Radio>)}</RadioGroup>
         <p className="wi-quiet">It is cloned into this workspace. A repo that is a folder on this Mac: open that folder.</p>
       </div>
     </Dialog>

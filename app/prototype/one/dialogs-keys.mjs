@@ -30,7 +30,7 @@ const all = async (page, wait) => {
     let boxes = await ends(page);
     if (boxes.length) { long += 1;
       await page.evaluate((D) => { const d = [...document.querySelectorAll(D)].at(-1); ([...d.querySelectorAll("footer button, button")].at(0))?.focus(); }, D);
-      for (let n = 0; n < 14 && !(boxes = await ends(page)).every((one) => one.end); n += 1) { await page.keyboard.press("PageDown"); await wait(70); if (n % 3 === 2) await page.keyboard.press("Tab"); }
+      for (let n = 0; n < 14 && !(boxes = await ends(page)).every((one) => one.end); n += 1) { await page.keyboard.press(n < 4 ? "PageDown" : "End"); await wait(70); }
       if (!boxes.every((one) => one.end)) fault.unread.push([name, boxes]);
     }
     for (let n = 0; n < 12; n += 1) await page.keyboard.press("Tab");
@@ -53,6 +53,12 @@ else await on(1440, 900, async (page, wait) => {
     for (let n = 0; n < 14 && await page.evaluate(() => document.activeElement?.textContent) !== act; n += 1) await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); await wait(700); await page.keyboard.press("Escape"); await wait(600);
     const back = await at(); check(`after "${act}" the keyboard is on the row`, back.row === "0:1" && !back.menus && !back.dialogs, back);
   }
+  // A name typed by key gives the keyboard back to its row, never to a terminal.
+  await page.keyboard.press("F2"); await wait(500); await page.keyboard.type("Another name"); await page.keyboard.press("Enter"); await wait(500); const named = await at(); check("after a rename the keyboard is on the row", named.row === "0:1", named);
+  await page.evaluate(() => window.whole.ask({ is: "repo" })); await wait(700); const reached = []; for (let n = 0; n < 4; n += 1) { await page.keyboard.press("Tab"); reached.push(await page.evaluate(() => document.activeElement?.getAttribute("type") ?? document.activeElement?.getAttribute("role"))); }
+  check("Tab reaches the repos", reached.includes("radio"), reached); await page.keyboard.press("Escape"); await wait(400);
+  await page.evaluate(() => window.whole.set({ allWs: true })); await wait(500); for (let n = 0; n < 60 && await page.locator(".w-all-ws").count(); n += 1) await page.keyboard.press("Shift+Tab"); check("the list of workspaces goes when the keyboard leaves it", await page.locator(".w-all-ws").count() === 0);
+  await page.evaluate(() => document.querySelector('[data-view="chats"] [data-row="0:1"]').focus()); await wait(200);
   await page.keyboard.press("Shift+F10"); await wait(500); await page.keyboard.press("Escape"); await wait(400); const end = await at(); check("Escape closes the menu, back on the row", end.menus === 0 && end.row === "0:1", end);
 });
 console.log(bad ? `FAIL ${bad}` : "PASS"); process.exit(bad ? 1 : 0);

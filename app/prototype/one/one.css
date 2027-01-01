@@ -816,6 +816,8 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .sf-settings[data-v="c"] .pl-pool { display: block; }
 .sf-settings[data-v="c"] .sf-rows > .r2-add { padding: var(--d8) var(--in) var(--d12); }
 .sf-settings[data-v="c"] .sf-control:has(> .sf-said:only-child) { align-items: flex-end; }
+/* A button alone stands at the right edge, as every other control of the page. */
+.sf-settings[data-v="c"] .sf-control:has(> button:only-child) { align-items: flex-end; }
 .lp-acts + p { margin-block-start: var(--d16); }
 
 .pg-new form { inline-size: min(560px, 100%); }

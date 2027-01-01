@@ -193,7 +193,10 @@ function menuOf(on: EventTarget | null) {
   const { signal } = back;
   button?.click();
   // Closed again, the keyboard is back on the row it came from, not on its button.
-  setTimeout(() => !signal.aborted && button?.addEventListener("focus", () => (row ?? icon?.querySelector("button") ?? chip?.querySelector<HTMLElement>(".w-ws"))?.focus(), { once: true, signal }), 150);
+  // Armed only once the menu has the keyboard: by a fixed time it was armed too early on a busy Mac, and took the keyboard out of it.
+  const home = () => (row ?? icon?.querySelector("button") ?? chip?.querySelector<HTMLElement>(".w-ws"))?.focus();
+  const arm = (left: number) => { if (signal.aborted || left === 0) return; if (document.activeElement?.closest('[role="menu"]')) button?.addEventListener("focus", home, { once: true, signal }); else setTimeout(() => arm(left - 1), 40); };
+  arm(75);
   return button != null;
 }
 

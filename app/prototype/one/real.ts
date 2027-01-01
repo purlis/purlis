@@ -13,7 +13,7 @@ import { factsOf } from "../settings/data";
 /** What the question to publish says at this moment: its yes writes exactly that down. */
 export const going = { on: "GitHub", open: false, at: "" };
 export type Of = { name?: string; chat?: string };
-const SAYS: Record<string, string> = { working: "working", needs: "needs you", stuck: "stuck?", waiting: "waits on a chat", idle: "idle", ended: "finished", failed: "failed", hibernated: "hibernated", "cant-tell": "state not known" };
+const SAYS: Record<string, string> = { working: "working", needs: "needs you", stuck: "stuck?", waiting: "waiting for a chat", idle: "idle", ended: "finished", failed: "failed", hibernated: "hibernated", "cant-tell": "state not known" };
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 const nameOf = (chat: Chat) => chat.name.trim() || "No name";

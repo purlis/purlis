@@ -124,7 +124,7 @@ function All({ more, unseen }: { more: number; unseen: [string, number][] }) {
         </button>
       </Tooltip>
       {open && createPortal(
-        <div ref={panel} className="w-project-panel w-all-ws" role="dialog" aria-label="Workspaces" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys}>
+        <div ref={panel} className="w-project-panel w-all-ws" role="dialog" aria-label="Workspaces" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys} onBlur={(event) => { const to = event.relatedTarget as Node | null; if (to && !event.currentTarget.contains(to) && !button.current?.contains(to)) set({ allWs: false }); }}>
           <TextField aria-label="Find a workspace" placeholder="Find a workspace" size="sm" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} />
           <div className="w-all-rows" role="group" aria-label="Every workspace">
             {shown.map((one) => {
