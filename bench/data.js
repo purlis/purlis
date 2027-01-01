@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798806892884,
+  "lastUpdate": 1798807977383,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96138,6 +96138,48 @@ window.BENCHMARK_DATA = {
             "value": 101.88129800000002,
             "unit": "ms",
             "extra": "median of 5 runs: 101.173, 101.669, 101.881, 102.006, 102.352 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "18003d9a1d860a4edd5964e1981ed93c859595d9",
+          "message": "Server home: rulings text follows the seal note's decisions (#10610) (#11240)\n\n* Server home: the rulings text follows the seal note's decisions (#10610)\n\n- docs/server-home.md says what the note decided: the server's proof, every store sealed, the\n  wider list outside the seal, the key changed in the first step, and who opens an older home.\n- An amendment to ADR 0143 records the decisions that change its text.\n- The note names one thing to settle before the build: whether a pin is bound to the link.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB8124SFSYFWXPPX56HMK61P\nPurlis-Persona: steward\n\n* Server home: the amendment names D-10605-3, and the backup list is whole (#10610)\n\n- The amendment says what a backup carries, and that (g) narrows when a phone may unlock.\n- docs/server-home.md drops a bullet that the decisions do not cover.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB8124SFSYFWXPPX56HMK61P\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:33:56Z",
+          "tree_id": "fdacf6d506a93bbea52e0a97f4ccadf9b494dae3",
+          "url": "https://github.com/purlis/purlis/commit/18003d9a1d860a4edd5964e1981ed93c859595d9"
+        },
+        "date": 1798807953348,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.688131,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.672, 0.685, 0.688, 0.689, 0.691 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.550421,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.452, 16.535, 16.550, 16.633, 16.746 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.99980500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.497, 101.957, 102.000, 102.799, 103.087 ms"
           }
         ]
       }
