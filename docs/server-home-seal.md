@@ -413,7 +413,8 @@ generation, or with one the handovers lead to from there.
 2. The device sends the key, and a full device sends with it the generation it remembers. To a home
    that is already unlocked, a full device sends that generation alone.
    **The home takes this only from a full device, never from a phone.** A phone asks the person too,
-   and their answer decides only whether that phone goes on.
+   and their answer decides only whether that phone goes on. Whether a phone should unlock such a home
+   at all is [question (g)](#open-questions-for-the-person).
 3. **The home goes into the state a restored home has**, as ruled: only the device that unlocked it,
    or the shell where the recovery code was typed, is let in until the person confirms the device
    list. Who is let in where the home unlocked itself is [question
@@ -922,6 +923,22 @@ record, to tell who made its copy, and to tell which generation the copy is of.
 remembers?** The ruling lets in the device that unlocked a restored home, or the shell where the code
 was typed, until the person confirms the device list. With unattended restart on there is neither.
 *Recommended: the full device on which the person answered the question, and no other.*
+
+**(g) Should a phone unlock a home that turns out older than a full device remembers?** A phone can
+compare the home only with [what the phone itself remembers](#when-the-home-is-older-than-the-device-remembers).
+What it says about an older home is never taken, so its unlock does not put the home in the state a
+restored home has.
+
+- **It may, once the person says yes on the phone.** This note is written for this option. The home's
+  chats come back without a computer, and the home goes by its older list until a full device links
+  and compares.
+- **It does not.** The phone says that the home is older, and to unlock it on a computer or with the
+  recovery code. The person then waits until they are at one of those. The phone's words for an older
+  home would change, and lose their **Unlock {home}**. A phone that links to a home whose list was
+  already confirmed after a restore would still ask, and go on.
+
+*Recommended: it does not. A phone leaves an older home locked*, which keeps to the rule that a phone's
+claim is never taken.
 
 ## The first unit: a crate of its own
 
