@@ -150,7 +150,15 @@ fn an_ssh_context_is_read_into_its_route_and_a_pool_reaches_the_engine_by_it() {
         &settings_in,
     )
     .expect("met");
-    let found = connect::probe(&ssh, route, "ctx", &key, &settings_in, "pool").expect("its socket");
+    let found = connect::probe(
+        &ssh,
+        route,
+        "ctx",
+        &key,
+        &settings_in,
+        &connect::resolve(&ssh, route).expect("resolved"),
+    )
+    .expect("its socket");
     let opening = forward::Opening {
         ssh: &ssh,
         route: &found,

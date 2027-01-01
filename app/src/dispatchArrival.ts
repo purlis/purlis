@@ -107,8 +107,9 @@ const EMPTY: Arrival = {
 };
 
 export function useDispatchArrival(plane: PlaneId): Arrival & {
-  /** Accept (`true`) or Not on my machine, for the grants `shown` listed. */
-  answer: (accepted: boolean, shown: readonly DispatchArrived[]) => Promise<void>;
+  /** Accept (`true`) or Not on my machine, for the grants `shown` listed. Resolves to why it
+   *  was refused, or to nothing once it is recorded (#10931). */
+  answer: (accepted: boolean, shown: readonly DispatchArrived[]) => Promise<string | undefined>;
   /** The person read that the project took `shown` away. */
   told: (shown: readonly DispatchGone[]) => void;
 } {
@@ -167,29 +168,35 @@ export function useDispatchArrival(plane: PlaneId): Arrival & {
   const arrival = useSyncExternalStore(subscribe, () => snapshot(plane));
 
   const answer = useCallback(
-    (accepted: boolean, shown: readonly DispatchArrived[]) =>
-      commands
-        .answerDispatchArrival(
-          plane,
-          accepted,
-          shown.map((one) => one.id),
-          // Everything listed, answered or not: what waits and was not listed arrived since.
-          (held.get(plane)?.arrival.waiting ?? []).map((one) => one.id),
-        )
-        .then((done) => {
-          if (done.status === "ok") took(plane, done.data?.arrival, done.data?.said ?? undefined);
-          else {
-            // Refused half way, some may be answered: say why, and read what waits now.
-            const mine = held.get(plane);
-            if (mine !== undefined) {
-              mine.said = done.error;
-              changed(mine);
-            }
-            read(plane);
-          }
-        })
-        // Not recorded: it still waits, which is the safe way to be wrong.
-        .catch(() => read(plane)),
+    (accepted: boolean, shown: readonly DispatchArrived[]): Promise<string | undefined> => {
+      // Refused half way, some may be answered: say why, and read what waits now.
+      const refused = (why: string) => {
+        const mine = held.get(plane);
+        if (mine !== undefined) {
+          mine.said = why;
+          changed(mine);
+        }
+        read(plane);
+        return why;
+      };
+      return (
+        commands
+          .answerDispatchArrival(
+            plane,
+            accepted,
+            shown.map((one) => one.id),
+            // Everything listed, answered or not: what waits and was not listed arrived since.
+            (held.get(plane)?.arrival.waiting ?? []).map((one) => one.id),
+          )
+          .then((done) => {
+            if (done.status === "error") return refused(done.error);
+            took(plane, done.data?.arrival, done.data?.said ?? undefined);
+            return undefined;
+          })
+          // Not recorded: it still waits, which is the safe way to be wrong.
+          .catch((err: unknown) => refused(`purlis could not record your answer: ${String(err)}`))
+      );
+    },
     [plane],
   );
   const told = useCallback(

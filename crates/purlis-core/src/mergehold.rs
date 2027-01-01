@@ -41,7 +41,7 @@
 //!   merged at its head, merging nothing (#9038). A merge takes two presses whatever they say
 //!   ([`PRESSES`], Q268).
 //! - **A press is bound to every fact it was shown** (the follow-up Q269 named): the window
-//!   hands back the digest of what its row showed ([`Facts::digest`], [`Holds::shows`]), and a
+//!   hands back the digest of what its row showed ([`Waits::digest`], [`Holds::shows`]), and a
 //!   press's own read that finds any fact changed asks once more.
 //!
 //! **The hold takes precedence over A4** (R-145, #6409): in a chat the app started, A4, which
@@ -49,7 +49,8 @@
 //! not ([`crate::toolgate`]). **Not here yet**: a line whose request cannot be read (a raw API
 //! call, a merge with no number) is refused with no ask.
 //!
-//! In memory only, in the app: a relaunch holds none, and the chat's next try asks again. A
+//! In memory only, in the app: a relaunch holds none, tells the chat its ask was lost (#10656),
+//! and the chat's next try asks again. A
 //! request found in a merge queue outlives its ask and a relaunch ([`crate::mergequeued`], #9491).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,7 +60,11 @@ use crate::forge::pr::Landing;
 use crate::harness::asks::{Answerer, HumanScope};
 
 mod looked;
+pub mod recorded;
+mod shown;
 pub use looked::{Ahead, HeadMoved, Look, OnHost, PRESSES, Pushes, Viewed, Watched, approves};
+pub use recorded::{Recorded, Vouch};
+pub use shown::{Asking, NamedChecks, Unread};
 
 /// The source a merge ask is listed under, and the one a rule made from an answer may never
 /// name ([`crate::askrules::Store::make`]).
@@ -90,6 +95,14 @@ pub const THE_FORGE_IS_READ_WITHIN: std::time::Duration = std::time::Duration::f
 /// nobody is asked, as before: the hold only gets time to read, and holds what it held.
 pub const THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN: std::time::Duration =
     std::time::Duration::from_secs(10);
+
+/// **How long the forge is given when a press asks it once more** (#10801), because its first
+/// read, given [`THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN`], came late in whole or in part: twice as
+/// long, as a program that did not answer in time is given on a busy machine
+/// ([`crate::sandbox`]). A press asks twice at most, so the two waits are the upper limit of what
+/// it waits for its reads: 30 seconds. What was not read by then is not read, never taken as read.
+pub const THE_FORGE_IS_READ_ONCE_MORE_WITHIN: std::time::Duration =
+    THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN.saturating_mul(2);
 
 /// The most merge asks one chat has waiting at once: one more is not asked.
 pub const AT_MOST_PER_CHAT: usize = 3;
@@ -961,6 +974,15 @@ impl Ruleset {
         }
     }
 
+    /// Why the lock is still to be read, in the words of the read that did not give it, where it is
+    /// ([`Self::still_to_read`]).
+    pub(crate) fn unread_why(&self) -> Option<&str> {
+        match self {
+            Ruleset::Unknown(why) | Ruleset::NotYet(why) if self.still_to_read() => Some(why),
+            _ => None,
+        }
+    }
+
     /// The state this read gives, as a row shows it.
     pub fn seen(&self) -> Seen {
         match self {
@@ -979,16 +1001,28 @@ pub struct Facts {
     pub author: String,
     /// The checks at the ask's head.
     pub checks: crate::forge::checks::Checks,
+    /// **The checks its base requires** (#10785), which are what the row's word is of
+    /// ([`Facts::judged`]).
+    pub required: crate::forge::checks::Required,
     pub ruleset: Ruleset,
     /// **The digest of the gaps the repo's lock named when it was read** ([`gaps_digest`],
     /// #9480): empty where the lock was not read. Part of what a press is bound to, so a
     /// loosening of the lock between the ask and the press asks again, even one that leaves the
     /// base covered (a new bypass actor keeps [`Ruleset::Protects`]).
     pub gaps: String,
+    /// **Whether the app's sign-in can bypass the rule that requires its base's checks**
+    /// ([`crate::forge::lock::Facts::skips_checks`], #10785): the forge then does not hold a merge
+    /// to the app a rule names, so a check only a status passed offers no press
+    /// ([`Facts::status_alone`]). `None` where the lock was not read, or where the forge did not say
+    /// whether the sign-in can bypass the rule.
+    pub skips_checks: Option<bool>,
     /// Who approves the ask's head on the forge: a person who is neither the request's author
     /// nor an app or a bot, by login ([`approves`], R-122). A review the forge did not give in
     /// time, or could not give whole, is no approval.
     pub approved_by: Option<String>,
+    /// Whether the forge gave the reviews at this read (#10785): an approval it did not give is
+    /// not one that was taken back.
+    pub reviews_read: bool,
     /// **The merge method the row shows** (ADR 0128 D8.1): whether the repo's own method squashes
     /// the request, as the forge said at this read. A press merges by it and only while the forge
     /// still says it ([`NotMerged::MethodMoved`]); a read that says otherwise asks once more.
@@ -1031,6 +1065,10 @@ pub fn read(
 pub enum TheLock {
     /// Read it, as [`read`] does.
     Read,
+    /// **Read it, and ask on its own which checks the base requires** (#11078), beside it and not
+    /// with it: what the watch does where the last read left those unread, so a lock that takes
+    /// longer than the wait each time does not keep the press away.
+    ReadApart,
     /// Leave it unread: the facts say [`Ruleset::Unknown`] with [`LOCK_NOT_READ`] and no gaps,
     /// for the caller to put what the ask already shows in their place.
     Skipped,
@@ -1081,6 +1119,17 @@ pub fn read_with(
             )
         })
     };
+    // Which checks the base requires is read where its lock is: the same rules say both, so one
+    // read gives both (#10800). Within a hook's wait each is asked for on its own: the lock takes
+    // more calls than that wait may hold, and the required checks do not wait for it. So is each
+    // where the caller says the lock may outlast the wait again (#11078).
+    let apart = lock == TheLock::ReadApart || within <= THE_FORGE_IS_READ_WITHIN;
+    let required = (lock != TheLock::Skipped && apart).then(|| {
+        let (path, base) = (path.to_owned(), at.base.clone());
+        alongside(&backend, move |forge| {
+            forge.required_checks(&crate::forge::backend::Caller::window(), &path, &base)
+        })
+    });
     let reviews = {
         let path = path.to_owned();
         alongside(&backend, move |forge| {
@@ -1091,36 +1140,54 @@ pub fn read_with(
             forge.reviews(&crate::forge::backend::Caller::window(), &path, &pr)
         })
     };
-    let ruleset = (lock == TheLock::Read).then(|| {
+    let ruleset = (lock != TheLock::Skipped).then(|| {
         let (path, base) = (path.to_owned(), at.base.clone());
         alongside(&backend, move |forge| {
-            let facts = forge.lock_facts(
-                &crate::forge::backend::Caller::window(),
-                &path,
-                std::slice::from_ref(&base),
-            );
+            let window = crate::forge::backend::Caller::window();
+            let (facts, required) = if apart {
+                let base = std::slice::from_ref(&base);
+                (forge.lock_facts(&window, &path, base), None)
+            } else {
+                let rules = forge.base_rules(&window, &path, &base);
+                (rules.lock, Some(rules.required))
+            };
             let covered = match crate::forge::lock::covers_branch(&facts, &base) {
                 Ok(true) => Ruleset::Protects,
                 Ok(false) => Ruleset::None,
                 Err(why) if facts.passing => Ruleset::NotYet(why),
                 Err(why) => Ruleset::Unknown(why),
             };
-            (covered, gaps_digest(&facts))
+            let read = (covered, gaps_digest(&facts), facts.skips_checks(&base));
+            (read, required)
         })
     });
     let checks = checks
         .recv_timeout(left())
         .unwrap_or_else(|_| crate::forge::checks::Checks::unknown(late));
-    let (ruleset, gaps) = match ruleset.map(|read| read.recv_timeout(left())) {
-        None => (Ruleset::Unknown(LOCK_NOT_READ.to_owned()), String::new()),
-        Some(Ok(read @ (Ruleset::Protects | Ruleset::None, _))) => read,
-        Some(Ok((unread, _))) => (unread, String::new()),
-        Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new()),
+    let (ruleset, with_the_lock) = match ruleset.map(|read| read.recv_timeout(left())) {
+        None => (None, None),
+        Some(Ok((read, required))) => (Some(Ok(read)), required),
+        Some(Err(late)) => (Some(Err(late)), None),
     };
-    let approved_by = match (
-        reviews.recv_timeout(left()),
-        HeadSha::try_from(at.sha.as_str()),
-    ) {
+    let (ruleset, gaps, skips_checks) = match ruleset {
+        None => (
+            Ruleset::Unknown(LOCK_NOT_READ.to_owned()),
+            String::new(),
+            None,
+        ),
+        Some(Ok(read @ (Ruleset::Protects | Ruleset::None, ..))) => read,
+        Some(Ok((unread, _, skips))) => (unread, String::new(), skips),
+        Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new(), None),
+    };
+    let required = required
+        .and_then(|read| read.recv_timeout(left()).ok())
+        .or(with_the_lock)
+        .map_or(crate::forge::checks::Required::Unread, |read| {
+            crate::forge::checks::Required::of(read, path, &at.base)
+        });
+    let reviews = reviews.recv_timeout(left());
+    let reviews_read = matches!(reviews, Ok(Ok(_)));
+    let approved_by = match (reviews, HeadSha::try_from(at.sha.as_str())) {
         (Ok(Ok(reviews)), Ok(head)) => approves(&reviews, &head, &at.author),
         _ => None,
     };
@@ -1129,9 +1196,12 @@ pub fn read_with(
             title: at.title.clone(),
             author: at.author.clone(),
             checks,
+            required,
             ruleset,
             gaps,
+            skips_checks,
             approved_by,
+            reviews_read,
             squash: at.squash,
             read_at: now,
         },
@@ -1550,6 +1620,18 @@ pub struct Waits {
     /// raises the ask ([`Holds::held_unaccepted`]), so the row can say why the merge was held.
     /// An ask raised again at a moved head keeps it.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// said by the app as it lists the ask, from what held it ([`Recorded::reason`]) and the policy
+    /// as it is then.
+    pub key_only: bool,
+    /// The question it puts to the person, and what changed since they were asked it (#10785).
+    pub asking: Asking,
+    /// **What purlis itself says of it** (#10656): said by [`Holds::records`]. An ask raised again
+    /// at a moved head starts without any: it was of the head that is gone.
+    pub recorded: Recorded,
+    /// What the person calls each chat `recorded` names, by its lasting id: said by the app as it
+    /// lists the ask, and no part of what a press is bound to.
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 /// **A press at the forge** (#9156).
@@ -1564,17 +1646,35 @@ pub struct Running {
 
 impl Facts {
     /// **The digest of what these facts show the person** (the follow-up Q269 named): the
-    /// title, the author, the checks' word, the ruleset state, the lock's gaps ([`Facts::gaps`],
-    /// #9480) and who approves (by login,
-    /// Q277) and **the act the press performs** (`act`), never when they were read. The window
+    /// title, the author, the checks' word and the names beside it (those waited for, those that
+    /// failed and those whose app is not confirmed, #10785, and whether the forge will confirm it),
+    /// which checks the base requires, the
+    /// ruleset state, the lock's gaps ([`Facts::gaps`], #9480), who approves (by login, Q277) and
+    /// **the act the press performs** (`act`), never when they were read. The window
     /// hands it back with a press, which acts only while the ask shows the same
     /// ([`Holds::shows`]), so a press made against a row with another act is refused as changed.
     pub fn digest(&self, act: LandAs) -> String {
         use sha2::Digest;
+        let judged = self.judged();
+        // Written out as Rust quotes them, so no name can stand for two.
+        let names = format!(
+            "{:?}",
+            [
+                &judged.waiting,
+                &judged.failed,
+                &judged.unknown,
+                &judged.unconfirmed,
+                &self.status_alone(),
+                &judged.other_red
+            ]
+        );
+        let required = format!("{:?}", self.required);
         let shown = [
             self.title.as_str(),
             self.author.as_str(),
-            self.checks.ci.word(),
+            judged.ci.word(),
+            names.as_str(),
+            required.as_str(),
             match self.ruleset.seen() {
                 Seen::Protects => "protects",
                 Seen::None => "none",
@@ -1597,14 +1697,6 @@ impl Facts {
             .map(|byte| format!("{byte:02x}"))
             .collect()
     }
-
-    /// Whether `self` and `other` show the person the same, whenever each was read.
-    fn shows_as(&self, other: &Facts) -> bool {
-        Facts {
-            read_at: other.read_at,
-            ..self.clone()
-        } == *other
-    }
 }
 
 /// **Why a waiting ask is read again** ([`Holds::refresh`]).
@@ -1614,15 +1706,37 @@ pub enum Reread {
     /// ask is marked asked (Q269).
     AsksOnceMore,
     /// The once-more Merge was pressed: the read is checked before the merge, and keeps the
-    /// mark only while every fact shows as it did (the follow-up Q269 named: checks or a title
-    /// that change after the question ask again).
+    /// mark only while no fact changed that the person must be asked of again (the follow-up
+    /// Q269 named; #10785 says which: [`Facts::kept`] and this module's `shown`). What it could
+    /// not read is kept for the press to refuse by ([`Asking::unread`]).
     Presses,
     /// The watch of the forge read it (R-125): as a press's read, it keeps the mark only while
-    /// every fact shows as it did.
+    /// no such fact changed.
     Watches,
 }
 
 impl Waits {
+    /// **The digest of all the ask shows** (#10656): [`Facts::digest`], and what purlis itself says
+    /// of the merge, where it says anything.
+    pub fn digest(&self) -> String {
+        use sha2::Digest;
+        let facts = self.facts.digest(self.act);
+        if self.recorded == Recorded::default() {
+            return facts;
+        }
+        // Written out as Rust quotes it, so no name can stand for two.
+        let shown = format!("{facts}\u{1e}{:?}", self.recorded);
+        sha2::Sha256::digest(shown.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// The chat whose lasting id is `id`, as a sentence of purlis's names it.
+    pub fn named(&self, id: &str) -> String {
+        crate::forge::proxy::chat_named(self.names.get(id).map(String::as_str), recorded::CLOSED)
+    }
+
     /// **Whether the repo's lock has other gaps now than the first this ask showed** (#9491): the
     /// base may be covered as it was, so the row's sentence about it is the same, and this is what
     /// says why the person is asked again. No where the lock is not read now.
@@ -1643,19 +1757,111 @@ impl Waits {
         }
     }
 
-    /// The ask shows `facts`, unless they were read before what it shows (Q269); where they
-    /// show otherwise, the person was not asked of them.
-    fn replace(&mut self, facts: Facts) {
-        if facts.read_at < self.facts.read_at {
+    /// The ask shows `facts`, unless they were read before what it shows (Q269), with what they
+    /// left unread as it was shown (#10785). Where a fact changed that must be asked of again,
+    /// the person was not asked of them, and the ask puts `question` in its question's place.
+    fn replace(&mut self, facts: Facts, question: u64) {
+        if facts.read_at < self.asking.newest {
             return;
         }
-        if !self.facts.shows_as(&facts) {
-            self.asked = false;
+        self.asking.newest = facts.read_at;
+        let facts = self.facts.kept(facts);
+        if let Some(changed) = self.facts.asks_again(&facts) {
+            self.asks_anew(question, changed);
+        } else if self.asked && !self.facts.shows_as(&facts) {
+            // Tighter or greener: a press of the row as it was drawn before is as good.
+            self.asking.shown.push(self.digest());
         }
         if self.first_gaps.is_empty() {
             self.first_gaps.clone_from(&facts.gaps);
         }
         self.facts = facts;
+    }
+
+    /// The ask puts another question, `question`, which the person has not been asked, because
+    /// of what `changed`, in one line.
+    fn asks_anew(&mut self, question: u64, changed: String) {
+        self.asked = false;
+        self.asking.question = question;
+        self.asking.changed = Some(changed);
+        self.asking.shown.clear();
+    }
+
+    /// **Whether which checks its base requires is still to be read** (#10785): never read, or not
+    /// read by the last press. No press is offered or performed until a read gives them, and the
+    /// watch asks for them each round.
+    pub fn required_unread(&self) -> bool {
+        self.facts.required == crate::forge::checks::Required::Unread
+            || self.asking.unread.contains(&Unread::Required)
+    }
+
+    /// **Whether a press is offered while the lock is still to be read** (#11125): the watch asked
+    /// for the required checks on their own, and the press, whose one read gives both, may find
+    /// neither in time and do nothing. The row says so beside the offer.
+    pub fn lock_late(&self) -> bool {
+        self.facts.ruleset.still_to_read() && self.held_back().is_none()
+    }
+
+    /// **Why which checks its base requires can't be read as things stand, and what to do**
+    /// (#10785, [`crate::forge::checks::Required::stands`]). No press is offered or performed, and
+    /// nothing asks for them again until the chat asks for the merge again.
+    pub fn required_refused(&self) -> Option<String> {
+        self.facts.required.stands()
+    }
+
+    /// **What a press needs and could not read** (#10785, #11165): what its own read did not give,
+    /// or a lock the ask has no answered read of. A lock the forge refuses for good is an answer
+    /// the row showed, and does not stand in the way.
+    fn left_unread(&self) -> Option<NotMerged> {
+        let lock = self.facts.ruleset.unread_why();
+        let what = match self.asking.unread.first() {
+            Some(what) => *what,
+            None if lock.is_some() => Unread::Lock,
+            None => return None,
+        };
+        // The row's own words where it has any, so the two never give two reasons.
+        let why = lock.or(self.asking.lock_why.as_deref());
+        Some(NotMerged::Unread {
+            what,
+            act: self.act,
+            why: why.filter(|_| what == Unread::Lock).map(crate::shown::line),
+        })
+    }
+
+    /// **The refusal of every press while none is offered**: its required checks can't be read
+    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), one failed
+    /// ([`NotMerged::ChecksFailed`]), it waits for them ([`NotMerged::WaitsForChecks`]), the state
+    /// of one is not known ([`NotMerged::ChecksUnknown`]), or a status alone passed one and the
+    /// forge would not check whose it is ([`Facts::status_alone`]).
+    pub fn held_back(&self) -> Option<NotMerged> {
+        if let Some(why) = self.required_refused() {
+            return Some(NotMerged::RequiredRefused { why });
+        }
+        if self.required_unread() {
+            return Some(NotMerged::RequiredUnread {
+                act: self.act,
+                stands: self.asked,
+            });
+        }
+        let (judged, act) = (self.facts.judged(), self.act);
+        // One that failed is said first: no wait brings the press back, only a re-run or a fix.
+        if !judged.failed.is_empty() {
+            let checks = NamedChecks::of(&judged.failed);
+            return Some(NotMerged::ChecksFailed { checks, act });
+        }
+        if !judged.waiting.is_empty() {
+            let checks = NamedChecks::of(&judged.waiting);
+            return Some(NotMerged::WaitsForChecks { checks, act });
+        }
+        if !judged.unknown.is_empty() {
+            let checks = NamedChecks::of(&judged.unknown);
+            return Some(NotMerged::ChecksUnknown { checks, act });
+        }
+        let alone = self.facts.status_alone();
+        (!alone.is_empty()).then(|| NotMerged::StatusAlone {
+            checks: shown::named_all(&alone),
+            act: self.act,
+        })
     }
 }
 
@@ -1771,6 +1977,84 @@ pub enum NotMerged {
          Press Merge, read what it asks, then merge"
     )]
     NotAsked,
+    /// A fact the person decides on changed since they were asked (#10785), in one line that says
+    /// which. The ask still waits, showing it as it is now.
+    #[error(
+        "{changed} since you were asked, so nothing was merged. Press {} again to be asked of it \
+         as it stands now",
+        .act.button()
+    )]
+    Changed { changed: String, act: LandAs },
+    /// Its base requires checks that have not passed yet (#10785): the forge would refuse it. The
+    /// ask waits, and the press is offered again once they pass.
+    #[error(
+        "waiting for {} ({checks}), so nothing was done. {} is offered once {}",
+        .checks.required(),
+        .act.button(),
+        .checks.they_pass()
+    )]
+    WaitsForChecks { checks: NamedChecks, act: LandAs },
+    /// Checks its base requires failed (#10798): the forge would refuse it. The ask waits, and the
+    /// press is offered again once they pass at the same head.
+    #[error(
+        "{} failed ({checks}), so nothing was done. Re-run {} on the forge, or have the chat push \
+         a fix. {} is offered once {}",
+        .checks.required(),
+        .checks.them(),
+        .act.button(),
+        .checks.they_pass()
+    )]
+    ChecksFailed { checks: NamedChecks, act: LandAs },
+    /// **The state of checks its base requires is not known** (#10798): never taken for passed. The
+    /// watch reads the checks each round. Where the forge gave a state purlis does not know,
+    /// asking again gives the same, so the forge itself is the way out it names (#11058).
+    #[error(
+        "purlis can't tell whether {} passed ({checks}), so nothing was done. It asks the forge \
+         again by itself, and offers {} once {}. You can also merge the request on the forge",
+        .checks.these(),
+        .act.button(),
+        .checks.they_pass()
+    )]
+    ChecksUnknown { checks: NamedChecks, act: LandAs },
+    /// **Which checks its base requires could not be read** (#10785): no press is offered until
+    /// they are, and the watch asks the forge for them each round. Where the person had said yes,
+    /// it `stands`, and the refusal says so (#11125): once they are read, one press is enough.
+    #[error(
+        "purlis could not read which checks its base requires, so nothing was done. {}purlis asks the \
+         forge again by itself, and offers {} once it knows",
+        if *.stands { "Your answer still stands. " } else { "" },
+        .act.button()
+    )]
+    RequiredUnread { act: LandAs, stands: bool },
+    /// **Which checks its base requires can't be read as things stand** (#10785), for this reason
+    /// and with what to do: no press is offered, and purlis does not ask by itself again.
+    #[error("purlis can't read which checks its base requires, so nothing was done: {why}")]
+    RequiredRefused { why: String },
+    /// **A status alone passed a check whose rule names an app, and the app's sign-in can bypass
+    /// that rule** (#10785): the forge would not check which app posted it, and a chat can post a
+    /// status itself.
+    #[error(
+        "only a commit status passed {checks}, not the check of the app its rule names, so nothing \
+         was done. The sign-in purlis uses can bypass that rule, so the forge would not check which \
+         app posted it. {} is offered once the app's own check passes, or merge it on the forge",
+        .act.button()
+    )]
+    StatusAlone { checks: String, act: LandAs },
+    /// **The press could not read a fact it needs** (#10785): how it stands is not known, so
+    /// nothing was done, and what the person was asked still stands. For the lock, `why` is the
+    /// reason its read gave (#11165).
+    #[error(
+        "purlis could not read {} from the forge just now{}, so nothing was done. Your answer \
+         still stands: press {} again",
+        .what.what(),
+        .why.as_ref().map(|why| format!(" ({why})")).unwrap_or_default(),
+        .act.button()
+    )]
+    Unread {
+        what: Unread,
+        act: LandAs,
+        why: Option<String>,
+    },
 }
 
 /// **The merge asks the app holds**, until the person answers.
@@ -1788,6 +2072,8 @@ pub struct Holds {
     ahead: Ahead,
     /// How many presses have reached for the forge: each one's number ([`Running::press`]).
     presses: AtomicU64,
+    /// How many questions the asks have put: each one's number ([`Asking::question`]).
+    questions: AtomicU64,
     /// **The chats that closed while a press of one of their asks was at the forge** (#9463):
     /// such an ask stays listed until its press returns, then goes ([`Holds::forget`]).
     ended: Mutex<Vec<u32>>,
@@ -1800,6 +2086,11 @@ pub type AsksRead<'a> = dyn Fn(u32, &MergeKey) -> Option<(MergeKey, Facts)> + 'a
 impl Holds {
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Waits>> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The number of a question no ask has put yet.
+    fn question(&self) -> u64 {
+        self.questions.fetch_add(1, Ordering::Relaxed)
     }
 
     /// Holds chat `session`'s merge of `key` at `now`, showing `facts`: one ask per chat and
@@ -1857,12 +2148,21 @@ impl Holds {
             if held[at].key == key {
                 if held[at].act != act {
                     held[at].act = act;
-                    held[at].asked = false;
+                    held[at].asks_anew(
+                        self.question(),
+                        format!("its chat now asks to {}", act.doing()),
+                    );
                 }
                 if pin.is_some() {
                     held[at].pin = pin;
                 }
-                held[at].replace(facts);
+                // A chat that asks again is what has required checks that could not be read asked
+                // for again: one whose own read came late leaves them to the watch (#10785).
+                use crate::forge::checks::Required;
+                if held[at].required_refused().is_some() && facts.required == Required::Unread {
+                    held[at].facts.required = Required::Unread;
+                }
+                held[at].replace(facts, self.question());
                 return Raised::Already;
             }
             first_gaps = held[at].first_gaps_at(&key, first_gaps);
@@ -1875,6 +2175,11 @@ impl Holds {
         held.push(Waits {
             session,
             key,
+            asking: Asking {
+                question: self.question(),
+                newest: facts.read_at,
+                ..Asking::default()
+            },
             first_gaps,
             facts,
             act,
@@ -1885,6 +2190,9 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
+            recorded: Recorded::default(),
+            names: std::collections::BTreeMap::new(),
         });
         Raised::New
     }
@@ -1916,15 +2224,20 @@ impl Holds {
             .ok_or(NotMerged::NotHeld)?;
         if now == *was {
             let one = &mut held[at];
-            let asked = one.asked;
-            let before = one.facts.clone();
-            one.replace(facts.clone());
-            one.asked = match why {
-                Reread::AsksOnceMore => one.facts.shows_as(&facts),
-                // A press's or the watch's read keeps the mark only while every fact is what
-                // the person was asked of: one that changed is asked of again (Q269, T1-41).
-                Reread::Presses | Reread::Watches => asked && one.facts.shows_as(&before),
-            };
+            let stands = facts.read_at >= one.asking.newest || one.facts.shows_as(&facts);
+            let shown = one.facts.clone();
+            one.asking.read(&shown, &facts, why == Reread::Presses);
+            // A press's or the watch's read takes the mark away only where a fact changed that
+            // the person must be asked of again (Q269, T1-41, #10785).
+            one.replace(facts, self.question());
+            if why == Reread::AsksOnceMore {
+                one.asked = stands && one.held_back().is_none();
+                one.asking.shown.clear();
+                // Asked of it all as it is now: nothing changed since.
+                if one.asked {
+                    one.asking.changed = None;
+                }
+            }
             return Ok(Refreshed::Same);
         }
         if !was.same_request(&now) {
@@ -1956,6 +2269,11 @@ impl Holds {
         held.push(Waits {
             session,
             key: now,
+            asking: Asking {
+                question: self.question(),
+                newest: facts.read_at,
+                ..Asking::default()
+            },
             first_gaps,
             facts,
             act,
@@ -1966,6 +2284,9 @@ impl Holds {
             pushed_here: false,
             performing: None,
             unaccepted,
+            key_only: false,
+            recorded: Recorded::default(),
+            names: std::collections::BTreeMap::new(),
         });
         Ok(Refreshed::Moved)
     }
@@ -2043,6 +2364,32 @@ impl Holds {
         }
     }
 
+    /// **purlis now says `said` of chat `session`'s merge of `key`** (#10656), and whether that
+    /// changed what its ask shows. A change the person must be asked of again puts another
+    /// question, as a changed fact does; any other leaves a yes standing.
+    pub fn records(&self, session: u32, key: &MergeKey, said: Recorded) -> bool {
+        let mut held = self.lock();
+        let Some(one) = held
+            .iter_mut()
+            .find(|one| one.session == session && one.key == *key)
+        else {
+            return false;
+        };
+        let said = one.recorded.kept(said);
+        if said == one.recorded {
+            return false;
+        }
+        // An ask nobody was asked of yet, and that said nothing yet, is told of no change.
+        let shown_before = one.asked || one.recorded != Recorded::default();
+        match one.recorded.asks_again(&said).filter(|_| shown_before) {
+            Some(changed) => one.asks_anew(self.question(), changed),
+            None if one.asked => one.asking.shown.push(one.digest()),
+            None => {}
+        }
+        one.recorded = said;
+        true
+    }
+
     /// **View changes** was pressed on chat `session`'s ask for `key` (R-302): the person
     /// viewed its whole diff at its head, read from the forge (Q277). An ask on no known host
     /// marks nothing.
@@ -2087,17 +2434,21 @@ impl Holds {
         self.ahead.count(repo, from, to, commits);
     }
 
-    /// **Whether chat `session`'s ask for `key` shows what `digest` is of** ([`Facts::digest`]):
-    /// what a press hands back of its row.
+    /// **Whether chat `session`'s ask for `key` shows what `digest` is of** ([`Waits::digest`]):
+    /// what a press hands back of its row. So does a row drawn since the person was asked, where
+    /// every change after it was for the tighter or the greener (#10785).
     pub fn shows(&self, session: u32, key: &MergeKey, digest: &str) -> bool {
         self.lock().iter().any(|one| {
-            one.session == session && one.key == *key && one.facts.digest(one.act) == digest
+            one.session == session
+                && one.key == *key
+                && (one.digest() == digest
+                    || (one.asked && one.asking.shown.iter().any(|shown| shown == digest)))
         })
     }
 
     /// **The watch of every waiting ask's request** (R-125): `read` says where the forge has
     /// each now, or nothing where it did not answer. The same head shows the new read, and the
-    /// ask keeps its asked mark only while every fact shows as it did; a moved head retires the
+    /// ask keeps its asked mark while no fact changed that is asked of again; a moved head retires the
     /// ask for one at the new head (Q242). What the window must redraw is said: each ask that
     /// moved, and each whose facts changed at the same head (Q277).
     ///
@@ -2165,7 +2516,9 @@ impl Holds {
             } else if self.lock().iter().any(|after| {
                 after.session == one.session
                     && after.key == one.key
-                    && !after.facts.shows_as(&one.facts)
+                    && (!after.facts.shows_as(&one.facts)
+                        || after.facts.ruleset != one.facts.ruleset
+                        || after.asking.unread != one.asking.unread)
             }) {
                 watched.push(Watched::Changed {
                     session: one.session,
@@ -2228,11 +2581,17 @@ impl Holds {
             if let Some(running) = held[at].performing {
                 return Err(NotMerged::Performing(running.act));
             }
+            if let Some(why) = held[at].held_back() {
+                return Err(why);
+            }
             if !held[at].asked {
                 return Err(NotMerged::NotAsked);
             }
             if held[at].facts.ruleset.seen() != seen {
                 return Err(NotMerged::RulesetChanged);
+            }
+            if let Some(why) = held[at].left_unread() {
+                return Err(why);
             }
             // The ask stays listed while the forge is called, marked as being performed.
             held[at].performing = Some(Running {
@@ -2329,7 +2688,18 @@ impl Holds {
                 // gone.
                 if let Some(at) = at.filter(|_| !taken.asked) {
                     held[at].facts.squash = taken.facts.squash;
-                    held[at].asked = false;
+                    let changed = match &why {
+                        NotMerged::BaseMoved { was, now } => format!(
+                            "the request was moved from {} to {}",
+                            shown::named(was),
+                            shown::named(now)
+                        ),
+                        NotMerged::MethodMoved { was, now } => {
+                            format!("the repo now merges by {now}, not by {was}")
+                        }
+                        other => other.to_string(),
+                    };
+                    held[at].asks_anew(self.question(), changed);
                 }
                 Err(why)
             }

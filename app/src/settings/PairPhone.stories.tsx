@@ -23,6 +23,7 @@ const LIVE: PhonePairingShown = {
   seconds_left: 120,
   used: false,
   waiting: null,
+  reads_only: false,
   tried: 0,
   ended: null,
 };
@@ -65,6 +66,17 @@ export const Code: Story = {
   },
 };
 
+/** A phone used the code and shows no number yet: it may ask for Face ID or Touch ID first. */
+export const Scanned: Story = {
+  parameters: { pairing: { ...LIVE, seconds_left: 110, used: true } },
+  play: async () => {
+    const shown = await dialog();
+    await within(shown).findByText(/^A phone scanned the code/, undefined, { timeout: 5_000 });
+    await expect(within(shown).getByRole("button", { name: /Pair phone/ })).toBeDisabled();
+    await pictureNow();
+  },
+};
+
 /** A phone used the code: its name, and the number it shows asked for by the keyboard. */
 export const TypeTheNumber: Story = {
   parameters: { pairing: { ...LIVE, seconds_left: 95, used: true, waiting: "Sam's iPhone" } },
@@ -79,6 +91,31 @@ export const TypeTheNumber: Story = {
     expectFocusInSight();
     await userEvent.type(number, "123456");
     await expect(within(shown).getByRole("button", { name: /Pair phone/ })).toBeEnabled();
+    await pictureNow();
+  },
+};
+
+/** A phone with no Face ID or Touch ID set up: what pairing it gives, before the number. */
+export const ReadsOnly: Story = {
+  parameters: {
+    pairing: {
+      ...LIVE,
+      seconds_left: 95,
+      used: true,
+      waiting: "Sam's iPhone",
+      reads_only: true,
+    },
+  },
+  play: async () => {
+    const shown = await dialog();
+    const number = await within(shown).findByRole(
+      "textbox",
+      { name: "Number on the phone" },
+      { timeout: 5_000 },
+    );
+    await within(shown).findByText("This phone can read here, and can't approve.");
+    await untilFocused(() => number, "the keyboard starts on the number");
+    expectFocusInSight();
     await pictureNow();
   },
 };

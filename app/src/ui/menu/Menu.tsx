@@ -73,6 +73,7 @@ import {
 } from "react-aria-components";
 import { mergeRefs } from "react-aria";
 import { useMenuTriggerState } from "react-stately/useMenuTriggerState";
+import { useKeySinceDrawn } from "./MenuTip";
 import { Check, ChevronRight, Search } from "lucide-react";
 import { TextField } from "../field/Field";
 import {
@@ -590,6 +591,7 @@ export function MenuItem<T extends object = object>({
   const key = fromRegistry?.said ?? keys;
   const noKeyboard = useContext(TakesNoKeyboard);
   const menu = useContext(MenuStateContext);
+  const keySince = useKeySinceDrawn();
   const native = {
     "aria-disabled": unavailable || undefined,
     "aria-expanded": expanded,
@@ -632,7 +634,8 @@ export function MenuItem<T extends object = object>({
       render={(dom) => {
         const own = dom as ComponentPropsWithRef<"div">;
         return (
-          <Tooltip tip={tooltip}>
+          // Never on the row the menu itself put the keyboard on as it opened (#10928).
+          <Tooltip tip={tooltip} opensOnFocus={keySince}>
             <div
               {...own}
               {...given}

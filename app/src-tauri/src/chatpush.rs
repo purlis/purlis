@@ -72,7 +72,7 @@ pub async fn allow_chat_push(
     let root = held.root().to_path_buf();
     let control = control(chat, host, repo, &repo_id, branch)?;
     // On a blocking thread: it asks the forge.
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::answer("allow_chat_push", "letting the chat push", move || {
         allowed(
             HostScope::claim(),
             purlis_core::machine::config_root(),
@@ -93,7 +93,6 @@ pub async fn allow_chat_push(
         )
     })
     .await
-    .map_err(|err| format!("letting the chat push did not finish: {err}"))?
 }
 
 /// How the forge shows a branch to the person now: `(config root, host, repo, repo id, branch)`
@@ -169,9 +168,17 @@ pub async fn keep_chat_push_blocked(
 ) -> Result<(), String> {
     let held = planes.held(&plane)?;
     let control = control(chat, host, repo, &repo_id, branch)?;
-    kept_blocked(held.root(), session, &control, &|session, outcome| {
-        held.chats().tell_outcome(session, outcome);
-    })
+    // On a blocking thread: it writes the project's files.
+    crate::answer(
+        "keep_chat_push_blocked",
+        "keeping the push blocked",
+        move || {
+            kept_blocked(held.root(), session, &control, &|session, outcome| {
+                held.chats().tell_outcome(session, outcome);
+            })
+        },
+    )
+    .await
 }
 
 /// **The Keep blocked press**: the core puts the ask away for the chat's life, and the chat is
@@ -311,8 +318,10 @@ fn tell_lost(held: &Held, control: &Control, name: Option<String>, asker: Option
         return;
     }
     held.tell_question_update(purlis_core::inboxupdates::Update {
-        key: format!("doctor:push-ask-lost:{chat}:{host}:{repo_id}:{branch}"),
-        kind: purlis_core::inboxupdates::Kind::Doctor,
+        key: format!("push-ask-lost:{chat}:{host}:{repo_id}:{branch}"),
+        // Not `Doctor`: the window draws doctor findings live and leaves kept ones out of Updates
+        // (#5645), so this one was never seen (#10936).
+        kind: purlis_core::inboxupdates::Kind::QuestionClosed,
         at: crate::sandboxing::now_secs(),
         session: None,
         chain: name.into_iter().collect(),

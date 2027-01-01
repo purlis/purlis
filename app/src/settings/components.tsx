@@ -1,15 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-  createContext,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  type ReactNode,
-  type Ref,
-} from "react";
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { Ellipsis, ListFilter, Search } from "lucide-react";
 import { Select } from "../ui/select/Select";
 import { ViewNav, type ViewPage } from "../ui/panel/ViewNav";
@@ -31,6 +23,9 @@ import { Tooltip } from "../ui/tooltip/Tooltip";
 import { useReadOnlyReasonId } from "../readOnlyReason";
 import { Badge } from "../ui/badge/Badge";
 import { Disclosure } from "../ui/disclosure/Disclosure";
+import { GettingStuck } from "../ui/gettingStuck";
+import { OnPage } from "../ui/onPage";
+import { screenOf } from "./gettingStuck";
 
 /**
  * **The house settings set** (SE-16, #1166; DS-3 #626; V89f, V89j): the six pieces every
@@ -50,14 +45,14 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
  * once the last screen had moved (DS-3e, #1177), and `oldFormClasses.test.ts` keeps them gone.
  */
 
-/**
- * **Whether a row is drawn on a settings page** (#2919, prototype A, R50–R52): drawn by
+/*
+ * **Whether a row is drawn on a settings page** (`OnPage`; #2919, prototype A, R50–R52): drawn by
  * {@link SettingsLayout}, a row is the aligned form's, its label and the help line under it in
  * one column, its control in the next and its actions in the last, so every control starts at
- * the same x. A form elsewhere — a dialog's rows — keeps its label and control on one line and
- * its help under them, where a person filling it in reads it as they go.
+ * the same x. A form elsewhere — a dialog's rows, wherever it was opened from (#10937) — keeps its
+ * label and control on one line and its help under them, where a person filling it in reads it as
+ * they go.
  */
-const OnPage = createContext(false);
 
 /** The elements a `<label for>` focuses on its own. */
 const LABELABLE = new Set(["INPUT", "SELECT", "TEXTAREA", "BUTTON", "METER", "OUTPUT", "PROGRESS"]);
@@ -202,6 +197,7 @@ export function SettingsLayout({
   /** The level switcher: a level picked on it, by click or key, keeps the focus on it once the
    *  tab is drawn at that level (R3), since picking a level is no way into Settings. */
   const switcher = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
   const head = headOf(groups, group);
@@ -328,7 +324,8 @@ export function SettingsLayout({
         {foot}
       </div>
       {/* **The page** (R37): it scrolls on its own beside the side column, at most 860 px wide. */}
-      <div className="ui-settings-body">
+      <GettingStuck key={group} screen={screenOf(group)} root={body} />
+      <div className="ui-settings-body" ref={body}>
         <div className="ui-settings-page">
           <OnPage.Provider value={true}>{children}</OnPage.Provider>
         </div>
@@ -489,7 +486,10 @@ export type RowIds = {
 /** A row's way back to the value beneath it. */
 export type Reset = {
   label: string;
-  disabled: boolean;
+  /** Nothing to reset: the value is not set here, or may not be taken out. */
+  nothing: boolean;
+  /** The value is being written, by a Reset too. */
+  writing?: boolean;
   onReset: () => void;
   /** Its name where a page has many alike: it starts with `label`, which stays what is heard. */
   name?: string;
@@ -630,12 +630,14 @@ export function SettingRow({
       {control({ id, labelledBy, describedBy, name: label })}
       {reset && !onPage && (
         <Button
-          isDisabled={reset.disabled}
+          isDisabled={reset.nothing}
+          // Its own press starts the write: the keyboard stays.
+          unavailable={reset.writing}
           aria-label={reset.name}
           onPress={() => {
             reset.onReset();
             // The button goes once the value is gone; the focus goes back to the control.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -647,7 +649,7 @@ export function SettingRow({
           onPress={() => {
             undo();
             // The button goes once it is pressed; the focus goes back to what it undid.
-            document.getElementById(id)?.focus();
+            focusSetting(id);
           }}
           className="ui-setting-reset"
         >
@@ -692,7 +694,7 @@ export function SettingRow({
               reset={reset}
               moves={moves}
               copyKey={copyKey}
-              onReset={() => document.getElementById(id)?.focus()}
+              onReset={() => focusSetting(id)}
             />
           </div>
         </div>
@@ -767,7 +769,7 @@ function RowMenu({
       <MenuItem
         key="reset"
         id="reset"
-        isDisabled={reset.disabled}
+        isDisabled={reset.nothing || reset.writing}
         onAction={() => {
           resetting.current = true;
           reset.onReset();
@@ -830,6 +832,23 @@ function OriginBadge({ badge }: { badge: Badge }) {
       <Badge variant="accent">{badge.label}</Badge>
     </Tooltip>
   );
+}
+
+/**
+ * **Puts the keyboard on a setting** whose button goes away as it is pressed (its Undo, an Allow,
+ * Turn the sandbox on), so it never falls to the page's body and Tab goes on from here (#10942).
+ * `id` is the control's own ({@link RowIds}). A group of controls takes no focus itself, so it
+ * goes to the one inside that Tab would reach: the picked radio, else the first control.
+ */
+export function focusSetting(id: string): void {
+  const setting = document.getElementById(id);
+  if (setting === null) return;
+  setting.focus();
+  if (setting.contains(document.activeElement)) return;
+  const inside =
+    setting.querySelector<HTMLElement>('input[type="radio"]:checked:not(:disabled)') ??
+    setting.querySelector<HTMLElement>(":is(input, textarea, button):not(:disabled)");
+  inside?.focus();
 }
 
 /** What every field and choice is handed: the row's ids. */

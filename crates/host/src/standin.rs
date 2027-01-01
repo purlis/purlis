@@ -50,6 +50,14 @@ pub struct Seen {
     process: Option<Process>,
     /// How many times it was asked to draw its whole screen again.
     pub drawn_again: usize,
+    /// Why it takes nothing typed to it from now on, where it does not.
+    pub takes_no_keys: Option<String>,
+    /// What it waits on before it takes anything typed to it, where it does.
+    pub keys_wait: Option<Latch>,
+    /// What was typed to it is not in its terminal yet.
+    pub keys_are_queued: bool,
+    /// What being stopped waits on before it ends, where it does.
+    pub stop_waits: Option<Latch>,
 }
 
 /// A process that does nothing for a stand-in: one this test started, or one it took over.
@@ -91,7 +99,8 @@ impl Latch {
         self.0.1.notify_all();
     }
 
-    fn wait(&self) {
+    /// Waits until it is opened.
+    pub fn wait(&self) {
         let mut open = self.0.0.lock().unwrap();
         while !*open {
             open = self.0.1.wait(open).unwrap();
@@ -195,9 +204,21 @@ impl Source for Paged {
 
 impl Running for StandIn {
     fn write(&self, bytes: &[u8]) -> Result<(), String> {
+        let waits = self.seen().keys_wait.clone();
+        if let Some(gate) = waits {
+            gate.wait();
+        }
+        let refuses = self.seen().takes_no_keys.clone();
+        if let Some(why) = refuses {
+            return Err(why);
+        }
         self.seen().typed.extend_from_slice(bytes);
         self.writes(bytes);
         Ok(())
+    }
+
+    fn has_typed_it_all(&self, _within: std::time::Duration) -> bool {
+        !self.seen().keys_are_queued
     }
 
     fn resize(&self, size: Size) -> Result<(), String> {
@@ -217,11 +238,14 @@ impl Running for StandIn {
     }
 
     fn stop(&self) {
-        let holds_on = {
+        let (holds_on, waits) = {
             let mut seen = self.seen();
             seen.stopped = true;
-            seen.holds_on
+            (seen.holds_on, seen.stop_waits.clone())
         };
+        if let Some(gate) = waits {
+            gate.wait();
+        }
         if !holds_on {
             self.ends(Exit::Signal("Interrupt".into()));
         }

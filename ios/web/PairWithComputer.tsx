@@ -9,10 +9,11 @@
  * to those the phone has (#10101), pushed over Settings; removing one is Settings' own.
  */
 import { useEffect, useRef, useState } from "react";
+import { ONLY_READS, unlockName } from "../../app/src/phone/Approvals";
 import { computersSaid } from "../../app/src/phone/Settings";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { PairedHome, Pairing, PairingSaid } from "./bridge";
+import type { PairedHome, Pairing, PairingSaid, UnlockStands } from "./bridge";
 import { endedSaid } from "./pairingWords";
 
 type Step =
@@ -34,10 +35,37 @@ function addedSaid(added: PairedHome, had: readonly PairedHome[]): string {
   return `This version shows one computer's chats at a time, and stays on ${shown}. To see the new computer's chats, remove the pairing with ${shown} in Settings.`;
 }
 
+/** **How the phone's Face ID or Touch ID stands**, read as the screen opens and each time the app
+ *  comes back to the front: the person may have been in the phone's Settings. */
+function useStands(native: Pairing): UnlockStands | undefined {
+  const [stands, setStands] = useState<UnlockStands>();
+  useEffect(() => {
+    let gone = false;
+    const look = () => {
+      if (document.visibilityState === "hidden") return;
+      native.stands().then(
+        (now) => {
+          if (!gone) setStands(now);
+        },
+        // Outside the app nothing answers, and nothing is said of it.
+        () => undefined,
+      );
+    };
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", look);
+    };
+  }, [native]);
+  return stands;
+}
+
 export function PairWithComputer({
   native,
   said,
   beside,
+  isAgain = false,
   onUnderWay,
   onPaired,
   onDone,
@@ -47,6 +75,8 @@ export function PairWithComputer({
   said?: string;
   /** The computers the phone has, where this adds one to them. */
   beside?: readonly PairedHome[];
+  /** Whether it is to pair again with a computer the phone has. */
+  isAgain?: boolean;
   /** A pairing is under way, from the scan until it ends, or no longer is. */
   onUnderWay?: (underWay: boolean) => void;
   /** The phone is paired with one more now. */
@@ -58,6 +88,10 @@ export function PairWithComputer({
   // Those it had as this opened: the one added joins `beside` once it is paired.
   const [had] = useState(beside);
   const gone = useRef(false);
+  const stands = useStands(native);
+  // One that is locked, or can't be used now, comes back by itself, and the phone pairs once it has.
+  const onlyReads =
+    stands !== undefined && !["ready", "locked", "unavailable"].includes(stands.stands);
   const underWay = step.at === "pairing" || step.at === "number";
   useEffect(() => onUnderWay?.(underWay), [underWay, onUnderWay]);
 
@@ -112,17 +146,19 @@ export function PairWithComputer({
         return (
           <>
             <p className="ui-text-body">
-              Pair one more computer. It is paired on its own, and the ones you have stay as they
-              are.
+              {isAgain
+                ? "Pair this phone with your computer again. The new pairing takes the old one's place, here and there."
+                : "Pair one more computer. It is paired on its own, and the ones you have stay as they are."}
             </p>
             <ol className="phone-steps ui-text-body">
-              <li>On that computer, open Settings, then Phones.</li>
+              <li>{`On ${isAgain ? "your" : "that"} computer, open Settings, then Phones.`}</li>
               <li>Choose Pair a phone.</li>
               <li>Scan the code it shows.</li>
             </ol>
             <p className="ui-text-meta">
-              Your phone and that computer must be on the same network.
+              {`Your phone and ${isAgain ? "your" : "that"} computer must be on the same network.`}
             </p>
+            {onlyReads && <p className="phone-line ui-text-body">{ONLY_READS}</p>}
             <p role="status" className="phone-line ui-text-secondary">
               {step.said}
             </p>
@@ -134,7 +170,9 @@ export function PairWithComputer({
       return (
         <EmptyState
           headline="No computer is paired with this phone"
-          body={step.said ?? HOW_TO_PAIR}
+          body={
+            onlyReads ? `${step.said ?? HOW_TO_PAIR} ${ONLY_READS}` : (step.said ?? HOW_TO_PAIR)
+          }
           // What a removal came to is said aloud over the screens (`Announced`), and once.
           role={step.said === undefined || step.said === said ? undefined : "status"}
           action={
@@ -148,7 +186,13 @@ export function PairWithComputer({
       return (
         <EmptyState
           headline="Pairing with your computer…"
-          body="Unlock this phone when it asks."
+          body={
+            onlyReads
+              ? ONLY_READS
+              : stands === undefined
+                ? "Use Face ID or Touch ID when this phone asks."
+                : `Use ${unlockName(stands)} when this phone asks.`
+          }
           role="status"
           action={
             <Button size="touch" onPress={cancel}>

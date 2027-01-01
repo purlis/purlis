@@ -118,8 +118,10 @@ fn a_proposed_merge_lineage_reaches_a_waiting_row_and_no_acceptance() {
     git(&root, &["init", "-q"]);
     git(&root, &["add", "purlis.toml"]);
     git(&root, &["commit", "-q", "-m", "p"]);
-    let waiting =
-        || crate::policypress::state_of_standing(purlis_core::enforcement::standing(&root)).waiting;
+    let waiting = || {
+        let standing = purlis_core::enforcement::standing(&root);
+        purlis_core::prerequisites::told::state_of_standing(standing).waiting
+    };
     let accepted_none = || {
         !purlis_core::enforcement::accepted(&root).merge_lineage()
             && !matches!(
@@ -724,6 +726,29 @@ mod limit {
             vec![proposed::Outcome::Intent, proposed::Outcome::Applied],
             "audited before it is saved"
         );
+    }
+
+    /// #10847: a native SSH pool's limit is proposed, shown and saved as any pool's is.
+    #[cfg(unix)]
+    #[test]
+    fn a_native_ssh_pools_limit_is_held_and_apply_saves_it() {
+        use purlis_core::poollimits::LimitId::CodeSize;
+        let project = tempfile::tempdir().unwrap();
+        let config = tempfile::tempdir().unwrap();
+        crate::nativehosts::kept_for_a_test(config.path());
+        let proposals = Proposals::default();
+        let asked = ProposeLimitAsk {
+            chat: 3,
+            pool: "box".to_owned(),
+            key: "codeSize".to_owned(),
+            value: Some(4096),
+        };
+        limit_asked_in(project.path(), config.path(), &proposals, &asked, 1).unwrap();
+        let one = proposals.every().remove(0);
+        let change = one.limit.clone().unwrap();
+        apply_limit(&one, &change, None, &|_| Ok(()), &Mutex::new(())).unwrap();
+        let chosen = runners::chosen_limits_of(config.path(), "box").unwrap();
+        assert_eq!(chosen.get(CodeSize), Some(4096));
     }
 
     #[test]

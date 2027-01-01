@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use purlis_core::profiles::{self, Profile};
 use purlis_core::start::{self, Start};
+use purlis_core::usagedata::{Blocked, StartChatReason};
 use purlis_core::wiring::{self, State};
 
 /// A bare word no machine has, so this file's answer does not depend on the machine running
@@ -130,6 +131,11 @@ fn a_chat_is_not_started_on_a_harness_charter_cannot_find_and_the_refusal_says_w
     crate::support::no_claude_sandbox_here(plane.root());
 
     let refusal = start::ready(&plane.start(), plane.root()).expect_err("nothing starts");
+    // All that Usage data is told of it (#10710).
+    assert_eq!(
+        purlis_core::usagedata::blocked_on_this_thread(),
+        [Blocked::StartChat(StartChatReason::AgentNotInstalled)]
+    );
 
     // The launch's own resolution answers: nothing is probed before it any more. What matters
     // is that the sentence the operator reads carries the search, which is the whole of
@@ -306,4 +312,20 @@ fn beside() -> &'static std::path::Path {
     static ONE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     ONE.get_or_init(|| tempfile::tempdir().expect("a folder for the stand-ins"))
         .path()
+}
+
+#[test]
+fn a_chat_refused_for_a_reason_purlis_does_not_name_is_told_as_other() {
+    purlis_core::unsteered!();
+    let plane = Plane::new();
+    let start = Start {
+        profile: Some("one-nobody-declared".to_owned()),
+        ..plane.start()
+    };
+    let refusal = start::ready(&start, plane.root()).expect_err("nothing starts");
+    assert!(refusal.contains("one-nobody-declared"), "{refusal}");
+    assert_eq!(
+        purlis_core::usagedata::blocked_on_this_thread(),
+        [Blocked::StartChat(StartChatReason::Other)]
+    );
 }

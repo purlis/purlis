@@ -267,7 +267,7 @@ pub struct HarnessSetupFound {
 #[specta::specta]
 pub async fn harness_setup_found() -> Result<HarnessSetupFound, String> {
     tauri::async_runtime::spawn_blocking(|| HarnessSetupFound {
-        harnesses: harness_rows(&firstrun::harnesses_here()),
+        harnesses: harness_rows(&firstrun::harnesses_to_start_on()),
         local_models: local_model_rows(&noharness::local_models_here()),
     })
     .await
@@ -483,7 +483,7 @@ pub async fn open_repo(
                 (Taken::In(root, taken, _), said) => (root, taken, said),
                 (Taken::AsksForge(why), _) => return Ok(Err(why)),
             };
-        let here = firstrun::harnesses_here();
+        let here = firstrun::harnesses_to_start_on();
         let harness = firstrun::only_ready(&here);
         let none_installed = noharness::none_installed(&here);
         // Counted, not written: the tab that offers them is where the operator says yes.

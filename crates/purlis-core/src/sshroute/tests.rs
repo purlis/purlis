@@ -229,13 +229,13 @@ fn the_probe_runs_pinned_and_checks_only_the_socket_a_route_names() {
     let found = Route::parse("ssh://me@box").unwrap();
     let args = probe_args(&found, "build", Path::new("/k")).unwrap();
     assert_eq!(option(&args, "StrictHostKeyChecking"), Some("yes"));
-    assert_eq!(args.last().unwrap(), PROBE);
+    assert!(args.last().unwrap().contains(PROBE));
     let named = Route::parse("ssh://me@box/run/podman/podman.sock").unwrap();
     let args = probe_args(&named, "build", Path::new("/k")).unwrap();
     assert!(
         args.last()
             .unwrap()
-            .starts_with("s=/run/podman/podman.sock;")
+            .starts_with("exec sh -c 's=/run/podman/podman.sock;")
     );
 }
 
@@ -245,6 +245,44 @@ fn the_probe_looks_where_docker_and_podman_keep_their_sockets_in_order() {
     assert!(at("/var/run/docker.sock") < at("$r/docker.sock"));
     assert!(at("$r/docker.sock") < at("/run/podman/podman.sock"));
     assert!(at("/run/podman/podman.sock") < at("$r/podman/podman.sock"));
+    assert!(at("$r/podman/podman.sock") < at("$HOME/.docker/run/docker.sock"));
+}
+
+/// **Docker a person runs as themselves is found on the other machine** (D7): Docker Desktop on a
+/// Mac need not make the system's socket, and Colima never does, so each is found in the home
+/// folder. The system's own places are pointed elsewhere, as this machine may run Docker.
+#[test]
+fn the_probe_finds_docker_a_person_runs_in_their_home_folder() {
+    use std::os::unix::net::UnixListener;
+    for kept in [
+        ".docker/run/docker.sock",
+        ".orbstack/run/docker.sock",
+        ".rd/docker.sock",
+        ".colima/default/docker.sock",
+        ".colima/work/docker.sock",
+        ".lima/docker/sock/docker.sock",
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join(kept);
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let _listening = UnixListener::bind(&socket).unwrap();
+        let script = PROBE
+            .replace("/var/run/docker.sock", "/nowhere/docker.sock")
+            .replace("/run/podman/podman.sock", "/nowhere/podman.sock");
+        let ran = crate::forklock::output(
+            std::process::Command::new("sh")
+                .args(["-c", &script])
+                .env("HOME", home.path())
+                .env("XDG_RUNTIME_DIR", home.path().join("run")),
+        )
+        .unwrap();
+        assert_eq!(ran.status.code(), Some(0), "{kept}");
+        assert_eq!(
+            answered(&String::from_utf8(ran.stdout).unwrap()),
+            socket.to_str(),
+            "{kept}"
+        );
+    }
 }
 
 #[test]
@@ -339,6 +377,60 @@ fn settings_that_would_ride_on_the_forward_are_named_from_what_ssh_g_prints() {
         connect::not_carried("localforward 1 2\nlocalforward 3 4\n"),
         ["LocalForward"]
     );
+}
+
+/// **A setting purlis won't connect with is refused with a way out that works wherever it stands**,
+/// under `Host *` too, and with no claim of what purlis can't turn off: it can, for some.
+#[test]
+fn a_setting_purlis_wont_connect_with_is_refused_with_a_way_out_under_every_host_entry() {
+    for settings in [&["Tunnel"][..], &["LocalForward", "Tunnel"]] {
+        let why = connect::carried_refused("box", settings);
+        assert!(why.contains(&settings.join(", ")), "{why}");
+        assert!(why.contains("another Host entry"), "{why}");
+        assert!(why.contains("Host * !NAME"), "{why}");
+        assert!(!why.contains("can't turn"), "{why}");
+    }
+}
+
+/// An `ssh` whose `-G` prints `settings`.
+#[cfg(unix)]
+fn an_ssh_set_to(folder: &Path, settings: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ssh = folder.join("ssh");
+    std::fs::write(&ssh, format!("#!/bin/sh\ncat <<'END'\n{settings}\nEND\n")).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ssh
+}
+
+/// **A `Host` entry's forwards refuse a machine only where purlis opens a forward there**: for
+/// Docker, in words that say what to do, and never for a machine reached without it. What would
+/// end a session of purlis's refuses either.
+#[cfg(unix)]
+#[test]
+fn a_hosts_own_forwards_are_no_reason_to_refuse_a_machine_without_docker() {
+    let route = Route::parse("ssh://me@box").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let forwards = "user me\nhostname box\nlocalforward 8080 [localhost]:80\n\
+                    remoteforward 9000 [localhost]:22\ndynamicforward 1080\ntunnel false";
+    let ssh = an_ssh_set_to(dir.path(), forwards);
+    assert_eq!(
+        connect::resolve_native(&ssh, &route).unwrap().hostname,
+        "box"
+    );
+    let Err(connect::Finding::Here(why)) = connect::resolve(&ssh, &route) else {
+        panic!("Docker's route takes a forward of the person's");
+    };
+    assert!(
+        why.contains("LocalForward, RemoteForward, DynamicForward"),
+        "{why}"
+    );
+    assert!(why.contains("another Host entry"), "{why}");
+
+    let ssh = an_ssh_set_to(dir.path(), "user me\nhostname box\nstdinnull yes");
+    let Err(connect::Finding::Here(why)) = connect::resolve_native(&ssh, &route) else {
+        panic!("a session with no input is taken");
+    };
+    assert!(why.contains("StdinNull"), "{why}");
 }
 
 #[test]
@@ -606,8 +698,9 @@ fn a_file_is_kept_there_in_a_folder_of_its_own_and_only_that_folder_let_go() {
     .unwrap();
     assert_eq!(
         args.last().unwrap(),
-        "umask 077 && d=$(mktemp -d -p /run/user/1000/podman purlis-kept.XXXXXXXX) && cat > \
-         \"$d/runner-seccomp-engine.json\" && printf '%s\\n' \"$d/runner-seccomp-engine.json\""
+        "exec sh -c 'umask 077 && d=$(mktemp -d -p /run/user/1000/podman purlis-kept.XXXXXXXX) \
+         && cat > \"$d/runner-seccomp-engine.json\" && echo \
+         \"purlis-answers:$d/runner-seccomp-engine.json\"'"
     );
     assert_eq!(option(&args, "StrictHostKeyChecking"), Some("yes"));
     for (beside, name) in [
@@ -867,6 +960,7 @@ fn resolved_at(port: u16, proxied: bool) -> connect::Resolved {
         port,
         user: "me".into(),
         proxied,
+        through: Vec::new(),
         known_hosts: Vec::new(),
     }
 }
@@ -1025,9 +1119,9 @@ fn an_ssh_that_meets(folder: &Path, signed_in: i32, met: Option<&HostKey>) -> st
         &ssh,
         format!(
             "#!/bin/sh\nf=\nfor a in \"$@\"; do case $a in\n\
-             StrictHostKeyChecking=yes) exit {signed_in} ;;\n\
+             StrictHostKeyChecking=yes) echo 'not let in' >&2; exit {signed_in} ;;\n\
              UserKnownHostsFile=*) f=$(printf %s \"$a\" | sed 's/^UserKnownHostsFile=\"//; s/\"$//') ;;\n\
-             esac; done\n{saves}\nexit 0\n"
+             esac; done\n{saves}\necho 'not met' >&2\nexit 0\n"
         ),
     )
     .unwrap();
@@ -1069,6 +1163,287 @@ fn a_machine_whose_key_is_not_the_pinned_one_is_a_changed_key_and_nothing_else_i
             (_, found) => panic!("{said}: {found:?}"),
         }
     }
+}
+
+/// **A sign-in is said to be refused only where the machine showed its trusted key right after**
+/// (the machine is there and says no). Where the second contact met nothing, a jump host or a VPN
+/// is down or the machine went away between two steps: it is Unreachable, so purlis tries again.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_is_refused_only_where_the_machine_then_shows_the_trusted_key() {
+    let route = Route::parse("ssh://me@127.0.0.1").unwrap();
+    let silent = {
+        // A port nothing listens on any more.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let found = |met: Option<&HostKey>, resolved: &connect::Resolved| {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = an_ssh_that_meets(dir.path(), 255, met);
+        connect::probe(
+            &ssh,
+            &route,
+            "build",
+            &key(),
+            &dir.path().join("s"),
+            resolved,
+        )
+        .unwrap_err()
+    };
+    let refused = found(Some(&key()), &resolved_at(silent, true));
+    assert!(
+        matches!(refused, connect::Finding::SignInRefused { .. }),
+        "{refused:?}"
+    );
+    assert!(!refused.remote_state().retries());
+
+    let past_a_jump = found(None, &resolved_at(silent, true));
+    // What ssh said of the sign-in is told, never what it said of the second contact.
+    assert!(
+        matches!(&past_a_jump, connect::Finding::KeyNotChecked { said, .. }
+            if said.contains("not let in") && !said.contains("not met")),
+        "{past_a_jump:?}"
+    );
+    assert!(past_a_jump.remote_state().retries());
+
+    let gone = found(None, &resolved_at(silent, false));
+    assert!(
+        matches!(gone, connect::Finding::NoAnswer { port, .. } if port == silent),
+        "{gone:?}"
+    );
+    assert!(gone.remote_state().retries());
+}
+
+const ECDSA: &str = "ecdsa-sha2-nistp256 \
+    AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
+
+/// **The key met is compared with the known one of its own type first**: `known_hosts` may list a
+/// machine's other keys before it. Where it holds only those, one of them is told.
+#[test]
+fn a_key_met_is_held_against_a_known_key_of_its_own_type_before_any_other() {
+    let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExxHsYI9UnIswq1HBUE9zECyyjh0ixyp2O+1SfSzZmy";
+    let found = "# Host box found: line 3";
+    let known = |lines: &str| connect::known_in(lines, &key());
+    assert_eq!(
+        known(&format!("{found}\nbox {ECDSA}\n{found}\nbox {KEY}\n")),
+        Some(key())
+    );
+    // One of the same type that differs is still the one shown beside it.
+    assert_eq!(
+        known(&format!("box {ECDSA}\nbox {other}\n")),
+        Some(HostKey::parse(other).unwrap())
+    );
+    // Of two of the same type, the one met is known.
+    assert_eq!(known(&format!("box {other}\nbox {KEY}\n")), Some(key()));
+    // Only one of another type is known: told as that, never as no key known.
+    assert_eq!(
+        known(&format!("box {ECDSA}\n")),
+        Some(HostKey::parse(ECDSA).unwrap())
+    );
+    assert_eq!(known(found), None);
+}
+
+/// The check a person runs on the machine names the file of the key it showed, not always ed25519's.
+#[test]
+fn a_key_is_checked_in_the_file_of_its_own_type() {
+    assert_eq!(key().file_there(), "/etc/ssh/ssh_host_ed25519_key.pub");
+    assert_eq!(
+        HostKey::parse(ECDSA).unwrap().file_there(),
+        "/etc/ssh/ssh_host_ecdsa_key.pub"
+    );
+}
+
+/// **A key marked `@revoked` is told from one that is known**: it is no known key, and the key met
+/// is revoked only where it is that one, whatever else is listed.
+#[test]
+fn a_key_met_is_revoked_where_its_own_line_is_marked_so() {
+    let found = "# Host box found: line 3 REVOKED";
+    let revoked = |lines: &str| connect::revoked_in(lines, &key());
+    let marked = format!("{found}\n@revoked box {KEY}\n");
+    assert!(revoked(&marked));
+    assert_eq!(connect::known_in(&marked, &key()), None);
+    assert!(revoked(&format!("box {ECDSA}\n@revoked * {KEY}\n")));
+    assert!(revoked(&format!(
+        "box {KEY}\n@revoked box {KEY} a comment\n"
+    )));
+    // However the line is spaced.
+    for spaced in [
+        format!("@revoked\tbox {KEY}\n"),
+        format!("@revoked\tbox\t{}\n", KEY.replace(' ', "\t")),
+        format!("  @revoked   box   {KEY}\n"),
+    ] {
+        assert!(revoked(&spaced), "{spaced:?}");
+        assert_eq!(connect::known_in(&spaced, &key()), None, "{spaced:?}");
+    }
+    assert_eq!(
+        connect::known_in(&format!("box\t{KEY}\n"), &key()),
+        Some(key())
+    );
+    // Another key revoked, or this one only known or named as an authority's, is no warning.
+    assert!(!revoked(&format!("@revoked box {ECDSA}\nbox {KEY}\n")));
+    assert!(!revoked(&format!("@cert-authority box {KEY}\n")));
+    assert!(!revoked(found));
+}
+
+/// **An authority the person's ssh trusts for a machine is told, and is never its key**, even
+/// where the authority's own key is the one met.
+#[test]
+fn an_authority_trusted_for_a_machine_is_told_and_never_a_match() {
+    let marked =
+        format!("# Host box found: line 2 CA\n@cert-authority *.lan,box {KEY} a comment\n");
+    assert!(connect::authority_in(&marked));
+    assert_eq!(connect::known_in(&marked, &key()), None);
+    // However the line is spaced.
+    let spaced = format!("@cert-authority\tbox {KEY}\n");
+    assert!(connect::authority_in(&spaced));
+    assert_eq!(connect::known_in(&spaced, &key()), None);
+    assert!(connect::authority_in(&format!(
+        "box {ECDSA}\n@cert-authority box {KEY}\n"
+    )));
+    assert!(!connect::authority_in(&format!(
+        "box {KEY}\n@revoked box {KEY}\n"
+    )));
+    assert!(!connect::authority_in("# @cert-authority box\n"));
+}
+
+/// **A sign-in nobody approved in time says so**: ssh waits on an agent or a key without a word.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_that_took_too_long_says_it_may_have_waited_for_an_approval() {
+    let args = ["-c".to_owned(), "sleep 20".to_owned()];
+    let within = std::time::Duration::from_millis(200);
+    let why = run_giving_bytes(Path::new("/bin/sh"), &args, None, 1024, within).unwrap_err();
+    assert!(why.contains("did not finish"), "{why}");
+    assert!(why.contains("approve the sign-in"), "{why}");
+}
+
+/// **A sign-in nobody approved in time is a finding of its own**, never one of this machine's, so
+/// what the person confirmed is still held to when they check again.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_that_took_too_long_is_told_from_a_failure_here() {
+    let route = Route::parse("ssh://me@box").unwrap();
+    let args = ["-c".to_owned(), "sleep 20".to_owned()];
+    let within = std::time::Duration::from_millis(200);
+    let late = connect::signing_in_within(Path::new("/bin/sh"), &route, &args, within);
+    assert_eq!(
+        late,
+        Err(connect::Finding::SignInLate { host: "box".into() })
+    );
+    let none = Path::new("/no/ssh/here");
+    let not_run = connect::signing_in_within(none, &route, &args, within);
+    assert!(
+        matches!(not_run, Err(connect::Finding::Here(_))),
+        "{not_run:?}"
+    );
+}
+
+/// **Each run that signs in has the time a person needs to approve it, and no other has**: a run is
+/// a sign-in where it is held to the pinned key.
+#[cfg(unix)]
+#[test]
+fn each_run_that_signs_in_has_the_time_to_approve_it() {
+    let (dir, set_to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let route = Route::parse("ssh://me@box").unwrap();
+    let ssh = an_ssh_that_meets(dir.path(), 255, Some(&key()));
+    let settings = dir.path().join("s");
+    RAN.take();
+    connect::resolve(&an_ssh_set_to(set_to.path(), "hostname box"), &route).unwrap();
+    connect::key_held(&ssh, &route, "build", &key(), &settings).unwrap();
+    connect::probe(
+        &ssh,
+        &route,
+        "build",
+        &key(),
+        &settings,
+        &resolved_at(22, true),
+    )
+    .unwrap_err();
+    let ran = RAN.take();
+    let signs_in = |args: &[String]| args.iter().any(|arg| arg == "StrictHostKeyChecking=yes");
+    assert!(ran.iter().any(|(args, _)| signs_in(args)), "{ran:?}");
+    assert!(ran.iter().any(|(args, _)| !signs_in(args)), "{ran:?}");
+    for (args, within) in ran {
+        let expected = if signs_in(&args) {
+            SIGN_IN_WITHIN
+        } else {
+            RUN_WITHIN
+        };
+        assert_eq!(within, expected, "{args:?}");
+    }
+}
+
+/// **An address's password is taken out before ssh's words are cut**, wherever the cut falls.
+#[cfg(unix)]
+#[test]
+fn no_part_of_a_password_is_left_where_sshs_words_are_cut() {
+    for before in [0, 120, 135, 140, 145, 150, 155, 159] {
+        let said = format!(
+            "printf '%s' '{} https://me:secret-word@proxy/ refused' >&2",
+            "x".repeat(before)
+        );
+        let ran = run(Path::new("/bin/sh"), &["-c".to_owned(), said]).unwrap();
+        assert!(ran.said.starts_with(&"x".repeat(before)), "{}", ran.said);
+        assert!(!ran.said.contains("me:"), "{}", ran.said);
+    }
+}
+
+/// **What purlis runs there is read by POSIX `sh`, whatever the account's login shell is**
+/// (`fish` and `csh` read neither the probe nor the keep), so each is one quoted word.
+#[test]
+fn the_probe_and_the_keep_run_under_posix_sh_whatever_the_login_shell_is() {
+    let found = Route::parse("ssh://me@box").unwrap();
+    let named = Route::parse("ssh://me@box/run/podman/podman.sock").unwrap();
+    let known = Path::new("/k");
+    for args in [
+        probe_args(&found, "build", known).unwrap(),
+        probe_args(&named, "build", known).unwrap(),
+        keep_args(&named, "build", known, "/run/podman", "f.json").unwrap(),
+    ] {
+        let command = args.last().unwrap();
+        let script = command
+            .strip_prefix("exec sh -c '")
+            .and_then(|rest| rest.strip_suffix('\''))
+            .unwrap_or_else(|| panic!("read by the login shell: {command}"));
+        assert!(!script.contains(['\'', '\\', '!']), "{script}");
+    }
+}
+
+/// An `ssh` that lets a sign-in in, and runs anything else here as the login shell there would,
+/// after a start file that prints a line.
+#[cfg(unix)]
+fn an_ssh_with_a_banner(folder: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let ssh = folder.join("ssh");
+    std::fs::write(
+        &ssh,
+        "#!/bin/sh\nfor a in \"$@\"; do last=$a; done\necho 'Welcome to box'\n\
+         exec sh -c \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ssh
+}
+
+/// **A login shell whose start file prints a line hides no socket**: the probe's own answer is
+/// found behind its marker.
+#[cfg(unix)]
+#[test]
+fn a_banner_printed_first_is_not_taken_for_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().canonicalize().unwrap().join("d.sock");
+    let _listening = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let ssh = an_ssh_with_a_banner(dir.path());
+    let route = Route::parse(&format!("ssh://me@box{}", socket.display())).unwrap();
+    let found = connect::probe(
+        &ssh,
+        &route,
+        "build",
+        &key(),
+        &dir.path().join("s"),
+        &resolved_at(22, true),
+    );
+    assert_eq!(found, Ok(route));
 }
 
 #[test]

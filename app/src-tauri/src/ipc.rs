@@ -114,6 +114,9 @@ mod tests {
             [
                 "vault_secret_reveal",
                 "vault_secret_copy",
+                // One value of a kubeconfig's sign-in program (ADR 0052 amended 2026-12-31): it
+                // may be a credential.
+                "sign_in_program_value",
                 "vault_setup_accounts",
                 "vault_setup_begin",
                 "vault_setup_test",

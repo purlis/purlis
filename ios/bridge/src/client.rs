@@ -33,13 +33,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
-    self as protocol, Act, Acted, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
+    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
     FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot,
     signed,
 };
+use purlis_client_protocol::signed::PhoneKey;
 use zeroize::Zeroizing;
 
 use crate::BridgeError;
+use crate::approval::{
+    self, Biometry, BiometryStands, Going, HeldKeys, KeysNow, Phone,
+};
 use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
@@ -191,7 +195,7 @@ pub struct Prepared {
 
 /// **What making an action came to**: the action, or a word for why none was made, which the
 /// page has words for (`nothing_shown`, `no_device`, `gone`, `changed`, `not_offered`,
-/// `unsigned`, `unknown`, `not_reached`, `waiting`, `too_many`).
+/// `unsigned`, `unknown`, `not_reached`, `waiting`, `too_many`, `reads_only`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Made {
     pub prepared: Option<Prepared>,
@@ -221,6 +225,8 @@ pub enum NotMade {
     Waiting,
     #[error("too many answers are waiting to be sent")]
     TooMany,
+    #[error("the computer holds no key of this phone's to approve with")]
+    ReadsOnly,
 }
 
 impl NotMade {
@@ -237,6 +243,7 @@ impl NotMade {
             Self::NotReached => "not_reached",
             Self::Waiting => "waiting",
             Self::TooMany => "too_many",
+            Self::ReadsOnly => "reads_only",
         }
     }
 }
@@ -267,6 +274,8 @@ struct Connection {
     heard_at: Instant,
     /// When its first view came, once it has.
     viewed_at: Option<Instant>,
+    /// Whether the home said on it what this phone approves with.
+    approves_told: bool,
     next: u64,
     /// Which action each id sent on it is.
     sent: HashMap<u64, String>,
@@ -299,6 +308,21 @@ struct Pending {
     waited: bool,
 }
 
+/// **A new approval key about to be given to the home**: the id of the action that will give it,
+/// and what it signs of itself.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NewKey {
+    pub action: String,
+    pub signs: Vec<u8>,
+}
+
+/// The new key being given, from before it has signed until its action is sent or forgotten.
+struct Giving {
+    action: String,
+    key: PhoneKey,
+    biometry: Biometry,
+}
+
 /// An action made and not yet sent: whether it allows something, and what the page names it by.
 struct Unsent {
     act: Act,
@@ -322,6 +346,7 @@ struct State {
     links: u64,
     view: Option<Snapshot>,
     prepared: HashMap<String, Unsent>,
+    giving: Option<Giving>,
     pending: Vec<Pending>,
     /// The answers kept for the day that have their outcome, oldest first.
     settled: Vec<Kept>,
@@ -373,6 +398,7 @@ impl Client {
                 links: 0,
                 view: None,
                 prepared: HashMap::new(),
+                giving: None,
                 pending: Vec::new(),
                 settled: Vec::new(),
                 kept_moved: false,
@@ -455,6 +481,7 @@ impl Client {
             read: Vec::new(),
             heard_at: Instant::now(),
             viewed_at: None,
+            approves_told: false,
             next: 0,
             sent: HashMap::new(),
             watching: None,
@@ -563,7 +590,129 @@ impl Client {
 
     /// Forgets the action `action`, made and not sent: its unlock was declined.
     pub fn forget(&self, action: String) {
-        self.state().prepared.remove(&action);
+        let mut state = self.state();
+        state.prepared.remove(&action);
+        if state.giving.as_ref().is_some_and(|new| new.action == action) {
+            state.giving = None;
+        }
+    }
+
+    /// **What to do with the phone's keys `held` now**, by what the home last said: which signs,
+    /// and which the phone deletes.
+    pub fn keys(&self, held: HeldKeys) -> KeysNow {
+        let state = self.state();
+        approval::keys_now(state.approves(), &held, state.going())
+    }
+
+    /// **What the page says of this phone's approvals**, in JSON (`Approval` in the page's
+    /// `home.ts`): none before the home has shown anything. `gone` says that the phone found its
+    /// approval key ended, and `outlasts` that the key in use is one a changed face does not end.
+    pub fn approval(
+        &self,
+        held: HeldKeys,
+        biometry: Biometry,
+        stands: BiometryStands,
+        gone: bool,
+        outlasts: bool,
+    ) -> Option<String> {
+        let state = self.state();
+        state.view.as_ref()?;
+        let phone = Phone {
+            biometry,
+            stands,
+            gone,
+            outlasts,
+        };
+        let shown = approval::shown(state.approves(), &held, phone, state.going());
+        serde_json::to_string(&shown).ok()
+    }
+
+    /// **Begins to give the home the new approval key `key`** (SEC1), in place of the old one:
+    /// what that key signs first. None where the home takes none now: it holds no old key of this
+    /// phone's, it is not reached, or an action of this phone's has no outcome yet.
+    pub fn give_key(&self, key: Vec<u8>, biometry: Biometry) -> Option<NewKey> {
+        let device = self.device.as_deref()?;
+        let key = PhoneKey::read(&key)?;
+        let mut state = self.state();
+        let is_old = matches!(
+            state.approves(),
+            Some(Approves {
+                with: ApprovesWith::OldKey { .. },
+                ..
+            })
+        );
+        let going = state.going();
+        if !is_old || !going.reached || going.acting {
+            return None;
+        }
+        let action = ulid()?;
+        let signs = approval::proof_bytes(&self.home, device, &action, &key);
+        state.giving = Some(Giving {
+            action: action.clone(),
+            key,
+            biometry,
+        });
+        Some(NewKey { action, signs })
+    }
+
+    /// **Makes the action that gives the new key**, with that key's own `proof` (DER): the old key
+    /// signs the whole of it, then `act` sends it. Its outcome *done* means that the home holds the
+    /// key, and waits for the person's press.
+    pub fn prove_key(&self, action: String, proof: Vec<u8>) -> Made {
+        match self.make_key(&action, &proof) {
+            Ok(prepared) => Made {
+                prepared: Some(prepared),
+                refused: None,
+            },
+            Err(why) => Made {
+                prepared: None,
+                refused: Some(why.word().to_owned()),
+            },
+        }
+    }
+
+    /// **Tells the home that the approval key `key` (SEC1) is gone from this phone**, which needs
+    /// no signature. Nothing where the home does not hold that key, or was told already, so Swift
+    /// calls it on each link until it says nothing of the key.
+    pub fn key_gone(&self, key: Vec<u8>) -> ClientStep {
+        let mut step = ClientStep::default();
+        let Some(name) = approval::name_of(&key) else {
+            return step;
+        };
+        let Some(device) = self.device.clone() else {
+            return step;
+        };
+        let mut state = self.state();
+        let is_held = state.approves().is_some_and(|approves| {
+            approves.waiting.as_ref() == Some(&name)
+                || matches!(&approves.with, ApprovesWith::ApprovalKey { key } if *key == name)
+        });
+        let doing = Doing::ApprovalKeyGone { key: name };
+        let is_said = state.pending.iter().any(|one| one.act.doing == doing);
+        if !is_held || is_said {
+            return step;
+        }
+        let Some((action, view)) = ulid().zip(state.view.as_ref()) else {
+            return step;
+        };
+        let act = Act {
+            action,
+            store: view.store.clone(),
+            device,
+            seen_at: view.now,
+            doing,
+            signature: None,
+        };
+        let waited = !state.is_reached();
+        state.pending.push(Pending {
+            act,
+            made_at: Instant::now(),
+            sent: false,
+            day: None,
+            waited,
+        });
+        state.send_waiting(&mut step, false);
+        step
     }
 
     /// **Reads `what` (`report`, `changes`, `conversation` or `history`) of the chat `chat`**, in
@@ -675,6 +824,13 @@ impl Client {
         {
             return Err(NotMade::TooMany);
         }
+        let needs_unlock = doing.needs_the_unlock(allows);
+        let has_no_key = state
+            .approves()
+            .is_some_and(|approves| approves.with == ApprovesWith::Nothing {});
+        if needs_unlock && has_no_key {
+            return Err(NotMade::ReadsOnly);
+        }
         let act = Act {
             action: ulid().ok_or(NotMade::NotOffered)?,
             store: view.store.clone(),
@@ -683,7 +839,6 @@ impl Client {
             doing,
             signature: None,
         };
-        let needs_unlock = act.doing.needs_the_unlock(allows);
         let signs = if needs_unlock {
             signed::bytes(&self.home, &act)
         } else {
@@ -698,6 +853,43 @@ impl Client {
         state
             .prepared
             .insert(act.action.clone(), Unsent { act, allows, named });
+        Ok(prepared)
+    }
+
+    fn make_key(&self, action: &str, proof: &[u8]) -> Result<Prepared, NotMade> {
+        let device = self.device.clone().ok_or(NotMade::NoDevice)?;
+        let mut state = self.state();
+        let new = state
+            .giving
+            .as_ref()
+            .filter(|new| new.action == action)
+            .ok_or(NotMade::Unknown)?;
+        let doing = Doing::UseApprovalKey {
+            key: hex(&new.key.written()),
+            unlock: new.biometry.unlock(),
+            proof: hex(proof),
+        };
+        let view = state.view.as_ref().ok_or(NotMade::NothingShown)?;
+        let act = Act {
+            action: action.to_owned(),
+            store: view.store.clone(),
+            device,
+            seen_at: view.now,
+            doing,
+            signature: None,
+        };
+        let prepared = Prepared {
+            action: act.action.clone(),
+            needs_unlock: true,
+            signs: signed::bytes(&self.home, &act),
+            reason: "Approve with a new key".to_owned(),
+        };
+        let unsent = Unsent {
+            act,
+            allows: false,
+            named: Named::none(),
+        };
+        state.prepared.insert(action.to_owned(), unsent);
         Ok(prepared)
     }
 
@@ -722,6 +914,10 @@ impl Client {
             .connection
             .as_ref()
             .is_some_and(|connection| connection.viewed_at.is_some());
+        // From here the pending action itself says that the key is being given.
+        if state.giving.as_ref().is_some_and(|new| new.action == action) {
+            state.giving = None;
+        }
         state.pending.push(Pending {
             act,
             made_at: Instant::now(),
@@ -830,6 +1026,50 @@ impl Client {
 }
 
 impl State {
+    /// What the home last said this phone approves with.
+    fn approves(&self) -> Option<&Approves> {
+        self.view.as_ref()?.approves.as_ref()
+    }
+
+    /// Whether the home let the link open now in and sent what it holds.
+    fn is_reached(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|connection| connection.viewed_at.is_some())
+    }
+
+    fn going(&self) -> Going {
+        let gives = |one: &Pending| matches!(one.act.doing, Doing::UseApprovalKey { .. });
+        Going {
+            reached: self.is_reached(),
+            told: self
+                .connection
+                .as_ref()
+                .is_some_and(|connection| connection.approves_told),
+            giving: self.giving.is_some() || self.pending.iter().any(gives),
+            acting: self.giving.is_some() || !self.pending.is_empty(),
+        }
+    }
+
+    /// The home answered that it holds the new key `doing` gives: it waits for its press from now
+    /// on, also where the change that says so comes after the answer.
+    fn key_was_taken(&mut self, doing: &Doing) -> bool {
+        let Doing::UseApprovalKey { key, .. } = doing else {
+            return false;
+        };
+        let name = approval::unhex(key).as_deref().and_then(approval::name_of);
+        let Some(approves) = self.view.as_mut().and_then(|view| view.approves.as_mut()) else {
+            return false;
+        };
+        let is_in_use =
+            matches!(&approves.with, ApprovesWith::ApprovalKey { key } if Some(key) == name.as_ref());
+        if name.is_none() || is_in_use || approves.waiting == name {
+            return false;
+        }
+        approves.waiting = name;
+        true
+    }
+
     fn shown(&self) -> Option<String> {
         self.view
             .as_ref()
@@ -1290,6 +1530,7 @@ impl State {
                     step.events.push(ClientEvent::Forget);
                 }
                 self.view = Some(*snapshot);
+                self.approves_were_told();
                 self.viewed(now, step);
             }
             FromHome::Change(change) => {
@@ -1332,6 +1573,10 @@ impl State {
                     Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
                     Moved::Marks(marks) => view.marks = marks,
                     Moved::Projects(projects) => view.projects = projects,
+                    Moved::Approves(approves) => {
+                        view.approves = Some(approves);
+                        self.approves_were_told();
+                    }
                 }
                 self.viewed(now, step);
             }
@@ -1343,16 +1588,22 @@ impl State {
                 else {
                     return;
                 };
+                let mut key_waits = false;
                 if let Some(at) = self
                     .pending
                     .iter()
                     .position(|pending| pending.act.action == action)
                 {
                     let pending = self.pending.remove(at);
+                    key_waits = matches!(outcome.outcome, Outcome::Done { .. })
+                        && self.key_was_taken(&pending.act.doing);
                     self.settle(pending, (*outcome).clone(), wall_secs());
                 }
                 if let Ok(acted) = serde_json::to_string(&outcome) {
                     step.events.push(ClientEvent::Acted { action, acted });
+                }
+                if key_waits {
+                    self.viewed(now, step);
                 }
             }
             FromHome::ReadAnswer { id, read } => {
@@ -1385,7 +1636,7 @@ impl State {
                     Followed::Start { cursor, .. } | Followed::Moved { cursor, .. } => {
                         Some(cursor.clone())
                     }
-                    Followed::OpenOnYourComputer {} => None,
+                    Followed::OpenOnYourComputer { .. } => None,
                     Followed::Refused { .. } | Followed::Gone {} => {
                         connection.following = None;
                         self.followed = None;
@@ -1414,6 +1665,13 @@ impl State {
                     screen: screen_for_the_page(*screen),
                 });
             }
+        }
+    }
+
+    /// The home said on the link open now what this phone approves with.
+    fn approves_were_told(&mut self) {
+        if let Some(connection) = self.connection.as_mut() {
+            connection.approves_told = true;
         }
     }
 
@@ -1572,10 +1830,14 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
             "Remove this phone from your computer".to_owned(),
             Named::none(),
         )),
-        // Not offered by this app yet: the home would judge each, and this app draws none.
-        Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } => {
-            Err(NotMade::NotOffered)
-        }
+        // Not offered by this app yet: the home would judge each, and this app draws none. The
+        // phone's own keys are given and reported by Swift (`give_key`, `key_gone`), never by the
+        // page.
+        Doing::Reply { .. }
+        | Doing::StartAgain { .. }
+        | Doing::Start { .. }
+        | Doing::UseApprovalKey { .. }
+        | Doing::ApprovalKeyGone { .. } => Err(NotMade::NotOffered),
     }
 }
 
@@ -1632,7 +1894,13 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
-        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { waits: true, .. } => {
+            serde_json::json!({ "masked": false, "waits": true })
+        }
+        Reading::OpenOnYourComputer {
+            from_before: true, ..
+        } => serde_json::json!({ "masked": false, "fromBefore": true }),
+        Reading::OpenOnYourComputer { .. } => return open_on_your_computer(),
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
         Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
     };
@@ -1641,6 +1909,8 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
 
 /// The page's `ScreenSaid` of a screen that is on the computer, and of a watch that is over.
 const SCREEN_WITHHELD: &str = r#"{"is":"withheld"}"#;
+/// The same of one that may be shown by itself soon.
+const WITHHELD_FOR_NOW: &str = r#"{"is":"withheld","waits":true}"#;
 const SCREEN_ENDED: &str = r#"{"is":"ended"}"#;
 
 /// **What a screen the home sent is to the page**: its `ScreenSaid`, in JSON.
@@ -1660,7 +1930,11 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
             }
             said.to_string()
         }
-        ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { waits: true, .. } => WITHHELD_FOR_NOW.to_owned(),
+        ScreenShown::OpenOnYourComputer {
+            from_before: true, ..
+        } => r#"{"is":"withheld","fromBefore":true}"#.to_owned(),
+        ScreenShown::OpenOnYourComputer { .. } => SCREEN_WITHHELD.to_owned(),
         ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
         ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }
@@ -1695,7 +1969,8 @@ fn conversation_for_the_page(shown: Followed) -> String {
         Followed::Moved { cursor, entries } => {
             serde_json::json!({ "is": "moved", "cursor": cursor, "entries": entries }).to_string()
         }
-        Followed::OpenOnYourComputer {} => r#"{"is":"withheld"}"#.to_owned(),
+        Followed::OpenOnYourComputer { waits: true } => WITHHELD_FOR_NOW.to_owned(),
+        Followed::OpenOnYourComputer { waits: false } => SCREEN_WITHHELD.to_owned(),
         Followed::Refused { .. } => FOLLOW_REFUSED.to_owned(),
         Followed::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }

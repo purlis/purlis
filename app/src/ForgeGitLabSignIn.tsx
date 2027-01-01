@@ -106,8 +106,13 @@ export function ForgeGitLabSignIn({
       main={{
         children: !pressed ? `Open ${HOST} in your browser` : waiting ? "Waiting…" : "Try again",
         reserve: [`Open ${HOST} in your browser`, "Waiting…", "Try again"],
-        isDisabled: waiting,
-        onPress: pressed ? tryAgain : () => setPressed(true),
+        "aria-disabled": waiting || undefined,
+        "aria-busy": waiting,
+        onPress: () => {
+          if (waiting) return;
+          if (pressed) tryAgain();
+          else setPressed(true);
+        },
       }}
     >
       {!pressed ? (

@@ -1493,22 +1493,26 @@ fn target_of(block: &Block, named: &str, place: &Place<'_>) -> Option<String> {
         ) => Some(lexical(&place.cwd.join(named)).display().to_string()),
         // A branch folder's own git record (#1476): no grant names it, and its path lets the
         // Notice name the command that commits there ([`way_out`]). A name a person may lift for
-        // one chat: the path its Allow names.
+        // one chat: the path its Allow names. A config of mise's (#10543): its path chooses the
+        // words that say why.
         (Operation::Write | Operation::File, Kind::ProtectedFile) => {
             let path = lexical(&place.cwd.join(named));
-            (in_a_branch_folders_record(&path) || crate::sandbox::names_what_may_be_lifted(&path))
-                .then(|| path.display().to_string())
+            (in_a_branch_folders_record(&path)
+                || crate::sandbox::names_what_may_be_lifted(&path)
+                || is_a_mise_config(&from_within(&path, &[place.chat, place.root])))
+            .then(|| path.display().to_string())
         }
         _ => None,
     }
 }
 
-/// **The purlis command that does what a refused write of `path` was for** (#1408, #1476), in
-/// the project at `root`: the way out a block's Notice names in place of a grant, in fixed words
-/// that hold no path. A file purlis writes for a chat (ADR 0067 §2: session records, the
+/// **What a refused write of `path` is answered with in place of a grant** (#1408, #1476), in the
+/// project at `root`: mostly the purlis command that does what it was for, in fixed words that hold
+/// no path. A file purlis writes for a chat (ADR 0067 §2: session records, the
 /// memories, todos and `workspace.md`) names the command that writes it; a branch folder's git
 /// record (`.git/worktrees/<name>`, where `git add` and `git commit` there write) names
-/// `purlis worktree commit`. `None` for anything else, which keeps its own way out.
+/// `purlis worktree commit`. A file mise reads (#10543) says why no chat writes one, and what the
+/// person can do. `None` for anything else, which keeps its own way out.
 ///
 /// Chosen by the path alone: the block keeps its [`Kind`], and nothing is kept of the path.
 pub fn way_out(path: &Path, root: &Path) -> Option<&'static str> {
@@ -1516,6 +1520,9 @@ pub fn way_out(path: &Path, root: &Path) -> Option<&'static str> {
         return Some(WORKTREE_COMMIT_WAY);
     }
     let path = unprivate(&lexical(path));
+    if is_a_mise_config(&from_within(&path, &[root])) {
+        return Some(MISE_CONFIG_WAY);
+    }
     let within = path.strip_prefix(unprivate(&lexical(root))).ok()?;
     let parts: Vec<&str> = within
         .components()
@@ -1559,6 +1566,68 @@ pub fn way_out(path: &Path, root: &Path) -> Option<&'static str> {
         ),
         _ => None,
     }
+}
+
+/// What a Notice says of a refused write of a file mise reads (#10543), which a package may ship.
+const MISE_CONFIG_WAY: &str = "mise runs what is in it, so a chat that wrote it could change \
+     what another chat, or you, runs next. No chat writes one, not even the copy a package ships, \
+     and it can't be allowed. To unpack a package that ships one, run the install yourself in \
+     your own terminal. To change your project's own file, edit it yourself.";
+
+/// **What the chat is told where it was refused a file mise reads** (#10543,
+/// [`refused_a_mise_config`]): a package's install fails on it with no more than "permission
+/// denied". In fixed words, with no path.
+pub const MISE_CONFIG_TOLD: &str = "⬢ purlis's sandbox refused a file mise reads, such as \
+     mise.toml, .tool-versions or a mise folder. mise runs what it says, so a chat that wrote one \
+     could change what another chat, or the person, runs next. No chat writes one, not even the \
+     copy a package ships, and no Allow changes that. Say in a line which package or file it was, \
+     and that the person can run that install, or edit that file, in their own terminal. Do not \
+     work around it: do not leave the file out, rename it or unpack it elsewhere.";
+
+/// **Whether what `payload`'s call came back with says a file mise reads was refused** (#10543),
+/// in the words of the program that met it, on either system. It chooses only what the chat is
+/// told ([`MISE_CONFIG_TOLD`]), and no state moves by it (ADR 0076). What a command only printed
+/// is no refusal it met (#1972).
+pub fn refused_a_mise_config(payload: &serde_json::Value, place: &Place<'_>) -> bool {
+    let error = payload["error"].as_str();
+    if read_back(payload) || (error.is_none() && !may_run_a_program(payload, place)) {
+        return false;
+    }
+    let is_one = |path: &str| {
+        is_a_mise_config(&from_within(
+            &place.cwd.join(path),
+            &[place.chat, place.root],
+        ))
+    };
+    let response = &payload["tool_response"];
+    let said = [
+        error,
+        response.as_str(),
+        response["stderr"].as_str(),
+        response["stdout"].as_str(),
+    ];
+    said.into_iter().flatten().any(|text| {
+        let owned: Vec<String> = text.lines().map(as_not_permitted).collect();
+        let lines: Vec<&str> = owned.iter().map(String::as_str).collect();
+        (0..lines.len()).any(|at| {
+            refused_path(&lines, at, place).is_some_and(|(_, _, path)| is_one(&path))
+                || refused_in_words(lines[at]).is_some_and(is_one)
+        })
+    })
+}
+
+/// The path of a line that ends in a refusal and names it as tar does (`tar: p/mise.toml: Cannot
+/// open: …`), or with no folder (`mv: cannot move 'a' to 'mise': …`, git's `error: unable to create
+/// file mise.toml: …`).
+fn refused_in_words(line: &str) -> Option<&str> {
+    const ENDS: &str = ": operation not permitted";
+    let line = line.trim_end();
+    let cut = line.to_ascii_lowercase().strip_suffix(ENDS)?.len();
+    let before = &line[..cut];
+    let field = before.strip_suffix(": Cannot open").unwrap_or(before);
+    let field = field.strip_suffix(": Cannot mkdir").unwrap_or(field);
+    let field = field.rsplit(": ").next()?;
+    last_quoted(field).or_else(|| field.rsplit(' ').next())
 }
 
 /// What a Notice says of a refused write of a new workspace's folder (#1408): the brokered
@@ -2300,7 +2369,9 @@ pub fn kind_of(path: &Path, place: &Place<'_>) -> Kind {
 /// starts with none of the chat's environment, was told it is (#2460).
 pub fn kind_of_in(path: &Path, place: &Place<'_>, temp: &Path) -> Kind {
     let path = lexical(&place.cwd.join(path));
-    if is_planted(&path) {
+    if is_spelled_as_a_planted_name(&path, of_its_own)
+        || in_a_mise_folder(&from_within(&path, &[place.chat, place.root]))
+    {
         return Kind::ProtectedFile;
     }
     let within = |dir: &Path| {
@@ -2417,9 +2488,67 @@ fn per_user_folder(path: &Path) -> Option<Vec<&std::ffi::OsStr>> {
 /// ([`crate::sandbox::PLANTED`]).
 ///
 /// A lock file git writes beside one (`.git/config.lock`) is that file: git is refused there
-/// first.
+/// first. Under a folder called `mise` only as [`in_a_mise_folder`] says. Under any spelling a disk
+/// that folds case takes for the name, as the sandbox's rules hold it (#10736).
 pub(crate) fn is_planted(path: &Path) -> bool {
-    under_a_planted_name(&named_parts(path), |_| true)
+    is_spelled_as_a_planted_name(path, of_its_own) || in_a_mise_folder(path)
+}
+
+/// Whether `path` is, or is under, one of the protected names `which` picks, compared as a disk
+/// that folds case compares them ([`crate::casefold::folded`]).
+fn is_spelled_as_a_planted_name(
+    path: &Path,
+    which: impl Fn(&crate::sandbox::Planted) -> bool,
+) -> bool {
+    static FOLDED: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        crate::sandbox::PLANTED
+            .iter()
+            .map(|planted| crate::casefold::folded(planted.path))
+            .collect()
+    });
+    let path = PathBuf::from(crate::casefold::folded(&path.to_string_lossy()));
+    under_one_of(
+        &path,
+        crate::sandbox::PLANTED
+            .iter()
+            .zip(FOLDED.iter().map(String::as_str))
+            .filter(|(planted, _)| which(planted)),
+    )
+}
+
+/// Whether `planted` says by itself what is held: any but the whole `mise` folder, a name that a
+/// repository or a person's folder may have too, and that holds less at the floor.
+fn of_its_own(planted: &crate::sandbox::Planted) -> bool {
+    planted.path != crate::sandbox::MISE_FOLDER
+}
+
+/// Whether `path` is, or is under, a `mise` folder a chat is kept from. From the top of the disk,
+/// not one mise or purlis keeps for itself ([`crate::sandbox::keeps_mises_own`]).
+fn in_a_mise_folder(path: &Path) -> bool {
+    let parts = names_of(path);
+    parts.iter().enumerate().any(|(at, part)| {
+        crate::casefold::folded(part) == crate::sandbox::MISE_FOLDER
+            && !(path.is_absolute() && crate::sandbox::keeps_mises_own(&parts[..at]))
+    })
+}
+
+/// Whether `path` is, or is under, a name mise reads its config under
+/// ([`crate::sandbox::MISE_CONFIGS`]).
+fn is_a_mise_config(path: &Path) -> bool {
+    in_a_mise_folder(path)
+        || is_spelled_as_a_planted_name(path, |planted| {
+            of_its_own(planted) && crate::sandbox::MISE_CONFIGS.contains(&planted.path)
+        })
+}
+
+/// `path` from the first of `folders` that holds it, or as it is: a chat's folder or a project may
+/// itself be called `mise`, and only what is below it counts.
+fn from_within(path: &Path, folders: &[&Path]) -> PathBuf {
+    let path = unprivate(&lexical(path));
+    folders
+        .iter()
+        .find_map(|folder| path.strip_prefix(unprivate(&lexical(folder))).ok())
+        .map_or_else(|| path.clone(), Path::to_path_buf)
 }
 
 /// Whether `path` is held by its name from every chat of the project at `project`. As
@@ -2428,49 +2557,76 @@ pub(crate) fn is_planted(path: &Path) -> bool {
 /// held folder above the first `node_modules` (#10344): in that one a chat may fill a folder under
 /// another name, then give it a held one. The project's own place is not looked at: one that lies
 /// below a `node_modules` keeps its names held.
+///
+/// **An answer that no chat writes `path`**, which a run handed a vault's value rests on. So a
+/// folder called `mise` is no reason for it: a chat that works in one writes there. Nor is another
+/// spelling of a held name, which is a name of its own on a disk that does not fold case.
 pub(crate) fn is_held_by_name(project: &Path, path: &Path, packages: bool) -> bool {
-    let parts = named_parts(path.strip_prefix(project).unwrap_or(path));
-    let is_packages = |part: &&str| *part == crate::sandbox::seatbelt::NODE_MODULES;
-    let inside = parts.iter().position(is_packages);
+    let below = path.strip_prefix(project).unwrap_or(path);
+    let inside = below
+        .iter()
+        .position(|part| part == crate::sandbox::seatbelt::NODE_MODULES);
     match inside {
         Some(at) if packages => {
-            under_a_planted_name(&parts, |planted| !planted.is_shipped())
-                || under_a_planted_name(&parts[..at], |planted| {
-                    planted.reach == crate::sandbox::Reach::AndBelow
+            under_a_planted_name(below, |planted| {
+                of_its_own(planted) && !planted.is_shipped()
+            }) || {
+                // With the `node_modules` itself, so a folder above it is never read as a lock.
+                let above: PathBuf = below.iter().take(at + 1).collect();
+                under_a_planted_name(&above, |planted| {
+                    of_its_own(planted) && planted.reach == crate::sandbox::Reach::AndBelow
                 })
+            }
         }
-        _ => is_planted(path),
+        _ => under_a_planted_name(path, of_its_own),
     }
 }
 
-/// The names `path` is made of, a git lock file by the file it locks.
-fn named_parts(path: &Path) -> Vec<&str> {
-    let mut parts: Vec<&str> = path
-        .components()
+/// The names `path` is made of.
+fn names_of(path: &Path) -> Vec<&str> {
+    path.components()
         .filter_map(|part| match part {
             Component::Normal(name) => name.to_str(),
             _ => None,
         })
-        .collect();
-    if let Some(last) = parts.last_mut() {
-        *last = last.strip_suffix(".lock").unwrap_or(last);
-    }
-    parts
+        .collect()
 }
 
-/// Whether `parts` is, or is under, one of the protected names `which` picks.
-fn under_a_planted_name(parts: &[&str], which: impl Fn(&crate::sandbox::Planted) -> bool) -> bool {
-    crate::sandbox::PLANTED.iter().any(|planted| {
-        if planted.path.contains("**") || !which(planted) {
-            return false;
-        }
-        let wanted: Vec<&str> = planted.path.split('/').collect();
-        parts.windows(wanted.len()).enumerate().any(|(at, here)| {
-            here == wanted.as_slice()
-                && (planted.reach == crate::sandbox::Reach::AndBelow
-                    || at + wanted.len() == parts.len())
+/// Whether `path` is, or is under, one of the protected names `which` picks, as it is spelled.
+fn under_a_planted_name(path: &Path, which: impl Fn(&crate::sandbox::Planted) -> bool) -> bool {
+    under_one_of(
+        path,
+        crate::sandbox::PLANTED
+            .iter()
+            .map(|planted| (planted, planted.path))
+            .filter(|(planted, _)| which(planted)),
+    )
+}
+
+/// Whether `path` is, or is under, one of `planted`, each with the name it is compared by. A lock
+/// file git writes is the file it locks as well as itself, since a protected name may end in
+/// `.lock` too (`mise.lock`).
+fn under_one_of<'a>(
+    path: &Path,
+    planted: impl Iterator<Item = (&'a crate::sandbox::Planted, &'a str)>,
+) -> bool {
+    let parts = names_of(path);
+    let mut locked = parts.clone();
+    if let Some(last) = locked.last_mut() {
+        *last = last.strip_suffix(".lock").unwrap_or(last);
+    }
+    planted
+        .filter(|(_, name)| !name.contains("**"))
+        .any(|(planted, name)| {
+            let wanted = name.split('/').count();
+            [&parts, &locked].into_iter().any(|parts| {
+                parts.windows(wanted).enumerate().any(|(at, here)| {
+                    crate::sandbox::are_parts(name, here)
+                        && (planted.reach == crate::sandbox::Reach::AndBelow
+                            || at + wanted == parts.len())
+                })
+            })
         })
-    })
 }
 
 /// `path` with `.` and `..` taken out, without asking the file system.

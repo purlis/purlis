@@ -40,6 +40,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::harness::model::{Said, Session, Turn};
 use crate::state::run::{Cause, RunState};
 
 pub mod blockedlog;
@@ -51,6 +52,7 @@ pub mod questions;
 pub mod reasons;
 pub mod secretasks;
 pub mod stops;
+pub mod turns;
 pub use entry::Entry;
 
 /// One event, in ADR 0066's envelope.
@@ -1721,8 +1723,8 @@ pub struct Recorder {
     /// is: when full, only the runs still some chat's own are kept, since only a chat's current
     /// run is ever ended again.
     ended_runs: std::collections::HashSet<String>,
-    /// The chats' own runs whose session said it was over for good, by id, until each ends: what
-    /// a program whose exit code is lost ended as (V27b, #10269).
+    /// The chats' own runs whose session said it was over for good, by id, until each ends or goes
+    /// on (#10603): what a program whose exit code is lost ended as (V27b, #10269).
     over: std::collections::HashSet<String>,
     /// Each live sub-agent's child run, by chat id and the harness's agent id.
     children: HashMap<(String, String), (String, String)>,
@@ -2049,6 +2051,17 @@ impl Recorder {
                 };
                 self.end_children(&under.chat, RunState::Completed, cause)?;
             }
+            // It went on in the same run after saying its session was over (#10603): the board
+            // takes that word back at the same two, and at no compaction.
+            (event, None)
+                if self.over.contains(&under.run)
+                    && matches!(
+                        event.said(report.detail.clone()),
+                        Said::Session(Session::Began(_)) | Said::Turn(Turn::Began)
+                    ) =>
+            {
+                self.over.remove(&under.run);
+            }
             _ => {}
         }
         Ok(event)
@@ -2175,7 +2188,8 @@ impl Recorder {
             .map(|who| who.run.clone())
     }
 
-    /// Whether chat `number` in `plane` said its session was over for good, in the run it is in.
+    /// Whether chat `number` in `plane` said its session was over for good, in the run it is in,
+    /// and has begun no session or turn in it since (#10603).
     pub fn session_is_over(&self, plane: &Path, number: u32) -> bool {
         self.chats
             .get(&(plane.to_path_buf(), number))

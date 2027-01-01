@@ -87,6 +87,17 @@ fn every_doing() -> Vec<Doing> {
             mark: Mark::Snoozed { until: 9 },
         },
         Doing::RemoveThisPhone {},
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Face,
+            proof: word(),
+        },
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Touch,
+            proof: word(),
+        },
+        Doing::ApprovalKeyGone { key: word() },
     ]
 }
 
@@ -168,6 +179,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "unwatch",
         "screen",
         "history",
+        "approves",
+        "no_approval_key",
+        "old_key",
+        "approval_key",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -196,7 +211,10 @@ fn the_client_protocols_phone_grants_refuse_an_unknown_kind_or_field() {
 #[test]
 fn only_what_gives_power_needs_the_unlock() {
     for doing in every_doing() {
-        let needs = !matches!(doing, Doing::Stop { .. } | Doing::Mark { .. });
+        let needs = !matches!(
+            doing,
+            Doing::Stop { .. } | Doing::Mark { .. } | Doing::ApprovalKeyGone { .. }
+        );
         assert_eq!(doing.needs_the_unlock(true), needs, "{}", doing.kind());
     }
     assert!(!an_answer().needs_the_unlock(false), "a deny needs none");
@@ -272,6 +290,10 @@ fn no_two_actions_give_the_same_bytes_to_sign() {
         signed::link_bytes(&hash),
         signed::pairing_device_bytes(&hash),
         signed::pairing_signing_bytes(&hash),
+        signed::replaces_bytes(&hash, "w"),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(7))),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(8))),
+        signed::approval_key_bytes(HOME, "w", "x", &public(&key(7))),
     ]);
     let count = all.len();
     all.sort();
@@ -529,6 +551,50 @@ fn an_entry_of_a_kind_a_client_does_not_know_is_left_out_and_the_rest_still_read
     assert_eq!(read, known);
 }
 
+/// That a chat is from before is one more field: a home of 1.10 says nothing of it, and an answer that
+/// says nothing of it is written as one was before 1.11.
+#[test]
+fn what_is_on_the_computer_for_another_reason_is_written_as_it_was() {
+    let bare = json!({"open_on_your_computer": {}});
+    let read = Reading::OpenOnYourComputer {
+        from_before: false,
+        waits: false,
+    };
+    let screen = ScreenShown::OpenOnYourComputer {
+        from_before: false,
+        waits: false,
+    };
+
+    assert_eq!(serde_json::to_value(&read).unwrap(), bare);
+    assert_eq!(serde_json::to_value(&screen).unwrap(), bare);
+    assert_eq!(
+        serde_json::from_value::<Reading>(bare.clone()).unwrap(),
+        read
+    );
+    assert_eq!(serde_json::from_value::<ScreenShown>(bare).unwrap(), screen);
+}
+
+/// #10619: that it may be shown soon is one more field too, which an older client reads past.
+#[test]
+fn what_is_not_sent_says_that_it_waits_only_where_it_does() {
+    let read = |waits| Reading::OpenOnYourComputer {
+        from_before: false,
+        waits,
+    };
+    let screen = |waits| ScreenShown::OpenOnYourComputer {
+        from_before: false,
+        waits,
+    };
+    for (waits, says) in [(false, json!({})), (true, json!({"waits": true}))] {
+        let expected = json!({"open_on_your_computer": says});
+        let batch = Followed::OpenOnYourComputer { waits };
+        assert_eq!(serde_json::to_value(read(waits)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(screen(waits)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&batch).unwrap(), expected);
+        assert_eq!(serde_json::from_value::<Followed>(expected).unwrap(), batch);
+    }
+}
+
 /// A page is sent to a client of 1.5 whole, and nothing of it to one before.
 #[test]
 fn a_client_before_1_5_is_sent_nothing_of_a_conversation() {
@@ -540,7 +606,10 @@ fn a_client_before_1_5_is_sent_nothing_of_a_conversation() {
         at_1_4,
         Some(FromHome::ReadAnswer {
             id: 13,
-            read: Box::new(Reading::OpenOnYourComputer {}),
+            read: Box::new(Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }),
         })
     );
     assert_eq!(page.clone().known_at(5), Some(page));
@@ -579,7 +648,10 @@ fn a_client_before_1_6_is_sent_nothing_of_a_screen() {
         history.clone().known_at(5),
         Some(FromHome::ReadAnswer {
             id: 17,
-            read: Box::new(Reading::OpenOnYourComputer {}),
+            read: Box::new(Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }),
         })
     );
     assert_eq!(screen.clone().known_at(6), Some(screen));
@@ -660,6 +732,52 @@ fn a_client_before_1_8_is_sent_nothing_of_a_follow() {
     );
 }
 
+/// A client before 1.10 is sent nothing of approval keys, and is refused in the words it knows.
+#[test]
+fn a_client_before_1_10_is_sent_nothing_of_approval_keys() {
+    let recorded = |has: &str| -> FromHome {
+        let line = RECORDED
+            .lines()
+            .find(|line| line.contains(has))
+            .unwrap_or_else(|| panic!("no recorded {has}"));
+        serde_json::from_str(line).expect(line)
+    };
+    let change = recorded("\"moved\":{\"approves\"");
+    assert_eq!(change.clone().known_at(9), None);
+    assert_eq!(change.clone().known_at(10), Some(change));
+
+    let snapshot = recorded("\"asks\":[],\"approves\":{\"with\":{\"old_key\"");
+    assert_eq!(snapshot.clone().known_at(10), Some(snapshot.clone()));
+    let at_1_9 = serde_json::to_string(&snapshot.known_at(9).expect("a snapshot")).unwrap();
+    assert!(!at_1_9.contains("approves"), "{at_1_9}");
+
+    let refused = recorded("\"no_approval_key\"");
+    assert_eq!(refused.clone().known_at(10), Some(refused.clone()));
+    let Some(FromHome::Acted { acted, .. }) = refused.known_at(9) else {
+        panic!("an outcome is sent to every version");
+    };
+    assert_eq!(acted.class, Class::NothingDone);
+    let Outcome::Refused { why } = acted.outcome else {
+        panic!("not a refusal: {acted:?}");
+    };
+    assert!(why.contains("pair it again"), "{why}");
+}
+
+#[test]
+fn an_introduction_from_an_app_before_approval_keys_still_reads_and_names_none() {
+    let said = json!({
+        "device_key": "aa", "device_signature": "bb",
+        "signing_key": "cc", "signing_signature": "dd",
+        "name": "Sam's iPhone", "app": "0.5.2",
+    });
+
+    let read: pairing::Introduction = serde_json::from_value(said.clone()).unwrap();
+
+    assert_eq!(read.approves, None);
+    assert_eq!(read.replaces, None);
+    assert_eq!(serde_json::to_value(read).unwrap(), said);
+}
+
 /// A batch that reaches a log says how many entries it has, and never their words.
 #[test]
 fn a_batch_of_a_conversation_says_nothing_of_its_words_in_a_log() {
@@ -693,7 +811,9 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
             | Doing::StartAgain { .. }
             | Doing::Start { .. }
             | Doing::Mark { .. }
-            | Doing::RemoveThisPhone {} => false,
+            | Doing::RemoveThisPhone {}
+            | Doing::UseApprovalKey { .. }
+            | Doing::ApprovalKeyGone { .. } => false,
         }
     }
     fn carries(frame: &FromClient) -> &'static [&'static str] {
@@ -791,4 +911,22 @@ fn a_page_of_history_says_nothing_of_its_words_in_a_log() {
     assert!(!said.contains("words"), "{said}");
     assert!(said.contains("rows: 3"), "{said}");
     assert!(said.contains("earlier: Some(50)"), "{said}");
+}
+
+/// A number passed over is said to be, so nobody looks for what it brought.
+#[test]
+fn every_minor_version_is_told_of_where_the_version_is() {
+    let source = include_str!("lib.rs");
+    let (doc, _) = source.split_once("pub const VERSION:").unwrap();
+    let words: Vec<&str> = doc[doc.rfind("\n\n").unwrap()..]
+        .split_whitespace()
+        .collect();
+    let mut last = None;
+    for minor in 0..=VERSION.1 {
+        let name = format!("{}.{minor}", VERSION.0);
+        let at = words.iter().position(|word| *word == name);
+        assert!(at.is_some(), "{name} is not told of");
+        assert!(at > last, "{name} is told of out of its order");
+        last = at;
+    }
 }

@@ -37,6 +37,8 @@ mod brokered;
 mod browsing;
 mod change;
 mod check;
+#[cfg(unix)]
+mod clearhome;
 mod clierror;
 mod curation;
 mod dispatch;
@@ -76,6 +78,7 @@ mod statusline;
 mod theme;
 mod themepreview;
 mod voice;
+mod vouching;
 mod whereworking;
 
 /// One line of a ported command, in the voice purlis says it in.
@@ -140,6 +143,10 @@ enum Command {
     /// a container that holds the two homes and nothing else, as a pool's old runner drains.
     #[command(name = "seed-code", hide = true)]
     SeedCode(Box<SeedCodeCommand>),
+    /// Clear the build outputs in a stopped runner's home (#10754). The app runs it in a container
+    /// that holds that home and nothing else.
+    #[command(name = "clear-stopped-home", hide = true)]
+    ClearStoppedHome,
 
     /// Run this user's session host on this device (`purlisd`) until it is ended: its socket
     /// under the runtime directory, a fresh credential for each of its clients' scopes, and the
@@ -1381,20 +1388,18 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                 }
                 // The event log of this machine, opened as the host first holds a project.
                 let log = purlis_core::hookchannel::EventLog::on_this_machine();
+                let units = chat_units(&config, as_a_service);
                 let hosting = kept_in_the_data_home(purlis_core::browsers::given_to(
                     purlis_host::Hosting::kept(
                         &place.credentials,
-                        Composes(purlis_core::hoststart::Kit::installed_beside_this_binary()),
+                        Composes {
+                            kit: purlis_core::hoststart::Kit::installed_beside_this_binary(),
+                            native: matches!(units, Ok(Some(_)))
+                                || (cfg!(target_os = "macos") && as_a_service),
+                        },
                         // On a runner only the browser engine may make namespaces (D-2050-25).
-                        serve_terminals(chat_units(&config, as_a_service)),
-                        // Each held project's hooks, heard as the window's own host hears them
-                        // (#2447), and what its chats queued for the app carried to it, since
-                        // the window does not read this disk (#4804).
-                        purlis_core::hookchannel::HookChannels::keeping(log.clone())
-                            .carrying_dispatch_messages()
-                            .recording_turns_here()
-                            // And its chats share the runner's memory (#10429).
-                            .sharing_memory(),
+                        serve_terminals(units),
+                        hooks_heard_here(log.clone()),
                         Confines {
                             outlived: as_a_service && cfg!(target_os = "linux"),
                         },
@@ -1402,9 +1407,25 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
-                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log.clone()))
+                    // The build outputs of its ended chats, and of idle ones when its disk is low,
+                    // cleared with no desktop linked (#10748).
+                    .clearing_with(purlis_core::sweep::runner::OnARunner::here(
+                        config.clone(),
+                        log,
+                    ))
+                    // Said to each client that links, which may be of another build (#10478).
+                    .built_as(purlis_session_protocol::version::Build::of(
+                        purlis_core::adopt::release_version(),
+                        option_env!("GITHUB_SHA"),
+                    ))
                     // `purlis stop --all` is heard with no window there (#2190).
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
+                    // Its chats' quick questions, answered here with no window there (#10617).
+                    .deciding_with(purlis_core::decider::Decides::default())
+                    // The projects this machine is the home of, opened as it starts and held
+                    // with no window; none on a paired runner (#10618).
+                    .being_home_with(purlis_core::homeprojects::Homes::kept_in(config.clone()))
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
                     // and the code the desktop moves in them over the link (#2046).
                     .moving_code_with(purlis_core::codelink::Moves::on_this_runner()),
@@ -1610,7 +1631,13 @@ fn without_namespaces(
 /// ([`purlis_core::hoststart::spec`]), armed with what is installed beside this `purlis`
 /// (#2447, [`purlis_core::hoststart::Kit::installed_beside_this_binary`]).
 #[cfg(unix)]
-struct Composes(purlis_core::hoststart::Kit);
+struct Composes {
+    kit: purlis_core::hoststart::Kit,
+    /// Whether this is a native host (#10270): one whose chats run in units of their own, or a
+    /// Mac its service manager started this host on, where a chat is told its project's tools are
+    /// not installed.
+    native: bool,
+}
 
 #[cfg(unix)]
 impl purlis_host::Compose for Composes {
@@ -1626,12 +1653,13 @@ impl purlis_host::Compose for Composes {
                 start: starting.start,
                 reporting: starting.reporting,
                 prompt_key: starting.prompt_key,
-                started_by: starting.started_by.word(),
+                started_by: starting.started_by,
             },
             starting.size,
-            &self.0,
+            &self.kit,
             &ToTheHost {
                 host: beside,
+                native: self.native,
                 // A chat's router extension, asked at its start with this program's own
                 // executor (SK-15b).
                 router: std::sync::Arc::new(
@@ -1641,6 +1669,21 @@ impl purlis_host::Compose for Composes {
                 ),
             },
         )
+    }
+
+    /// What its start was handed is known to the masks no more (#10618).
+    fn did_not_start(
+        &self,
+        path: &std::path::Path,
+        number: u32,
+        start: &purlis_host::protocol::session::StartProgram,
+    ) {
+        purlis_core::hoststart::did_not_start(path, number, start);
+    }
+
+    /// What that run of chat `number` was handed is known to the masks no more (#10618).
+    fn is_over(&self, path: &std::path::Path, number: u32, chat: &str, run: Option<&str>) {
+        purlis_core::secrets::handedto::forget_run(path, number, chat, run);
     }
 
     /// How the run of `spec` is sandboxed, read by the core from what is started (#2636).
@@ -1661,27 +1704,38 @@ impl purlis_host::Compose for Composes {
     fn opens_its_route_again(
         &self,
         again: purlis_host::RouteAgain<'_>,
-    ) -> (
-        Option<purlis_host::HeldForIt>,
-        Result<purlis_host::RouteDoor, String>,
-    ) {
+    ) -> purlis_host::RouteOpenedAgain {
         let (held, opened) = purlis_core::forge::reopened::open_here(
             (again.project, again.project_path),
             (again.chat, again.run),
             again.opens,
             again.kept,
         );
-        (
-            held.map(|held| Box::new(held) as purlis_host::HeldForIt),
-            opened.map(|opened| purlis_host::RouteDoor {
+        purlis_host::RouteOpenedAgain {
+            kept: held.to_keep().cloned(),
+            held: Some(Box::new(held)),
+            opened: opened.map(|opened| purlis_host::RouteDoor {
                 door: opened.door,
                 handoff: opened.handoff.expose().to_owned(),
             }),
-        )
+        }
     }
 
-    fn sweeps_routes(&self, projects: &[&std::path::Path]) {
-        purlis_core::forge::reopened::sweep_here(projects);
+    fn notes_who_uses_its_route(
+        &self,
+        project: &std::path::Path,
+        kept: &serde_json::Value,
+        process: u32,
+    ) {
+        if let Err(why) = purlis_core::forge::reopened::note_used_here(project, kept, process) {
+            voice::err(format!(
+                "a chat's forge route may not outlive a crash of this host: {why}"
+            ));
+        }
+    }
+
+    fn sweeps_routes(&self, projects: &[&std::path::Path], ended: &[u32]) {
+        purlis_core::forge::reopened::sweep_here(projects, ended);
     }
 }
 
@@ -1691,6 +1745,7 @@ impl purlis_host::Compose for Composes {
 struct ToTheHost<'a> {
     host: &'a dyn purlis_host::Beside,
     router: std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
+    native: bool,
 }
 
 #[cfg(unix)]
@@ -1730,6 +1785,16 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// What opens its forge streams to the window, where its start carried a forge route (#8734).
     fn forge_streams(&self) -> Option<purlis_host::protocol::forge::Opens> {
         self.host.forge_streams()
+    }
+
+    /// This machine, whose mise installs what a chat's project declares (#10270).
+    fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
+        self.native.then(purlis_core::sandbox::Machine::this)
+    }
+
+    /// Whether `purlis serve` is the home of the chat's project now (#10618).
+    fn is_its_home(&self) -> bool {
+        self.host.is_at_home()
     }
 
     /// Its doors, held with its confinement (#8734).
@@ -2930,7 +2995,7 @@ fn tell_the_host_about_the_tool_call(
 /// A block that is the chat's own to retry (#3861,
 /// [`purlis_core::sandboxblock::its_own_to_retry`]) is sent for the record too, and raises no
 /// Notice there; it is answered apart, as the shape the chat retries in, whether or not the app
-/// took it.
+/// took it. So is a refused file that mise reads ([`hooks::refused_a_mise_config`], #10543).
 #[cfg(unix)]
 fn tell_the_host_about_blocks(word: &str, payload: &str) -> hooks::Blocked {
     use std::io::Write as _;
@@ -2950,6 +3015,7 @@ fn tell_the_host_about_blocks(word: &str, payload: &str) -> hooks::Blocked {
     let data: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
     let token = hookwire::ChatToken::from_env();
     let harness = hookwire::chat_harness(&purlis_core::envvar::var);
+    taken.mise_config = hooks::refused_a_mise_config(&data, &purlis_core::envvar::var);
     // A tool that ran nothing (a read of a background command's output): a quiet line (#1884).
     let read_back = purlis_core::sandboxblock::read_back(&data);
     let chat_dir = hooks::chat_dir(&purlis_core::envvar::var);
@@ -4293,6 +4359,7 @@ fn run(command: Command) -> Result<u8, clierror::CliError> {
         | Command::Listen { .. }
         | Command::BuildSlot { .. }
         | Command::SeedCode(_)
+        | Command::ClearStoppedHome
         | Command::Serve { .. }
         | Command::Bridge { .. }
         | Command::Init(_)
@@ -5349,7 +5416,7 @@ fn pool_sign_in(
     });
     sign_in::terminal::follow_while(&driving, &lines, &mut ThisTerminal, name, pool, &|| {
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         Ok(())
     })
@@ -5366,7 +5433,7 @@ fn pool_profile(
 ) -> Result<purlis_core::profilestore::MachineProfile, String> {
     use purlis_core::profilestore::{self, sign_in};
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     let record = profilestore::list(config)?
         .into_iter()
@@ -5467,7 +5534,7 @@ fn pool_sign_in_in_terminal(
                 .map_err(|why| not_asked(pool, name, &why))
         })?;
         if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-            return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+            return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
         if let Some(running) = &running {
@@ -6195,6 +6262,11 @@ fn main() -> ExitCode {
     #[cfg(unix)]
     if let Command::SeedCode(seed) = &cli.command {
         return seedcode::run(&seed.from, &seed.into, &seed.named);
+    }
+    // Needs no project: it looks at each one the home holds (#10754).
+    #[cfg(unix)]
+    if let Command::ClearStoppedHome = &cli.command {
+        return clearhome::run();
     }
     // Needs no project: a runner's bridge to its own host, or its pairing (ADR 0078 §2, §3).
     if let Command::Bridge {
@@ -7008,6 +7080,22 @@ mod serve_tests;
 #[cfg(test)]
 #[path = "main/tests/briefing_words.rs"]
 mod briefing_word_tests;
+
+/// **What hears the hooks of each project `purlis serve` holds**, writing in `log`.
+fn hooks_heard_here(
+    log: purlis_core::hookchannel::EventLog,
+) -> purlis_core::hookchannel::HookChannels {
+    // Each held project's hooks, heard as the window's own host hears them (#2447), and what its
+    // chats queued for the app carried to it, since the window does not read this disk (#4804).
+    purlis_core::hookchannel::HookChannels::keeping(log)
+        .carrying_dispatch_messages()
+        .recording_turns_here()
+        // What appeared in a sandboxed chat's folders, looked for here and read by the window
+        // from this host's event log (#10542).
+        .looking_at_folders()
+        // And its chats share the runner's memory (#10429).
+        .sharing_memory()
+}
 
 /// **What a turn's end tells the app it said**, from its `Stop` hook's `payload`: its last message,
 /// and for a judge of a grade its answer, which has to come back whole (SK-55).

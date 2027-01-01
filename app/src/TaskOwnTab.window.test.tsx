@@ -199,7 +199,8 @@ function core(open: Listed[], { running = [], spared = [], updated = [], fresh }
         if (at >= 0) open.splice(at, 1);
         return null;
       }
-      if (cmd === "persona_chats_of") return { tasks: [], running };
+      if (cmd === "persona_chats_of")
+        return { tasks: [], running, waiting: 0, waiting_if_stopped: 0 };
       if (cmd === "close_chat_stopping") {
         // The core ends everything below the chat, then the chat: it says which.
         const below = (session: number): number[] =>
@@ -230,6 +231,8 @@ function core(open: Listed[], { running = [], spared = [], updated = [], fresh }
           below: [],
           stopping: false,
           reported: false,
+          can_merge: null,
+          any_can_merge: null,
         };
       }
       if (cmd === "restart_chat") {

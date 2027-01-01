@@ -9,10 +9,10 @@
  * `SkillEditInPlace.tsx`), and every close the window asks about through the registry
  * (`unsavedWork.ts`): a tab's, a pane's, a project's, a workspace's removal and a quit.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import { listed } from "./taskAsks";
-import { useUnsavedWork, type UnsavedWork } from "./unsavedWork";
+import { keepEditing, useUnsavedWork, type UnsavedWork } from "./unsavedWork";
 
 /**
  * **The question, as it is drawn**: about the work named `names`; Save and leave waits while what
@@ -25,6 +25,7 @@ export function LeaveQuestion({
   checking = false,
   moved = false,
   runs = false,
+  saved = false,
   busy,
   refused,
   onKeep,
@@ -42,6 +43,9 @@ export function LeaveQuestion({
   /** **Some of it runs rather than waits to be saved** (a pool's sign-in, #10005): a leave ends
    *  it, and no Save and leave is offered. */
   runs?: boolean;
+  /** **All of it is saved and the leave has not gone on** (#11035): Save and leave went through
+   *  after the question had gone with its project. It says so, and leaves on a press. */
+  saved?: boolean;
   busy: boolean;
   /** Why the last Save and leave did not save, in the core's words. */
   refused?: string;
@@ -52,6 +56,19 @@ export function LeaveQuestion({
   const one = names.length === 1;
   // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
   const [pressed, setPressed] = useState<"discard" | "save">();
+  if (saved)
+    return (
+      // A dialog of its own, so a screen reader reads it as it takes the question's place.
+      <AlertDialog
+        key="saved"
+        onClose={onKeep}
+        title={`Your changes to ${listed(names)} are saved`}
+        titleId="unsaved-leave"
+        description="If you leave now, nothing is lost."
+        cancel={{ children: "Keep editing" }}
+        main={{ children: "Leave", onPress: onDiscard }}
+      />
+    );
   return (
     <AlertDialog
       // A save under way is waited for: an answer given meanwhile would race it.
@@ -73,7 +90,7 @@ export function LeaveQuestion({
                 ? "You changed its text and haven't saved it. If you leave now, the changes are lost."
                 : "You changed their text and haven't saved it. If you leave now, the changes are lost."
       }
-      cancel={{ children: "Keep editing", isDisabled: busy }}
+      cancel={{ children: "Keep editing", unavailable: busy }}
       alternative={{
         children: "Discard and leave",
         working: "Leaving…",
@@ -94,6 +111,7 @@ export function LeaveQuestion({
           : {
               children: "Save and leave",
               working: "Leaving…",
+              // eslint-disable-next-line purlis/button-at-work -- the view's check is still to run: what the save lacks
               isDisabled: blocked || checking,
               "aria-disabled": busy || undefined,
               "aria-busy": busy && pressed === "save",
@@ -124,6 +142,26 @@ export type UnsavedAsk = {
   kept?: () => void;
 };
 
+/** How an ask's last Save and leave stands: under way, refused, in the core's words, or saved. */
+type Saving = { busy: boolean; refused?: string; saved?: boolean };
+const NOT_SAVING: Saving = { busy: false };
+
+/**
+ * **How each ask's save stands, by the ask, not the question drawn for it** (#11035): the question
+ * goes while its project is behind another, and a save refused or made meanwhile is still said once
+ * it is back.
+ */
+const savings = new WeakMap<UnsavedAsk, Saving>();
+const savingHeard = new Set<() => void>();
+const hearSaving = (hear: () => void) => {
+  savingHeard.add(hear);
+  return () => void savingHeard.delete(hear);
+};
+function setSaving(asked: UnsavedAsk, now: Saving) {
+  savings.set(asked, now);
+  for (const hear of savingHeard) hear();
+}
+
 /**
  * **The window's question about `asked`'s work** (#3929). Discard and leave goes on, and the work
  * goes with what holds it once the close is carried out (`unsavedWork.ts`), so a close whose own
@@ -139,8 +177,10 @@ export function UnsavedWorkQuestion({
   asked: UnsavedAsk;
   onAnswered: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [refused, setRefused] = useState<string>();
+  const { busy, refused, saved } = useSyncExternalStore(
+    hearSaving,
+    () => savings.get(asked) ?? NOT_SAVING,
+  );
   const keys = new Set(asked.work.map((one) => one.key));
   // Only work still registered is saved: work saved or let go of elsewhere meanwhile is not
   // written again. It is still named, so the question never names nothing.
@@ -157,6 +197,15 @@ export function UnsavedWorkQuestion({
     onAnswered();
     then();
   };
+  /** Taken away unanswered, by an error in it (#11011) or with its project behind another: a save
+   *  under way then leaves nothing. */
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+    };
+  }, []);
   return (
     <LeaveQuestion
       names={named.map((one) => one.name)}
@@ -165,18 +214,13 @@ export function UnsavedWorkQuestion({
       blocked={checks === false}
       moved={checks === "moved"}
       runs={named.some((one) => one.save === undefined)}
+      // Work changed since is unsaved again, and asked about as ever.
+      saved={saved && live.length === 0}
       refused={refused}
-      onKeep={() =>
-        answer(() => {
-          asked.kept?.();
-          // Work that is not on screen is shown, to be kept editing (a Settings draft, #10005).
-          named.find((one) => one.keep !== undefined)?.keep?.();
-        })
-      }
+      onKeep={() => answer(() => keepEditing(named, asked.kept))}
       onDiscard={() => answer(asked.then)}
       onSave={() => {
-        setBusy(true);
-        setRefused(undefined);
+        setSaving(asked, { busy: true });
         void (async () => {
           const why: string[] = [];
           for (const one of live) {
@@ -184,9 +228,13 @@ export function UnsavedWorkQuestion({
             const said = await one.save().catch((err: unknown) => String(err));
             if (said !== undefined) why.push(live.length === 1 ? said : `${one.name}: ${said}`);
           }
-          setBusy(false);
-          if (why.length > 0) return setRefused(why.join(" "));
-          answer(asked.then);
+          setSaving(asked, {
+            busy: false,
+            refused: why.length > 0 ? why.join(" ") : undefined,
+            // Said only where the leave does not go on by itself.
+            saved: why.length === 0 && gone.current,
+          });
+          if (why.length === 0 && !gone.current) answer(asked.then);
         })();
       }}
     />

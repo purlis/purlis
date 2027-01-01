@@ -13,19 +13,25 @@
 import { useEffect, useState } from "react";
 import { commands, type Asking, type Shown } from "./bindings";
 import { listen } from "./here";
+import { nowStore, type NowStore } from "./nowStore";
 
 /** The event the core says a project's asks on. */
 export const ASKS_CHANGED = "asks-changed";
 
 /** Each project's open asks, by its id: the last whole list the core said for it. */
-export function usePermissionAsks(planes: readonly string[]): Record<string, readonly Shown[]> {
-  const [held, setHeld] = useState<Record<string, readonly Shown[]>>({});
+export type PromptStore = NowStore<Readonly<Record<string, readonly Shown[]>>>;
+
+/** **Each project's open asks, held outside React** (#11108), so a prompt that comes draws what
+ *  shows it and not the project's view. */
+export function usePromptStore(planes: readonly string[]): PromptStore {
+  const [store] = useState(() => nowStore<Readonly<Record<string, readonly Shown[]>>>({}));
+  const setHeld = store.change;
   useEffect(() => {
     const listening = listen<Asking>(ASKS_CHANGED, (event) => {
       setHeld((was) => ({ ...was, [event.payload.plane]: event.payload.asks }));
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, []);
+  }, [setHeld]);
   const key = planes.join("\n");
   useEffect(() => {
     let live = true;
@@ -42,8 +48,8 @@ export function usePermissionAsks(planes: readonly string[]): Record<string, rea
     return () => {
       live = false;
     };
-  }, [key]);
-  return held;
+  }, [key, setHeld]);
+  return store;
 }
 
 /** Answers chat `session`'s ask in `plane` with `option`: nothing when it applied, and the

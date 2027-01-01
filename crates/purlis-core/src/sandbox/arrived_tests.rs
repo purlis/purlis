@@ -1426,3 +1426,13 @@ fn a_notice_says_when_the_look_that_told_it_was_and_put_away_forgets_it() {
     assert_eq!(fix.look(), ["other/.envrc"]);
     assert!(arrived::told(&fix.plane)[0].at.is_some());
 }
+
+/// A disk that folds case keeps the dotless i apart from `i`, though its upper case is `I`.
+#[test]
+fn a_name_the_disk_keeps_apart_from_a_protected_one_is_not_told() {
+    let fix = Fixture::new();
+    fix.begin();
+    file(&fix.folder.join("a/m\u{131}se.toml"), "x\n");
+    file(&fix.folder.join("a/mi\u{17f}e.toml"), "x\n");
+    assert_eq!(fix.look(), ["a/mi\u{17f}e.toml"]);
+}

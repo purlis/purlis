@@ -25,7 +25,7 @@ import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
 import { stateOf, stateSaid } from "./grouped";
 import type { Ask, Chat, Entry, EntryKind, Shown } from "./home";
-import { BeingRead, MAY_HOLD_A_SECRET, NotAnswered, OnTheComputer } from "./Reading";
+import { BeingRead, MAY_HOLD_A_SECRET, NotAnswered, NotShownYet, OnTheComputer } from "./Reading";
 import { ago, chatSaid, oneLine, whole } from "./said";
 import type { NotRead, Stream, Talk } from "./talk";
 
@@ -405,6 +405,8 @@ export function Conversation({
         body="A phone can read a chat only while it runs. Open it on your computer to read it."
       />
     );
+  if (talk.is === "withheld" && talk.waits)
+    return <NotShownYet what="conversation" onAgain={onAgain} />;
   if (talk.is === "withheld") return <OnTheComputer what="conversation" tooLarge={talk.tooLarge} />;
   const { entries, earlier, fromStart, older, newer, isBehind } = talk;
   const olderNotRead = older === "reading" ? undefined : older;
@@ -413,10 +415,12 @@ export function Conversation({
       {earlier !== undefined ? (
         <Button
           size="touch"
-          aria-disabled={older === "reading" || older === "ended" || undefined}
+          pending={older === "reading"}
+          pendingSays="Reading earlier messages…"
+          unavailable={older === "ended"}
           onPress={onOlder}
         >
-          {older === "reading" ? "Reading earlier messages…" : "Show earlier messages"}
+          Show earlier messages
         </Button>
       ) : fromStart ? (
         <About {...around} />

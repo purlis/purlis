@@ -33,9 +33,12 @@ import {
   type PoolSetupAdded,
   type PoolSetupLeft,
   type PoolSetupPrefill,
+  type OlderRemoval,
+  type PoolOlder,
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
+  type SignInProgram,
 } from "./bindings";
 import { listen, thisWindow, untilStopped } from "./here";
 import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
@@ -620,10 +623,13 @@ export async function addClusterPool(adding: ClusterPoolAdding): Promise<LimitRe
   return undefined;
 }
 
-/** **The host key the machine at `on` shows** (#10266), for the person to check there, or why it
- *  could not be read. Nothing is kept. */
-export async function readNativeHostKey(on: string): Promise<NativeHostKey | { trouble: string }> {
-  const said = await caught(commands.nativeHostKey(on));
+/** **The host key the machine at `on` shows** (#10266), for the person to check there for a pool
+ *  named `name`, or why it could not be read or the name not used. Nothing is kept. */
+export async function readNativeHostKey(
+  name: string,
+  on: string,
+): Promise<NativeHostKey | { trouble: string }> {
+  const said = await caught(commands.nativeHostKey(name, on));
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
 
@@ -799,6 +805,26 @@ export async function setPoolImageKind(
   return said.status === "error" ? said.error : undefined;
 }
 
+/** Whose sign-in is asked about: a cluster pool's, by its name, else a kubeconfig's context. */
+export type SignInOf = { pool: string | null; kubeconfig: string | null; context: string };
+
+/** The context `context` of the kubeconfig typed, empty for kubectl's own. */
+export const signInOf = (kubeconfig: string, context: string): SignInOf => ({
+  pool: null,
+  kubeconfig: kubeconfig.trim() === "" ? null : kubeconfig.trim(),
+  context,
+});
+
+/** The program `of` signs in with, where the person hasn't said yes to it, or why the kubeconfig
+ *  could not be read. Nothing runs on the cluster. */
+export async function askedSignIn(
+  of: SignInOf,
+): Promise<{ asks: SignInProgram | undefined } | { trouble: string }> {
+  const said = await caught(commands.signInProgram(of.pool, of.kubeconfig, of.context));
+  if (said.status === "error") return { trouble: said.error };
+  return { asks: said.data?.asks ?? undefined };
+}
+
 /** Gives cluster pool `name` a changed kubeconfig, or another context of it (#10265): kept only
  *  where it reaches the same cluster under the same operator key. The window's alone. */
 export async function setClusterPoolContext(
@@ -942,6 +968,30 @@ export async function letRunnerGo(
 ): Promise<string | undefined> {
   const said = await caught(commands.dockerPoolLetRunnerGo(runner, [...shown]));
   return said.status === "error" ? said.error : undefined;
+}
+
+/**
+ * **Removes one of pool `pool`'s older runners by hand** (#10184), as the person answered its ask,
+ * which named the work in `left` as lost and, of one that does not run, that it goes unchecked.
+ * `discarding` is their second answer, that its chats' conversations go too: without it, one that
+ * holds any is not removed, and the answer says so. What the pool's older runners are now is read
+ * again either way. Why not, in the core's words.
+ */
+export async function removeOlderRunner(
+  pool: string,
+  { runner, standing, left }: PoolOlder,
+  discarding: boolean,
+): Promise<OlderRemoval | { why: string }> {
+  const unchecked = standing.state !== "draining";
+  const said = await caught(
+    commands.dockerPoolRemoveOlderRunner(runner, [...left], unchecked, discarding),
+  );
+  await askVersion(pool);
+  if (said.status === "error") return { why: said.error };
+  const came = said.data;
+  if (came.state === "removed" && came.left !== null)
+    set((was) => ({ ...was, said: came.left ?? undefined }));
+  return came;
 }
 
 /**
@@ -1201,11 +1251,14 @@ function without<T>(of: Readonly<Record<string, T>>, name: string): Record<strin
  *  there goes. Where that no longer holds, or the other way round, nothing is done (#4325).
  *  `discarding` names the held runners the person agreed to discard with it (#4860): a runner held
  *  now that it does not name removes nothing. A pool whose machine doesn't answer is kept, and its
- *  row offers Forget it here ({@link forgetPool}). */
+ *  row offers Forget it here ({@link forgetPool}). What it came to is said in Settings › Pools,
+ *  except where the caller says it itself (`saidByCaller`, as Devices does, #3856): what
+ *  Settings › Pools says then stays as it was. */
 export async function removePool(
   name: string,
   elsewhere = false,
   discarding: readonly string[] = [],
+  { saidByCaller = false }: { saidByCaller?: boolean } = {},
 ): Promise<RemoveCame> {
   if (held.removing !== undefined)
     return {
@@ -1218,7 +1271,7 @@ export async function removePool(
   set((was) => ({
     ...was,
     removing: name,
-    said: undefined,
+    said: saidByCaller ? was.said : undefined,
     unreachable: without(was.unreachable, name),
   }));
   const came = removeCameOf(
@@ -1237,7 +1290,7 @@ export async function removePool(
     }));
     return came;
   }
-  gone(name, came.removed ? came.left : came.why);
+  gone(name, saidByCaller ? held.said : came.removed ? came.left : came.why);
   await rereadPools();
   return came;
 }

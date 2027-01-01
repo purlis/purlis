@@ -85,6 +85,7 @@ pub mod forwarded;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
+pub mod vouching;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]
@@ -253,29 +254,27 @@ pub trait Recorded: Send + Sync {
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
         None
     }
-    /// The tip a task `chat` dispatched, running now, last pushed to `branch`, the branch purlis
-    /// cut for it (#9745; ADR 0128, amended 2026-12-25). **Asked at a merge alone**: no push and no
-    /// other write is let through by it. Any doubt is none.
-    fn running_tasks_tip(
+    /// How `chat` stands to the head of one merge (#10639): the tip [`Self::own_tip`] would answer,
+    /// or that of a task `chat` dispatched, running now, on the branch purlis cut for it (#9745;
+    /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
+    /// alone**: no push and no other write is let through by it. Any doubt is no standing. By
+    /// default only what [`Self::own_tip`] answers, and no word of why not.
+    ///
+    /// **And what the vouches for the head come to** (#10655), from the same one read of each
+    /// record. A *ready* counts only of a chat that is one of `open`, the project's chats open in
+    /// the window now (#10660). By default none counts.
+    fn standing(
         &self,
-        _project: &Path,
-        _chat: &str,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-    ) -> Option<String> {
-        None
-    }
-    /// Why the record gives a chat no tip of `branch`, at `head` on the forge, for the words a
-    /// held merge is told with (#9745); it lets nothing through. `None` is not said.
-    fn why_not_owned(
-        &self,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-        _head: &str,
-    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
-        None
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        _open: &[purlis_core::reopen::Chat],
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, Standing};
+        AtMerge::unvouched(
+            self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+                .map_or(Standing::Not(None), Standing::Own),
+        )
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
@@ -338,6 +337,22 @@ pub trait Recorded: Send + Sync {
         _oid: &str,
     ) -> bool {
         false
+    }
+    /// **Records what `chat` says of the head `head`** (#10645), where `chat` may vouch for it:
+    /// judged here, from the app's own records read now, for *ready* and *not ready* alike. A
+    /// vouch whose comment can't be posted ([`purlis_core::forge::proxy::vouch_comment`]) is not
+    /// recorded. The answer holds the comment, which the caller posts.
+    /// `open` is the project's open chats. Any doubt records nothing, and says why and who can
+    /// act. None records anything by default.
+    fn vouch(
+        &self,
+        _project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        _chat: &str,
+        _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        _said: &vouching::Said<'_>,
+    ) -> Result<vouching::Vouched, vouching::NotVouched> {
+        Err(vouching::NotVouched::NoRoute)
     }
 }
 
@@ -513,6 +528,48 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         None
     }
+    /// **What waits, in project `project`, on commit `oid` of `repo` on the forge at `host` and
+    /// `port`** (#10670): it is the head of a request in a merge queue, or the list of those does
+    /// not read. Asked before the route carries a chat's push or update-branch from it.
+    fn head_waits(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        None
+    }
+    /// **A chat's write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its
+    /// way**, in project `project` (#11212), until what this answers is dropped: no chat's merge is
+    /// listed as queued there meanwhile. Here, no project lists one.
+    fn on_its_way(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _oid: &str,
+    ) -> purlis_core::forge::proxy::OnItsWay {
+        purlis_core::forge::proxy::OnItsWay::holding(())
+    }
+    /// The file project `project` keeps its queued requests in, named where it does not read.
+    fn queue_list(&self, _project: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// **A chat's *not ready* of request `request` of `repo` on the forge at `host`, at `head`, was
+    /// recorded** (#10670): where a chat's merge has it in a merge queue, that chat and the person
+    /// are told.
+    fn said_not_ready(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _repo: &str,
+        _request: u64,
+        _head: &str,
+    ) {
+    }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
     /// with `chain` its chain floor as the route is made. Where the app holds no such record,
@@ -524,6 +581,43 @@ pub trait HeldSinks: Send + Sync {
         chain: Option<&str>,
     ) -> purlis_core::forge::mergestance::ChatFloors {
         purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+    }
+    /// **The chats project `project` has open now**, hibernated or still to start again (#10660),
+    /// as the window holds them and never from the record on disk, which is written behind it: a
+    /// merge counts the *ready* of these alone. `None` where the window holds no such project, and
+    /// then none counts.
+    fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>>;
+}
+
+/// A project's queued heads, as its [`HeldSinks`] knows them (#10670).
+struct QueuedIn {
+    held: Arc<dyn HeldSinks>,
+    project: PathBuf,
+}
+
+impl purlis_core::forge::proxy::QueuedHeads for QueuedIn {
+    fn waits_on_head(
+        &self,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        self.held.head_waits(&self.project, host, port, repo, oid)
+    }
+
+    fn on_its_way(
+        &self,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> purlis_core::forge::proxy::OnItsWay {
+        self.held.on_its_way(&self.project, host, port, repo, oid)
+    }
+
+    fn list(&self) -> Option<PathBuf> {
+        self.held.queue_list(&self.project)
     }
 }
 
@@ -588,6 +682,9 @@ impl HeldSinks for NoHeldSinks {
     ) -> Option<Arc<dyn PushGate>> {
         None
     }
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        None
+    }
 }
 
 /// A runner as its link authenticated it (D9): its device and its link key's public half.
@@ -642,6 +739,22 @@ pub struct Seams {
     /// credential, before its proxy lets a push make or move it. The stub reads no rule: a build
     /// with no sign-ins has no route to push through. The app's is the forge's own read.
     pub protection: ProtectionOf,
+    /// What asks the forge about an object a run's request names (which repo a node id is in, a
+    /// pull request's head), with the run's credential. The stub is the app's: the forge's own
+    /// read ([`forge_lookup`]).
+    pub lookup: LookupOf,
+}
+
+/// What asks the forge about the objects a run's requests name, from the run's credential source.
+pub type LookupOf = Arc<
+    dyn Fn(Arc<dyn purlis_core::forge::proxy::CredentialSource>) -> Arc<dyn objects::NodeRepos>
+        + Send
+        + Sync,
+>;
+
+/// The app's [`Seams::lookup`]: the forge's own read, as the run's credential.
+pub fn forge_lookup() -> LookupOf {
+    Arc::new(|credentials| Arc::new(objects::ForgeLookup::new(credentials)))
 }
 
 /// What reads the forge's protection rules for a run, from the run's credential source.
@@ -699,6 +812,7 @@ impl Seams {
             pin: Arc::new(|_| Arc::new(purlis_core::forge::pin::NoPin)),
             merges: Arc::new(|_, _| Arc::new(purlis_core::forge::mergestance::HoldMerges)),
             protection: Arc::new(|_| Arc::new(NoForgeRules)),
+            lookup: forge_lookup(),
         }
     }
 }
@@ -972,6 +1086,10 @@ struct Live {
     /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
     /// sign-in could not read.
     protection: Arc<protection::RunProtection>,
+    /// The repos the route serves, as its proxy knows them, and what asks their forge of a request
+    /// with this run's own credential: what a vouch reads a head with ([`vouching`], #10645).
+    allowed: Vec<AllowedRepo>,
+    lookup: Arc<dyn objects::NodeRepos>,
     /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
     /// is still that start's.
     began: Option<u64>,
@@ -1292,8 +1410,9 @@ impl ForgeRoutes {
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
+        // Nor does it carry a merge without the person (#10651).
         let floors = if peer.is_some() {
-            purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+            purlis_core::forge::mergestance::ChatFloors::away(chain)
         } else {
             self.seams.held.floors(project, chat, chain)
         };
@@ -1387,11 +1506,8 @@ impl ForgeRoutes {
         });
         // A GraphQL mutation that names a pull request by node id is tied to its repo by asking
         // the forge, with this run's own credential (`objects`).
-        let objects = objects::RunObjects::new(
-            ChatId::new(run),
-            repos.clone(),
-            Arc::new(objects::ForgeLookup::new(credentials.clone())),
-        );
+        let lookup = (self.seams.lookup)(credentials.clone());
+        let objects = objects::RunObjects::new(ChatId::new(run), repos.clone(), lookup.clone());
         // Whether the forge's own rules protect a branch, read before a push makes or moves it
         // (#9296), with this run's own credential, and kept briefly.
         let protection = Arc::new(protection::RunProtection::new(
@@ -1402,7 +1518,7 @@ impl ForgeRoutes {
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
             .with_merge_stance((self.seams.merges)(project, floors))
-            .with_refusals(refusals_counted_in(project.to_owned()))
+            .with_refusals(refusals_counted_in(project.to_owned(), chat.to_owned()))
             .with_forge_rules({
                 let protection = protection.clone();
                 Arc::new(move |host, path, branch| protection.protects(host, path, branch))
@@ -1423,7 +1539,11 @@ impl ForgeRoutes {
             let listed_project = project.clone();
             let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
-            proxy = owning_by_the_record(proxy, &recorded, &project, &chat)
+            let open_chats: OpenChats = {
+                let (held, project) = (self.seams.held.clone(), project.clone());
+                Arc::new(move || held.open_chats(&project).unwrap_or_default())
+            };
+            proxy = owning_by_the_record(proxy, &recorded, &project, &chat, open_chats)
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
                 }))
@@ -1489,6 +1609,11 @@ impl ForgeRoutes {
                 held.merge_waits(&project, host, port, repo, number)
             }));
         }
+        // Nor is a branch moved from the head of a request in a merge queue (#10670).
+        proxy = proxy.with_queued_heads(Arc::new(QueuedIn {
+            held: self.seams.held.clone(),
+            project: project.to_owned(),
+        }));
         // Held acts (ADR 0128 D8) are asked by the proxy itself, through the project's own
         // registry of them, so no request reaches the forge by a way that skips the hold.
         if let Some(sink) = self.seams.held.sink(
@@ -1600,6 +1725,8 @@ impl ForgeRoutes {
                 relay,
                 repos: repo_view,
                 protection,
+                allowed: repos,
+                lookup,
                 began: under_way.starter.began,
             },
         );
@@ -2297,6 +2424,19 @@ impl ForgeRoutes {
         self.live().get(&run).map(Self::route_of)
     }
 
+    /// **The run chat `session` is, and the stand-in its route takes**, for a test that sends a
+    /// request as that chat's `gh` would: `None` where the session has no live route.
+    #[cfg(all(test, unix))]
+    pub(crate) fn run_and_sentinel(&self, session: &ChatSession) -> Option<(String, String)> {
+        use purlis_core::forgewire::ExposeSecret as _;
+        let run = self.sessions().of_run.get(session).cloned()?;
+        let sentinel = self
+            .live()
+            .get(&run)
+            .map(|live| live.inputs.sentinel.expose_secret().to_owned())?;
+        Some((run, sentinel))
+    }
+
     /// The route git takes for a live run, read from the one snapshot of it the caller holds.
     fn route_of(live: &Live) -> std::io::Result<purlis_core::worktree::git::NetworkRoute> {
         keep_ca(live)?;
@@ -2820,17 +2960,19 @@ impl RouteRow {
 }
 
 /// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
-/// it from, the tip a running task of the chat's pushed, which a merge alone reads, and the words
-/// for a head that is not the chat's (#9745). Each is asked of the app's record at the request.
+/// it from, and, for a merge alone, how the chat stands to the head (#9745, #10639) and what the
+/// vouches for it come to (#10660), by the project's `open_chats`. Each is asked of the app's
+/// record at the request.
 fn owning_by_the_record(
     proxy: ForgeProxy,
     recorded: &Arc<dyn Recorded>,
     project: &Path,
     chat: &str,
+    open_chats: OpenChats,
 ) -> ForgeProxy {
     let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let (tasks, task_project, task_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let whys = recorded.clone();
+    let (stands, project, chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let pushed = recorded.clone();
     proxy
         // A branch is this chat's to move only from the tip it last put there, read from the
         // app's record at each update: a push of another chat through the route moves it, so
@@ -2838,25 +2980,28 @@ fn owning_by_the_record(
         .with_tips(Arc::new(move |host, repo_id, branch| {
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
-        .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
-            tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
+        .with_standing(Arc::new(move |head| {
+            stands.standing(&project, &chat, head, &open_chats())
         }))
-        .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
-            whys.why_not_owned(host, repo_id, branch, head)
+        .with_pusher(Arc::new(move |head| {
+            pushed.branch_owner(head.host, head.repo_id, head.branch)
         }))
 }
+
+/// The chats of a route's project that are open now, asked at each merge ([`HeldSinks::open_chats`]).
+type OpenChats = Arc<dyn Fn() -> Vec<purlis_core::reopen::Chat> + Send + Sync>;
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each
 /// is one line in the chat's enforcement log, which Settings › Project › Policy counts under
 /// "Would have blocked": its kind and act, and the `host:port`, never a path, a body or a number.
 /// The proxy tells it a refusal once a minute for each chat, rule and `host:port`. This is the
 /// app, so the line is written here ([`purlis_core::enforcement::write_line`], what `record` does
-/// in the app).
-fn refusals_counted_in(project: PathBuf) -> purlis_core::forge::proxy::RefusalSink {
-    Box::new(move |chat, refused| {
+/// in the app), under `chat`, the chat's lasting id: the proxy knows it by its run's.
+fn refusals_counted_in(project: PathBuf, chat: String) -> purlis_core::forge::proxy::RefusalSink {
+    Box::new(move |_, refused| {
         purlis_core::enforcement::write_line(
             &project,
-            chat.as_str(),
+            &chat,
             purlis_core::enforcement::Family::GuardsForge,
             refused.rule,
             Some(&refused.host),
@@ -2972,6 +3117,25 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::RetargetWhileQueueBeingRead => {
             "purlis is still checking whether the request is queued, so its base is not changed \
              from a chat"
+        }
+        Refusal::RetargetWhileListUnread => {
+            "purlis can't read its list of requests in a merge queue, and the request may be in it, \
+             so its base is not changed from a chat"
+        }
+        Refusal::HeadQueued => {
+            "the branch is at the head of a request in a merge queue, so it is not moved from a chat"
+        }
+        Refusal::HeadQueueUnread => {
+            "the branch was last seen in a merge queue and the forge does not say whether it is \
+             still there, so it is not moved from a chat"
+        }
+        Refusal::HeadPressed => {
+            "the person's press is merging the branch's request at the forge now, so it is not \
+             moved from a chat"
+        }
+        Refusal::QueueListUnread => {
+            "purlis can't read its list of requests in a merge queue, and the branch has an open \
+             request or may have one, so it is not moved from a chat"
         }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
@@ -3240,7 +3404,7 @@ fn probe_says_running(answer: Result<(), rustix::io::Errno>) -> bool {
 /// [`sweep`] with its liveness probe given, so a test can answer as another namespace would.
 fn sweep_with(root: &Path, may_run: &dyn Fn(u32) -> bool) {
     #[cfg(unix)]
-    purlis_core::forgewire::sweep_route_folders(root, may_run);
+    purlis_core::forgewire::sweep_route_folders(root, may_run, &[]);
     #[cfg(not(unix))]
     let _ = (root, may_run);
 }

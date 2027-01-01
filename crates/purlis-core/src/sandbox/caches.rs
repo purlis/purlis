@@ -48,7 +48,10 @@
 //! **A home outlives nothing it was made for** (#1364): each start writes which project the
 //! home is beside its folders ([`crate::leftovers::HOME_NOTE`]), and the homes of a project
 //! that is gone, cache and Codex both, are removed once nothing has used them for a month
-//! ([`crate::leftovers::sweep_homes`]).
+//! ([`crate::leftovers::sweep_homes`]). While the disk stays low with no build output left to clear,
+//! so does the cache home of a project no chat was started in for a month, with none open
+//! (`sweep::caches`, #10751). A start makes the home under a lock of its own ([`start_lock`]), so
+//! it never makes one that is being taken away.
 
 use std::path::{Path, PathBuf};
 
@@ -147,6 +150,9 @@ pub struct CacheHome {
     pub root: PathBuf,
     /// Folders a chat writes whole. Each is made by purlis and pinned.
     pub trees: Vec<PathBuf>,
+    /// Folders purlis makes above one of [`Self::trees`], which no chat writes: those of the
+    /// tools a project declares ([`super::project_tools`]).
+    pub above: Vec<PathBuf>,
     /// Folders of bare repositories, of which a chat writes only what is inside each entry,
     /// never an entry, and never an entry's [`BARE_RUN`].
     pub bare: Vec<PathBuf>,
@@ -205,6 +211,7 @@ impl CacheHome {
         if let Some(declared) = &self.sccache {
             out.extend(declared.above.iter().cloned());
         }
+        out.extend(self.above.iter().cloned());
         out.extend(self.trees.iter().cloned());
         out.extend(self.bare.iter().cloned());
         out.sort();
@@ -250,6 +257,8 @@ impl CacheHome {
     /// it, opened without following a link, then renamed into place. Or the one sentence,
     /// naming the path, why the chat does not start.
     pub fn prepare(&self) -> Result<(), String> {
+        // Kept until the note says a chat started: from then on a clearing leaves the home.
+        let _no_clearing = start_lock(&self.root);
         self.unlink_links();
         let linked = |when: &str| -> Result<(), String> {
             match self
@@ -268,13 +277,14 @@ impl CacheHome {
         }
         linked("after")?;
         let config = self.cargo_config_path();
-        write_beside(&config, self.cargo_config.as_bytes())
+        write_beside(&config, self.cargo_config.as_bytes(), 0o644)
             .map_err(|err| unwritable(&config, &err))?;
         self.seed_gradle()?;
         // The compile cache's config, empty: sccache reads nothing of the person's
         // ([`super::compile_cache`]). At the top of the home, which no chat writes.
         if let Some(declared) = &self.sccache {
-            write_beside(&declared.conf, b"").map_err(|err| unwritable(&declared.conf, &err))?;
+            write_beside(&declared.conf, b"", 0o644)
+                .map_err(|err| unwritable(&declared.conf, &err))?;
         }
         self.note_the_project();
         Ok(())
@@ -294,7 +304,7 @@ impl CacheHome {
             (GRADLE_INIT_NAME, GRADLE_INIT),
         ] {
             let path = gradle.join(name);
-            write_beside(&path, text.as_bytes()).map_err(|err| unwritable(&path, &err))?;
+            write_beside(&path, text.as_bytes(), 0o644).map_err(|err| unwritable(&path, &err))?;
         }
         Ok(())
     }
@@ -309,7 +319,7 @@ impl CacheHome {
             return;
         }
         let note = self.root.join(crate::leftovers::HOME_NOTE);
-        let _ = write_beside(&note, self.project.as_os_str().as_encoded_bytes());
+        let _ = write_beside(&note, self.project.as_os_str().as_encoded_bytes(), 0o644);
         let Some(data_home) = self.root.parent().and_then(Path::parent) else {
             return;
         };
@@ -330,6 +340,25 @@ impl CacheHome {
     }
 }
 
+/// How long a start waits for a clearing of its project's caches at most: a clearing holds the lock
+/// for one last look and one rename.
+const A_START_WAITS: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// **The lock a start takes while it makes the cache home at `home`** (#10751): shared with other
+/// starts, and never held while a clearing renames the home aside. It is an `flock` of a file beside
+/// the home, which no chat writes, so one left by a crash holds nothing. A start that cannot have it
+/// goes on without: no chat is refused over it.
+fn start_lock(home: &Path) -> Option<crate::filelock::Held> {
+    crate::filelock::shared_beside(home, A_START_WAITS, "this project's caches")
+        .inspect_err(|why| {
+            tracing::warn!(
+                home = %home.display(),
+                "purlis: a chat starts without the lock of its caches: {why}"
+            );
+        })
+        .ok()
+}
+
 /// Why a chat does not start when purlis cannot make or write `path` of its project's caches.
 fn unwritable(path: &Path, err: &std::io::Error) -> String {
     format!(
@@ -339,14 +368,15 @@ fn unwritable(path: &Path, err: &std::io::Error) -> String {
     )
 }
 
-/// Writes `bytes` to `path` through a new file beside it, made without following a link and
-/// renamed into place, so a link at `path` is replaced, never written through.
+/// Writes `bytes` to `path`, with the permissions `mode`, through a new file beside it, made
+/// without following a link and renamed into place, so a link at `path` is replaced, never written
+/// through.
 ///
 /// **The new file is this write's alone**, by the process and a count within it: a launch
 /// starts several chats of one project at once, each writing the same home, and a name shared
 /// between them let one start take the other's file away before it was renamed, so that chat
 /// did not start. Each rename is whole, and every start writes the same bytes.
-fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_beside(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parent = path
@@ -367,8 +397,10 @@ fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW).mode(0o644);
+        options.custom_flags(libc::O_NOFOLLOW).mode(mode);
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     let written = options
         .open(&temp)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
@@ -406,6 +438,7 @@ pub fn home_of(machine: &Machine, root: &Path, denied: &Denied) -> Option<CacheH
             .filter(|tool| tool.dir != "cargo")
             .map(|tool| base.join(tool.dir))
             .collect(),
+        above: Vec::new(),
         bare: vec![cargo.join(CARGO_GIT_DB)],
         unpacked: if machine.os == super::Os::Linux {
             UNPACKED.iter().map(|dir| base.join(dir)).collect()

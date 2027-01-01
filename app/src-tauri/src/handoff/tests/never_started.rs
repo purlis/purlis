@@ -62,6 +62,7 @@ fn its_record_before_its_cut_asked(
                 workspace: Some("alpha".to_owned()),
                 by_person,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("steward".to_owned()),
             worker: dispatchrecord::Worker {
@@ -74,6 +75,7 @@ fn its_record_before_its_cut_asked(
                 harness: None,
                 profile: Some("work".to_owned()),
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some(name.to_owned()),
             place: dispatchrecord::Place {
@@ -86,7 +88,9 @@ fn its_record_before_its_cut_asked(
                     there_before: false,
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
+                rest: Default::default(),
             },
             brief: "# Tidy up".to_owned(),
             report_owed: true,
@@ -122,7 +126,8 @@ fn a_task_whose_chat_never_started_is_listed_cancelled_and_dispatched_again() {
         cancelled,
         Answer::Task(Box::new(Answered::Closed {
             of: 77,
-            name: "tidy up".to_owned()
+            name: "tidy up".to_owned(),
+            left: None,
         }))
     );
     let ended = dispatchrecord::read(held.root(), &record).expect("its record");

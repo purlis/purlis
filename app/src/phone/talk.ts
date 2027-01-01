@@ -76,7 +76,7 @@ export type Talk =
   | { is: "reading" }
   | { is: "failed" }
   | { is: "ended" }
-  | { is: "withheld"; tooLarge?: true }
+  | { is: "withheld"; tooLarge?: true; waits?: true }
   | {
       is: "shown";
       /** Oldest first. */
@@ -258,8 +258,12 @@ export function follow(
         const { entries, earlier, from_start: fromStart } = got.shown;
         const older = talk.is === "shown" && earlier !== undefined ? talk.older : undefined;
         say({ is: "shown", entries, earlier, fromStart, older });
-      } else if (talk.is !== "withheld" || talk.tooLarge !== got.tooLarge)
-        say({ is: "withheld", tooLarge: got.tooLarge });
+      } else if (
+        talk.is !== "withheld" ||
+        talk.tooLarge !== got.tooLarge ||
+        talk.waits !== got.waits
+      )
+        say({ is: "withheld", tooLarge: got.tooLarge, waits: got.waits });
     } catch {
       if (!isPaged || asked !== forgets) return;
       const is = notRead();
@@ -278,11 +282,23 @@ export function follow(
     if (!got.masked) {
       // Too large is this page alone. Else the home will not have the chat read: its words go.
       if (got.tooLarge) change({ newer: "withheld" });
-      else say({ is: "withheld" });
+      else say({ is: "withheld", waits: got.waits });
       return undefined;
     }
     take(got.shown.entries);
     return got.shown.entries;
+  };
+
+  /** Lets go of each message still waiting from `from` to `to` that `page`, all the home holds
+   *  there, has no more: the chat never took it, so the home took it back. */
+  const letsGoOfTakenBack = (from: number, to: number, page: readonly Entry[]) => {
+    if (talk.is !== "shown") return;
+    const isThere = new Set(page.map(({ id }) => id));
+    const entries = talk.entries.filter(
+      (one) =>
+        !("sent" in one.kind && isOpen(one)) || one.id < from || one.id > to || isThere.has(one.id),
+    );
+    if (entries.length < talk.entries.length) change({ entries });
   };
 
   const newer = async (open: boolean) => {
@@ -302,6 +318,7 @@ export function follow(
         const page = await pageAfter(id - 1);
         if (page === undefined) return;
         past = Math.max(id, newestIn(page));
+        letsGoOfTakenBack(id, past, page);
       }
       change({ newer: undefined, isBehind: undefined });
     } catch {
@@ -360,7 +377,7 @@ export function follow(
       if (!got.masked) {
         // Too large is this page alone. Else the home will not have the chat read: its words go.
         if (got.tooLarge) change({ older: "withheld" });
-        else withheld();
+        else withheld(got.waits);
         return "not_read";
       }
       if (isForgotten) {
@@ -441,13 +458,13 @@ export function follow(
     if (talk.is === "shown") say({ is: isOver ? "ended" : "reading" });
   };
   /** Lets go of the words of a chat the home will not have read on a phone. */
-  const withheld = () => {
+  const withheld = (waits?: true) => {
     clearTimeout(late);
     letGo();
     isOld = false;
     wantsOlder = false;
     isForgotten = false;
-    say({ is: "withheld" });
+    say({ is: "withheld", waits });
   };
   const starts = (said: Extract<FollowSaid, { is: "start" }>) => {
     // Made before the home said to let go, or it may be: it stands no longer than what it replaces.
@@ -498,7 +515,7 @@ export function follow(
       case "moved":
         return moves(said);
       case "withheld":
-        return withheld();
+        return withheld(said.waits);
       case "refused":
         close();
         letGo();
@@ -574,7 +591,8 @@ export function follow(
     refresh,
     poll: () => {
       const last = talk.is === "shown" ? talk.newer : talk.is;
-      if (last === "withheld" || last === "ended") return;
+      const waits = talk.is === "withheld" && talk.waits;
+      if ((last === "withheld" && !waits) || last === "ended") return;
       polls += 1;
       refresh(polls % OPEN_EVERY === 0);
     },

@@ -277,6 +277,7 @@ fn by_default(ws: &str, repo: &str) -> Ground {
         piece: None,
         from_default: true,
         on: None,
+        branch: None,
     })
 }
 
@@ -583,6 +584,7 @@ fn a_chat_in_one_clone_may_name_another_clone_of_its_workspace() {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     });
     assert_eq!(
         ground(&root, Some(Where::Worktree(None)), None, Some(&api)),
@@ -681,6 +683,7 @@ fn what_the_chats_are_told_names_the_branch_and_says_nothing_merges() {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     });
     assert_eq!(
         said_to_the_asker(&ground, Some(&cut), false),
@@ -839,6 +842,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
             workspace: workspace.map(str::to_owned),
             folder: None,
             worktree,
+            rest: Default::default(),
         },
         brief: "b".to_owned(),
         report_owed: true,
@@ -861,9 +865,12 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
         worked: 0,
         limit: None,
         undelivered: None,
+        settled_at_home: None,
         earlier: Vec::new(),
+        waits: None,
         asker_last_record: None,
         from_a_phone: false,
+        rest: Default::default(),
     }
 }
 
@@ -875,6 +882,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         there_before: false,
         removed,
         kept: Vec::new(),
+        rest: Default::default(),
     }
 }
 
@@ -920,6 +928,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             workspace,
         );
@@ -2330,6 +2339,7 @@ fn a_handoff_reads_its_persona_s_isolation_in_the_workspace_it_moves_into() {
             piece: None,
             from_default: false,
             on: None,
+            branch: None,
         })
     );
 }
@@ -2420,4 +2430,26 @@ fn a_named_branch_is_looked_for_in_the_clone_a_new_one_would_be_cut_from() {
         ),
         ("beta", "web", Some("fix"))
     );
+}
+
+/// #10618: a chat the project's home started stands in its folder as the window opens the project,
+/// and no reopen record says so.
+#[test]
+fn a_chat_of_the_projects_home_holds_the_folder_it_stands_in_as_the_project_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = crate::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "01K6W0RKER000000000000000A";
+    let kept = format!(r#"{{"v":1,"chats":[{{"id":"{id}","number":3,"cwd":"/work/tree"}}]}}"#);
+    std::fs::write(&file, kept).unwrap();
+
+    let found = at_open(&root).unwrap();
+
+    assert_eq!(found.stand_at, [PathBuf::from("/work/tree")]);
+    let live = &found.live[0];
+    assert_eq!((live.id.as_deref(), live.number), (Some(id), Some(3)));
+
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(at_open(&root), None, "nothing says which are gone");
 }

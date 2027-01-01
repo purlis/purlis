@@ -3,6 +3,7 @@
 
 /** **How a pool's machine is reached, changed in place** (#10265, ADR 0123): nothing is kept until
  *  the person trusts what the machine shows. */
+import { questionSettles } from "../approvePlane.testkit";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -43,7 +44,14 @@ let saves: Promise<unknown> | undefined;
 /** The Docker context the address was read from. */
 let context: string | null;
 
-const MET = { state: "key", algorithm: "ssh-ed25519", fingerprint: "SHA256:met", known: null };
+const MET = {
+  state: "key",
+  algorithm: "ssh-ed25519",
+  fingerprint: "SHA256:met",
+  known: null as boolean | null,
+  known_by_another_type: false,
+  revoked: false,
+};
 
 /** An answer a test gives when it says so. */
 const heldBack = () => {
@@ -91,6 +99,32 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearMocks();
+});
+
+describe("What the person's own SSH knows of a machine checked", () => {
+  it("tells a key of another type from one that changed", async () => {
+    meets = Promise.resolve({ ...MET, known: false });
+    const changed = render(<PoolConnection pool="known" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(await screen.findByText(/only if you know why it changed/)).toBeInTheDocument();
+    changed.unmount();
+    meets = Promise.resolve({ ...MET, known: false, known_by_another_type: true });
+    render(<PoolConnection pool="known-otherwise" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(
+      await screen.findByText(
+        /by a key of another type, not by this one.*can also mean something else/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/why it changed/)).toBeNull();
+  });
+
+  it("warns of a key it marks as revoked", async () => {
+    meets = Promise.resolve({ ...MET, known: false, revoked: true });
+    render(<PoolConnection pool="revoked" host="lab" plane="p" />);
+    await press("Check this machine");
+    expect(await screen.findByText(/marks this key as revoked/)).toBeInTheDocument();
+  });
 });
 
 describe("A check of a machine still on its way", () => {
@@ -236,6 +270,83 @@ it("checks a connection without the browser sending its form, which reloads the 
     window.removeEventListener("submit", heard);
   }
   expect(sent).toEqual([false, false]);
+});
+
+describe("The program a cluster pool's context signs in with", () => {
+  const asks = (context: string) => ({
+    id: `of-${context}`,
+    context,
+    kubeconfig: "/work/team.yaml",
+    program: "/opt/bin/team-login",
+    arguments: [],
+    variables: [],
+    server: {
+      text: "https://10.0.0.1:6443",
+      hidden: false,
+      several: false,
+      left_out: false,
+      cut: false,
+    },
+    proxy: null,
+    certificate_file: null,
+    certificate: null,
+    certificate_name: null,
+    unencrypted: false,
+    unchecked: false,
+    acts_as: [],
+    interactive_mode: null,
+    cluster_details: null,
+    changed: [],
+  });
+  /** The core, which asks about what `unasked` holds until it is told yes. */
+  const asking = (unasked: Set<string>) => {
+    const sent: { cmd: string; args: Record<string, unknown> }[] = [];
+    mockIPC((cmd, given) => {
+      const args = given as Record<string, unknown>;
+      sent.push({ cmd, args });
+      const key = String(args.pool ?? args.context);
+      if (cmd === "sign_in_program")
+        return { asks: unasked.has(key) ? asks(String(args.context)) : null };
+      if (cmd === "sign_in_program_confirm") unasked.delete(key);
+      return null;
+    });
+    return sent;
+  };
+
+  it("asks about the pool's own as its settings open", async () => {
+    const sent = asking(new Set(["asks-own"]));
+    render(<PoolCluster pool={{ ...TEAM, name: "asks-own" }} />);
+    const run = await screen.findByRole("button", { name: "Run this program" });
+    await questionSettles();
+    await userEvent.click(run);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Run this program" })).toBeNull(),
+    );
+    expect(sent).toContainEqual({
+      cmd: "sign_in_program_confirm",
+      args: { pool: "asks-own", kubeconfig: null, context: "kind-team", id: "of-kind-team" },
+    });
+    expect(sent.some((one) => one.cmd === "set_cluster_pool_context")).toBe(false);
+  });
+
+  it("asks about another context before it is checked, and saves it on the yes", async () => {
+    const sent = asking(new Set(["prod-eu"]));
+    render(<PoolCluster pool={{ ...TEAM, name: "asks-another" }} />);
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await userEvent.clear(context);
+    await userEvent.type(context, "prod-eu");
+    await press("Check and save");
+    const yes = await screen.findByRole("button", { name: "Run this program" });
+    expect(sent.some((one) => one.cmd === "set_cluster_pool_context")).toBe(false);
+    await questionSettles();
+    await userEvent.click(yes);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        cmd: "set_cluster_pool_context",
+        args: { name: "asks-another", kubeconfig: null, context: "prod-eu" },
+      }),
+    );
+  });
 });
 
 it("offers Docker's TLS fields only to a pool that has Docker", async () => {

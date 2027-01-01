@@ -16,8 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use purlis_session_protocol::asks::{
-    AnswerOnce, AnswerToCarry, AskAnswered, AskChoice, AskOutcome, AskShown, AsksNowHeld,
-    OutcomeClass,
+    AnswerOnce, AnswerToCarry, AskAnswered, AskOutcome, AskShown, AsksNowHeld, OutcomeClass,
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
@@ -26,10 +25,9 @@ use purlis_session_protocol::phones::{
 };
 use purlis_session_protocol::session::{self, Answer, Command};
 
-use purlis_core::harness::asks::{Admitted, Answerer, Raised};
-use purlis_core::harness::hooked::HookAsks;
-use purlis_core::harness::model::{Action, Choice, ChoiceKind, ChoiceScope, Risk};
-use purlis_core::secrets::{forphone, seen};
+use purlis_core::askshown::scope_of;
+pub(crate) use purlis_core::askshown::{answerer, may_carry, shown};
+use purlis_core::secrets::seen;
 
 /// How long the host has to take a project's asks.
 const TAKEN_WITHIN: Duration = Duration::from_secs(5);
@@ -631,201 +629,6 @@ fn named(by: &str) -> &'static str {
         Some(Scope::LocalUi) => "a purlis window",
         Some(Scope::Phone) => "a paired phone",
         _ => "another client",
-    }
-}
-
-/// The scope `by` names: its word, which for a phone has the phone's device id behind it.
-fn scope_of(by: &str) -> Option<Scope> {
-    match by.split_once(':') {
-        Some((word, _)) => Scope::from_word(word).filter(|scope| *scope == Scope::Phone),
-        None => Scope::from_word(by),
-    }
-}
-
-/// Who answers, for an answer the host took from a client of the scope `by`.
-pub(crate) fn answerer(by: &str) -> Option<Answerer> {
-    Answerer::admitted(match scope_of(by)? {
-        Scope::LocalUi => Admitted::LocalUi,
-        Scope::Approval => Admitted::Approval,
-        Scope::Phone => Admitted::Phone,
-        _ => return None,
-    })
-}
-
-/// **Every permission ask `hooks` holds, as a client is shown it**: those that wait on their
-/// hook, and those whose wait ended, which an answer still reaches. `chain` says who asks, for
-/// the chat that does ([`crate::asking::chain`]).
-pub(crate) fn shown(
-    hooks: &HookAsks,
-    now: std::time::Instant,
-    chain: &dyn Fn(u32) -> Vec<String>,
-) -> Vec<AskShown> {
-    let waiting = hooks
-        .pending(now)
-        .into_iter()
-        .filter_map(|raised| one(raised, false, chain));
-    let lapsed = hooks
-        .lapsed(now)
-        .into_iter()
-        .filter_map(|lapsed| one(lapsed.raised, true, chain));
-    waiting.chain(lapsed).collect()
-}
-
-/// **Whether the window carries out `answer`**, read from the ask as it holds it and never from
-/// what the host says: one that did not come from the window itself is only what a client other
-/// than the window is offered ([`in_the_window`]).
-pub(crate) fn may_carry(
-    hooks: &HookAsks,
-    now: std::time::Instant,
-    answer: &AnswerToCarry,
-) -> Result<(), AskOutcome> {
-    if Scope::from_word(&answer.by) == Some(Scope::LocalUi) {
-        return Ok(());
-    }
-    let raised = hooks
-        .pending(now)
-        .into_iter()
-        .chain(hooks.lapsed(now).into_iter().map(|lapsed| lapsed.raised))
-        .find(|raised| raised.id.to_string() == answer.ask)
-        .ok_or(AskOutcome::Gone {})?;
-    let from_a_phone = scope_of(&answer.by) == Some(Scope::Phone);
-    let given_here_alone = raised
-        .ask
-        .options
-        .iter()
-        .find(|option| option.id == answer.answer)
-        .is_none_or(|option| {
-            // Of an ask that elicits a secret, a phone gives a deny alone (ADR 0136 §6).
-            let secret =
-                raised.ask.elicits_secret && !(from_a_phone && option.kind != ChoiceKind::Allow);
-            secret || in_the_window(option, shown_whole(&raised))
-        });
-    if given_here_alone {
-        return Err(AskOutcome::Refused {
-            why: "this answer is given in purlis's window only".to_owned(),
-        });
-    }
-    Ok(())
-}
-
-fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> Option<AskShown> {
-    let whole = shown_whole(&raised);
-    let ask = raised.id.to_string();
-    let (action, whole_text) = (raised.ask.action.said(), raised.ask.summed_up());
-    // When it was raised is in its id, so it is the same each time the ask is given.
-    let since = purlis_core::eventlog::written_at_ms(&ask).map(|at| at / 1000);
-    let ends = since
-        .zip(raised.ask.deadline.duration())
-        .map(|(since, within)| since.saturating_add(within.as_secs()));
-    let (risk, elicits_a_secret) = (raised.ask.risk, raised.ask.elicits_secret);
-    let choices = raised
-        .ask
-        .options
-        .iter()
-        .map(|option| AskChoice {
-            id: option.id.clone(),
-            label: label_for_a_client(option, &action),
-            allows: option.kind == ChoiceKind::Allow,
-            in_the_window: in_the_window(option, whole),
-        })
-        .collect();
-    let drawn = crate::asking::permission(raised)?;
-    Some(AskShown {
-        ask,
-        chat: drawn.session,
-        chain: chain(drawn.session)
-            .iter()
-            .map(|name| masked_for_a_client(&crate::asking::said_inertly(name), name))
-            .collect(),
-        says: masked_for_a_client(&drawn.says, &whole_text),
-        choices,
-        risk: risk_said(risk).map(str::to_owned),
-        since,
-        expires: ends,
-        timed_out: ends.filter(|_| timed_out),
-        elicits_a_secret,
-    })
-}
-
-/// **Whether only the window gives `option`** (ADR 0135 §5): one that lasts past this one call,
-/// and an allow of anything but a command shown `whole`.
-fn in_the_window(option: &Choice, whole: bool) -> bool {
-    option.scope != ChoiceScope::Once || (option.kind == ChoiceKind::Allow && !whole)
-}
-
-/// The most of an ask's text that is looked through for a told value: an ask shows one line of it.
-const LOOKED_THROUGH: usize = 8 * 1024;
-
-/// **`line`, which an ask shows of `text`, as a client other than this window is shown it**: with
-/// each value a chat told masked too ([`seen::found_for_a_phone`]).
-///
-/// It is a mask alone unless each told value `text` holds, as written and with its escapes read,
-/// stands on `line` as it does there, and so is masked whole: one that was cut, put on one line or
-/// written otherwise does not. A value this process read itself is masked in `line` already
-/// ([`purlis_core::harness::model::Summary::of`]). What this window draws is not changed.
-fn masked_for_a_client(line: &str, text: &str) -> String {
-    let read = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
-    let stands = |text: &str| {
-        let own = seen::found_in(text);
-        seen::found_for_a_phone(text).into_iter().all(|span| {
-            let held = &text[span.clone()];
-            own.iter()
-                .any(|own| own.start <= span.start && span.end <= own.end)
-                || line.matches(held).count() >= text.matches(held).count()
-        })
-    };
-    // Of a longer text, what is read has to be all that `line` can show of it.
-    let reaches = read.len() == text.len()
-        || read
-            .split_whitespace()
-            .map(|word| word.len() + 1)
-            .sum::<usize>()
-            > line.len();
-    let plain = purlis_core::secretshape::unescaped(read);
-    if !reaches || !stands(read) || plain.is_some_and(|plain| !stands(&plain)) {
-        return forphone::MASK.to_owned();
-    }
-    let mut out = String::with_capacity(line.len());
-    let mut at = 0;
-    for span in seen::found_for_a_phone(line) {
-        out.push_str(&line[at..span.start]);
-        out.push_str(forphone::MASK);
-        at = span.end;
-    }
-    out.push_str(&line[at..]);
-    out
-}
-
-/// The label of `option`, the harness's words, masked and drawn inertly as the ask's own line is.
-/// One that was cut as it was read names what the ask would do, which `action` says whole.
-fn label_for_a_client(option: &Choice, action: &str) -> String {
-    let label = option.label.as_str();
-    let text = if label.ends_with('…') {
-        action
-    } else {
-        label
-    };
-    masked_for_a_client(&crate::asking::said_inertly(label), text)
-}
-
-/// Whether the ask's one line is the whole of the command it would run, as every client is shown
-/// it: not cut, put on one line, masked or escaped.
-fn shown_whole(raised: &Raised) -> bool {
-    let said = raised.ask.action.said();
-    matches!(raised.ask.action, Action::Command { .. })
-        && raised.ask.summary.as_str() == said
-        && crate::asking::said_inertly(&said) == said
-        && seen::found_for_a_phone(&said).is_empty()
-        && masked_for_a_client(&said, &said) == said
-}
-
-fn risk_said(risk: Risk) -> Option<&'static str> {
-    match risk {
-        Risk::Normal => None,
-        Risk::ProtectedPush => Some("Pushes to a protected branch"),
-        Risk::Delete => Some("Deletes something"),
-        Risk::SecretUse => Some("Uses a secret"),
-        Risk::ProductionHost => Some("Acts on a production host"),
     }
 }
 

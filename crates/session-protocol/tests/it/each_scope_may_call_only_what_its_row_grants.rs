@@ -133,6 +133,7 @@ fn every_command() -> Vec<Command> {
         Command::Write {
             chat: CHAT.into(),
             bytes: b"y".to_vec(),
+            whose: None,
         },
         Command::Resize {
             chat: CHAT.into(),
@@ -296,6 +297,41 @@ fn every_command() -> Vec<Command> {
         Command::Board {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // Whether a chat's prompt is empty, and a line typed only there: the window's alone
+        // (1.138).
+        Command::PromptOf {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+        },
+        Command::TypeIfEmpty {
+            project: "01J9PRJCT00000000000000000".into(),
+            chat: CHAT.into(),
+            bytes: b"y\r".to_vec(),
+            known_empty: true,
+        },
+        // What a held project's chats are answered from in the home: the window's alone (1.130).
+        Command::TellHome {
+            project: "01J9PRJCT00000000000000000".into(),
+            facts: serde_json::json!({}),
+            masks: Some(purlis_session_protocol::session::GivenMasks::new(
+                "a part".into(),
+            )),
+        },
+        // And what that home alone masks, to the window alone (1.139).
+        Command::HomeMasks {
+            project: "01J9PRJCT00000000000000000".into(),
+            list: "a list".into(),
+            at: 0,
+        },
+        // Which projects the host is the home of: a device with full rights alone (1.131).
+        Command::OpenAtHome {
+            path: "/home/dev/ledger".into(),
+            approving: None,
+        },
+        Command::LeaveHome {
+            path: "/home/dev/ledger".into(),
+        },
+        Command::HomeProjects,
         // A browser driven for a chat: the window's alone (1.11).
         Command::Browse {
             program: CHAT.into(),
@@ -308,7 +344,15 @@ fn every_command() -> Vec<Command> {
         Command::ProgramsOf {
             project: "01J9PRJCT00000000000000000".into(),
         },
+        // And what a start it had no answer to came to (1.135, #10845).
+        Command::WhichHost,
+        Command::StartCameTo {
+            project: "01J9PRJCT00000000000000000".into(),
+            run: "01J9ZQ3V7K8M2N4P6R8T0V2X5A".into(),
+        },
         Command::Quit,
+        // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
+        Command::StandDown,
         // The window's note of a program, kept in the host for it (1.39, #2025).
         Command::NoteProgram {
             program: CHAT.into(),
@@ -514,6 +558,20 @@ fn every_command() -> Vec<Command> {
         },
         // Every repository a host holds (1.69, #4569): the window's, and relayed.
         Command::ReposHeld,
+        // A folder whose work the desktop fetched (1.141, #10328): the window's, and relayed.
+        Command::LetFolderGo {
+            project: "01J9PRJCT00000000000000000".into(),
+            fetched: session::FetchedFolder {
+                workspace: "app".into(),
+                repo: "web".into(),
+                folder: Some("fix-login".into()),
+                but: None,
+                branch: "fix-login".into(),
+                commit: "1".repeat(40),
+            },
+        },
+        // How full its disk is, and what holds it (1.142, #10756): the window's, and relayed.
+        Command::DiskHeld { measure: true },
         Command::UndoTurn {
             project: "01J9PRJCT00000000000000000".into(),
             workspace: "app".into(),
@@ -601,6 +659,12 @@ fn every_command() -> Vec<Command> {
             number: "123456".into(),
         },
         Command::CancelPairing,
+        // The press on a paired phone's new key (1.129): the window's alone.
+        Command::SettlePhoneKey {
+            device: "01J9PHNE000000000000000000".into(),
+            key: "ab".repeat(32),
+            use_it: true,
+        },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -706,9 +770,19 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "record",
             "board_moved",
             "board",
+            "prompt_of",
+            "type_if_empty",
+            "tell_home",
+            "home_masks",
+            "open_at_home",
+            "leave_home",
+            "home_projects",
             "browse",
             "programs_of",
+            "which_host",
+            "start_came_to",
             "quit",
+            "stand_down",
             "note_program",
             "note_strays",
             "hold",
@@ -730,6 +804,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "let_folder_go",
+            "disk_held",
             "undo_turn",
             "log_end",
             "hold_asks",
@@ -749,6 +825,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "pair_phone",
             "confirm_phone",
             "cancel_pairing",
+            "settle_phone_key",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -819,6 +896,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "browse",
             // Which of its window's chats run, as the window comes back (#4271).
             "programs_of",
+            "which_host",
+            "start_came_to",
             // The desktop removing the runner (1.25, #2525).
             "unpair",
             "keep_profile",
@@ -845,6 +924,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "give_conversation",
             "clones_of",
             "repos_held",
+            "let_folder_go",
+            "disk_held",
             // A turn of a runner chat undone by the window (1.78, #5427).
             "undo_turn",
             // The runner's own event log, read by its desktop's window (1.41, #3393).
@@ -975,6 +1056,16 @@ async fn making_a_pairing_code_is_refused_to_every_scope_but_local_ui() {
         &[Command::PairPhone, Command::CancelPairing],
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_press_is_refused_to_every_scope_but_local_ui() {
+    let press = |use_it| Command::SettlePhoneKey {
+        device: "01J9PHNE000000000000000000".into(),
+        key: "ab".repeat(32),
+        use_it,
+    };
+    only(&[Scope::LocalUi], &[press(true), press(false)]).await;
 }
 
 #[tokio::test]

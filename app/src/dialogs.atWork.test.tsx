@@ -316,7 +316,7 @@ describe("Remove from workspace (#630)", () => {
     const removing = await screen.findByRole("button", { name: "Removing…" });
     expect(removing).toHaveAttribute("aria-disabled", "true");
     expect(removing).toHaveAttribute("aria-busy", "true");
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
     await userEvent.keyboard("{Escape}");
     expect(onClose).not.toHaveBeenCalled();
   });

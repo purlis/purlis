@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Foundation
+import LocalAuthentication
 import Network
 import UIKit
 
@@ -22,8 +23,11 @@ import UIKit
 ///   the pairing, and handed back to Rust when the app opens again. It goes on the next link the
 ///   app makes while in front. An Allow is never kept.
 /// - **The words the unlock asks for are drawn here, from what the computer sent** (ADR 0136 §6):
-///   the page names an ask and a choice, Rust makes the action from its own view, and the signing
-///   key signs it after the phone's unlock. The page's text can never change what is unlocked for.
+///   the page names an ask and a choice, Rust makes the action from its own view, and the approval
+///   key signs it after Face ID or Touch ID. The page's text can never change what is signed.
+/// - **While Face ID or Touch ID can't be used the phone is reading only** (ADR 0136 as amended
+///   2026-12-26), and the page is told why. The passcode is never asked for in its place. Which key
+///   signs, and which goes, Rust says from what the computer holds.
 /// - **A pairing that introduced itself and never heard back** is tried on an ordinary link where
 ///   the phone has no pairing for that computer (ADR 0136 §4, step 10): let in, it is paired. None
 ///   is tried while a pairing is under way, whose key set is kept aside too until it pairs.
@@ -48,6 +52,8 @@ final class Linker {
         /// The answers kept for a day (#9765), waiting or with what they came to, as Rust gives
         /// them in JSON.
         var answers: String?
+        /// What this phone approves with there, or why it is reading only, as Rust says it in JSON.
+        var approval: String?
         /// How often the page was to let go of the conversations it keeps, but the one it follows.
         var forgotten = 0
     }
@@ -163,9 +169,17 @@ final class Linker {
     }
 
     private let keys: Keys
+    private let biometrics: Biometrics
+    /// How Face ID or Touch ID stood when last looked at: as the app came to the front, and after
+    /// each prompt.
+    private var found = Biometrics.Found()
+    /// Whether a new approval key is being made and given.
+    private var isChangingKey = false
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
     private let behind: Behind
+    /// The client of a pairing's computer: the tests bring one of their own.
+    private let clientOf: @MainActor (PinnedHome) -> Client?
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
@@ -230,13 +244,21 @@ final class Linker {
 
     init(
         keys: Keys = .standard,
+        biometrics: Biometrics = Biometrics(),
         pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing },
         behind: Behind = Behind(),
-        center: NotificationCenter = .default
+        center: NotificationCenter = .default,
+        clientOf: @escaping @MainActor (PinnedHome) -> Client? = { home in
+            try? Client(
+                home: home.home, homeKey: home.key, address: home.address, port: home.port,
+                device: home.device)
+        }
     ) {
         self.keys = keys
+        self.biometrics = biometrics
         self.pairing = pairing
         self.behind = behind
+        self.clientOf = clientOf
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -246,6 +268,12 @@ final class Linker {
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameToFront() }
+        }
+        // Also after a prompt, and after iOS's own unlock, which brings a locked Face ID back.
+        center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookAgain() }
         }
         // iOS says nothing of the lock itself: this is as near to it as it tells an app.
         center.addObserver(
@@ -270,9 +298,9 @@ final class Linker {
         }
     }
 
-    /// **The phone's unlock for the action the page names** (the protocol's `Doing`, in JSON):
-    /// Rust makes it from what the computer showed, and the signing key signs it once the person
-    /// unlocks for the computer's own words. The answer is the page's `Unlocked`: its proof is
+    /// **Face ID or Touch ID for the action the page names** (the protocol's `Doing`, in JSON):
+    /// Rust makes it from what the computer showed, and the approval key signs it once the person
+    /// gave it for the computer's own words. The answer is the page's `Unlocked`: its proof is
     /// the action's id.
     func unlock(_ doing: String) async -> [String: Any] {
         guard let client, let pinned else { return ["is": "failed", "why": Self.notLinked] }
@@ -281,24 +309,261 @@ final class Linker {
             return ["is": "failed", "why": Self.notMadeSaid(made.refused)]
         }
         guard prepared.needsUnlock else { return ["is": "unlocked", "proof": prepared.action] }
-        let keys = keys
-        let signature: Result<Data, Error> = await Task.detached(priority: .userInitiated) {
-            Result {
-                try keys.sign(
-                    prepared.signs, with: .signing, of: pinned.keys, reason: prepared.reason)
-            }
-        }.value
+        guard let key = keyThatSigns(for: client) else {
+            client.forget(action: prepared.action)
+            return ["is": "failed", "why": Self.notMadeSaid("reads_only")]
+        }
+        let signature = await signatures(
+            [(prepared.signs, key)], of: pinned.keys, reason: prepared.reason)
         // Its computer was removed while the person was asked: nothing is kept to send.
         guard self.client === client else { return ["is": "failed", "why": Self.notLinked] }
         switch signature {
-        case .success(let made):
-            signed[prepared.action] = made
+        case .made(let made):
+            signed[prepared.action] = made.first
             return ["is": "unlocked", "proof": prepared.action]
-        case .failure(let failure):
+        case .declined:
             client.forget(action: prepared.action)
-            if (failure as? Keys.Failure) == .unlockCancelled { return ["is": "declined"] }
-            return ["is": "failed", "why": "this phone's keys refused it"]
+            return ["is": "declined"]
+        case .refused(let why):
+            client.forget(action: prepared.action)
+            return ["is": "failed", "why": why]
         }
+    }
+
+    // MARK: What this phone approves with
+
+    /// What asking for signatures came to.
+    enum Signatures {
+        case made([Data])
+        case declined
+        case refused(String)
+    }
+
+    /// The key whose signature the computer takes now, where the phone holds it.
+    private func keyThatSigns(for client: Client) -> ApprovalKey? {
+        guard let pinned else { return nil }
+        let approvals = keys.approvals(pinned)
+        switch client.keys(held: approvals.held).signs {
+        case .signing: return approvals.signing
+        case .next: return approvals.next
+        case nil: return nil
+        }
+    }
+
+    /// Each of `bytes` signed by its key of the key set `id`, all after one Face ID or Touch ID,
+    /// asked for with `reason`. A key that can't sign though it was given is looked at: it may have
+    /// ended with the enrolled face.
+    func signatures(
+        _ bytes: [(Data, ApprovalKey)], of id: String, reason: String
+    ) async -> Signatures {
+        let (keys, biometrics) = (keys, biometrics)
+        enum Came {
+            case made([Data])
+            case refused(Error, ApprovalKey?)
+        }
+        let came: Came = await Task.detached(priority: .userInitiated) {
+            let unlock: LAContext
+            do { unlock = try await biometrics.ask(reason) } catch { return .refused(error, nil) }
+            defer { unlock.invalidate() }
+            var made: [Data] = []
+            for (one, key) in bytes {
+                do {
+                    made.append(try keys.sign(one, with: key.slot, of: id, unlock: unlock))
+                } catch {
+                    return .refused(error, key)
+                }
+            }
+            return .made(made)
+        }.value
+        lookAgain()
+        switch came {
+        case .made(let made):
+            return .made(made)
+        case .refused(let error, nil):
+            if (error as? Biometrics.Refused) == .declined { return .declined }
+            return .refused("\(found.name) can't be used now")
+        case .refused(let error, let key?):
+            guard hasEnded(key, error) else { return .refused("this phone's keys refused it") }
+            ended(key, of: id)
+            return .refused("\(found.name) changed on this iPhone")
+        }
+    }
+
+    /// **Whether iOS ended `key`**, which gave `error` for a signature though Face ID or Touch ID
+    /// was given: it finds the key no more, or the enrolled face or fingerprints are not the ones it
+    /// was made with. Any other failure is only a failed signature. A key made before approval keys
+    /// says no enrolment, so it has ended only where iOS finds it no more.
+    private func hasEnded(_ key: ApprovalKey, _ error: Error) -> Bool {
+        guard found.stands == .ready else { return false }
+        if (error as? Keys.Failure) == .refused(errSecItemNotFound) { return true }
+        guard let madeUnder = key.madeUnder else { return false }
+        return found.enrolled != madeUnder
+    }
+
+    /// `key` of the key set `id` is gone: the phone lets go of it and tells the computer, now or on
+    /// the next link. It is reading only until it pairs again.
+    private func ended(_ key: ApprovalKey, of id: String) {
+        changeApprovals(of: id) { approvals in
+            if approvals.signing == key { approvals.signing = nil }
+            if approvals.next == key { approvals.next = nil }
+            approvals.gone = key.half
+        }
+        keys.forgetKey(key.slot, of: id)
+        reportTheKeyThatEnded()
+        tell()
+    }
+
+    private func reportTheKeyThatEnded() {
+        guard said.reached, !trying, let client, let pinned,
+            let gone = keys.approvals(pinned).gone
+        else { return }
+        // Rust says it once, and only of a key the computer still holds.
+        took(client.keyGone(key: gone))
+    }
+
+    /// Whether the change is kept: a key it lets go of is deleted only then.
+    @discardableResult
+    private func changeApprovals(
+        of id: String, _ change: (inout ApprovalKeys) -> Void
+    ) -> Bool {
+        guard let kept = try? keys.changeApprovals(of: id, change), pinned?.keys == id else {
+            return false
+        }
+        pinned = kept
+        return true
+    }
+
+    /// **Goes over to the key the computer uses, and lets go of one it takes no more**, as Rust
+    /// says from what the computer holds. What is pinned moves first, and a key is deleted only once
+    /// that is kept: a key left behind signs nothing, and is made anew in its place.
+    private func settleKeys() {
+        guard !trying, let client, let pinned else { return }
+        settle(client.keys(held: keys.approvals(pinned).held))
+    }
+
+    /// Does with the keys what Rust says to do `now`. Until the computer has said, on the link open
+    /// now, that the first key is over, the new one may sign and both stay as they are.
+    func settle(_ now: KeysNow) {
+        guard let pinned else { return }
+        let approvals = keys.approvals(pinned)
+        if now.signs == .next, let next = approvals.next {
+            guard now.forgetSigning || approvals.signing == nil,
+                changeApprovals(of: pinned.keys, { $0 = ApprovalKeys(signing: next) })
+            else { return }
+            if let old = approvals.signing { keys.forgetKey(old.slot, of: pinned.keys) }
+            return
+        }
+        if now.forgetSigning, let old = approvals.signing,
+            changeApprovals(of: pinned.keys, { $0.signing = nil })
+        {
+            keys.forgetKey(old.slot, of: pinned.keys)
+        }
+        if now.forgetNext { forgetTheNext(of: pinned.keys) }
+    }
+
+    private func forgetTheNext(of id: String) {
+        guard let pinned, pinned.keys == id, let next = keys.approvals(pinned).next,
+            changeApprovals(of: id, { $0.next = nil })
+        else { return }
+        keys.forgetKey(next.slot, of: id)
+    }
+
+    /// Looks at how Face ID or Touch ID stands now, and tells the page where that moved.
+    private func lookAgain() {
+        let now = biometrics.look()
+        guard now != found else { return }
+        found = now
+        if client != nil { tell() }
+    }
+
+    /// What the page is told of this phone's approvals now.
+    private func approvalNow() -> String? {
+        guard !trying, let client, let pinned else { return nil }
+        let approvals = keys.approvals(pinned)
+        // iOS deletes every key that approves as the passcode is turned off.
+        let outlasts =
+            found.hasPasscode && approvals.signing.map { $0.madeUnder == nil } ?? false
+        return client.approval(
+            held: approvals.held, biometry: found.biometry, stands: found.stands,
+            gone: approvals.gone != nil, outlasts: outlasts)
+    }
+
+    /// **Changes the old key for an approval key** (ADR 0136 as amended 2026-12-26, §4), as the
+    /// person asked: makes it, signs with both after one Face ID or Touch ID, and gives it to the
+    /// computer, which holds it until the person presses there. The old key signs until then. The
+    /// answer is the page's `KeyGiven`.
+    func changeKey() async -> [String: Any] {
+        func failed(_ why: String) -> [String: Any] { ["is": "failed", "why": why] }
+        guard !isChangingKey else { return failed("the new key is being made already") }
+        guard said.reached, !trying, let client, let pinned else { return failed(Self.notLinked) }
+        isChangingKey = true
+        defer { isChangingKey = false }
+        lookAgain()
+        guard found.stands == .ready else { return failed("\(found.name) can't be used now") }
+        let id = pinned.keys
+        let approvals = keys.approvals(pinned)
+        guard let old = approvals.signing, approvals.next == nil else {
+            return failed("your computer takes no new key from this phone now")
+        }
+        guard let new = try? keys.makeApprovalKey(old.slot.other, of: id, under: found.enrolled)
+        else { return failed("this phone couldn't make the key") }
+        // From here Rust counts the key as wanted, so nothing the computer says deletes it.
+        guard let giving = client.giveKey(key: new.half, biometry: found.biometry) else {
+            keys.forgetKey(new.slot, of: id)
+            return failed("your computer takes no new key from this phone now")
+        }
+        changeApprovals(of: id) { $0.next = new }
+        let keys = keys
+        /// Nothing was sent: the new key goes, and the old one is as it was.
+        func givesUp(_ answer: [String: Any]) -> [String: Any] {
+            client.forget(action: giving.action)
+            guard self.client === client else { return failed(Self.notLinked) }
+            forgetTheNext(of: id)
+            tell()
+            return answer
+        }
+        guard self.pinned.map({ keys.approvals($0).next }) == new else {
+            keys.forgetKey(new.slot, of: id)
+            return givesUp(failed("this phone couldn't keep the key"))
+        }
+        let unlock: LAContext
+        do {
+            unlock = try await biometrics.ask("Make a new key for approvals")
+        } catch {
+            lookAgain()
+            let declined = (error as? Biometrics.Refused) == .declined
+            return givesUp(
+                declined ? ["is": "declined"] : failed("\(found.name) can't be used now"))
+        }
+        defer { unlock.invalidate() }
+        let proof = await Task.detached(priority: .userInitiated) {
+            try? keys.sign(giving.signs, with: new.slot, of: id, unlock: unlock)
+        }.value
+        guard self.client === client, let proof,
+            let made = client.proveKey(action: giving.action, proof: proof).prepared
+        else { return givesUp(failed("this phone's keys refused it")) }
+        let whole = await Task.detached(priority: .userInitiated) {
+            try? keys.sign(made.signs, with: old.slot, of: id, unlock: unlock)
+        }.value
+        guard self.client === client, let whole else {
+            return givesUp(failed("this phone's keys refused it"))
+        }
+        let outcome = await outcome(ofAction: made.action) {
+            client.act(action: made.action, signature: whole)
+        }
+        return Self.keyGiven(outcome)
+    }
+
+    /// What giving the new key came to, from the computer's `outcome`, as the page reads it.
+    static func keyGiven(_ outcome: [String: Any]) -> [String: Any] {
+        if outcome["class"] as? String == "done" { return ["is": "given"] }
+        let said = outcome["outcome"] as? [String: Any]
+        for word in ["refused", "no_approval_key"] {
+            if let why = (said?[word] as? [String: Any])?["why"] as? String {
+                return ["is": "failed", "why": why]
+            }
+        }
+        return ["is": "failed", "why": "your computer didn't answer in time"]
     }
 
     /// **Sends the action**: the one the unlock made, by its `proof`, or one that needs none,
@@ -571,6 +836,7 @@ final class Linker {
     /// Starts linking to the computer this phone is paired with, where it is not linked.
     func start() {
         guard inFront, connection == nil, retry == nil else { return }
+        found = biometrics.look()
         guard let (home, aside) = chosen() else {
             pinned = nil
             client = nil
@@ -581,9 +847,7 @@ final class Linker {
             pinned = home
             trying = aside
             closedAtFirst = 0
-            client = try? Client(
-                home: home.home, homeKey: home.key, address: home.address, port: home.port,
-                device: home.device)
+            client = clientOf(home)
             // A pairing kept aside has no device id, so it made no answer to keep.
             if !aside, let kept = keys.keptAnswers(of: home.keys) {
                 client?.restore(kept: kept)
@@ -702,6 +966,7 @@ final class Linker {
         if isOver == true { stop() }
         if connection != nil { tickWhileInFront() }
         letGo()
+        lookAgain()
         start()
     }
 
@@ -835,6 +1100,7 @@ final class Linker {
                 said.heard = Date()
                 said.ended = nil
                 tell()
+                reportTheKeyThatEnded()
             case .shown(let snapshot):
                 said.snapshot = snapshot
                 // Kept with the pairing, so Settings names the computer when it is not linked.
@@ -843,10 +1109,15 @@ final class Linker {
                 {
                     self.pinned = kept
                 }
+                settleKeys()
                 tell()
             case .acted(let action, let acted):
                 let outcome =
                     (try? JSONSerialization.jsonObject(with: Data(acted.utf8))) as? [String: Any]
+                // A new key that the computer refused goes, and another act may have waited for this
+                // one before the step was offered.
+                settleKeys()
+                tell()
                 outcomes.removeValue(forKey: action)?.resume(returning: outcome ?? [:])
             case .read(let read, let answer):
                 let shown = answer.flatMap {
@@ -882,7 +1153,7 @@ final class Linker {
         guard let pinned else { return }
         let (keys, id, mine) = (keys, pinned.keys, generation)
         DispatchQueue.global(qos: .userInitiated).async {
-            let signature = try? keys.sign(bytes, with: .device, of: id, reason: "")
+            let signature = try? keys.sign(bytes, with: .device, of: id)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard self.generation == mine, let client = self.client else { return }
@@ -907,6 +1178,7 @@ final class Linker {
                 return later()
             }
             if trying { return lostTheAside() }
+            if pairedAgain() { return }
             said.ended = "no_longer_paired"
             tell()
         case .notThisComputer:
@@ -927,6 +1199,25 @@ final class Linker {
             tell()
             later()
         }
+    }
+
+    /// **The computer may have paired this phone again and the phone not have heard it**: its new
+    /// record took the old one's place there, so the pairing kept aside for it takes the old one's
+    /// place here, and the link goes on with it. Whether there was one.
+    private func pairedAgain() -> Bool {
+        guard !pairing(), let old = pinned,
+            var again = keys.aside().first(where: {
+                $0.introduced && $0.home == old.home && $0.key == old.key
+            })
+        else { return false }
+        again.introduced = false
+        again.pairedAt = again.pairedAt ?? Date()
+        guard (try? keys.pair(again)) != nil else { return false }
+        stop()
+        pinned = nil
+        client = nil
+        start()
+        return true
     }
 
     /// Whether the pairing kept aside and tried now introduced itself so lately that the computer
@@ -989,6 +1280,7 @@ final class Linker {
 
     /// Tells the page's waiting follows what the link says now.
     private func tell() {
+        said.approval = approvalNow()
         said.version += 1
         isUntold = true
         guard !isHeld else { return }
@@ -1018,6 +1310,7 @@ final class Linker {
             return "your computer can't be reached, and only a Deny is sent later"
         case "waiting": return "an answer to this is already waiting to be sent"
         case "too_many": return "too many answers are waiting to be sent"
+        case "reads_only": return "this phone is reading only"
         default: return "this phone doesn't do that"
         }
     }

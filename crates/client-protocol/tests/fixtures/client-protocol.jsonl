@@ -38,6 +38,7 @@
 {"read_answer":{"id":11,"read":{"shown":{"report":{}}}}}
 {"read_answer":{"id":12,"read":{"shown":{"changes":{"base":"main","files":[{"path":"src/a.rs","mark":"changed","diff":{"kind":"text","base_lines":9,"head_lines":10,"hunks":[{"old_start":3,"old_lines":4,"new_start":3,"new_lines":5,"lines":[" fn main() {","-    one();","+    two();","+    three();"," }"," "]}]}},{"path":"img/b.png","mark":"added","diff":{"kind":"binary"}},{"path":"src/c.rs","mark":"renamed","from":"src/old.rs","diff":{"kind":"too-large","bytes":3000000}}]}}}}}
 {"read_answer":{"id":12,"read":{"open_on_your_computer":{}}}}
+{"read_answer":{"id":12,"read":{"open_on_your_computer":{"from_before":true}}}}
 {"read_answer":{"id":12,"read":{"too_large":{}}}}
 {"read_answer":{"id":12,"read":{"gone":{}}}}
 {"read_answer":{"id":11,"read":{"refused":{"why":"no purlis window that holds this chat's project could be reached. Open the project on your computer"}}}}
@@ -56,6 +57,7 @@
 {"screen":{"id":16,"n":2,"at":1797500011,"screen":{"shown":{"rows":["$ export TOKEN=***","$ cargo test",""],"columns":80}}}}
 {"screen":{"id":16,"n":3,"at":1797500012,"screen":{"shown":{"rows":["$ export TOKEN=***"],"columns":80,"learned":1}}}}
 {"screen":{"id":16,"n":3,"at":1797500012,"screen":{"open_on_your_computer":{}}}}
+{"screen":{"id":16,"n":3,"at":1797500012,"screen":{"open_on_your_computer":{"from_before":true}}}}
 {"screen":{"id":16,"n":4,"at":1797500013,"screen":{"too_large":{}}}}
 {"screen":{"id":16,"n":5,"at":1797500014,"screen":{"gone":{}}}}
 {"unwatch":{"id":16}}
@@ -81,3 +83,13 @@
 {"read":{"id":24,"read":{"chat":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5B","what":"conversation","page":{"before":4}}}}
 {"read_answer":{"id":24,"read":{"shown":{"conversation":{"entries":[{"id":3,"at":1797499999,"turn":1,"kind":{"answered":{"text":"The test passes now."}},"at_ms":1797499999000}],"earlier":3,"from_start":true,"cursor":{"epoch":"01J9ZQ4B000000000000000002","count":6}}}}}}
 {"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":32,"now":1797500034,"moved":{"forget_conversations":{}}}}
+{"act":{"id":25,"act":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A2C","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","seen_at":1797500040,"doing":{"use_approval_key":{"key":"02abababababababababababababababababababababababababababababababab","unlock":"face","proof":"3006020101020101"}},"signature":"3006020101020102"}}}
+{"act":{"id":26,"act":{"action":"01JB2Z3V5K7M9P1R3T5W7Y9A2D","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","device":"01JB2Z3V5K7M9P1R3T5W7Y9A2A","seen_at":1797500040,"doing":{"approval_key_gone":{"key":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"}}}}}
+{"acted":{"id":27,"acted":{"class":"nothing_done","outcome":{"no_approval_key":{"is":"past_its_day","why":"Update purlis on this phone, then pair it again to answer from it."}}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":32,"now":1797500041,"moved":{"approves":{"with":{"old_key":{"until":1800092041}},"waiting":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"}}}}
+{"change":{"epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":32,"now":1797500042,"moved":{"approves":{"with":{"approval_key":{"key":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"}}}}}}
+{"snapshot":{"home":"01J9HME0000000000000000000","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":32,"now":1797500043,"chats":[],"asks":[],"approves":{"with":{"old_key":{"until":1800092041}}}}}
+{"snapshot":{"home":"01J9HME0000000000000000000","store":"01JB2Z3V5K7M9P1R3T5W7Y9A1D","epoch":"01JB2Z3V5K7M9P1R3T5W7Y9A1E","revision":32,"now":1797500044,"chats":[],"asks":[],"approves":{"with":{"nothing":{}}}}}
+{"read_answer":{"id":28,"read":{"open_on_your_computer":{"waits":true}}}}
+{"screen":{"id":29,"n":1,"at":1797500045,"screen":{"open_on_your_computer":{"waits":true}}}}
+{"conversation":{"id":30,"at_ms":1797500046000,"shown":{"open_on_your_computer":{"waits":true}}}}

@@ -28,6 +28,7 @@ fn a_dispatch(mode: Mode, by_person: bool, brief: &str) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -40,12 +41,14 @@ fn a_dispatch(mode: Mode, by_person: bool, brief: &str) -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place {
             workspace: Some("alpha".to_owned()),
             folder: Some("workspaces/alpha".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: brief.to_owned(),
         report_owed: mode == Mode::Task,

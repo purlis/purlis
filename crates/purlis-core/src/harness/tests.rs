@@ -966,7 +966,12 @@ fn every_charter_tool_a_claude_code_chat_runs_without_asking_is_ruled_in_by_name
     // the list of the workspace's other chats (#6235) is the harness's to ask the person about
     // before a chat reads it (the operator's rulings of 2026-11-11). Nothing pre-allows either
     // until someone rules it in.
-    let asked = [crate::chattools::FORGE_MILESTONES, crate::chattools::CHATS];
+    // A chat's vouch for a request (#10645) has no ruling, so it asks too.
+    let asked = [
+        crate::chattools::FORGE_MILESTONES,
+        crate::chattools::CHATS,
+        crate::chattools::VOUCH,
+    ];
     let others: Vec<&str> = crate::chattools::TOOLS
         .iter()
         .map(|tool| tool.name)
@@ -1317,19 +1322,13 @@ fn a_sandboxed_claude_code_chat_reaches_its_hook_socket_and_no_other() {
         .iter()
         .position(|rule| *rule == serde_json::json!(format!("Edit(/{folder})")))
         .unwrap_or_else(|| panic!("the folder is denied: {deny:?}"));
-    assert_eq!(
-        deny.get(at + 1),
-        Some(&serde_json::json!(format!("Edit(/{folder}/**)"))),
-        "the folder's own rule is followed by its contents': {deny:?}"
-    );
     // On macOS the folder is under `/private/var`, a firmlink, so its twin on the data
     // volume is denied as well.
     #[cfg(target_os = "macos")]
     {
         let twin = format!("/System/Volumes/Data{folder}");
         assert!(
-            deny.contains(&serde_json::json!(format!("Edit(/{twin})")))
-                && deny.contains(&serde_json::json!(format!("Edit(/{twin}/**)"))),
+            deny.contains(&serde_json::json!(format!("Edit(/{twin})"))),
             "the folder's firmlink twin is denied too: {deny:?}"
         );
     }

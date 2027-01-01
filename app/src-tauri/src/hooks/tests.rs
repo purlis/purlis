@@ -3848,6 +3848,71 @@ fn exec_through(
     all
 }
 
+/// A prompt the session host drained late (#10601) is heard only from the host its chat runs on.
+#[test]
+fn a_prompt_heard_late_is_told_from_the_host_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{PromptHeardLate, Speaker, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let (tells, told) = std::sync::mpsc::channel();
+    hooks.when_prompt_unheard({
+        let tells = Mutex::new(tells);
+        Arc::new(move |unheard| tells.lock().unwrap().send(unheard).unwrap())
+    });
+    let late = |chat| {
+        Heard::PromptLate(PromptHeardLate {
+            chat,
+            speaker: Speaker::default(),
+        })
+    };
+    let heard = || match told.recv_timeout(std::time::Duration::from_secs(10)) {
+        Ok(PromptUnheard::Late(late)) => late.chat,
+        other => panic!("not a prompt heard late: {other:?}"),
+    };
+
+    here.take(1, 1, late(7), Arc::new(|_| {}));
+    here.take(1, 2, late(3), Arc::new(|_| {}));
+    assert_eq!(heard(), 3, "chat 7 is not this machine's host's");
+    builds.take(2, 1, late(7), Arc::new(|_| {}));
+    assert_eq!(heard(), 7);
+}
+
+/// A prompt drained after its turn's end was said is heard after that end, however slowly the end
+/// is taken.
+#[test]
+fn a_prompt_heard_late_is_told_in_its_place_among_the_reports() {
+    use purlis_core::hookwire::{Conversation, PromptHeardLate, Report, Speaker, relay::Heard};
+    let (hooks, _here, builds) = routed_hearing();
+    let (tells, told) = std::sync::mpsc::channel();
+    hooks.when_reported({
+        let tells = Mutex::new(tells.clone());
+        Arc::new(move |_: &Report| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            tells.lock().unwrap().send("the end of its turn").unwrap();
+        })
+    });
+    hooks.when_prompt_unheard({
+        let tells = Mutex::new(tells);
+        Arc::new(move |_| tells.lock().unwrap().send("its prompt").unwrap())
+    });
+    let ended = Report {
+        chat: 7,
+        event: purlis_core::state::Event::Stop,
+        conversation: Conversation::Named("one".to_owned()),
+        pid: None,
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    let late = PromptHeardLate {
+        chat: 7,
+        speaker: Speaker::default(),
+    };
+    builds.take(2, 1, Heard::Report(ended), Arc::new(|_| {}));
+    builds.take(2, 2, Heard::PromptLate(late), Arc::new(|_| {}));
+    let next = || told.recv_timeout(std::time::Duration::from_secs(10));
+    assert_eq!(next(), Ok("the end of its turn"));
+    assert_eq!(next(), Ok("its prompt"));
+}
+
 /// A runner's host says the commit it made for a chat of its own (#9796), and no other host says
 /// one of it.
 #[test]
@@ -3867,6 +3932,25 @@ fn a_commit_is_heard_from_the_runner_its_chat_is_on_alone_and_at_once() {
     builds.take(2, 1, Heard::Committed(made.clone()), Arc::new(|_| {}));
     // Told as the line is taken, so a report taken after it knows of the commit.
     assert_eq!(*told.lock().unwrap(), [made]);
+}
+
+/// #10619: told as the line is taken, for its chat is answered next, and only by that chat's host.
+#[test]
+fn a_chat_named_for_an_untaken_value_is_heard_from_its_own_host_alone_and_at_once() {
+    use purlis_core::hookwire::{ValueUntaken, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<ValueUntaken>>> = Arc::default();
+    hooks.when_a_value_is_untaken({
+        let told = Arc::clone(&told);
+        Arc::new(move |untaken| told.lock().unwrap().push(untaken))
+    });
+    let untaken = ValueUntaken { chat: 7 };
+
+    here.take(1, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::ValueUntaken(untaken.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [untaken]);
 }
 
 /// A runner's host's report of an undeclared run (#9736) is heard only from the host its chat runs
@@ -3954,6 +4038,23 @@ fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     // The pool's link ending leaves this machine's as it was.
     builds.unlinked(2);
     assert_eq!(exec_through(&here, 1, 20, 3).len(), 2);
+}
+
+/// The home is this machine's host: a pool's link that ends is none to it, nor is one from before.
+#[test]
+fn a_projects_home_is_waited_for_as_the_link_its_lines_come_over_ends_and_no_other() {
+    let (_hooks, here, builds) = routed_hearing();
+    here.linked(1);
+    builds.linked(2);
+    let awaited = || here.home().awaited_for_tests();
+
+    builds.unlinked(2);
+    assert_eq!(awaited(), 0, "a pool's");
+    here.linked(3);
+    here.unlinked(1);
+    assert_eq!(awaited(), 0, "the lines come over another by now");
+    here.unlinked(3);
+    assert_eq!(awaited(), 1);
 }
 
 #[test]
@@ -4485,5 +4586,61 @@ fn a_credentials_kind_from_the_hook_never_offers_a_grant_whatever_the_path() {
             (BlockOffer::Brokered, None, credentials.clone()),
             "{operation:?}"
         );
+    }
+}
+
+/// #10619: once this window's link to its host ends, a chat of this machine asks in its home, so
+/// what was answered here of an ask that timed out answers no request after it. A runner's chat
+/// has its asks in a window alone, and a pool's link that ends changes nothing for any.
+#[test]
+fn an_answer_kept_for_a_chats_same_request_goes_as_the_link_to_its_host_ends() {
+    use purlis_core::harness::asks::{Admitted, Answerer};
+    use purlis_core::harness::hooked::Source;
+    use std::time::Instant;
+    const ON_A_RUNNER: u32 = 7;
+    let person = Answerer::admitted(Admitted::LocalUi).expect("the window answers");
+    let asks_to_run = |command: &str| {
+        serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    for kept in ["allow", "deny"] {
+        let (hooks, here, builds) = routed_hearing();
+        here.linked(1);
+        builds.linked(2);
+        let raise = |chat: u32, command: &str| {
+            hooks
+                .asks()
+                .raise(
+                    &chat.to_string(),
+                    Source::ClaudeCode,
+                    &asks_to_run(command),
+                    Instant::now(),
+                )
+                .expect("raised")
+        };
+        for chat in [3, 4, ON_A_RUNNER] {
+            let held = raise(chat, "npm test");
+            hooks.asks().lapse(&held.raised.id, Instant::now());
+            hooks
+                .answer(chat, &held.raised.id.to_string(), kept, person)
+                .expect("kept");
+        }
+
+        builds.unlinked(2);
+        let still = raise(4, "npm test").answered.try_recv();
+        assert_eq!(still.expect("kept").id, kept, "a pool's link ended");
+        let lapsed = raise(3, "npm run lint").raised.id;
+        hooks.asks().lapse(&lapsed, Instant::now());
+
+        here.unlinked(1);
+
+        assert!(hooks.asks().lapsed(Instant::now()).is_empty());
+        let again = raise(3, "npm test");
+        assert!(again.answered.try_recv().is_err(), "asked again: {kept}");
+        let on_a_runner = raise(ON_A_RUNNER, "npm test").answered.try_recv();
+        assert_eq!(on_a_runner.expect("kept").id, kept);
     }
 }

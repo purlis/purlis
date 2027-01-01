@@ -372,6 +372,8 @@ pub struct Hooks {
     /// Told what each chat last said as the board the host kept had it, as the window takes
     /// that board (#4709): a slot filled after the fact, as `output` is. **In memory only.**
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// What this window has told the project's home of its chats, and what tells it (#10617).
+    home: Arc<crate::homefacts::HomeTold>,
     /// Told of each commit a runner's host made for a chat of its own (#9796), as its line comes:
     /// a slot filled after the fact, as `output` is. **In memory only.**
     committed: Arc<Mutex<Option<Commits>>>,
@@ -381,6 +383,11 @@ pub struct Hooks {
     /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
     /// comes: a slot filled after the fact, as `committed` is.
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each chat its host names for a value this window did not take
+    /// ([`Hooks::when_a_value_is_untaken`]).
+    value_untaken: Arc<Mutex<Option<ValuesUntaken>>>,
+    /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
+    prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -458,17 +465,77 @@ pub struct Relayed {
     routes: Mutex<Option<Routes>>,
     /// Told what each chat last said, as the board it takes had it (#4709, [`Hooks::when_said_taken`]).
     said_taken: Arc<Mutex<Option<SaidTaken>>>,
+    /// What this window has told the project's home of its chats, and what tells it (#10617).
+    home: Arc<crate::homefacts::HomeTold>,
     /// Told of each commit this host made for a chat ([`Hooks::when_committed`]).
     committed: Arc<Mutex<Option<Commits>>>,
     /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
     /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
     memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
+    /// Told of each chat this host names for a value this window did not take
+    /// ([`Hooks::when_a_value_is_untaken`]).
+    value_untaken: Arc<Mutex<Option<ValuesUntaken>>>,
+    /// Told of each prompt no hook was heard to say as it was sent ([`Hooks::when_prompt_unheard`]).
+    prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>>,
+    /// The permission asks this project's chats hold open on their hooks, and what is told each
+    /// time they change: the hearing's.
+    asks: Arc<HookAsks>,
+    asks_told: crate::asking::Telling,
+}
+
+/// A prompt of a chat's own that no hook was heard to say as it was sent, or what says which turn
+/// one belongs to (#10601).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptUnheard {
+    /// The app made it up from a tool the chat began ([`a_prompt_it_missed`]): told just before the
+    /// report of it is, which reads as a heard one.
+    MadeUp { chat: u32 },
+    /// The chat's own run began a tool: the prompts heard so far are of the turn that runs.
+    ToolBegan { chat: u32 },
+    /// It was drained from what the chat's hooks kept.
+    Late(purlis_core::hookwire::PromptHeardLate),
+}
+
+/// Told of each [`PromptUnheard`].
+pub type PromptsUnheard = Arc<dyn Fn(PromptUnheard) + Send + Sync + 'static>;
+
+/// Tells `listener`'s slot of `unheard`, taken out of the lock before it runs.
+fn tell_prompt_unheard(listener: &Mutex<Option<PromptsUnheard>>, unheard: PromptUnheard) {
+    let listener = listener
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(listener) = listener {
+        listener(unheard);
+    }
+}
+
+/// Tells `listener`'s slot that the chat's own run began a tool, where `said` says so and the chat
+/// is not stopped on a prompt its harness shows.
+fn tell_a_tool_began(
+    listener: &Mutex<Option<PromptsUnheard>>,
+    board: &Mutex<Board>,
+    said: &purlis_core::hookwire::Doing,
+) {
+    if said.agent.is_some() || said.helpers_unnamed || !said.doing.starts_a_tool_of_its_own() {
+        return;
+    }
+    let its_own = {
+        let board = held_board(board);
+        board.spoken_by(said.chat, &said.speaker) && !board.waits_on_its_prompt(said.chat)
+    };
+    if its_own {
+        tell_prompt_unheard(listener, PromptUnheard::ToolBegan { chat: said.chat });
+    }
 }
 
 /// Told of a process of a chat's ended for want of memory on its runner (#10429), as
 /// [`Undeclareds`] is of a refused run.
 pub type MemoryEndeds = Arc<dyn Fn(purlis_core::hookwire::MemoryEnded) + Send + Sync + 'static>;
+
+/// Told of a chat that read a value this window did not take (#10619), as its host says so.
+pub type ValuesUntaken = Arc<dyn Fn(purlis_core::hookwire::ValueUntaken) + Send + Sync + 'static>;
 
 /// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
 /// been found to come from the host its chat runs on. **Called on the link's own thread**, as
@@ -615,6 +682,18 @@ impl Relayed {
             }
             return;
         }
+        // As it comes too: the chat goes on once this is taken (#10619).
+        if let purlis_core::hookwire::relay::Heard::ValueUntaken(untaken) = heard {
+            let told = self
+                .value_untaken
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(told) = told {
+                told(untaken);
+            }
+            return;
+        }
         if let purlis_core::hookwire::relay::Heard::MemoryEnded(ended) = heard {
             let told = self
                 .memory_ended
@@ -684,10 +763,16 @@ impl Relayed {
             let (lines, heard_in_order) = std::sync::mpsc::channel::<FromItsRunner>();
             let heeding = Arc::clone(&self.heeding);
             let pool = self.pool.clone();
+            let prompt_unheard = Arc::clone(&self.prompt_unheard);
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
                     for (reached, (link, id, heard, reply)) in heard_in_order {
+                        // Among the reports, so an end said before it is heard before it (#10601).
+                        if let purlis_core::hookwire::relay::Heard::PromptLate(late) = heard {
+                            tell_prompt_unheard(&prompt_unheard, PromptUnheard::Late(late));
+                            continue;
+                        }
                         heard_reaching(pool.clone(), reached, || {
                             heeding.hear(link, id, heard, reply)
                         });
@@ -749,9 +834,14 @@ impl Relayed {
             pool: Some(pool.to_owned()),
             routes: Mutex::new(Some(routes)),
             said_taken: Arc::clone(&self.said_taken),
+            home: Arc::clone(&self.home),
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
             memory_ended: Arc::clone(&self.memory_ended),
+            value_untaken: Arc::clone(&self.value_untaken),
+            prompt_unheard: Arc::clone(&self.prompt_unheard),
+            asks: Arc::clone(&self.asks),
+            asks_told: Arc::clone(&self.asks_told),
         })
     }
 
@@ -764,8 +854,37 @@ impl Relayed {
 
     /// Link `link` to the host ended: where this project's lines came over it, nothing kept
     /// for them is kept on (#2271).
+    ///
+    /// **Its chats ask in their home from now** (#10619), so no ask of theirs that timed out
+    /// here is answered here any more, and no answer kept for one is used: a chat that asks the
+    /// same again asks the person. A runner's chat has its asks in a window alone, and keeps them.
+    ///
+    /// **And what their home knows of them is waited for from now**, not from when the project is next
+    /// held there: they go on with no window.
     pub fn unlinked(&self, link: u64) {
-        self.heeding.unlinked(link);
+        // Read first, so a home that holds the project before this is done is not waited for again.
+        let home = self.home.number();
+        let is_its = self.heeding.unlinked(link);
+        if self.pool.is_some() {
+            return;
+        }
+        if is_its {
+            self.home.is_gone(home);
+        }
+        let routes = self
+            .routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let on_a_runner = |chat: &str| {
+            let (Some(routes), Ok(chat)) = (&routes, chat.parse()) else {
+                return false;
+            };
+            routes(chat).is_some()
+        };
+        if self.asks.let_go_of_lapsed(&|chat| !on_a_runner(chat)) {
+            crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
+        }
     }
 
     /// **The host link `link` relays to is lost to it** (#3408): that host let go of every line
@@ -778,6 +897,11 @@ impl Relayed {
     /// The socket the host listens on for this project.
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// What this window tells the project's home of its chats (#10617).
+    pub(crate) fn home(&self) -> &crate::homefacts::HomeTold {
+        &self.home
     }
 
     /// **The window holds the project in the host** (#2194): it takes `kept`, the board the
@@ -1772,7 +1896,8 @@ fn held(
 /// - A refused lookup of a host, by a program that does not use the proxy: "Start without the
 ///   sandbox", saying why a host grant would not help (#1631).
 /// - A write purlis makes for a chat through one of its commands, by its path
-///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476).
+///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476). Or a
+///   file mise reads: why no chat writes one, and what the person can do (#10543).
 /// - purlis's state, a protected file and any read (reads are denied only for the classes no
 ///   person grants): the brokered route. A local socket: "Start without the sandbox".
 /// - Anything else no grant names (the certificate check, a system service, starting a program,
@@ -2580,9 +2705,12 @@ impl Hooks {
             output: Arc::new(Mutex::new(None)),
             doing_heard: Arc::new(Mutex::new(None)),
             said_taken: Arc::new(Mutex::new(None)),
+            home: Arc::default(),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            value_untaken: Arc::new(Mutex::new(None)),
+            prompt_unheard: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2652,9 +2780,14 @@ impl Hooks {
             pool: None,
             routes: Mutex::new(None),
             said_taken: Arc::clone(&hooks.said_taken),
+            home: Arc::clone(&hooks.home),
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
             memory_ended: Arc::clone(&hooks.memory_ended),
+            value_untaken: Arc::clone(&hooks.value_untaken),
+            prompt_unheard: Arc::clone(&hooks.prompt_unheard),
+            asks: Arc::clone(&hooks.asks),
+            asks_told: Arc::clone(&hooks.asks_told),
         }));
         hooks
     }
@@ -2670,6 +2803,7 @@ impl Hooks {
         let board = Arc::new(Mutex::new(Board::new()));
         let answering: Arc<Mutex<Option<Answering>>> = Arc::new(Mutex::new(None));
         let heard: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
+        let prompt_unheard: Arc<Mutex<Option<PromptsUnheard>>> = Arc::new(Mutex::new(None));
         let following: Arc<Mutex<Option<Following>>> = Arc::new(Mutex::new(None));
         let calls: Arc<Mutex<Option<Called>>> = Arc::new(Mutex::new(None));
         let all_reports: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
@@ -2716,6 +2850,7 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
+            let prompt_unheard = Arc::clone(&prompt_unheard);
             #[cfg(unix)]
             let (socket, ids) = (socket.clone(), Arc::clone(&ids));
             watching_spools(move |chat| {
@@ -2734,7 +2869,9 @@ impl Hooks {
                     .as_ref()
                     .and_then(|events| events.held().cloned());
                 if let Some(log) = held {
-                    drain_while_running(&dir, &root, &log, chat);
+                    drain_while_running(&dir, &root, &log, chat, &|late| {
+                        tell_prompt_unheard(&prompt_unheard, PromptUnheard::Late(late));
+                    });
                 }
             })
         };
@@ -2755,6 +2892,7 @@ impl Hooks {
             let throttle = Arc::clone(&throttle);
             let repeated = Arc::clone(&repeated);
             let spooled = spooled.clone();
+            let prompt_unheard = Arc::clone(&prompt_unheard);
             Arc::new(move |report: &Report, recording: bool| {
                 // A chat whose turn ended has gone quiet: what its sandbox refused again
                 // within the minute is told now, not at the next block the project hears.
@@ -2768,7 +2906,11 @@ impl Hooks {
                     apply(&board, &plane, report, waits_on)
                 } else {
                     match apply_missed(&board, &plane, report, waits_on) {
-                        Some(applied) => applied,
+                        Some(applied) => {
+                            let made_up = PromptUnheard::MadeUp { chat: report.chat };
+                            tell_prompt_unheard(&prompt_unheard, made_up);
+                            applied
+                        }
                         None => return Ok(()),
                     }
                 };
@@ -2931,6 +3073,7 @@ impl Hooks {
                 let moved = Arc::clone(&moved);
                 let plane = plane.clone();
                 let doing_heard = Arc::clone(&doing_heard);
+                let prompt_unheard = Arc::clone(&prompt_unheard);
                 let told_of = Arc::clone(&told_of);
                 Box::new(move |said| {
                     // A tool its own run began while the board has its turn ended: the turn's
@@ -2939,6 +3082,7 @@ impl Hooks {
                     if let Some(missed) = a_prompt_it_missed(&board, &said) {
                         told_of(&missed, false).ok();
                     }
+                    tell_a_tool_began(&prompt_unheard, &board, &said);
                     // Activity of the chat's own run, for a task's quiet stretch (#1981).
                     if said.agent.is_none()
                         && held_board(&board).spoken_by(said.chat, &said.speaker)
@@ -3153,9 +3297,12 @@ impl Hooks {
             output,
             doing_heard,
             said_taken: Arc::new(Mutex::new(None)),
+            home: Arc::default(),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
             memory_ended: Arc::new(Mutex::new(None)),
+            value_untaken: Arc::new(Mutex::new(None)),
+            prompt_unheard,
             doings,
             skill_runs,
             blocked,
@@ -3226,62 +3373,19 @@ impl Hooks {
         by: purlis_core::harness::asks::Answerer,
     ) -> Result<Option<purlis_core::harness::hooked::lapsed::Late>, String> {
         use purlis_core::eventlog::stops::{AskAnswered, Stop};
-        use purlis_core::harness::asks::Refused;
         let id: purlis_core::harness::asks::AskId = ask.parse()?;
-        let chat = session.to_string();
         let now = std::time::Instant::now();
-        // R-229: the ask's group, read from the ask before it is answered and held no more.
-        let group = self.group_of(&id, now);
-        let answered = match self.asks.answer(&chat, &id, option, by, now) {
-            Ok(applied) => {
-                crate::chatlog::record(
-                    self,
-                    session,
-                    Stop::AskAnswered(AskAnswered::applied(group, &applied)),
-                );
-                Ok(None)
-            }
-            Err(refused @ (Refused::TimedOut | Refused::Unknown)) => {
-                // Past its deadline but not yet seen so: it lapses now, and is answered so.
-                self.asks.time_out(now);
-                match self.asks.answer_late(&chat, &id, option, by, now) {
-                    Err(Refused::Unknown) => Err(refused),
-                    late => late.map(|late| {
-                        // A late answer is the person's answer all the same (#6007).
-                        crate::chatlog::record(
-                            self,
-                            session,
-                            Stop::AskAnswered(AskAnswered::chosen(group, &late.choice, by)),
-                        );
-                        Some(late)
-                    }),
-                }
-            }
-            Err(refused) => Err(refused),
-        };
+        let answered = self
+            .asks
+            .give(&session.to_string(), &id, option, by, now)
+            .map(|given| {
+                // A late answer is the person's answer all the same (#6007).
+                let answered = AskAnswered::chosen(given.group, &given.choice, by);
+                crate::chatlog::record(self, session, Stop::AskAnswered(answered));
+                given.late
+            });
         crate::asking::tell(&self.plane, &self.asks, &self.asks_told);
         answered.map_err(|refused| refused.to_string())
-    }
-
-    /// **The group of hook ask `id`** (R-229), read from the ask while it waits or has lapsed;
-    /// one held nowhere any more is a harness's prompt, as every ask held here is.
-    fn group_of(
-        &self,
-        id: &purlis_core::harness::asks::AskId,
-        now: std::time::Instant,
-    ) -> purlis_core::eventlog::stops::AskGroup {
-        use purlis_core::eventlog::stops::AskGroup;
-        self.asks
-            .pending(now)
-            .into_iter()
-            .chain(
-                self.asks
-                    .lapsed(now)
-                    .into_iter()
-                    .map(|lapsed| lapsed.raised),
-            )
-            .find(|raised| raised.id == *id)
-            .map_or(AskGroup::HarnessPrompt, |raised| AskGroup::of(&raised.ask))
     }
 
     /// Records every hook call this project's channel hears into `events` from now on (FD-9).
@@ -3599,6 +3703,38 @@ impl Hooks {
             .map_err(|why| format!("the event log refused it ({why})"))
     }
 
+    /// **Build outputs cleared while disk was low** (R-242, D4.2), under no chat: the event names
+    /// each chat standing in the folder, and each is told at its next turn.
+    pub fn record_outputs_cleared(
+        &self,
+        root: &Path,
+        cleared: &purlis_core::outputscleared::OutputsCleared,
+    ) -> Result<(), String> {
+        self.audit(
+            root,
+            None,
+            purlis_core::outputscleared::KIND,
+            cleared.body(),
+            ("told", "clearing of a chat's build outputs"),
+        )
+    }
+
+    /// **Writes that the caches of an idle project went** while the disk stayed low (#10751): of
+    /// that project, whichever one's sweeper cleared them.
+    #[cfg(unix)]
+    pub fn record_caches_cleared(
+        &self,
+        went: &purlis_core::sweep::caches::Went,
+    ) -> Result<(), String> {
+        self.audit(
+            &went.project,
+            None,
+            purlis_core::sweep::CACHES_CLEARED_KIND,
+            went.body(),
+            ("recorded", "clearing of an idle project's caches"),
+        )
+    }
+
     /// **The folder this project's event log is read from**: the log this process holds, or,
     /// where the session host holds it, this machine's. `None` where there is none.
     pub fn event_log_dir(&self) -> Option<std::path::PathBuf> {
@@ -3860,13 +3996,21 @@ impl Hooks {
     }
 
     /// A chat's tool hook's line of what it is doing, as the socket hears it, as far as the
-    /// board is concerned: the prompt the app missed for a turn it began
+    /// board and the chat's prompt are concerned: the prompt the app missed for a turn it began
     /// ([`a_prompt_it_missed`]) is heard as [`Self::hear_as_the_socket_does`] hears a report.
     #[cfg(test)]
     pub(crate) fn doing_as_the_socket_does(&self, said: &purlis_core::hookwire::Doing) {
         if let Some(missed) = a_prompt_it_missed(&self.board, said) {
             self.hear_as_the_socket_does(&missed);
         }
+        tell_a_tool_began(&self.prompt_unheard, &self.board, said);
+    }
+
+    /// Whoever is told of a prompt no hook was heard to say as it was sent
+    /// ([`Self::when_prompt_unheard`]), told `unheard` as the socket tells them.
+    #[cfg(test)]
+    pub(crate) fn prompt_unheard_as_the_socket_does(&self, unheard: PromptUnheard) {
+        tell_prompt_unheard(&self.prompt_unheard, unheard);
     }
 
     /// Whoever is told what a chat's turn put out ([`Self::when_output`]), told `output` as the
@@ -3908,6 +4052,11 @@ impl Hooks {
             .unwrap_or_else(PoisonError::into_inner) = Some(doings);
     }
 
+    /// What this window tells the project's home of its chats (#10617).
+    pub(crate) fn home(&self) -> &Arc<crate::homefacts::HomeTold> {
+        &self.home
+    }
+
     /// Who is told what each chat last said, as the window takes the board the host kept
     /// (#4709): what the ledger keeps for the waiting strip, past a relaunch.
     pub fn when_said_taken(&self, taken: SaidTaken) {
@@ -3925,12 +4074,28 @@ impl Hooks {
             .unwrap_or_else(PoisonError::into_inner) = Some(commits);
     }
 
+    /// Who is told of each prompt no hook was heard to say as it was sent (#10601).
+    pub fn when_prompt_unheard(&self, told: PromptsUnheard) {
+        *self
+            .prompt_unheard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
+    }
+
     /// Who is told of each run of an undeclared program a runner's host refused (#9736).
     pub fn when_undeclared(&self, undeclared: Undeclareds) {
         *self
             .undeclared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
+    }
+
+    /// Who is told of each chat its host names for a value this window did not take (#10619).
+    pub fn when_a_value_is_untaken(&self, told: ValuesUntaken) {
+        *self
+            .value_untaken
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told of each process of a chat's its runner ended for want of memory (#10429).

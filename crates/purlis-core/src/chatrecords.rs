@@ -48,6 +48,7 @@
 //!
 //! **Tier:** Clone state (ADR 0069), never committed; not rebuildable.
 
+use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -174,7 +175,8 @@ impl ChatRecord {
 /// **A chat a dispatch started is still held to what its dispatch was held to**: it keeps
 /// `reopened` ([`crate::reopen::Chat::reopened`]), from the dispatch it came from or as it was
 /// already kept, so its Reopen and every later start of it ask its profile again
-/// ([`crate::dispatchprofiles::may_start_again`]), as a finished task's Reopen does.
+/// ([`crate::dispatchprofiles::may_start_again`]), as a finished task's Reopen does. **And it
+/// is still in the lineage it was in** (#10640): the root its dispatch gave it is carried.
 pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
     // Every field named, so a field added to a chat is decided here: kept for its Reopen, or
     // its run's or its place's alone.
@@ -233,7 +235,15 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         device,
         run: _,
         resumed_from,
+        root,
+        copied_from,
     } = identity;
+    // A chat dispatched with no root kept says so by `reopened`, and has none.
+    let root = from
+        .as_ref()
+        .and_then(|from| from.root.clone())
+        .map(crate::reopen::CarriedRoot::Of)
+        .or(root);
     crate::reopen::Chat {
         program,
         args,
@@ -263,6 +273,8 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
             id,
             device,
             resumed_from,
+            root,
+            copied_from,
             ..Default::default()
         },
         model,
@@ -436,9 +448,85 @@ pub fn every(root: &Path) -> Vec<ChatRecord> {
 /// ([`Read::Foreign`]), which [`every`] reads as no chat at all. For a caller that removes what
 /// a chat needs (#7190's kept browser answers): "unreadable" is never "no chat has closed".
 pub fn every_strictly(root: &Path) -> Option<Vec<ChatRecord>> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
     match read_values(root) {
         Read::Foreign => None,
         read => Some(read.entries().into_iter().filter_map(sound).collect()),
+    }
+}
+
+/// [`highest_number`], or why it cannot be told: the file is there and is not one this purlis
+/// writes, or holds an entry whose numbers do not read. An entry left out of [`every`] for
+/// anything else counts all the same: its number was dealt.
+pub fn highest_number_or_refusal(root: &Path) -> std::io::Result<u32> {
+    let unread = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
+    #[derive(serde::Deserialize)]
+    struct Numbers {
+        number: u32,
+        #[serde(default)]
+        earlier: Vec<u32>,
+    }
+    let entries = match read_values(root) {
+        Read::Foreign => return Err(unread("it is not a file this build of purlis wrote")),
+        read => read.entries(),
+    };
+    let mut highest = 0;
+    for entry in entries {
+        let one: Numbers = serde_json::from_value(entry)
+            .map_err(|_| unread("a chat in it has no number that can be read"))?;
+        highest = one
+            .earlier
+            .into_iter()
+            .fold(highest.max(one.number), u32::max);
+    }
+    Ok(highest)
+}
+
+/// **When the chat of the project at `root` that started last did, of those that closed**, `None`
+/// where none has; or why it cannot be told: the file is there and is not one this purlis writes, or
+/// holds an entry whose start does not read. An entry left out of [`every`] for anything else
+/// counts all the same: it says a chat started.
+pub fn last_started_or_refusal(root: &Path) -> std::io::Result<Option<jiff::Timestamp>> {
+    let unread = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
+    #[derive(serde::Deserialize)]
+    struct Start {
+        started: jiff::Timestamp,
+    }
+    let entries = match read_values(root) {
+        Read::Foreign => {
+            return Err(unread(
+                "the chats that closed are not in a file this build of purlis wrote",
+            ));
+        }
+        read => read.entries(),
+    };
+    let mut last = None;
+    for entry in entries {
+        let one: Start = serde_json::from_value(entry)
+            .map_err(|_| unread("when a chat that closed started does not read"))?;
+        last = last.max(Some(one.started));
+    }
+    Ok(last)
+}
+
+/// How many times this thread has read the store by [`every_strictly`], for a test that holds a
+/// merge to one, as [`crate::forge::createdbranches::reads`] counts the created branches.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
     }
 }
 
@@ -471,9 +559,13 @@ pub fn of_id<'c>(chats: &'c [ChatRecord], id: &str) -> Option<&'c ChatRecord> {
 
 /// Writes `chats`, newest first, whole, under the folder's lock already held: at most
 /// [`MOST_KEPT`] of them and [`MOST_FILE_BYTES`] in all, the oldest close going first, so the
-/// file is never larger than it is read.
-fn write_all(root: &Path, chats: impl Iterator<Item = serde_json::Value>) -> std::io::Result<()> {
-    let chats: Vec<serde_json::Value> = chats.take(MOST_KEPT).collect();
+/// file is never larger than it is read. Answers the ids of those that went.
+fn write_all(
+    root: &Path,
+    chats: impl Iterator<Item = serde_json::Value>,
+) -> std::io::Result<BTreeSet<String>> {
+    let mut chats: Vec<serde_json::Value> = chats.collect();
+    let mut gone = chats.split_off(chats.len().min(MOST_KEPT));
     let empty = serde_json::to_string(&File {
         v: VERSION,
         chats: Vec::new(),
@@ -493,13 +585,15 @@ fn write_all(root: &Path, chats: impl Iterator<Item = serde_json::Value>) -> std
         bytes += this;
         fit += 1;
     }
-    let chats = chats.into_iter().take(fit).collect();
+    gone.extend(chats.split_off(fit));
     let text = serde_json::to_string(&File { v: VERSION, chats }).map_err(std::io::Error::other)?;
-    crate::plane::write_private(&dir(root), &path(root), text.as_bytes())
+    crate::plane::write_private(&dir(root), &path(root), text.as_bytes())?;
+    let id = |one: &serde_json::Value| Some(one.get("id")?.as_str()?.to_owned());
+    Ok(gone.iter().filter_map(id).collect())
 }
 
 /// The folder made, the person's alone, and locked while the caller changes the file.
-fn locked(root: &Path) -> std::io::Result<crate::rewrite::Lock> {
+pub(crate) fn locked(root: &Path) -> std::io::Result<crate::rewrite::Lock> {
     let dir = dir(root);
     crate::rewrite::create_dir_all(&dir)?;
     #[cfg(unix)]
@@ -575,7 +669,16 @@ pub fn keep_all(root: &Path, chats: &[ChatRecord]) -> std::io::Result<()> {
             .iter()
             .any(|chat| id == Some(chat.id.as_str()) || number == Some(u64::from(chat.number)))
     });
-    write_all(root, entries.into_iter().chain(others))
+    let mut gone = write_all(root, entries.into_iter().chain(others))?;
+    if !gone.is_empty() && crate::secrets::seen::names_any() {
+        // A task's chat has the record of its dispatch still. Where those are not all read, none is known to have
+        // none.
+        if let Some(worked) = crate::retention::chats_that_worked(root) {
+            gone.retain(|id| !worked.names(id));
+            crate::secrets::seen::have_no_record(&gone);
+        }
+    }
+    Ok(())
 }
 
 /// **Takes away every chat that ended [`crate::retention::KEEP_FOR`] or more before `now`**,
@@ -609,7 +712,7 @@ pub fn sweep(root: &Path, now: SystemTime) -> usize {
         return 0;
     }
     match write_all(root, kept.into_iter()) {
-        Ok(()) => gone,
+        Ok(_) => gone,
         Err(why) => {
             tracing::warn!(error = %why, "the closed chats' records were not swept");
             0
@@ -617,7 +720,8 @@ pub fn sweep(root: &Path, now: SystemTime) -> usize {
     }
 }
 
-/// Removes what a write of [`FILE_NAME`] killed before its rename left in the folder: the temp
+/// Removes what a write of [`FILE_NAME`], or of the home's numbers beside it
+/// ([`crate::homenumbers`]), killed before its rename left in the folder: the temp
 /// file [`crate::rewrite::replace`] writes, `.purlis-generated.closed.json.<pid>.<tag>.tmp` (or
 /// an older build's prefix), which holds chats' titles and nothing else ever removes. Called
 /// under the folder's lock, which every write holds; as that lock may not have been taken, only
@@ -647,9 +751,13 @@ fn remove_left_behind(root: &Path) {
     }
 }
 
-/// Whether `name` is a temp file a write of [`FILE_NAME`] leaves when it is cut short.
+/// Whether `name` is a temp file a write of [`FILE_NAME`], or of the home's numbers, leaves when
+/// it is cut short.
 fn left_behind(name: &str) -> bool {
-    crate::rewrite::temp_of(name).and_then(|temp| temp.of) == Some(FILE_NAME)
+    matches!(
+        crate::rewrite::temp_of(name).and_then(|temp| temp.of),
+        Some(FILE_NAME | crate::homenumbers::FILE_NAME)
+    )
 }
 
 /// Whether `chat` is [`crate::retention::KEEP_FOR`] or more old at `now`, or ended after `now`.

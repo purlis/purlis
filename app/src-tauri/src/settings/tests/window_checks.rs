@@ -959,6 +959,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "hibernate_chat",
         ],
     ),
+    ("homefacts.rs", "reads, and writes nothing", &["home_waits"]),
     (
         "hostlost.rs",
         "a chat lost with its host",
@@ -1197,6 +1198,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["phone_chat_states"],
     ),
     (
+        "phonereads.rs",
+        "the person's yes to phones being shown a chat, kept for this machine: a consent, not a \
+         setting, listed for every open project in one place",
+        &["show_chat_on_phones"],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[
@@ -1366,7 +1373,13 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     (
         "reposmodel.rs",
         "reads, and writes nothing",
-        &["repos_model", "folder_why_kept"],
+        &[
+            "repos_model",
+            "folder_why_kept",
+            "folders_preview",
+            "proposal_preview",
+            "low_disks",
+        ],
     ),
     (
         "reposmodel.rs",
@@ -1474,6 +1487,16 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["answer_secret_fill"],
     ),
     ("setaside.rs", "reveals a folder", &["folder_reveal"]),
+    (
+        "foldersapply.rs",
+        "removes the folders the person said yes to",
+        &["folders_apply"],
+    ),
+    (
+        "startanyway.rs",
+        "starts a task that waits for disk",
+        &["task_start_anyway"],
+    ),
     (
         "settings.rs",
         "a settings read",
@@ -1746,6 +1769,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     ("usage.rs", "reads, and writes nothing", &["chat_usage"]),
+    (
+        "usagedata.rs",
+        "tells Usage data that the person looks at changes, not a setting",
+        &["changes_looked_at"],
+    ),
     (
         "useskill.rs",
         "a chat's own acts",

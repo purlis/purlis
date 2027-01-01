@@ -201,6 +201,12 @@ fn own_git(tree: &Path, mut own: OwnGit) -> Option<OwnGit> {
     Some(own)
 }
 
+/// **All the git state only the worktree at `tree` keeps**, its `HEAD`'s history with it
+/// ([`own_state`], [`own_git`]): `None` where git would not say.
+pub(crate) fn only_here(tree: &Path) -> Option<OwnGit> {
+    own_state(tree).and_then(|state| own_git(tree, state))
+}
+
 /// What removing `piece` would lose, read and nothing else. `Ok(None)` for a piece whose
 /// folder is not there.
 pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option<AtRisk>, Refusal> {
@@ -321,6 +327,39 @@ pub const REMOVED: &str = "refs/purlis/removed/";
 /// Restore and expiry ([`crate::sweep::removed`]).
 pub fn hidden_ref(id: ulid::Ulid) -> String {
     format!("{REMOVED}{id}")
+}
+
+/// **The hidden refs of the clone at `clone`**, each with the commit it is at (R-166): only a name
+/// that is [`REMOVED`] and a mark's whole id as purlis writes it, and never a ref that points at
+/// another, which purlis does not write.
+#[cfg(unix)]
+pub(crate) fn hidden_refs(clone: &Path) -> Result<Vec<(ulid::Ulid, String)>, String> {
+    let listed = git::run(
+        clone,
+        &[
+            "for-each-ref",
+            "--format=%(refname) %(objectname) %(symref)",
+            REMOVED,
+        ],
+        git::READ,
+    )
+    .map_err(|why| why.to_string())?;
+    if !listed.ok() {
+        return Err(listed
+            .err
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned());
+    }
+    let one = |line: &str| {
+        let mut parts = line.split(' ');
+        let (name, commit, points) = (parts.next()?, parts.next()?, parts.next()?);
+        let id: ulid::Ulid = name.strip_prefix(REMOVED)?.parse().ok()?;
+        (points.is_empty() && name == hidden_ref(id)).then(|| (id, commit.to_owned()))
+    };
+    Ok(listed.out.lines().filter_map(one).collect())
 }
 
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).
@@ -980,6 +1019,26 @@ fn patch_landed(clone: &Path, branch: &str, target: &str) -> Option<bool> {
     args.extend([range.as_str(), "--", path.as_str()]);
     let candidates = read(&args)?;
     Some(ids_of(candidates)?.iter().any(|id| id == own))
+}
+
+/// **Whether the change `commit` makes is in `target` under other commits**: made whole by one
+/// commit there ([`patch_landed`]), or every file it changed reading the same there
+/// ([`carried_in_refs`]). What a squash merge leaves, or a branch sent as one commit.
+///
+/// Asked before the clone itself is deleted, of a ref a remote holds (#11201), so every doubt is
+/// no. A commit whose whole change comes to nothing, as work made and then reverted, is no: its
+/// commits are the only place that work is.
+pub(crate) fn work_is_in(clone: &Path, commit: &str, target: &str) -> bool {
+    let changes_something = || {
+        let parted = answered(clone, &["merge-base", commit, target])?;
+        let mut args = vec!["diff", "--name-only"];
+        args.extend(PLAIN_DIFF);
+        args.extend([parted.trim(), commit, "--"]);
+        answered(clone, &args).map(|names| !names.trim().is_empty())
+    };
+    changes_something() == Some(true)
+        && (carried_in_refs(clone, commit, target) == Some(true)
+            || patch_landed(clone, commit, target) == Some(true))
 }
 
 /// **Whether `base` holds, file by file, everything `branch` changed**, though not its commits:

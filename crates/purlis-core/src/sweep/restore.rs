@@ -240,6 +240,10 @@ pub fn check_line(plane: &Path, ws: &str, entry: &Entry) -> Result<Line, Restore
     let untrusted = |why: &str| RestoreStop::Untrusted {
         why: why.to_owned(),
     };
+    // A clearing removed no folder: it has no Restore (R-241).
+    if matches!(entry.why, super::RemovedWhy::BuildOutputsCleared { .. }) {
+        return Err(RestoreStop::NoSuchRemoval);
+    }
     if !crate::contain::workspace_name_ok(ws) {
         return Err(untrusted("the workspace's name"));
     }
@@ -441,8 +445,8 @@ fn line_of(
     ws: &str,
     id: ulid::Ulid,
 ) -> Result<Line, RestoreStop> {
-    let read = Removed::at(state)
-        .read(ws, with.now, with.limits.keep_for)
+    let read = StateRecords::reading(state, with.plane)
+        .removed_of(ws, with.now, with.limits.keep_for)
         .map_err(unreadable)?;
     let entry = read
         .entries

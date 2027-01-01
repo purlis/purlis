@@ -51,7 +51,9 @@
 //! tip with the record the push rule uses. The same answer says whether the forge deletes the head
 //! once merged (#7848): GitHub's `repository { deleteBranchOnMerge }`, GitLab's
 //! `forceRemoveSourceBranch` and `shouldRemoveSourceBranch`; one it does not give is `None`, which
-//! a carried merge reads as a delete. Not cached, and fail closed: a pull request the forge does not know, a
+//! a carried merge reads as a delete. **It also names the request** (#10647): its number, and the
+//! branch it merges into, GitHub's `baseRefName` and GitLab's `targetBranch`. A merge whose answer
+//! does not say them is held. Not cached, and fail closed: a pull request the forge does not know, a
 //! head repo that is gone (a deleted fork), an answer of another shape and a forge that could not
 //! be reached all answer `None`, and the core refuses the update.
 //!
@@ -72,6 +74,12 @@
 //! retry is rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a
 //! tip is.
 //!
+//! **Whether a GitLab project has a merge train** (#10669), for a merge by a chat above the one
+//! that pushed the head: REST's `projects/<path>`, whose answer must be the recorded project's,
+//! and `metadata` only where that answer leaves `merge_trains_enabled` out, since a Community
+//! Edition instance has no trains. Neither answer is kept: a project's record may hold a secret.
+//! Fail closed: a train nobody could rule out answers `None`, and the core holds the merge.
+//!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
 use std::collections::{HashMap, VecDeque};
@@ -79,7 +87,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::forge::accounts::over_https;
+use crate::forge::gitlab::train_in;
 use crate::forge::http::TokenSource;
+use crate::forge::pr::{HeadAt, Pr};
 use crate::forge::proxy::{
     AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRefused,
     CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
@@ -97,7 +107,7 @@ pub const MOST_CACHED: usize = 256;
 const MOST_ID_LEN: usize = 128;
 
 /// How long the forge has to answer. A request waits on it, so it is short.
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
+pub const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
     ... on PullRequest { repository { nameWithOwner } } \
@@ -107,12 +117,12 @@ const QUERY: &str = "query($id: ID!) { node(id: $id) { __typename \
 const NUMBER_QUERY: &str = "query($id: ID!) { node(id: $id) { ... on PullRequest { number } } }";
 
 const HEAD_BY_NODE: &str = "query($id: ID!) { node(id: $id) { \
-    ... on PullRequest { headRefName headRefOid headRepository { nameWithOwner } \
-    repository { deleteBranchOnMerge } } } }";
+    ... on PullRequest { number headRefName headRefOid headRepository { nameWithOwner } \
+    baseRefName repository { deleteBranchOnMerge } } } }";
 
 const HEAD_OF_MERGE_REQUEST: &str = "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
     mergeRequest(iid: $iid) { sourceBranch diffHeadSha sourceProject { fullPath } \
-    forceRemoveSourceBranch shouldRemoveSourceBranch } } }";
+    targetBranch forceRemoveSourceBranch shouldRemoveSourceBranch } } }";
 
 const BRANCH_TIP: &str = "query($owner: String!, $name: String!, $ref: String!) { \
     repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid } } } }";
@@ -184,7 +194,7 @@ fn head_by_number(number: u64) -> String {
     format!(
         "query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ \
          pullRequest(number: {number}) {{ headRefName headRefOid headRepository {{ nameWithOwner }} \
-         repository {{ deleteBranchOnMerge }} }} }} }}"
+         baseRefName repository {{ deleteBranchOnMerge }} }} }} }}"
     )
 }
 
@@ -219,6 +229,27 @@ pub trait NodeRepos: Send + Sync {
         Err("this lookup does not read a pull request's head".to_owned())
     }
 
+    /// **Where request `number` of `request`'s repo stands now**, by the forge seam's own read
+    /// ([`crate::forge::backend::Requests::head`]): the commit it is at and the branch it merges
+    /// into. `Err` when it could not be asked. The default cannot ask.
+    fn head_at(&self, _request: &CredentialRequest, _number: u64) -> Result<HeadAt, String> {
+        Err("this lookup does not read where a request stands".to_owned())
+    }
+
+    /// **Posts `body` as a new comment on request `number` of `request`'s repo** (#10648), by the
+    /// forge seam's own write ([`crate::forge::backend::Requests::comment`]). The default sends
+    /// nothing.
+    fn comment(
+        &self,
+        _request: &CredentialRequest,
+        _number: u64,
+        _body: &str,
+    ) -> Result<(), ForgeError> {
+        Err(ForgeError::new(
+            "this lookup does not post a comment".to_owned(),
+        ))
+    }
+
     /// `Ok(Some(oid))` for a branch of `request`'s repo the forge knows, `Ok(None)` for one it
     /// does not, `Err` when it could not be asked. The default cannot ask.
     fn branch_tip(
@@ -240,11 +271,28 @@ pub trait NodeRepos: Send + Sync {
     ) -> Result<Option<CiRef>, String> {
         Err("this lookup does not read a job's or a pipeline's ref".to_owned())
     }
+
+    /// `Ok(Some(_))` where GitLab says whether `request`'s project has a merge train (#10669),
+    /// `Ok(None)` where its answers do not say, `Err` when it could not be asked. The default
+    /// cannot ask.
+    fn has_merge_train(&self, _request: &CredentialRequest) -> Result<Option<bool>, String> {
+        Err("this lookup does not read whether a project has a merge train".to_owned())
+    }
+
+    /// Whether a request is open from `branch` of `request`'s repo into that repo (#10670), `Err`
+    /// when the forge could not be asked or its answer does not say. The default cannot ask.
+    fn has_open_request(
+        &self,
+        _request: &CredentialRequest,
+        _branch: &str,
+    ) -> Result<bool, String> {
+        Err("this lookup does not read whether a branch has an open request".to_owned())
+    }
 }
 
 /// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
 /// test, a stand-in transport that answers in its place.
-type Reach = Arc<
+pub type Reach = Arc<
     dyn Fn(&Forge, Arc<dyn TokenSource>) -> Result<Arc<dyn Transport>, ForgeError> + Send + Sync,
 >;
 
@@ -264,8 +312,8 @@ impl ForgeLookup {
 
     /// A lookup that sends what it asks through `reach` in place of HTTPS: the whole lookup, the
     /// calls it builds and how it reads their answers, with a stand-in where the forge is.
-    #[cfg(test)]
-    fn over(credentials: Arc<dyn CredentialSource>, reach: Reach) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn over(credentials: Arc<dyn CredentialSource>, reach: Reach) -> Self {
         Self { credentials, reach }
     }
 }
@@ -291,8 +339,8 @@ impl TokenSource for RouteToken {
 }
 
 impl ForgeLookup {
-    /// One call as the run's credential, and the forge's reply.
-    fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
+    /// The forge `request` is for, reached as the run's credential.
+    fn reached(&self, request: &CredentialRequest) -> Result<(Forge, Arc<dyn Transport>), String> {
         let forge = Forge {
             kind: match request.kind {
                 crate::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
@@ -305,6 +353,12 @@ impl ForgeLookup {
             request: request.clone(),
         });
         let transport = (self.reach)(&forge, tokens).map_err(|e| e.to_string())?;
+        Ok((forge, transport))
+    }
+
+    /// One call as the run's credential, and the forge's reply.
+    fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
+        let (forge, transport) = self.reached(request)?;
         let reply = transport
             .send(&forge, call)
             .map_err(|why| why.said().to_owned())?;
@@ -337,6 +391,21 @@ impl ForgeLookup {
         } else {
             Err(reply.said(kind))
         }
+    }
+
+    /// One REST `GET` of `path` as the run's credential, its answer kept nowhere: for a record
+    /// that may hold a secret. Any refusal is an error.
+    fn read_never_kept(
+        &self,
+        request: &CredentialRequest,
+        path: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, kind) = self.send(request, &Call::get(path, LOOKUP_TIMEOUT).never_kept())?;
+        if !reply.ok() {
+            return Err(reply.said(kind));
+        }
+        serde_json::from_str(&reply.out)
+            .map_err(|e| format!("the forge's answer was not JSON: {e}"))
     }
 
     /// The GitLab object `id` names: where it is, from GitLab's own read of it. A milestone is
@@ -441,7 +510,8 @@ impl NodeRepos for ForgeLookup {
             )?;
             let json: serde_json::Value = serde_json::from_str(&answer)
                 .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
-            return merge_request_head_in(&json["data"]["project"]["mergeRequest"]);
+            let head = merge_request_head_in(&json["data"]["project"]["mergeRequest"])?;
+            return Ok(head.map(|head| of_request(head, number)));
         }
         let answer = match pull {
             PullRef::Node(id) => self.ask(request, HEAD_BY_NODE, vec![Field::text("id", id)])?,
@@ -458,12 +528,51 @@ impl NodeRepos for ForgeLookup {
         };
         let json: serde_json::Value = serde_json::from_str(&answer)
             .map_err(|e| format!("the forge's answer was not JSON: {e}"))?;
-        let pull = if matches!(pull, PullRef::Node(_)) {
-            &json["data"]["node"]
-        } else {
-            &json["data"]["repository"]["pullRequest"]
-        };
-        head_in(pull)
+        match pull {
+            PullRef::Node(_) => head_in(&json["data"]["node"]),
+            PullRef::Number { number, .. } => {
+                let head = head_in(&json["data"]["repository"]["pullRequest"])?;
+                Ok(head.map(|head| of_request(head, number)))
+            }
+        }
+    }
+
+    fn head_at(&self, request: &CredentialRequest, number: u64) -> Result<HeadAt, String> {
+        let (forge, transport) = self.reached(request)?;
+        forge
+            .backend_over(transport)
+            .head(
+                &crate::forge::Caller::mcp(request.chat.as_str()),
+                &request.repo,
+                &Pr {
+                    number,
+                    url: String::new(),
+                },
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn comment(
+        &self,
+        request: &CredentialRequest,
+        number: u64,
+        body: &str,
+    ) -> Result<(), ForgeError> {
+        let (forge, transport) = self
+            .reached(request)
+            .map_err(|why| ForgeError::transport(why).before_any_write())?;
+        forge
+            .backend_over(transport)
+            .comment(
+                &crate::forge::Caller::mcp(request.chat.as_str()),
+                &request.repo,
+                &Pr {
+                    number,
+                    url: String::new(),
+                },
+                body,
+            )
+            .map(|_| ())
     }
 
     fn branch_tip(
@@ -516,6 +625,80 @@ impl NodeRepos for ForgeLookup {
             None => Ok(None),
         }
     }
+
+    fn has_merge_train(&self, request: &CredentialRequest) -> Result<Option<bool>, String> {
+        if request.kind != crate::forge::proxy::Kind::GitLab {
+            return Ok(None);
+        }
+        // One recorded with no id can't be told from another that took its path since.
+        let Some(recorded) = request.repo_id else {
+            return Ok(None);
+        };
+        let path = gitlab_path_in(&request.repo)?;
+        let project = self.read_never_kept(request, &format!("projects/{}", quote(&path)))?;
+        // A project that took the recorded one's path since is not the one merged into.
+        if project["id"].as_u64() != Some(recorded) {
+            return Ok(None);
+        }
+        if let Some(train) = train_in(&project, None) {
+            return Ok(Some(train));
+        }
+        let instance = self.read_never_kept(request, "metadata")?;
+        Ok(train_in(&project, Some(&instance)))
+    }
+
+    fn has_open_request(&self, request: &CredentialRequest, branch: &str) -> Result<bool, String> {
+        let path = match request.kind {
+            crate::forge::proxy::Kind::GitHub => {
+                let (owner, name) = request
+                    .repo
+                    .split_once('/')
+                    .ok_or_else(|| "the repo is not owner/name".to_owned())?;
+                format!(
+                    "repos/{0}/{1}/pulls?state=open&head={0}:{2}&per_page={A_PAGE}",
+                    quote(owner),
+                    quote(name),
+                    quote(branch)
+                )
+            }
+            crate::forge::proxy::Kind::GitLab => format!(
+                "projects/{}/merge_requests?state=opened&source_branch={}&per_page={A_PAGE}",
+                quote(&gitlab_path_in(&request.repo)?),
+                quote(branch)
+            ),
+        };
+        let answer = self
+            .read(request, &path)?
+            .ok_or_else(|| "the forge knows no such repo".to_owned())?;
+        open_request_in(&answer, &request.repo, branch)
+    }
+}
+
+/// The most requests one page of a forge's list holds.
+const A_PAGE: usize = 100;
+
+/// Whether `answer`, a page of the open requests from a branch named `branch`, holds one from
+/// `repo`'s own. A fork's branch may have the same name, and a full page of those does not say.
+fn open_request_in(answer: &str, repo: &str, branch: &str) -> Result<bool, String> {
+    let listed: Vec<serde_json::Value> = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not a list: {e}"))?;
+    let own = |one: &serde_json::Value| {
+        let github = one["head"]["ref"] == branch
+            && one["head"]["repo"]["full_name"]
+                .as_str()
+                .is_some_and(|from| from.eq_ignore_ascii_case(repo));
+        let gitlab = one["source_branch"] == branch
+            && one["source_project_id"].is_u64()
+            && one["source_project_id"] == one["target_project_id"];
+        github || gitlab
+    };
+    if listed.iter().any(own) {
+        return Ok(true);
+    }
+    if listed.len() >= A_PAGE {
+        return Err("the forge has more open requests than one page holds".to_owned());
+    }
+    Ok(false)
 }
 
 /// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref`, whether it is a
@@ -667,6 +850,21 @@ fn plain_segment(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// A head read by the number of its request, which is that request's.
+fn of_request(head: PullHead, number: u64) -> PullHead {
+    PullHead {
+        number: Some(number),
+        ..head
+    }
+}
+
+/// The branch a request merges into, where the answer names one.
+fn base_in(base: &serde_json::Value) -> Option<String> {
+    base.as_str()
+        .filter(|base| !base.is_empty())
+        .map(str::to_owned)
+}
+
 /// The head a pull request's answer names: its branch and the lower-case repo it is in. `Ok(None)`
 /// where either is missing (a head repo that is gone, a node that is not a pull request).
 fn head_in(pull: &serde_json::Value) -> Result<Option<PullHead>, String> {
@@ -685,6 +883,8 @@ fn head_in(pull: &serde_json::Value) -> Result<Option<PullHead>, String> {
         branch: branch.to_owned(),
         oid: oid.to_owned(),
         deletes_on_merge: pull["repository"]["deleteBranchOnMerge"].as_bool(),
+        number: pull["number"].as_u64().filter(|n| *n > 0),
+        base_ref: base_in(&pull["baseRefName"]),
     }))
 }
 
@@ -721,6 +921,8 @@ fn merge_request_head_in(mr: &serde_json::Value) -> Result<Option<PullHead>, Str
         branch: branch.to_owned(),
         oid: oid.to_owned(),
         deletes_on_merge: merge_request_deletes(mr),
+        number: None,
+        base_ref: base_in(&mr["targetBranch"]),
     }))
 }
 
@@ -917,15 +1119,63 @@ impl RunObjects {
 
     /// The credential's terms for `repo`, a recorded repo of this run.
     fn request_for(&self, repo: &AllowedRepo) -> CredentialRequest {
-        CredentialRequest {
-            kind: repo.kind(),
-            host: repo.host().to_owned(),
-            port: repo.port(),
-            repo_id: repo.forge_id(),
-            chat: self.chat.clone(),
-            repo: repo.path().to_owned(),
-        }
+        request_for(&self.chat, repo)
     }
+}
+
+/// The credential's terms for `repo`, as run `chat`.
+pub(crate) fn request_for(chat: &ChatId, repo: &AllowedRepo) -> CredentialRequest {
+    CredentialRequest {
+        kind: repo.kind(),
+        host: repo.host().to_owned(),
+        port: repo.port(),
+        repo_id: repo.forge_id(),
+        chat: chat.clone(),
+        repo: repo.path().to_owned(),
+    }
+}
+
+/// **A request as its forge says it is now** ([`request_now`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestNow {
+    /// The repo its head branch is in, which is another one where the request is from a fork.
+    pub head_repo: String,
+    pub branch: String,
+    /// The head commit.
+    pub sha: String,
+    /// The branch it merges into.
+    pub base: String,
+}
+
+/// **Request `number` of `repo` as its forge says it is now**, asked of `lookup` with the
+/// credential run `chat` has for that repo: what a vouch is recorded for (#10645). Two reads, the
+/// forge seam's for the commit and the base ([`NodeRepos::head_at`]) and the route's for the head
+/// branch and its repo ([`NodeRepos::pull_head`]). `Err` where either did not answer whole, or
+/// they name two commits: the head moved between them.
+pub fn request_now(
+    lookup: &dyn NodeRepos,
+    chat: &ChatId,
+    repo: &AllowedRepo,
+    number: u64,
+) -> Result<RequestNow, String> {
+    let request = request_for(chat, repo);
+    let at = lookup.head_at(&request, number)?;
+    let named = PullRef::Number {
+        repo: repo.path(),
+        number,
+    };
+    let head = lookup
+        .pull_head(&request, named)?
+        .ok_or("the forge named no head branch")?;
+    if !head.oid.eq_ignore_ascii_case(&at.sha) {
+        return Err("the head moved while it was read".to_owned());
+    }
+    Ok(RequestNow {
+        head_repo: head.repo,
+        branch: head.branch,
+        sha: at.sha,
+        base: at.base,
+    })
 }
 
 /// Whether `repo` is a recorded repo of `kind` on `host:port`: the host case-folded, the port
@@ -1016,6 +1266,40 @@ impl ObjectRepo for RunObjects {
             .ci_ref(&self.request_for(recorded), object)
             .ok()
             .flatten()
+    }
+
+    fn has_merge_train(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_merge_train(&self.request_for(recorded))
+            .ok()
+            .flatten()
+    }
+
+    fn has_open_request(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+        branch: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_open_request(&self.request_for(recorded), branch)
+            .ok()
     }
 }
 

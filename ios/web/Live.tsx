@@ -16,10 +16,11 @@
  *   itself where there are no tabs to open it from: while the computer has shown nothing yet, and
  *   while a pairing is removed.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
 import type {
+  Approval,
   Changes,
   Conversation,
   Home,
@@ -99,6 +100,7 @@ export function Live({
   said: removed,
   onRemove,
   onAdd,
+  onPairAgain,
   look,
   onLook,
   hello,
@@ -116,6 +118,8 @@ export function Live({
   /** Removes the pairing with `home`, which Settings calls `name`. */
   onRemove: (home: PairedHome, name: string) => void;
   onAdd: () => void;
+  /** Goes to pair this phone with its computer again. */
+  onPairAgain: () => void;
   look: Look;
   onLook: (look: Look) => void;
   hello?: Hello;
@@ -137,6 +141,18 @@ export function Live({
       return undefined;
     }
   }, [said?.answers]);
+  const approval = useMemo<Approval | undefined>(() => {
+    if (said?.approval === undefined) return undefined;
+    try {
+      return JSON.parse(said.approval) as Approval;
+    } catch {
+      return undefined;
+    }
+  }, [said?.approval]);
+  const pairAgain = useRef(onPairAgain);
+  useEffect(() => {
+    pairAgain.current = onPairAgain;
+  });
   const home = useMemo<Home>(
     () => ({
       act: (doing, proof) => link.act(doing, proof),
@@ -147,6 +163,11 @@ export function Live({
       screen: (chat, told) => link.watch(chat, told),
       history: (chat, before) =>
         link.read<ScreenHistory>(chat, "history", before === undefined ? undefined : { before }),
+      approvals: {
+        changeKey: () => link.changeKey(),
+        openSettings: () => void link.openSettings().catch(() => undefined),
+        pairAgain: () => pairAgain.current(),
+      },
     }),
     [link],
   );
@@ -172,6 +193,8 @@ export function Live({
       onLook={onLook}
       version={hello?.version}
       protocol={hello?.protocol}
+      approval={approval}
+      ways={home.approvals}
     />
   );
   if (inSettings)
@@ -226,6 +249,7 @@ export function Live({
           reached: said.reached,
           answers,
           forgotten: said.forgotten,
+          approval,
         }}
         home={home}
         unlock={link.unlock}

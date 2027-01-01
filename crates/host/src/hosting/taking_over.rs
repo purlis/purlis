@@ -20,7 +20,7 @@ use std::os::fd::OwnedFd;
 use std::sync::atomic::AtomicU64;
 
 use super::*;
-use crate::hearing::RunsOn;
+use crate::hearing::{HandedPrompt, RunsOn};
 use crate::keeping::{Keep, Kept};
 use purlis_terminal::session::StillRunning;
 
@@ -131,6 +131,26 @@ struct Left {
     confinement: Option<LeftConfined>,
     /// What its project's channel holds of it for the next host's ([`Channel::to_keep`], #10464).
     composed: Option<serde_json::Value>,
+    /// What its project's decider keeps of a stop of it ([`Channel::stop_to_keep`], #2226).
+    #[serde(default)]
+    stop: Option<serde_json::Value>,
+    /// What its prompt is known to hold ([`Channel::prompt_to_keep`], #10601), said only as the host
+    /// leaves its programs to the next one ([`Hosting::leaves`]). Absent, it is not known.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "or_not_known"
+    )]
+    prompt: Option<HandedPrompt>,
+}
+
+/// One written by another version that does not read back is not known, and costs the chat nothing
+/// else.
+fn or_not_known<'de, D: serde::Deserializer<'de>>(
+    from: D,
+) -> Result<Option<HandedPrompt>, D::Error> {
+    let said = <serde_json::Value as serde::Deserialize>::deserialize(from)?;
+    Ok(serde_json::from_value(said).ok())
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -154,6 +174,10 @@ pub(super) struct Ready {
     written: Written,
     process: u32,
     still: StillRunning,
+    /// What its prompt was known to hold, once nothing kept says it any more.
+    prompt: Option<HandedPrompt>,
+    /// Whether what is kept may say it still, so it is to be written down again.
+    prompt_may_be_kept: bool,
 }
 
 /// What a kept descriptor of `program` is named.
@@ -221,10 +245,64 @@ impl Hosting {
                 .map(|keeping| lock(&keeping.written).keys().cloned().collect())
                 .unwrap_or_default();
             self.end_each(|program| !kept.contains(program));
+            // Last, so as little as can be happens in a chat once its prompt is written down.
+            let typed_by = Instant::now() + TYPED_WITHIN;
+            for program in &kept {
+                self.leaves(program, typed_by);
+            }
             // Held for as long as this process still runs: letting go of a program ends it.
             std::mem::forget(self.clone());
         }
         leaves
+    }
+
+    /// **Writes `program` down with what its prompt is known to hold** (#10601): nothing more is
+    /// typed into it here first, so no key comes after. What it holds is not known where what was
+    /// typed is not in its terminal by `typed_by`. Where it cannot be written, what was written
+    /// before stands, which says nothing of its prompt, and it takes keys again.
+    fn leaves(&self, program: &str, typed_by: Instant) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        let Some(closed) = self.types_nothing_more_into(program) else {
+            return;
+        };
+        let within = typed_by.saturating_duration_since(Instant::now());
+        let prompt = if closed.running.has_typed_it_all(within) {
+            Prompt::AsItIs
+        } else {
+            Prompt::NotKnown
+        };
+        match self.keep_with(keeping, program, History::All, prompt) {
+            Ok(()) => closed.stays_closed(),
+            Err(why) => crate::say(&format!(
+                "what the prompt of program {program} holds is not known to the next session \
+                 host: {why}"
+            )),
+        }
+    }
+
+    /// Has `program` take nothing more that is typed into it, once what is being typed is in.
+    fn types_nothing_more_into(&self, program: &str) -> Option<Closed> {
+        let (running, typing, follows) = {
+            let state = self.state();
+            let hosted = state.programs.get(program).filter(|hosted| !hosted.ended)?;
+            let channel = (hosted.kind == ProgramKind::Harness)
+                .then(|| state.projects.get(&hosted.at)?.channel.clone())
+                .flatten();
+            (
+                Arc::clone(&hosted.running),
+                Arc::clone(&hosted.typing),
+                channel.map(|channel| (channel, hosted.number)),
+            )
+        };
+        lock(&typing).closed = true;
+        Some(Closed {
+            running,
+            typing,
+            follows,
+            stays: false,
+        })
     }
 
     /// Whether anything keeps this host's programs past it.
@@ -264,7 +342,7 @@ impl Hosting {
         let Some(keeping) = self.inner.keeping.get() else {
             return;
         };
-        if let Err(why) = self.keep_with(keeping, program, history) {
+        if let Err(why) = self.keep_with(keeping, program, history, Prompt::NotKnown) {
             crate::say(&format!(
                 "program {program} would not outlive a restart of this session host: {why}"
             ));
@@ -272,7 +350,13 @@ impl Hosting {
         }
     }
 
-    fn keep_with(&self, keeping: &Keeping, program: &str, history: History) -> Result<(), String> {
+    fn keep_with(
+        &self,
+        keeping: &Keeping,
+        program: &str,
+        history: History,
+        prompt: Prompt,
+    ) -> Result<(), String> {
         // One at a time, so what is written last is what is so now.
         let mut written = lock(&keeping.written);
         let Some((mut left, running, confining, channel)) = self.as_it_is_now(program) else {
@@ -288,6 +372,12 @@ impl Hosting {
                     keeping.keep(&name(program, what), one, 1)?;
                 }
             }
+            // It may outlive this host from here on, and a sweep meanwhile is to leave its route.
+            let started = &left.begun.started;
+            if let (Some(route), Some(process)) = (&left.begun.route, started.process) {
+                let compose = &self.inner.compose;
+                compose.notes_who_uses_its_route(&started.project_path, route, process);
+            }
         } else if confining.is_none() {
             // Its confinement ended before it did, and nothing is to answer where it stood.
             for what in [HTTP, SOCKS] {
@@ -298,6 +388,19 @@ impl Hosting {
             .as_ref()
             .filter(|_| !is_a_probe(left.kind))
             .and_then(|channel| channel.to_keep(left.begun.started.number));
+        left.stop = channel
+            .as_ref()
+            .and_then(|channel| channel.stop_to_keep(left.begun.started.number));
+        left.prompt = channel
+            .as_ref()
+            .filter(|_| prompt == Prompt::AsItIs && left.kind == ProgramKind::Harness)
+            .and_then(|channel| {
+                // Written down again without it, once this is: whatever is heard while this runs
+                // waits for it.
+                let (hosting, chat) = (self.clone(), program.to_owned());
+                let heard = Box::new(move || hosting.keep_now(&chat, History::All));
+                channel.prompt_to_keep(left.begun.started.number, heard)
+            });
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());
@@ -393,6 +496,8 @@ impl Hosting {
             pools_held: hosted.pools_held.clone(),
             confinement,
             composed: None,
+            stop: None,
+            prompt: None,
         };
         Some((
             left,
@@ -423,10 +528,15 @@ impl Hosting {
         &self,
         left: &[Started],
     ) -> HashMap<String, Result<Ready, String>> {
-        let ready: HashMap<String, Result<Ready, String>> = left
+        let mut ready: HashMap<String, Result<Ready, String>> = left
             .iter()
             .map(|one| (one.program.clone(), self.read_back(one)))
             .collect();
+        for (program, ready) in &mut ready {
+            if let Ok(ready) = ready {
+                self.takes_its_prompt(program, ready);
+            }
+        }
         let mut places: HashMap<HeldAt, Vec<RunsOn<'_>>> = HashMap::new();
         for one in left {
             let Some(Ok(ready)) = ready.get(&one.program) else {
@@ -445,6 +555,8 @@ impl Hosting {
                 token: ready.left.begun.token.as_deref(),
                 folder: ready.left.cwd.as_deref(),
                 process: ready.process,
+                prompt: ready.prompt.as_ref(),
+                prompt_key: ready.left.prompt_key.as_ref(),
             });
         }
         for (at, here) in places {
@@ -452,6 +564,25 @@ impl Hosting {
             self.held_for_no_window(&at);
         }
         ready
+    }
+
+    /// **What the prompt of `program` was known to hold is used once** (#10601): nothing kept says it
+    /// any more before it is told to anyone. A host killed later then leaves the next one nothing
+    /// that keys typed since would make untrue. Where that is not certain, it is not known.
+    fn takes_its_prompt(&self, program: &str, ready: &mut Ready) {
+        let (Some(prompt), Some(keeping)) = (ready.left.prompt.take(), self.inner.keeping.get())
+        else {
+            return;
+        };
+        match keep_without_its_prompt(keeping, program, ready) {
+            Ok(()) => ready.prompt = Some(prompt),
+            Err(why) => {
+                ready.prompt_may_be_kept = true;
+                crate::say(&format!(
+                    "what the prompt of program {program} holds is not known: {why}"
+                ));
+            }
+        }
     }
 
     /// What was last written down of `started`, which is **noted as not taken back** (#10514) until
@@ -477,6 +608,7 @@ impl Hosting {
                 NotTakenBack {
                     at,
                     number: started.number,
+                    run: left.run.clone().or_else(|| started.run.clone()),
                     folder,
                 },
             );
@@ -520,6 +652,8 @@ impl Hosting {
             written,
             process,
             still,
+            prompt: None,
+            prompt_may_be_kept: false,
         })
     }
 
@@ -602,6 +736,8 @@ impl Hosting {
             written,
             process,
             still,
+            prompt: _,
+            prompt_may_be_kept,
         } = ready;
         let taken = |what: &str| {
             lock(&keeping.left)
@@ -613,7 +749,7 @@ impl Hosting {
             None => None,
             Some(mut confined) => {
                 // First, so its proxy starts with where its forge connections go now.
-                let route = self.route_again(started, &left, &mut confined.confine.plan);
+                let route = self.route_again(started, &mut left, &mut confined.confine.plan);
                 let (left, confining) = self.confined_again(
                     &started.project_path,
                     confined,
@@ -630,6 +766,7 @@ impl Hosting {
                 Some((left, confining))
             }
         };
+        let has_a_route = left.begun.route.is_some();
         let stands_as = confined
             .as_ref()
             .map(|(left, _)| left.confine.confinement.clone());
@@ -670,6 +807,7 @@ impl Hosting {
         });
         let stopping: Arc<Mutex<Option<Stopped>>> = Arc::default();
         let end_kept = Arc::new(AtomicBool::new(false));
+        self.note_open(program, left.kind, &at, left.cwd.as_deref());
         {
             let mut state = self.state();
             if let Some((confinement, confining)) = confined {
@@ -710,9 +848,11 @@ impl Hosting {
                     number: started.number,
                     run: started.run.clone(),
                     running: Arc::clone(&running),
+                    typing: Arc::default(),
                     size,
                     process: Some(process),
                     cwd: left.cwd,
+                    since: Instant::now(),
                     named: left.named,
                     ended: false,
                     exit: None,
@@ -743,10 +883,20 @@ impl Hosting {
             let live = self.reach_of(confinement, program);
             channel.takes_back(started.number, composed, Some(live));
         }
+        if let (Some(channel), Some(stop)) = (&channel, &left.stop) {
+            channel.takes_a_stop_over(started.number, stop);
+        }
         lock(&keeping.written).insert(program.to_owned(), written);
+        if has_a_route || prompt_may_be_kept {
+            // At once: killed before it is looked at again, this host would leave the next one the
+            // route as the last host had it (#10603), or what its prompt held before the keys typed
+            // since (#10601). One that cannot be written again is kept no more.
+            self.keep_as_it_is_now(program);
+        }
         if let Some(host_record) = &self.inner.host_record {
             host_record.started(started.clone());
         }
+        self.its_chat_goes_on(&at, program, started.run.as_deref(), process);
         self.settle_its_end(
             &running,
             Ending {
@@ -769,11 +919,12 @@ impl Hosting {
     /// **`started`'s forge route, opened again** (#10465): its door goes in `plan`, and what is
     /// answered is held with its confinement. One that does not open stays closed: `plan` still
     /// names the door the last host had, which answers nothing its proxy takes, and its forge
-    /// hosts are still never tunneled to.
+    /// hosts are still never tunneled to. **What the next host opens it by is this one's**
+    /// (#10603), so it never has more than it had just before.
     fn route_again(
         &self,
         started: &Started,
-        left: &Left,
+        left: &mut Left,
         plan: &mut session::ConfinePlan,
     ) -> Option<HeldForIt> {
         let forge = plan.forge.as_mut()?;
@@ -798,7 +949,11 @@ impl Hosting {
             }
             _ => None,
         };
-        let (held, opened) = self.inner.compose.opens_its_route_again(RouteAgain {
+        let RouteOpenedAgain {
+            held,
+            opened,
+            kept: now,
+        } = self.inner.compose.opens_its_route_again(RouteAgain {
             project: &started.project,
             project_path: &started.project_path,
             chat: &started.program,
@@ -813,6 +968,9 @@ impl Hosting {
                 forge.handoff = handoff;
             }
             Err(why) => not_open(&why),
+        }
+        if now.is_some() {
+            left.begun.route = now;
         }
         held
     }
@@ -871,11 +1029,12 @@ impl Hosting {
     fn held_for_no_window(&self, at: &HeldAt) -> Option<Arc<dyn Channel>> {
         let mut state = self.state();
         if !state.projects.contains_key(at) {
-            let channel = self.opened_channel(at);
+            let channel = self.opened_channel(at).unwrap_or(None);
             state.projects.insert(
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    home: false,
                     channel,
                 },
             );
@@ -890,6 +1049,71 @@ impl Hosting {
 enum History {
     None,
     All,
+}
+
+/// How long a host that leaves its programs waits, for all of them together, until what was typed
+/// into them is in their terminals. One that reads none of it does not hold up the stop.
+const TYPED_WITHIN: Duration = Duration::from_secs(1);
+
+/// Whether what a program's prompt holds is written down of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prompt {
+    /// Not said, so not known: whatever is typed next would make it untrue.
+    NotKnown,
+    /// As its channel knows it. Only once nothing more is typed into it here.
+    AsItIs,
+}
+
+/// A program that takes nothing more typed into it here. **It takes keys again as this is dropped**,
+/// and what its prompt holds is not known from there, unless it [stays closed](Self::stays_closed).
+struct Closed {
+    running: Arc<dyn Running>,
+    typing: Arc<Mutex<Typing>>,
+    /// Its channel and its number there, for a harness's chat.
+    follows: Option<(Arc<dyn Channel>, u32)>,
+    stays: bool,
+}
+
+impl Closed {
+    /// The next host has it.
+    fn stays_closed(mut self) {
+        self.stays = true;
+    }
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        if self.stays {
+            return;
+        }
+        let mut typing = lock(&self.typing);
+        if let Some((channel, number)) = &self.follows {
+            channel.not_typed(*number);
+        }
+        typing.closed = false;
+    }
+}
+
+/// Has what `ready` is written down as say nothing of `program`'s prompt, and returns once the
+/// service manager has let go of what did.
+fn keep_without_its_prompt(
+    keeping: &Keeping,
+    program: &str,
+    ready: &mut Ready,
+) -> Result<(), String> {
+    let whole = whole(&ready.left, &ready.drawn)?;
+    let next = keeping.next.fetch_add(1, Ordering::Relaxed);
+    let now = Written {
+        name: name(program, &format!("{WRITTEN}{next}")),
+        says: says(&whole),
+    };
+    let kept = keeping
+        .keep
+        .written(&whole)
+        .map_err(|why| why.to_string())?;
+    keeping.keep(&now.name, kept, 0)?;
+    keeping.let_go(&std::mem::replace(&mut ready.written, now).name);
+    keeping.keep.has_taken_it().map_err(|why| why.to_string())
 }
 
 /// `left` and what the program had drawn, as they are written down: how long the first is, the
@@ -908,8 +1132,10 @@ fn read(whole: &[u8]) -> Result<(Left, Vec<u8>), String> {
     let (long, rest) = whole.split_first_chunk::<8>().ok_or(cut)?;
     let long = usize::try_from(u64::from_le_bytes(*long)).map_err(|_| cut)?;
     let (left, drawn) = rest.split_at_checked(long).ok_or(cut)?;
+    // Never serde's own words: they quote what they could not read, which may be the chat's hook
+    // token or its route's sentinel (#10603).
     let left = serde_json::from_slice(left)
-        .map_err(|why| format!("what was written down of it could not be read: {why}"))?;
+        .map_err(|_| "what was written down of it does not read back whole")?;
     Ok((left, drawn.to_vec()))
 }
 
@@ -945,3 +1171,6 @@ fn lock<T: ?Sized>(one: &Mutex<T>) -> MutexGuard<'_, T> {
     one.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests;

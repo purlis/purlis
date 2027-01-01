@@ -9,7 +9,6 @@ import { type QuietChat } from "./chatState";
 import { type Ending } from "./QuitWarning";
 import { type SandboxSaid } from "./SandboxMark";
 import { type StandingNotice } from "./ChipNotices";
-import { type FleetChat } from "./everyChat";
 import { type Lent } from "./AllChats";
 
 /**
@@ -41,6 +40,9 @@ export type FirstChat = {
 export type PlaneReport = {
   /** Every chat it has open, with what each one is doing — what a quit would end. */
   ending: Ending[];
+  /** How many of its tasks wait on their requests (#10654): most have no tab, so {@link ending}
+   *  does not list them, and closing the project ends them too. */
+  waitingOnRequests?: number;
   /** Everything this project can do, for the window's one palette to list. */
   offers: Offer[];
   /** How the window carries a row out: this project's own dispatcher, so a row the palette
@@ -84,9 +86,6 @@ export type PlaneReport = {
   branch?: Place;
   /** Its workspaces, once its plane is read: the title bar's chips and switchers (#2916). */
   workspaces?: ReportedWorkspaces;
-  /** **Its chats, as All chats lists them** (#6013): told again only when one of them changes
-   *  state, name or place, never for a chat that only moved. */
-  fleet?: readonly FleetChat[];
   /** Its own chats' stores, which All chats' rows in this window read live from (#6013). */
   lent?: Lent;
 };
@@ -108,8 +107,9 @@ export type ReportedWorkspaces = {
   forget?: (workspace: string) => void;
   /** Puts the pins in `order` (#3128): a chip's drag along the title bar. */
   arrange?: (order: readonly string[]) => void;
-  /** **What stands about its workspaces**, one line each (#3650): its stale repos, read by the
-   *  project and listed in its Inbox, hung from each one's chip too, with the same ways. */
+  /** **What stands about its workspaces**, one line each (#3650): its low disks (#10747) and its
+   *  stale repos, read by the project and listed in its Inbox, hung from each one's chip too,
+   *  with the same ways. */
   standing?: readonly StandingNotice[];
   focused?: string;
   waiting: Readonly<Record<string, number>>;

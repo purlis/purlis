@@ -24,18 +24,23 @@ import type {
   PoolConnection as Connection,
   PoolMet,
   PoolRow,
+  SignInProgram as Asked,
 } from "../bindings";
 import { Notice } from "../Notice";
+import { SignInProgram } from "../poolsetup/SignInProgram";
 import { SecretField } from "../SecretField";
 import {
+  askedSignIn,
   forgetPoolContext,
   meetPoolMachine,
   readPoolConnection,
   setClusterPoolContext,
   setPoolLinkFrames,
   setPoolPrice,
+  signInOf,
   trustPoolMachine,
   useKept,
+  type SignInOf,
 } from "../pools";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { Fact, Facts } from "../ui/card/Facts";
@@ -227,6 +232,9 @@ export function PoolBrowsers({
  * **How a cluster pool signs in to its cluster** (#10265): the kubeconfig it took its copy from may
  * have changed since, or its context been renamed. Saved only where it reaches the same cluster
  * under the same operator key. Its Pool, namespace and key name its runner, so they are not fields.
+ *
+ * **The program its context signs in with is asked about here** ({@link SignInProgram}): the pool's
+ * own as this opens, and another context's before it is checked.
  */
 export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
   const [file, setFile] = useKept(pool.name, "cluster.kubeconfig", "");
@@ -234,26 +242,82 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
   const [saving, setSaving] = useKept(pool.name, "cluster.saving", false);
   const [why, setWhy] = useKept<string | undefined>(pool.name, "cluster.why", undefined);
   const [kept, setKept] = useKept(pool.name, "cluster.saved", false);
+  const [asked, setAsked] = useState<{ of: SignInOf; asks: Asked }>();
+  const contextField = useRef<HTMLInputElement>(null);
   const context = (typed ?? pool.context).trim();
-  const save = () => {
+  const readOwn = useCallback(async () => {
+    const of: SignInOf = { pool: pool.name, kubeconfig: null, context: pool.context };
+    const read = await askedSignIn(of);
+    // Why it can't be read is said by Check and save, which reads it too.
+    return "asks" in read && read.asks !== undefined ? { of, asks: read.asks } : undefined;
+  }, [pool.name, pool.context]);
+  useEffect(() => {
+    let live = true;
+    void readOwn().then((own) => {
+      // A question a save asked meanwhile stays.
+      if (live) setAsked((was) => (was?.of.pool === null ? was : own));
+    });
+    return () => {
+      live = false;
+    };
+  }, [readOwn]);
+  const save = async () => {
     if (saving || context === "") return;
     setSaving(true);
     setWhy(undefined);
     setKept(false);
-    void setClusterPoolContext(pool.name, file.trim(), context).then((refused) => {
+    const of = signInOf(file, context);
+    const read = await askedSignIn(of);
+    if ("asks" in read && read.asks !== undefined) {
       setSaving(false);
-      setWhy(refused);
-      if (refused !== undefined) return;
-      setTyped(undefined);
-      setKept(true);
-    });
+      setAsked({ of, asks: read.asks });
+      return;
+    }
+    const refused =
+      "trouble" in read
+        ? read.trouble
+        : await setClusterPoolContext(pool.name, file.trim(), context);
+    setSaving(false);
+    setWhy(refused);
+    if (refused !== undefined) return;
+    setAsked(undefined);
+    setTyped(undefined);
+    setKept(true);
+  };
+  const answered = async (yes: boolean) => {
+    if (asked === undefined) return;
+    // The pool's own is answered for once it is kept; another context is what was being saved.
+    if (asked.of.pool !== null) {
+      setAsked(await readOwn());
+      return;
+    }
+    if (yes) {
+      setAsked(undefined);
+      await save();
+      return;
+    }
+    const read = await askedSignIn(asked.of);
+    if ("asks" in read)
+      setAsked(read.asks === undefined ? undefined : { of: asked.of, asks: read.asks });
   };
   return (
     <PoolGroup title="Connection">
       <p className="ui-setting-help ui-text-secondary">
         {`The pool keeps its own copy of the context. Save again after your kubeconfig changes. Its runner is claimed from ${pool.pool} in namespace ${pool.namespace}: for another, set up a new pool.`}
       </p>
-      <Form className="pool-kept-form" onSubmit={here(save)}>
+      {asked !== undefined && (
+        <SignInProgram
+          inline
+          asks={asked.asks}
+          of={asked.of}
+          onAnswered={answered}
+          onAnother={() => {
+            setAsked(undefined);
+            contextField.current?.focus();
+          }}
+        />
+      )}
+      <Form className="pool-kept-form" onSubmit={here(() => void save())}>
         <TextField
           label="Kubeconfig"
           value={file}
@@ -266,6 +330,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
           help="The file to take the context from. Empty is kubectl's own."
         />
         <TextField
+          ref={contextField}
           label="Context"
           value={typed ?? pool.context}
           isReadOnly={saving}
@@ -275,8 +340,13 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
           }}
         />
         <ButtonRow size="sm">
-          <Button type="submit" isDisabled={context === ""} aria-disabled={saving || undefined}>
-            {saving ? "Checking…" : "Check and save"}
+          <Button
+            type="submit"
+            isDisabled={context === ""}
+            pending={saving}
+            pendingSays="Checking…"
+          >
+            Check and save
           </Button>
         </ButtonRow>
       </Form>
@@ -284,7 +354,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
         <Notice
           cause={`pool-context-refused:${pool.name}`}
           tone="trouble"
-          fixes={[{ label: "Check again", onPress: save, busy: saving }]}
+          fixes={[{ label: "Check again", onPress: () => void save(), busy: saving }]}
           onDismiss={() => setWhy(undefined)}
         >
           {`Nothing changed for pool ${pool.name}: ${why}`}
@@ -406,7 +476,7 @@ export function PoolConnection({
   const forget = () => {
     if (busy) return;
     setWhy(undefined);
-    void forgetPoolContext(pool).then((refused) => {
+    return forgetPoolContext(pool).then((refused) => {
       if (refused === undefined) reread();
       else setWhy(refused);
     });
@@ -419,27 +489,29 @@ export function PoolConnection({
     setCheckedIn(undefined);
     setWhy(undefined);
     setKept(false);
-    void meetPoolMachine(plane, pool, wanted).then((said) => {
-      setRuns(undefined);
-      if (said.status === "error") setWhy(said.error);
-      else if (said.data.state === "not_met") setWhy(said.data.why);
-      else setCheckedIn({ plane, met: said.data });
-    });
+    void meetPoolMachine(plane, pool, wanted)
+      .then((said) => {
+        if (said.status === "error") setWhy(said.error);
+        else if (said.data.state === "not_met") setWhy(said.data.why);
+        else setCheckedIn({ plane, met: said.data });
+      })
+      .finally(() => setRuns(undefined));
   };
   const trust = (fingerprint: string) => {
     if (plane === undefined || busy) return;
     setRuns("trusting");
     setWhy(undefined);
-    void trustPoolMachine(plane, pool, wanted, fingerprint).then((refused) => {
-      setRuns(undefined);
-      if (refused !== undefined) {
-        setWhy(refused);
-        return;
-      }
-      setCheckedIn(undefined);
-      setTyped(undefined);
-      setKept(true);
-    });
+    void trustPoolMachine(plane, pool, wanted, fingerprint)
+      .then((refused) => {
+        if (refused !== undefined) {
+          setWhy(refused);
+          return;
+        }
+        setCheckedIn(undefined);
+        setTyped(undefined);
+        setKept(true);
+      })
+      .finally(() => setRuns(undefined));
   };
   return (
     <PoolGroup title="Connection">
@@ -536,14 +608,16 @@ export function PoolConnection({
             <Button
               type="submit"
               isDisabled={plane === undefined || wanted.route === ""}
-              aria-disabled={runs !== undefined || undefined}
+              pending={runs === "meeting"}
+              pendingSays="Checking…"
+              unavailable={busy}
             >
-              {runs === "meeting" ? "Checking…" : "Check this machine"}
+              Check this machine
             </Button>
             {typed !== undefined && (
               <Button
                 variant="ghost"
-                isDisabled={busy}
+                unavailable={busy}
                 onPress={() => {
                   setTyped(undefined);
                   setWhy(undefined);
@@ -595,7 +669,7 @@ export function PoolConnection({
             {`This address was read from your Docker context ${context}. purlis pool doctor says when that context points somewhere else.`}
           </p>
           <ButtonRow size="sm">
-            <Button isDisabled={busy} onPress={forget}>
+            <Button unavailable={busy} onPress={forget}>
               {`Stop comparing with ${context}`}
             </Button>
           </ButtonRow>
@@ -639,9 +713,13 @@ function Shown({
           <p className="ui-setting-help ui-text-secondary">
             {met.known === true
               ? "Your own SSH knows this key for that machine."
-              : met.known === false
-                ? "Your own SSH knows another key for that machine. Trust this one only if you know why it changed."
-                : "Your own SSH hasn't met that machine. Compare the key with one read on the machine itself."}
+              : met.revoked
+                ? "Your own SSH marks this key as revoked for that machine. Don't trust it unless you know why it was revoked: something else may be answering in its place."
+                : met.known_by_another_type
+                  ? "Your own SSH knows that machine by a key of another type, not by this one. Compare the key with one read on the machine itself before you trust it. It can also mean something else is answering in its place."
+                  : met.known === false
+                    ? "Your own SSH knows another key for that machine. Trust this one only if you know why it changed."
+                    : "Your own SSH hasn't met that machine. Compare the key with one read on the machine itself."}
           </p>
           <CodeBlock
             label={`The key at ${address}, ${met.algorithm}`}
@@ -666,12 +744,13 @@ function Shown({
         <Button
           variant="primary"
           icon={<KeyRound aria-hidden size={16} />}
-          aria-disabled={trusting || undefined}
+          pending={trusting}
+          pendingSays="Checking…"
           onPress={() => onTrust(met.fingerprint)}
         >
-          {trusting ? "Checking…" : "Trust this machine"}
+          Trust this machine
         </Button>
-        <Button variant="ghost" isDisabled={trusting} onPress={onNotIt}>
+        <Button variant="ghost" unavailable={trusting} onPress={onNotIt}>
           This isn&apos;t it
         </Button>
       </ButtonRow>

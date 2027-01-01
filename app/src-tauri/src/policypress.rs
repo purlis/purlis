@@ -9,305 +9,17 @@
 //! machine ([`purlis_core::enforcement::press`]). A chat can never accept it.
 
 use purlis_core::enforcement;
+use purlis_core::forge::mergeending::MergeEnding;
+pub use purlis_core::prerequisites::told::PolicyState;
+use purlis_core::prerequisites::told::state_of_standing;
 use tauri::Manager;
 
 use crate::planes::{PlaneId, Planes};
 
-/// One family the project now runs looser than you accepted, or one dispatch deny it lifted.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct PolicyWaiting {
-    /// The family's key, as `[policy]` spells it.
-    pub family: String,
-    /// What you accepted: `off`, `log` or `enforce`; the sandbox's level `off`, `floor` or `full`.
-    pub accepted: String,
-    /// What the project's file says now.
-    pub committed: String,
-}
-
-/// One pair said never to: the asking persona, and the persona it never dispatches to.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct NeverPair {
-    /// The persona that asks.
-    pub asking: String,
-    /// The persona it never dispatches to.
-    pub target: String,
-}
-
-/// **The never-dispatch list's pairs the window offers to keep after a new seal key** (#7714,
-/// H1 of #7734's round 3): what Keep these nevers ([`keep_project_nevers`]) seals, exactly.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct NeversToKeep {
-    /// The pairs the list's file holds now, in its order: none where it holds none, or is gone.
-    pub pairs: Vec<NeverPair>,
-    /// Their digest: what the press names, so a list that changed since it was shown keeps
-    /// nothing.
-    pub digest: String,
-}
-
-/// Where the project's `[merge_lineage] reach = "any"` stands (#10505), as `HEAD` has it: an edit
-/// not committed yet is in none of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "snake_case")]
-pub enum MergeLineageState {
-    /// The committed file does not say it, or says it in a way purlis cannot read.
-    Off,
-    /// Committed, and waiting for your Accept.
-    Waiting,
-    /// Committed and accepted.
-    On,
-}
-
-/// What the window says about the project's `[policy]` on this machine.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct PolicyState {
-    /// Each family that waits for your press to loosen.
-    pub waiting: Vec<PolicyWaiting>,
-    /// Each value of `[policy]` purlis could not read, in one sentence, enforced meanwhile.
-    pub refused: Vec<String>,
-    /// What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
-    /// that key is off, and nothing else is enforced for it (#10502).
-    pub merge_lineage_refused: Option<String>,
-    /// Whether a chat may merge a request from any step below it (#10505): off, waiting for your
-    /// press, or on.
-    pub merge_lineage: MergeLineageState,
-    /// Whether merges through the forge route are opted in and accepted here: where they are not,
-    /// every merge is held for you, whatever `merge_lineage` says.
-    pub merges_accepted: bool,
-    /// Whether lineage is allowed here (`[policy] lineage`): where it is not, only a chat's own
-    /// requests merge.
-    pub lineage_allowed: bool,
-    /// Whether an administrator's lock is what denies lineage, whatever the file says.
-    pub lineage_locked: bool,
-    /// How many of the project's requests wait in a merge queue, which turning `merge_lineage`
-    /// off does not take out; `null` where they were not counted: only
-    /// [`project_policy_state`] counts them.
-    pub merges_queued: Option<u32>,
-    /// The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
-    /// where the project's level is no sandbox: said beside the press that would make it so.
-    pub not_in_force: Vec<String>,
-    /// Whether this machine keeps an acceptance whose seal does not hold, which counts as none.
-    pub unsealed: bool,
-    /// Whether the seal's key on this machine is another program's, most likely an earlier
-    /// build's before an update (#7714): nothing holds, and the window offers Make a new key and
-    /// accept ([`accept_project_policy_with_new_key`]) in place of Accept.
-    pub key_foreign: bool,
-    /// Whether the acceptance does not hold because purlis made a new seal key on this machine
-    /// since it was sealed (#7714), never because something edited it: the window says so.
-    pub new_key: bool,
-    /// Whether purlis vouches that this project's never-dispatch list was anchored by a seal key
-    /// it has replaced since (#7714): it reads as unread until the person keeps the pairs shown
-    /// ([`keep_project_nevers`]). Accept never seals them.
-    pub nevers_new_key: bool,
-    /// The pairs Keep these nevers keeps, where `nevers_new_key` and the list's file reads.
-    pub nevers_to_keep: Option<NeversToKeep>,
-    /// Whether that list holds a name purlis cannot show faithfully (#7734's round 4): no pair
-    /// is offered to keep or to seal, and the window says so.
-    pub nevers_unshowable: bool,
-    /// Whether this project's never-dispatch list reads as unread because a list of a replaced
-    /// seal key that purlis cannot vouch for names it, and no keychain item can be named to
-    /// delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
-    pub nevers_unvouched: bool,
-    /// The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads.
-    pub nevers_to_seal: Option<NeversToKeep>,
-    /// The digest of the committed text this was read from: what Accept names, so a press on a
-    /// file that changed since it was shown accepts nothing.
-    pub digest: String,
-    /// The template the project's committed file names (`open`, `watch`, `hold`, `team` or
-    /// `strict`), or `watch` where it names none (Q308a: the window says it, Q308 instruction 45).
-    pub template: String,
-    /// Whether the file named no template, so `watch`, the shipped default, holds.
-    pub template_default: bool,
-    /// Each family the project sets apart from its template, in the docs' order.
-    pub overrides: Vec<PolicyOverride>,
-    /// Each family an administrator's lock holds enforced on this machine, whatever the file
-    /// says (Q308a: Settings shows it as locked).
-    pub locked: Vec<String>,
-}
-
-/// One family the project's `[policy]` sets apart from its template.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-pub struct PolicyOverride {
-    /// The family's key, as `[policy]` spells it.
-    pub family: String,
-    /// What the file says: `off`, `log` or `enforce`.
-    pub said: String,
-    /// How your chats here run it now: stricter than `said` where a lock holds it, where the
-    /// family is not switchable yet, or where a loosening waits for your press.
-    pub runs: String,
-}
-
-/// What the waiting row for the merge opt-in is named: the route changes, not the hook's mode.
-const MERGE_ROUTE_ROW: &str = "merges through the forge route";
-
-/// What the waiting row for lineage is named: a parent taking up its ended child's branch through
-/// the forge route (`[policy] lineage`).
-const LINEAGE_ROW: &str = "lineage through the forge route";
-
-/// What a waiting row for a protected branch the project dropped is named, before the branch.
-const PROTECTED_ROW: &str = "protected branch";
-
-/// What a waiting row for a workflow the project now lists as dispatchable is named, before the
-/// `owner/name:file` (#8381).
-const DISPATCH_ROW: &str = "workflow_dispatch";
-
-/// What a waiting row for a CI storage host the project now names for a GitLab instance is named,
-/// before the `instance=storage` (G9b-I).
-const CI_STORAGE_ROW: &str = "gitlab_ci_storage";
-
-/// What the waiting row for `[merge_lineage]` is named: how far below a chat a request it merges
-/// may come from (#10502).
-const MERGE_LINEAGE_ROW: &str = "merge_lineage";
-
-/// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
-/// the families set apart, what waits and the digest Accept names are all of one read of the
-/// file. Only reads: the core alone resolves the policy, and nothing here keeps anything.
+/// The project's `[policy]` as the window says it, read now. Only reads: the core alone resolves
+/// the policy, and nothing here keeps anything.
 fn state_of(root: &std::path::Path) -> PolicyState {
     state_of_standing(enforcement::standing(root))
-}
-
-/// The pairs a nevers press shows, as the window is told them.
-fn nevers_shown(kept: purlis_core::dispatchnever::ToKeep) -> NeversToKeep {
-    NeversToKeep {
-        pairs: kept
-            .pairs
-            .into_iter()
-            .map(|(asking, target)| NeverPair { asking, target })
-            .collect(),
-        digest: kept.digest,
-    }
-}
-
-/// [`state_of`], of a read already made: what the prerequisite list hands on of the same read
-/// it found the prerequisite in (`crate::prerequisites`).
-pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState {
-    let overrides = enforcement::Family::ALL
-        .into_iter()
-        .filter_map(|family| {
-            let said = standing.said.overrides.get(&family)?;
-            Some(PolicyOverride {
-                family: family.key().to_owned(),
-                said: said.word().to_owned(),
-                runs: standing.runs.mode(family).word().to_owned(),
-            })
-        })
-        .collect();
-    PolicyState {
-        waiting: standing
-            .waiting
-            .into_iter()
-            .map(|(family, accepted, committed)| {
-                // The merge opt-in's row has equal modes, because the hook already runs the
-                // mode (`watch` is `log`): what changes is the forge route, held until now.
-                if family == enforcement::Family::GuardsMerge && accepted == committed {
-                    return PolicyWaiting {
-                        family: MERGE_ROUTE_ROW.to_owned(),
-                        accepted: "held".to_owned(),
-                        committed: committed.word().to_owned(),
-                    };
-                }
-                PolicyWaiting {
-                    family: family.key().to_owned(),
-                    accepted: accepted.word().to_owned(),
-                    committed: committed.word().to_owned(),
-                }
-            })
-            // The sandbox waits by its level (the follow-up's item 1): `off`, `floor` or `full`.
-            .chain(standing.level.map(|(accepted, committed)| PolicyWaiting {
-                family: enforcement::Family::Sandbox.key().to_owned(),
-                accepted: accepted.word().to_owned(),
-                committed: committed.word().to_owned(),
-            }))
-            // A deny you accepted that the project's file took away waits for the same press
-            // (the review of #7113): `dispatch.denies steward -> devops from denied to lifted`.
-            .chain(standing.lifted.into_iter().map(|deny| PolicyWaiting {
-                family: format!("{} {deny}", purlis_core::dispatchgrant::DENY_RULE),
-                accepted: "denied".to_owned(),
-                committed: "lifted".to_owned(),
-            }))
-            // Lineage the person accepted a denial of, that the project's file now allows, and a
-            // protected branch it no longer names, wait for the same press.
-            .chain(standing.lineage_waiting.then(|| PolicyWaiting {
-                family: LINEAGE_ROW.to_owned(),
-                accepted: "denied".to_owned(),
-                committed: "allowed".to_owned(),
-            }))
-            .chain(
-                standing
-                    .protection_lifted
-                    .into_iter()
-                    .map(|name| PolicyWaiting {
-                        family: format!("{PROTECTED_ROW} {name}"),
-                        accepted: "protected".to_owned(),
-                        committed: "lifted".to_owned(),
-                    }),
-            )
-            // A workflow the project now lists as one a chat may start (#8381):
-            // `workflow_dispatch owner/name:stories.yml from refused to dispatchable`.
-            .chain(
-                standing
-                    .dispatch_added
-                    .into_iter()
-                    .map(|workflow| PolicyWaiting {
-                        family: format!("{DISPATCH_ROW} {workflow}"),
-                        accepted: "refused".to_owned(),
-                        committed: "dispatchable".to_owned(),
-                    }),
-            )
-            // A host the project now names as a GitLab instance's CI storage (G9b-I):
-            // `gitlab_ci_storage git.corp.example=objects.corp.example from refused to followed`.
-            .chain(
-                standing
-                    .ci_storage_added
-                    .into_iter()
-                    .map(|named| PolicyWaiting {
-                        family: format!("{CI_STORAGE_ROW} {named}"),
-                        accepted: "refused".to_owned(),
-                        committed: "followed".to_owned(),
-                    }),
-            )
-            // `merge_lineage from one step below to any step below` (#10502).
-            .chain(standing.merge_lineage_waiting.then(|| PolicyWaiting {
-                family: MERGE_LINEAGE_ROW.to_owned(),
-                accepted: "one step below".to_owned(),
-                committed: "any step below".to_owned(),
-            }))
-            .collect(),
-        refused: standing.refused,
-        merge_lineage_refused: standing.said.merge_lineage_refused,
-        merge_lineage: if standing.merge_lineage_waiting {
-            MergeLineageState::Waiting
-        } else if standing.runs.merge_lineage() {
-            MergeLineageState::On
-        } else {
-            MergeLineageState::Off
-        },
-        merges_accepted: standing.runs.merges_opted_in(),
-        lineage_allowed: standing.runs.lineage(),
-        lineage_locked: standing.lineage_locked,
-        merges_queued: None,
-        not_in_force: standing
-            .not_in_force
-            .into_iter()
-            .map(|family| family.key().to_owned())
-            .collect(),
-        unsealed: standing.unsealed,
-        key_foreign: standing.key_foreign,
-        new_key: standing.new_key,
-        nevers_new_key: standing.nevers_new_key,
-        nevers_to_keep: standing.nevers_to_keep.map(nevers_shown),
-        nevers_unshowable: standing.nevers_unshowable,
-        nevers_unvouched: standing.nevers_unvouched,
-        nevers_to_seal: standing.nevers_to_seal.map(nevers_shown),
-        digest: standing.digest,
-        template: standing.said.template.word().to_owned(),
-        template_default: !standing.said.template_said,
-        overrides,
-        locked: standing
-            .locked
-            .into_iter()
-            .map(|family| family.key().to_owned())
-            .collect(),
-    }
 }
 
 /// One line of the project's enforcement log: a refusal a family set to `log` let through.
@@ -324,6 +36,53 @@ pub struct PolicyLogLine {
     pub session: Option<u32>,
     /// The host it was about, where the rule is about one.
     pub host: Option<String>,
+    /// The merge it was, where the forge route carried one without the person.
+    pub carried: Option<CarriedMerge>,
+}
+
+/// A merge the forge route carried without the person, as its line of the log names it (#10657).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct CarriedMerge {
+    /// Its repo's path on its forge, `owner/repo`.
+    pub repo: String,
+    /// The request's number.
+    pub request: u32,
+    /// The commit it was pinned to, as it is shown: its first 12 characters.
+    pub head: String,
+    /// Whether it was carried on a chat's vouch.
+    pub vouched: bool,
+    /// The number of the chat that vouched, while it is open here.
+    pub voucher: Option<u32>,
+    /// What became of it; `null` until the forge's answer is recorded.
+    pub ending: Option<CarriedEnding>,
+}
+
+/// What became of a merge carried without the person (#10662).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum CarriedEnding {
+    /// The forge merged it.
+    Merged,
+    /// The forge put it in its merge queue.
+    Queued,
+    /// The forge refused it, for this reason: its own words, as data.
+    Refused { reason: String },
+    /// The forge did not answer. It may have merged.
+    NoAnswer,
+    /// The forge queued it, and its merge queue let it go without merging it.
+    LeftQueue,
+}
+
+impl From<MergeEnding> for CarriedEnding {
+    fn from(ending: MergeEnding) -> Self {
+        match ending {
+            MergeEnding::Merged => Self::Merged,
+            MergeEnding::Queued => Self::Queued,
+            MergeEnding::Refused(reason) => Self::Refused { reason },
+            MergeEnding::NoAnswer => Self::NoAnswer,
+            MergeEnding::LeftQueue => Self::LeftQueue,
+        }
+    }
 }
 
 /// The most lines the window is handed, newest first: the count says them all.
@@ -343,7 +102,7 @@ pub struct PolicyLog {
 }
 
 /// Every chat's enforcement log at `root`, newest first, and how many lines were dropped.
-fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
+pub(crate) fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
     let Ok(files) = std::fs::read_dir(enforcement::log_dir(root)) else {
         return (Vec::new(), 0);
     };
@@ -357,14 +116,19 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
             continue;
         };
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        // A chat's log is appended to, so its own lines are newest last: reversed, they keep
-        // their order through the sort below wherever two share a second.
-        for line in text.lines().rev() {
+        let mut written = Vec::new();
+        for line in text.lines() {
             match serde_json::from_str::<enforcement::Logged>(line) {
-                Ok(logged) if as_purlis_writes(&logged, &chat) => lines.push(logged),
+                Ok(logged) if as_purlis_writes(&logged, &chat) => written.push(logged),
                 _ => dropped += 1,
             }
         }
+        // What became of a merge is no line of its own: it is on the merge's. A chat's log is
+        // appended to, so its own lines are newest last: reversed, they keep their order through
+        // the sort below wherever two share a second.
+        let (written, astray) = enforcement::with_endings(written);
+        dropped += astray;
+        lines.extend(written.into_iter().rev());
     }
     // RFC 3339 at one precision, UTC (checked above): the text sorts as the time does. Stable,
     // so lines of one second keep the order above.
@@ -373,9 +137,9 @@ fn logged_at(root: &std::path::Path) -> (Vec<enforcement::Logged>, usize) {
 }
 
 /// **Whether `line`, read from chat `chat`'s log, is one the app could have written**: the same
-/// checks as a line a chat's process hands over (`handoff.rs`'s `policy_line`), so a process
+/// checks as a line a chat's process hands over ([`purlis_core::decider`]), so a process
 /// that writes the file itself puts nothing on the page but a known rule, a family, a
-/// `host:port` and a time.
+/// `host:port` and a time, and, of a merge, its repo and [what it merged](carried_as_purlis_writes).
 fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
     let Some(family) = enforcement::Family::of_key(&line.family) else {
         return false;
@@ -384,11 +148,79 @@ fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
     line.chat == chat
         && short(&line.rule)
         && enforcement::known_rule(family, &line.rule)
-        && line
-            .host
-            .as_deref()
-            .is_none_or(|host| short(host) && enforcement::is_host_and_port(host))
+        && line.host.as_deref().is_none_or(|host| {
+            (short(host) && enforcement::is_host_and_port(host))
+                || (line.rule == enforcement::RULE_MERGE_HOLD && is_host_and_repo(host))
+        })
+        && carried_as_purlis_writes(line)
         && jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", &line.at).is_ok()
+}
+
+/// How many characters of a commit the window shows.
+const SHOWN_OF_A_COMMIT: usize = 12;
+
+/// The longest `host/owner/repo` a merge's line names, in bytes.
+const MOST_OF_A_REPO: usize = 1024;
+
+/// Whether `named` is a repo as the forge route names one: `host/owner/repo`, GitLab's groups
+/// among its owners.
+fn is_host_and_repo(named: &str) -> bool {
+    let plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    };
+    named.len() <= MOST_OF_A_REPO && named.split('/').count() >= 3 && named.split('/').all(plain)
+}
+
+/// **Whether what `line` says of a carried merge is as the app writes it** (#10657): all of a
+/// merge or none of it, on the merge hold's own rule. A chat's id, a commit and a number are the
+/// only things it adds to the page.
+fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    match (line.request, line.head.as_deref()) {
+        (None, None) => line.voucher.is_none() && line.pushed_by.is_none() && line.ending.is_none(),
+        (Some(request), Some(head)) => {
+            line.rule == enforcement::RULE_MERGE_HOLD
+                && u32::try_from(request).is_ok()
+                && purlis_core::forge::pr::whole_commit(head).is_some()
+                && line.host.as_deref().is_some_and(is_host_and_repo)
+                && [&line.voucher, &line.pushed_by]
+                    .into_iter()
+                    .flatten()
+                    .all(|chat| purlis_core::contain::mintable(chat).is_ok())
+                && line
+                    .ending
+                    .as_deref()
+                    .is_none_or(|ending| MergeEnding::of_log(ending).is_some())
+        }
+        _ => false,
+    }
+}
+
+/// The merge `line` says was carried, as the window shows it.
+fn carried_of(
+    line: &enforcement::Logged,
+    session_of: impl Fn(&str) -> Option<u32>,
+) -> Option<CarriedMerge> {
+    let (_, repo) = line.host.as_deref()?.split_once('/')?;
+    Some(CarriedMerge {
+        repo: repo.to_owned(),
+        request: u32::try_from(line.request?).ok()?,
+        head: line
+            .head
+            .as_deref()?
+            .chars()
+            .take(SHOWN_OF_A_COMMIT)
+            .collect(),
+        vouched: line.voucher.is_some(),
+        voucher: line.voucher.as_deref().and_then(session_of),
+        ending: line
+            .ending
+            .as_deref()
+            .and_then(MergeEnding::of_log)
+            .map(CarriedEnding::from),
+    })
 }
 
 /// The log as the window is handed it: the count of every line, the newest [`MOST_LINES`], each
@@ -402,6 +234,7 @@ fn log_of(
         .into_iter()
         .take(MOST_LINES)
         .map(|line| PolicyLogLine {
+            carried: carried_of(&line, &session_of),
             session: session_of(&line.chat),
             at: line.at,
             rule: line.rule,
@@ -446,7 +279,10 @@ pub async fn project_policy_state(
     let root = planes.held(&plane)?.root().to_path_buf();
     let queued = planes.queued_merges().cloned();
     crate::answer("project_policy_state", READING_POLICY, move || {
-        let waiting = queued.map_or(0, |store| store.read(&root).len());
+        let waiting = queued.map_or(0, |store| {
+            let read = store.read(&root);
+            read.unwrap_or_else(|unread| unread.known).len()
+        });
         Ok(PolicyState {
             merges_queued: Some(u32::try_from(waiting).unwrap_or(u32::MAX)),
             ..state_of(&root)
@@ -474,8 +310,10 @@ pub async fn accept_project_policy(
         let state = pressed(&root, &kept, &shown, || {
             every_other_list(&app.state::<Planes>(), &plane)
         })?;
-        // The press reaches this project's running chats from their next step (#7729).
+        // The press reaches this project's running chats from their next step (#7729), and its
+        // home, which reads the acceptance itself (#10617).
         held.chats().accepted();
+        held.hooks().home().accepted();
         Ok(state)
     })
     .await
@@ -530,8 +368,15 @@ pub async fn accept_project_policy_with_new_key(
             let state = new_key_pressed(&root, &kept, &shown, || {
                 every_other_list(&app.state::<Planes>(), &plane)
             })?;
-            // The press reaches this project's running chats from their next step (#7729).
+            // The press reaches this project's running chats from their next step (#7729), and
+            // every project's home, whose acceptances the old key sealed (#10617).
             held.chats().accepted();
+            let planes = app.state::<Planes>();
+            for open in planes.open_now() {
+                if let Ok(open) = planes.held(&open) {
+                    open.hooks().home().accepted();
+                }
+            }
             Ok(state)
         },
     )
@@ -573,7 +418,7 @@ fn new_key_pressed(
 
 /// **Your press: keep the never-dispatch pairs the window showed, sealed with the new seal key**
 /// (#7714, H1 of #7734's round 3), on the project `plane` names. Its own press, never a part of
-/// Accept: `shown` is the digest of the pairs shown ([`NeversToKeep`]), so a list that changed
+/// Accept: `shown` is the digest of the pairs shown (`nevers_to_keep`), so a list that changed
 /// since keeps nothing. The window's alone.
 #[tauri::command]
 #[specta::specta]
@@ -611,7 +456,10 @@ pub async fn seal_unvouched_project_nevers(
 ) -> Result<PolicyState, String> {
     let held = planes.held(&plane)?;
     crate::answer("seal_unvouched_project_nevers", READING_POLICY, move || {
-        nevers_sealed(held.root(), &shown, held.dispatch_grants())
+        let sealed = nevers_sealed(held.root(), &shown, held.dispatch_grants());
+        // Refused or not: the grants go before the seal, which may then fail.
+        crate::diskwait::chat_grants_taken_back(&held);
+        sealed
     })
     .await
 }
@@ -650,6 +498,8 @@ fn nevers_sealed_by(
 
 #[cfg(test)]
 mod tests {
+    use purlis_core::prerequisites::told::{PolicyOverride, PolicyWaiting};
+
     use super::*;
 
     /// A plane whose committed settings file says `text`.
@@ -815,9 +665,9 @@ mod tests {
     }
 
     /// Request `number` of `o/r`, in a merge queue.
-    fn queued(number: u64) -> purlis_core::mergequeued::Queued {
+    fn queued(number: u64) -> purlis_core::mergequeued::Kept {
         use purlis_core::forge::{Forge, Kind};
-        purlis_core::mergequeued::Queued {
+        let queued = purlis_core::mergequeued::Queued {
             key: purlis_core::mergehold::MergeKey {
                 repo: "o/r".try_into().expect("a repo"),
                 number,
@@ -833,6 +683,11 @@ mod tests {
                 },
                 path: "o/r".to_owned(),
             },
+        };
+        purlis_core::mergequeued::Kept {
+            queued,
+            chats: Vec::new(),
+            carried: Vec::new(),
         }
     }
 
@@ -1114,6 +969,156 @@ mod tests {
         assert_eq!(dropped, bad.len());
     }
 
+    /// A merge's line in chat [`ONE`] about `host`, with `more` after it.
+    fn carried(host: &str, more: &str) -> String {
+        let (at, rule) = ("2026-12-29T09:00:00Z", enforcement::RULE_MERGE_HOLD);
+        let plain = line(at, "guards.merge", rule, ONE, Some(host));
+        plain.replace("}\n", &format!("{more}}}\n"))
+    }
+
+    #[test]
+    fn a_carried_merge_is_counted_once_and_handed_to_the_window_with_what_it_merged() {
+        // #10657: it names its repo where another line names a `host:port`.
+        let head = "a".repeat(40);
+        let of = |more: &str| {
+            let whole = format!(",\"request\":7,\"head\":\"{head}\"{more}");
+            carried("github.com/acme/app", &whole)
+        };
+        let vouched = of(&format!(",\"voucher\":\"{TWO}\""));
+        let dir = logged(&[(ONE, of("") + &vouched + &of(",\"ending\":\"merged\""))]);
+        let log = log_of(logged_at(dir.path()), |chat| match chat {
+            ONE => Some(12),
+            TWO => Some(9),
+            _ => None,
+        });
+        assert_eq!((log.count, log.dropped), (2, 0));
+        let lines = serde_json::to_value(&log.lines).expect("JSON");
+        let merge = |vouched: bool, voucher: Option<u32>, ending: serde_json::Value| {
+            serde_json::json!({
+                "repo": "acme/app", "request": 7, "head": "aaaaaaaaaaaa",
+                "vouched": vouched, "voucher": voucher, "ending": ending,
+            })
+        };
+        let open = serde_json::Value::Null;
+        assert_eq!(lines[0]["carried"], merge(true, Some(9), open), "{lines}");
+        let merged = serde_json::json!({"is": "merged"});
+        assert_eq!(lines[1]["carried"], merge(false, None, merged), "{lines}");
+        assert_eq!(lines[1]["session"], 12, "{lines}");
+    }
+
+    /// #10662: an ending closes the oldest line of its request and commit that has none, and is on
+    /// that line's row.
+    #[test]
+    fn what_became_of_a_carried_merge_is_on_its_own_row() {
+        let whole = format!(",\"request\":7,\"head\":\"{}\"", "a".repeat(40));
+        let of = |more: &str| carried("github.com/acme/app", &format!("{whole}{more}"));
+        let log = |text: String| {
+            let dir = logged(&[(ONE, text)]);
+            let log = log_of(logged_at(dir.path()), |_| None);
+            let lines = serde_json::to_value(&log.lines).expect("JSON");
+            let endings: Vec<serde_json::Value> = lines
+                .as_array()
+                .expect("lines")
+                .iter()
+                .map(|line| line["carried"]["ending"].clone())
+                .collect();
+            (log.count, log.dropped, endings)
+        };
+        let refused = of(",\"ending\":\"refused Not mergeable\"");
+        let reason = serde_json::json!({"is": "refused", "reason": "Not mergeable"});
+        let open = serde_json::Value::Null;
+        // Newest first: the second try is open.
+        assert_eq!(
+            log(of("") + &refused + &of("")),
+            (2, 0, vec![open.clone(), reason.clone()])
+        );
+        assert_eq!(
+            log(of("") + &of("") + &refused),
+            (2, 0, vec![open.clone(), reason])
+        );
+        for (written, is) in [
+            ("merged", "merged"),
+            ("queued", "queued"),
+            ("no answer", "no-answer"),
+            ("left the queue", "left-queue"),
+        ] {
+            let ended = of(&format!(",\"ending\":\"{written}\""));
+            let is = serde_json::json!({ "is": is });
+            assert_eq!(log(of("") + &ended), (1, 0, vec![is]), "{written}");
+        }
+        // A queued merge has two, and the last is on its row (#10664).
+        let queued = of(",\"ending\":\"queued\"");
+        for (last, is) in [("merged", "merged"), ("left the queue", "left-queue")] {
+            let last = of(&format!(",\"ending\":\"{last}\""));
+            let is = serde_json::json!({ "is": is });
+            let twice = of("") + &queued + &last;
+            assert_eq!(log(twice.clone()), (1, 0, vec![is.clone()]));
+            // One that ends nothing is counted.
+            assert_eq!(log(twice + &last), (1, 1, vec![is]));
+        }
+        // Not as purlis writes one: left out, counted, and the merge's own line stays open.
+        for bad in ["done", "refused ", "refused a\\nb", "refused `rm`"] {
+            let ended = of(&format!(",\"ending\":\"{bad}\""));
+            assert_eq!(log(of("") + &ended), (1, 1, vec![open.clone()]), "{bad}");
+        }
+    }
+
+    /// What the app writes of a carried merge is what this page reads, the chat that vouched
+    /// included.
+    #[test]
+    fn a_carried_merge_as_the_app_writes_it_is_on_the_page() {
+        let head = "a".repeat(64);
+        for (repo, request) in [
+            ("github.com/acme/app", 7),
+            ("gitlab.example.com/a/b.c/d_e/f-g", u64::from(u32::MAX)),
+        ] {
+            let dir = tempfile::tempdir().expect("a project");
+            let merge = enforcement::CarriedMerge {
+                repo,
+                request,
+                head: &head,
+                voucher: Some(TWO),
+                pushed_by: Some(TWO),
+                base: "main",
+            };
+            enforcement::write_carried(dir.path(), ONE, &merge).expect("its line");
+            let log = log_of(logged_at(dir.path()), |chat| (chat == TWO).then_some(9));
+            assert_eq!((log.count, log.dropped), (1, 0), "{repo}");
+            let carried = log.lines[0].carried.as_ref().expect("a merge");
+            assert_eq!(u64::from(carried.request), request);
+            assert_eq!((carried.vouched, carried.voucher), (true, Some(9)));
+        }
+    }
+
+    #[test]
+    fn a_carried_merges_line_the_app_would_not_write_is_left_out_and_counted() {
+        let head = "a".repeat(40);
+        let whole = format!(",\"request\":7,\"head\":\"{head}\"");
+        let repo = "github.com/acme/app";
+        let bad = [
+            carried(repo, ",\"request\":7"),
+            carried(repo, &format!(",\"head\":\"{head}\"")),
+            carried(repo, ",\"request\":7,\"head\":\"rm -rf /home/someone\""),
+            carried(repo, &format!("{whole},\"voucher\":\"../../someone\"")),
+            carried(repo, ",\"ending\":\"merged\""),
+            carried("github.com/acme/app?token=x", &whole),
+            carried("github.com/../app", &whole),
+            carried("github.com", &whole),
+            carried("example.com:443", &whole),
+            // Only a merge names a repo.
+            line(
+                "2026-12-29T09:00:00Z",
+                "asks",
+                enforcement::RULE_HOST_ASK,
+                ONE,
+                Some(repo),
+            ),
+        ];
+        let dir = logged(&[(ONE, bad.concat() + &carried(repo, &whole))]);
+        let (lines, dropped) = logged_at(dir.path());
+        assert_eq!((lines.len(), dropped), (1, bad.len()));
+    }
+
     #[test]
     fn the_count_says_every_line_and_the_window_is_handed_the_newest_500() {
         let lines: Vec<enforcement::Logged> = (0..=MOST_LINES)
@@ -1122,7 +1127,7 @@ mod tests {
                 rule: enforcement::RULE_HOST_ASK.to_owned(),
                 family: "asks".to_owned(),
                 chat: ONE.to_owned(),
-                host: None,
+                ..enforcement::Logged::default()
             })
             .rev()
             .collect();
@@ -1140,7 +1145,7 @@ mod tests {
             rule: enforcement::RULE_HOST_ASK.to_owned(),
             family: "asks".to_owned(),
             chat: chat.to_owned(),
-            host: None,
+            ..enforcement::Logged::default()
         };
         let log = log_of((vec![of(ONE), of(TWO)], 0), |chat| {
             (chat == ONE).then_some(12)

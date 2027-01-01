@@ -107,6 +107,10 @@ pub enum About {
     /// with its base included ([`Answer::Conflicts`], #9845); or the merge queue it went into
     /// merged it or let it go.
     Merge { repo: String, number: u64 },
+    /// **A merge that went without the person** (#10664): request `number` of `repo`, as the chat
+    /// that merged it and the chat that pushed its head are told the merge queue let it go. Nobody
+    /// was asked.
+    CarriedMerge { repo: String, number: u64 },
 }
 
 impl About {
@@ -216,6 +220,7 @@ impl About {
             Self::Merge { repo, number } => {
                 format!("your held merge of request {number} of {}", code(repo))
             }
+            Self::CarriedMerge { repo, number } => format!("Request {number} of {}", code(repo)),
         }
     }
 }
@@ -368,6 +373,16 @@ pub enum Answer {
     /// **A held merge that left `base`'s merge queue or train without merging** (#9920), and was
     /// `closed` too where it was.
     LeftQueue { base: String, closed: bool },
+    /// **A merge that went without the person left the merge queue without merging** (#10664), at
+    /// `head`. `vouched`: it went on a chat's vouch. `again`: it is open at that head still.
+    LetGoByTheQueue {
+        head: String,
+        vouched: bool,
+        again: bool,
+    },
+    /// **A merge that went without the person was said not ready while it is in the merge queue**
+    /// (#10670), at `head`.
+    SaidNotReady { head: String },
     /// **A held merge purlis no longer watches in `base`'s merge queue or train** (#9920): the
     /// person pressed Stop waiting, as the forge did not say where it stood, so the chat is told
     /// nothing more of it.
@@ -598,6 +613,12 @@ impl Outcome {
                 if *closed { "Closed, and left" } else { "Left" },
                 code(base)
             ),
+            Answer::LetGoByTheQueue {
+                head,
+                vouched,
+                again,
+            } => crate::forge::mergeending::let_go_said(head, *vouched, *again),
+            Answer::SaidNotReady { head } => crate::forge::mergeending::said_not_ready(head),
             Answer::NoLongerWatched { base } => format!(
                 "No longer watched in {}'s merge queue: the person stopped waiting for the forge \
                  to say where it stands, so purlis tells you nothing more of it — check on the \
@@ -655,7 +676,12 @@ impl Outcome {
                                     they're back."
                 .to_owned(),
         };
-        format!("⬢ purlis: {} — {answered}", self.about.named())
+        // One sentence of its own, not an Ask's answer.
+        let joined = match self.about {
+            About::CarriedMerge { .. } => " ",
+            _ => " — ",
+        };
+        format!("⬢ purlis: {}{joined}{answered}", self.about.named())
     }
 }
 

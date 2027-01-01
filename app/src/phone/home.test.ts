@@ -44,7 +44,7 @@ type Frame = {
   change?: {
     moved: { finished?: Finished; marks?: Marks; chat?: Chat; ask?: Ask; projects?: Project[] };
   };
-  screen?: { screen: { shown?: Screen } };
+  screen?: { screen: { shown?: Screen; open_on_your_computer?: object } };
   conversation?: { shown: { start?: Conversation; moved?: Conversation } };
   read_answer?: { read: { shown?: Shown } & Record<string, unknown> };
 };
@@ -70,6 +70,7 @@ const SNAPSHOT: Required<Record<keyof Snapshot, true>> = {
   marks: true,
   projects: true,
   home_name: true,
+  approves: true,
 };
 const CHAT: Required<Record<keyof Chat, true>> = {
   chat: true,
@@ -146,7 +147,7 @@ describe("the client protocol's recorded frames", () => {
 
   it("hold a snapshot and every kind of outcome", () => {
     expect(snapshots.length).toBeGreaterThan(0);
-    expect(new Set(acted.map((one) => Object.keys(one.outcome)[0])).size).toBe(8);
+    expect(new Set(acted.map((one) => Object.keys(one.outcome)[0])).size).toBe(9);
   });
 
   it("hold no field of a snapshot, a chat or an ask the phone does not know", () => {
@@ -290,9 +291,12 @@ describe("the client protocol's recorded frames", () => {
       "shown",
       "too_large",
     ]);
-    for (const frame of frames)
-      if (frame.read_answer?.read.open_on_your_computer !== undefined)
-        expect(Object.keys(frame.read_answer.read.open_on_your_computer as object)).toEqual([]);
+    // And of a chat from before, on a read and on a screen, only that it is.
+    for (const [on, said] of [
+      ["a read", frames.flatMap((frame) => frame.read_answer?.read.open_on_your_computer ?? [])],
+      ["a screen", frames.flatMap((frame) => frame.screen?.screen.open_on_your_computer ?? [])],
+    ] as const)
+      expect(said, on).toEqual([{}, { from_before: true }, { waits: true }]);
   });
 
   it("say each outcome in words of its own, and that one was sent only where it was done", () => {

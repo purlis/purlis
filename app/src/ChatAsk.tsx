@@ -3,6 +3,7 @@
 
 import type { ReactNode } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
+import type { UsageDataScreen } from "./ui/gettingStuck";
 
 /**
  * **The question a chat Notice asks before it does what cannot be taken back** (NO-3): Forget
@@ -24,6 +25,7 @@ export function ChatAsk({
   onAnswer,
   onCancel,
   afterClose,
+  screen,
   children,
 }: {
   title: string;
@@ -46,6 +48,8 @@ export function ChatAsk({
   onCancel: () => void;
   /** Where the focus goes once the question has closed; back to what had it when not given. */
   afterClose?: () => void;
+  /** Its place on Usage data's list of screens (`ui/gettingStuck.ts`): none tells nothing. */
+  screen?: UsageDataScreen;
 }) {
   return (
     <AlertDialog
@@ -63,7 +67,8 @@ export function ChatAsk({
         </>
       }
       afterClose={afterClose}
-      cancel={{ isDisabled: busy }}
+      screen={screen}
+      cancel={{ unavailable: busy }}
       main={{
         children: answer,
         variant: "danger",

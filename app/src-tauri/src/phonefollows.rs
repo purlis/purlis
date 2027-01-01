@@ -64,6 +64,8 @@ pub(crate) trait Conversation {
     /// Whether the chat began its conversation in this run, so that a record from its start is all
     /// of it.
     fn began_here(&self) -> bool;
+    /// What the task `task`, kept as `name`, is named now.
+    fn task_named(&self, task: u32, name: String) -> String;
 }
 
 /// The conversation of the chat `chat` of a project, as the phone saw it. The project is let go of
@@ -85,7 +87,10 @@ impl Conversation for OfAChat<'_> {
         }
         crate::phonereads::not_read(held.chats(), self.chat, self.run).map(|read| match read {
             PhoneRead::Gone {} => PhoneConversation::Gone {},
-            _ => PhoneConversation::OpenOnYourComputer {},
+            PhoneRead::OpenOnYourComputer { waits, .. } => {
+                PhoneConversation::OpenOnYourComputer { waits }
+            }
+            _ => PhoneConversation::OpenOnYourComputer { waits: false },
         })
     }
 
@@ -109,6 +114,13 @@ impl Conversation for OfAChat<'_> {
         self.held
             .upgrade()
             .is_some_and(|held| held.chats().began_its_conversation_here(self.chat))
+    }
+
+    fn task_named(&self, task: u32, name: String) -> String {
+        match self.held.upgrade() {
+            Some(held) => crate::phonereads::task_named(held.chats(), task, name),
+            None => purlis_core::secrets::forphone::MASK.to_owned(),
+        }
     }
 }
 
@@ -290,8 +302,8 @@ fn follow_masked_by(
         epoch: since.epoch,
         count: since.count,
     });
-    // What was last sent was that the chat is only on the computer.
-    let mut withheld = false;
+    // Why the chat is only on the computer, where that was last sent.
+    let mut withheld: Option<PhoneConversation> = None;
     // A follow is always answered, if only by nothing having moved.
     let mut answered = false;
     let mut knew = seen::generation();
@@ -312,17 +324,14 @@ fn follow_masked_by(
             Woke::Moved => {}
             // A value no longer remembered moves it too, and tells nobody.
             Woke::Nothing if seen::generation() != knew => {}
-            Woke::Nothing => match conversation.why_not() {
-                Some(PhoneConversation::Gone {}) => {}
-                Some(_) if !withheld => {}
-                _ => {
-                    if asked.elapsed() >= ASKS_AGAIN && !following.waits_for_an_answer() {
-                        following.sends(sends, PhoneConversation::Unchanged {});
-                        asked = Instant::now();
-                    }
-                    continue;
+            Woke::Nothing if says_another(conversation.why_not().as_ref(), withheld.as_ref()) => {}
+            Woke::Nothing => {
+                if asked.elapsed() >= ASKS_AGAIN && !following.waits_for_an_answer() {
+                    following.sends(sends, PhoneConversation::Unchanged {});
+                    asked = Instant::now();
                 }
-            },
+                continue;
+            }
         }
         knew = seen::generation();
         let made = makes(conversation, at.as_ref(), mask, &|| {
@@ -338,35 +347,45 @@ fn follow_masked_by(
                 following.sends(sends, why);
                 return;
             }
-            if !withheld {
-                following.sends(sends, why);
-                (at, withheld, answered) = (None, true, true);
+            if withheld.as_ref() != Some(&why) {
+                following.sends(sends, why.clone());
+                (at, withheld, answered) = (None, Some(why), true);
                 asked = Instant::now();
             }
             continue;
         }
         match made {
             Made::Withheld => {
-                if !withheld {
-                    following.sends(sends, PhoneConversation::OpenOnYourComputer {});
+                let why = PhoneConversation::OpenOnYourComputer { waits: false };
+                if withheld.as_ref() != Some(&why) {
+                    following.sends(sends, why.clone());
                     asked = Instant::now();
                 }
                 // The phone holds nothing of it now.
-                (at, withheld, answered) = (None, true, true);
+                (at, withheld, answered) = (None, Some(why), true);
             }
             // It would take the place of nothing, and lose the batch the link has not taken.
             Made::Batch { starts: false, .. } if following.waits_for_an_answer() => {
                 following.note(|woken| woken.moved = true);
             }
-            Made::Batch { moved: false, .. } if answered && !withheld => {}
+            Made::Batch { moved: false, .. } if answered && withheld.is_none() => {}
             Made::Batch {
                 shown, at: then, ..
             } => {
                 following.sends(sends, shown);
-                (at, withheld, answered) = (then, false, true);
+                (at, withheld, answered) = (then, None, true);
                 asked = Instant::now();
             }
         }
+    }
+}
+
+/// Whether a phone that was last told `said` of a chat is to be told another thing, though nothing of the chat
+/// moved: `why` is why none of it is read now. One that waited is read as soon as nothing keeps it.
+fn says_another(why: Option<&PhoneConversation>, said: Option<&PhoneConversation>) -> bool {
+    match why {
+        Some(_) => why != said,
+        None => said == Some(&PhoneConversation::OpenOnYourComputer { waits: true }),
     }
 }
 
@@ -421,7 +440,7 @@ fn batch(conversation: &dyn Conversation, followed: turns::Followed) -> Made {
     let mut entries: Vec<PhoneEntry> = read
         .entries
         .into_iter()
-        .map(crate::phonereads::entry)
+        .map(|one| crate::phonereads::entry(one, &|task, name| conversation.task_named(task, name)))
         .collect();
     let cursor = cursor_told(&read.cursor);
     let moved = starts || !entries.is_empty();

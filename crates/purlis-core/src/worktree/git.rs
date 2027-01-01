@@ -2887,9 +2887,10 @@ pub fn run_network(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Ru
     run_network_with(dir, helper, args, Vec::new())
 }
 
-/// [`run_network`] with a deadline of the caller's own instead of [`NETWORK`]: for the one call
-/// that may rightly take longer, a fetch that fills an app-owned object cache for the first time
-/// (ADR 0128, amended 2026-11-23). Every other rule of [`run_network`] holds.
+/// [`run_network`] with a deadline of the caller's own instead of [`NETWORK`]: for a call that
+/// may rightly take longer, such as a fetch that fills an app-owned object cache for the first
+/// time (ADR 0128, amended 2026-11-23) or the full copy of a repo from a folder on this machine.
+/// Every other rule of [`run_network`] holds.
 pub fn run_network_within(
     dir: &Path,
     helper: Option<&str>,
@@ -2915,6 +2916,14 @@ pub struct OnLoan<'a> {
     pub called_off: &'a AtomicBool,
     pub lock: &'a std::fs::File,
 }
+
+/// **A fetch whose silence is counted says what arrives, however few objects it is** (#10494). git
+/// hands a pack of fewer than `fetch.unpackLimit` objects, a hundred unless told, to
+/// `unpack-objects`, which writes no progress to a pipe: a commit of twenty large pictures on a
+/// slow link was silent from its first byte to its last, and was stopped as stuck. Every other
+/// pack goes to `index-pack`, which writes about once a second while bytes come. The cost is that
+/// a small fetch leaves a small pack, where it left loose objects.
+const SAYS_WHAT_ARRIVES: [&str; 2] = ["fetch.unpackLimit=1", "transfer.unpackLimit=1"];
 
 /// What reads git's stderr as it is written: each chunk, as text. For the one fetch whose
 /// `--progress` lines say how far a first fill has got ([`run_network_stalling`]).
@@ -3109,6 +3118,9 @@ fn run_network_shaped(
         pass.extend(route.pass.iter().cloned());
     }
     config.extend(loopback_http(args).map(str::to_owned));
+    if stall.is_some() {
+        config.extend(SAYS_WHAT_ARRIVES.map(str::to_owned));
+    }
     if loan.is_some() {
         // A clean-up git leaves behind would keep the lock, and has no token. A dead transfer is
         // git's own to end where this process is no longer there to.

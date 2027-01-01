@@ -20,8 +20,9 @@
 //! person's own level of `off` is never taken at it.
 //!
 //! **Fail closed where the window would ask or hear.** A profile that is handed a key or a
-//! cloud's credentials is refused: credentials are read where the window starts its program and
-//! never pass in a launch. A confinement is started by the host as the program's own, and its
+//! cloud's credentials is refused but at its project's home ([`Beside::is_its_home`], #10618):
+//! credentials are read where the window starts its program or the home does, and never pass in a
+//! launch. A confinement is started by the host as the program's own, and its
 //! proxy asks nobody, unless the start named it to the window's link: then the window hears it
 //! and answers its asks (#2407). A person's opt-out is written in the host's event
 //! log under the start's own run before anything runs, or the start is refused. A first message
@@ -726,6 +727,18 @@ pub trait Beside {
     fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
         None
     }
+    /// **This machine, where it is a native host** (#10270): one that runs chats without a
+    /// container, whose chats are given the tools their project declares
+    /// ([`crate::sandbox::project_tools`]). `None` elsewhere: a container's image holds its tools.
+    fn native_host(&self) -> Option<crate::sandbox::Machine> {
+        None
+    }
+    /// **Whether this host is the home of the project the chat is in** (#10618, ADR 0134): only
+    /// there is a key or a cloud's credentials its profile hands its program read where no window
+    /// starts it, from this machine's own vaults. No other host reads any.
+    fn is_its_home(&self) -> bool {
+        false
+    }
     /// **Keeps `held` for as long as the chat's confinement** (#8734): its doors on a runner.
     /// Held before its confinement is started; a host that keeps nothing lets it go at once.
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
@@ -771,6 +784,9 @@ pub fn spec(
         }
         Some(launch) => {
             not_a_probe_with_a_clone(starting.start)?;
+            if beside.is_its_home() {
+                its_run_begins(starting);
+            }
             // A launch by its words is in no sandbox of this host's making: a shell alone, then.
             if starting.start.kind != ProgramKind::Shell {
                 // The nearer reason first: a pool that mints says so.
@@ -786,18 +802,136 @@ pub fn spec(
             )?;
             Ok(spec)
         }
-        None => {
-            let mut launch = compose(starting, kit, beside)?;
-            launch.reporting = starting.reporting.cloned();
-            launch.prompt_key = starting.prompt_key.cloned();
-            crate::chatspec::from_launch_here(&launch, starting.number, size)
-        }
+        None => spec_ready(starting, decided(starting)?, size, kit, beside),
     }
+}
+
+/// [`spec`] of a start with no launch, from what [`crate::start::ready`] decided for it: the
+/// seam [`compose_ready`] is for its launch.
+pub fn spec_ready(
+    starting: &Starting<'_>,
+    ready: crate::start::Ready,
+    size: Size,
+    kit: &Kit,
+    beside: &dyn Beside,
+) -> Result<Spec, String> {
+    // A Probe is no chat, and is handed none.
+    let home = beside.is_its_home() && starting.start.kind != ProgramKind::Probe;
+    if hands_credentials(&ready) && !home {
+        return Err(NOT_HANDED.into());
+    }
+    if home {
+        its_run_begins(starting);
+    }
+    let (mut launch, handed) = composed(starting, ready, kit, beside)?;
+    launch.reporting = starting.reporting.cloned();
+    launch.prompt_key = starting.prompt_key.cloned();
+    crate::chatspec::from_launch_here(&launch, starting.number, size)
+        .map(|spec| crate::chatspec::with_handed(spec, &handed))
+        .inspect_err(|_| {
+            if !handed.is_empty() {
+                did_not_start(starting.root, starting.number, starting.start);
+            }
+        })
+}
+
+/// **`start`, composed at its project's home as chat `number` of the project at `root`, did not
+/// start** (#10618): what it was handed is forgotten, and nothing an earlier run was, which the
+/// next start of the chat may draw again; and what a window handed with a launch of its own is that
+/// window's to forget ([`crate::secrets::handedto::did_not_begin`]).
+pub fn did_not_start(root: &Path, number: u32, start: &StartProgram) {
+    if let Some(chat) = start.program.as_deref() {
+        let failed = crate::secrets::handedto::Failed {
+            its_own: start.launch.is_none(),
+            // A launch says by itself whether it resumes, which is not read here.
+            goes_on: start.resume.is_some() || start.launch.is_some(),
+        };
+        crate::secrets::handedto::did_not_begin(root, number, chat, start.run.as_deref(), failed);
+    }
+}
+
+/// What is held for `starting`'s number is its run's from now on
+/// ([`crate::secrets::handedto::begins`]): said at its home alone, before anything is read for it.
+fn its_run_begins(starting: &Starting<'_>) {
+    if let Some(chat) = starting.start.program.as_deref() {
+        crate::secrets::handedto::begins(
+            starting.root,
+            starting.number,
+            chat,
+            starting.start.run.as_deref(),
+        );
+    }
+}
+
+/// **What the profile of the chat `starting` starts hands its program, read at its home**
+/// (#10618), under the vault's own rules for the `persona` it runs as, as the window reads it
+/// ([`crate::profilesignin::read_for_a_start`]). Asked once nothing else can refuse the start, and
+/// each value is known to mask before it is answered, so before its program exists; one that
+/// cannot be named is not handed.
+///
+/// Nobody is there to fill a missing one, so nothing is asked and the refusal says which it is.
+/// A home on a server with no desktop session has no keyring to read, and its own sealed store is
+/// #10608's: until then a key kept in a keyring is refused there, as any that cannot be read.
+///
+/// **Whether this is its home is asked again just before the read**: it may be a desktop's runner
+/// since the start began, or be unable to tell, and then it reads none. Whoever asked for the start
+/// is told what could not be read, and this machine's log why.
+fn handed_at_home(
+    starting: &Starting<'_>,
+    beside: &dyn Beside,
+    sign_in: Option<&crate::profilesignin::AtStart>,
+    persona: Option<&str>,
+) -> Result<crate::profilesignin::Handed, String> {
+    use crate::{profilesignin, secrets};
+    let Some(sign_in) = sign_in.filter(|sign_in| !sign_in.credentials.is_empty()) else {
+        return Ok(profilesignin::Handed::default());
+    };
+    if !beside.is_its_home() {
+        return Err(NOT_HANDED.into());
+    }
+    let (root, chat) = (starting.root, starting.start.program.as_deref());
+    let handed = profilesignin::read_for_a_start(root, persona, &sign_in.credentials, None)
+        .map_err(|why| {
+            let profile =
+                crate::shown::short(starting.start.profile.as_deref().unwrap_or_default());
+            tracing::warn!("purlis: profile '{profile}' could not be signed in: {why}");
+            let named: Vec<String> = sign_in
+                .credentials
+                .iter()
+                .map(|(variable, reference)| {
+                    format!(
+                        "{variable} ('{}' in vault '{}')",
+                        crate::shown::short(&reference.key),
+                        crate::shown::short(&reference.vault)
+                    )
+                })
+                .collect();
+            format!(
+                "profile '{profile}' could not be signed in on the machine that is this project's \
+                 home, so nothing was started: it hands its program {}, and not all of it could \
+                 be read there. That machine's log says why",
+                named.join(", ")
+            )
+        })?;
+    let run = starting.start.run.as_deref();
+    let remembered = handed.named(root, chat, run).and_then(|named| {
+        secrets::handedto::remember_known(root, starting.number, &named, handed.known())
+    });
+    remembered.map_err(|why| {
+        did_not_start(root, starting.number, starting.start);
+        secrets::brokered::not_named_said(&why)
+    })?;
+    Ok(handed)
 }
 
 /// **The launch the window would compose for `starting`**, which carries no launch of its own,
 /// or why it is not started, in a sentence (module docs).
 pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Result<Launch, String> {
+    compose_ready(starting, decided(starting)?, kit, beside)
+}
+
+/// What the core's start decides for `starting`, which carries no launch of its own.
+fn decided(starting: &Starting<'_>) -> Result<crate::start::Ready, String> {
     let (root, start) = (starting.root, starting.start);
     if !matches!(start.kind, ProgramKind::Harness | ProgramKind::Probe) {
         return Err(
@@ -865,15 +999,7 @@ pub fn compose(starting: &Starting<'_>, kit: &Kit, beside: &dyn Beside) -> Resul
     if ready.sandbox.is_none() && start.kind != ProgramKind::Probe {
         refused_where_a_token_is_near(start.kind)?;
     }
-    // Credentials are read where the window starts its program, and never pass in a launch.
-    if ready
-        .sign_in
-        .as_ref()
-        .is_some_and(|sign_in| !sign_in.credentials.is_empty())
-    {
-        return Err(NOT_HANDED.into());
-    }
-    compose_ready(starting, ready, kit, beside)
+    Ok(ready)
 }
 
 /// What a start with no sandbox is told on a runner told of the operator's mint port.
@@ -1455,6 +1581,15 @@ pub const NO_PROBE_BY_ITS_WORDS: &str = "a forge check is composed by the runner
 /// Why a start that is not a Probe is not started where it names a Probe's clone.
 pub const NOT_A_PROBE_WITH_A_CLONE: &str = purlis_session_protocol::probe::NOT_A_PROBE_WITH_A_CLONE;
 
+/// Whether the profile of the chat `ready` starts hands its program a key or a cloud's
+/// credentials.
+fn hands_credentials(ready: &crate::start::Ready) -> bool {
+    ready
+        .sign_in
+        .as_ref()
+        .is_some_and(|sign_in| !sign_in.credentials.is_empty())
+}
+
 /// [`compose`] from what [`crate::start::ready`] decided for it: the seam a test hands a sandbox
 /// compiled for another machine through.
 pub fn compose_ready(
@@ -1463,10 +1598,55 @@ pub fn compose_ready(
     kit: &Kit,
     beside: &dyn Beside,
 ) -> Result<Launch, String> {
+    // Credentials never pass in a launch.
+    if hands_credentials(&ready) {
+        return Err(NOT_HANDED.into());
+    }
+    composed(starting, ready, kit, beside).map(|(launch, _)| launch)
+}
+
+/// **A chat started with no window runs in the sandbox or is not started**, as one started from a phone
+/// is ([`crate::sandbox::decide_granted`]): one its project's home starts itself, and one started over
+/// any link but a window's, this machine's or its desktop's. Only who started it may choose otherwise.
+fn with_no_window_in_the_sandbox(
+    starting: &Starting<'_>,
+    ready: &crate::start::Ready,
+) -> Result<(), String> {
+    use purlis_session_protocol::auth::Scope;
+    let from_a_window = [Scope::LocalUi, Scope::RemoteLink]
+        .iter()
+        .any(|scope| scope.word() == starting.started_by);
+    if from_a_window || ready.sandbox.is_some() || starting.start.without_sandbox {
+        return Ok(());
+    }
+    let why =
+        ready
+            .floorless
+            .as_deref()
+            .map_or("purlis could not apply the sandbox here.", |why| {
+                why.strip_prefix("This chat runs with no sandbox: ")
+                    .unwrap_or(why)
+            });
+    Err(format!(
+        "A chat started with no window runs only in the sandbox: {} Nothing was started.",
+        why.trim_end()
+    ))
+}
+
+/// The launch of the chat `starting` starts, and, beside it, what its profile hands its program:
+/// its caller has checked that this host may read any.
+fn composed(
+    starting: &Starting<'_>,
+    ready: crate::start::Ready,
+    kit: &Kit,
+    beside: &dyn Beside,
+) -> Result<(Launch, crate::profilesignin::Handed), String> {
     let (root, start) = (starting.root, starting.start);
     if start.kind == ProgramKind::Probe {
-        return compose_probe(starting, ready, kit, beside);
+        return compose_probe(starting, ready, kit, beside)
+            .map(|launch| (launch, crate::profilesignin::Handed::default()));
     }
+    with_no_window_in_the_sandbox(starting, &ready)?;
     let cwd = ready.cwd.clone().unwrap_or_else(|| root.to_path_buf());
     let mut ready = told_first(ready, start.first_message.as_deref())?;
     ready.env.extend(studio_env_of(starting));
@@ -1491,6 +1671,13 @@ pub fn compose_ready(
         }
         None => None,
     };
+    // On a native host, the tools its project declares (#10270).
+    if let Some(machine) = beside.native_host() {
+        ready.sandbox = ready
+            .sandbox
+            .take()
+            .map(|applied| applied.with_project_tools(&machine, &cwd, &ready.program));
+    }
     let persona = persona_of(&ready.env, root);
     let sandbox = ready.sandbox.as_ref();
     // Whether the plane's skills reach it, read once: its desktop's word, where it says (SK-20b).
@@ -1651,6 +1838,16 @@ pub fn compose_ready(
                     purlis: applied.wrap_program(),
                 },
             )?;
+            // What is in its folders as it starts, before its program can change them, as the
+            // window records it for a chat of its own (#10542). A chat with no id can't be told of.
+            if let Some(id) = start.program.as_deref() {
+                crate::sandbox::arrived::looks::began(
+                    root,
+                    id,
+                    None,
+                    applied.arrived_watch(Some(&cwd), &crate::sandbox::Machine::this()),
+                );
+            }
             (line.program, line.args, line.env)
         }
         None => (ready.program.clone(), ready.command_line(hooks), Vec::new()),
@@ -1690,6 +1887,9 @@ pub fn compose_ready(
         Some(route) => route.first_on_path(env),
         None => env,
     };
+    // The last that can refuse it: nothing is read for a start that was not to be, and one its
+    // key refuses leaves no run behind.
+    let handed = handed_at_home(starting, beside, ready.sign_in.as_ref(), persona.as_deref())?;
     // The run this start begins, written before its program can send a line (ADR 0066), and the
     // new chat counted towards this machine's opt-out rate (ADR 0067 §7, ruling V78 d).
     if let Err(why) = begun(starting, &ready, persona.as_deref(), sandbox, beside) {
@@ -1729,7 +1929,7 @@ pub fn compose_ready(
     if let Some(id) = start.program.as_deref() {
         crate::hostedchats::record_place(root, starting.number, id, &cwd);
     }
-    Ok(Launch {
+    let launch = Launch {
         program,
         args,
         cwd: Some(cwd.display().to_string()),
@@ -1754,21 +1954,23 @@ pub fn compose_ready(
         // Given with its token, by the host that starts it ([`spec`]).
         prompt_key: None,
         pools_held: None,
-    })
+    };
+    Ok((launch, handed))
 }
 
 /// Why a start on a profile that hands its program a key or a cloud's credentials is not
-/// composed here.
+/// composed by a host that is not its project's home.
 pub const NOT_HANDED: &str = "this chat's profile hands its program a key or a cloud's \
                               credentials, which purlis reads only where the window starts a \
-                              chat; start it from the window";
+                              chat or on the machine that is its project's home; start it from \
+                              the window";
 
 /// `ready` with `told` as its first message, by the route its harness takes one
 /// ([`crate::handoff::first_message_argv`]), last on its line, and held to what a handoff's
 /// first message is held to ([`crate::handoff::bad_message`]). A harness with no such route is
 /// refused here, never started without it.
 pub fn told_first(
-    mut ready: crate::start::Ready,
+    ready: crate::start::Ready,
     told: Option<&str>,
 ) -> Result<crate::start::Ready, String> {
     let Some(told) = told else { return Ok(ready) };
@@ -1777,16 +1979,11 @@ pub fn told_first(
     if let Some(bad) = crate::handoff::bad_message(told) {
         return Err(bad.say());
     }
-    let words = ready
-        .harness
-        .and_then(|harness| crate::handoff::first_message_argv(harness.name(), told))
-        .ok_or_else(|| {
-            "this chat's harness takes no first message on its command line, so it was not \
-             started with one; start it without, then type it"
-                .to_owned()
-        })?;
-    ready.args.extend(words);
-    Ok(ready)
+    ready.told(told).map_err(|_| {
+        "this chat's harness takes no first message on its command line, so it was not \
+         started with one; start it without, then type it"
+            .to_owned()
+    })
 }
 
 /// The persona the chat runs as: the one its environment names, which the core's start put

@@ -909,8 +909,8 @@ fn kept_reach(reach: &BrowserReach) -> purlis_core::browserposture::Reach {
 /// **Which chats purlis has a record of, for the project at `root`** (#7190): the chats the record
 /// of open chats names, as it is on disk now (another window of the project writes it too), the
 /// chats that closed and keep their card ([`purlis_core::chatrecords`]), `back` (the chats this
-/// launch put back) and those `open_here`. A closed chat is a chat that exists: its Reopen starts
-/// it again under its id, and it finds its kept answer. `None` where either record cannot be
+/// launch put back), those the project's home started and those `open_here`. A closed chat is a chat that exists: its Reopen starts
+/// it again under its id, and it finds its kept answer. `None` where one of the records cannot be
 /// read: a record that does not read is never "no chats", and nothing is pruned on it.
 pub(crate) fn chats_that_exist<'a>(
     root: &Path,
@@ -923,6 +923,13 @@ pub(crate) fn chats_that_exist<'a>(
     }
     known.extend(
         purlis_core::chatrecords::every_strictly(root)?
+            .into_iter()
+            .map(|chat| chat.id),
+    );
+    // And those the project's home started, which no window may have recorded (#10618).
+    known.extend(
+        purlis_core::homechats::every(root)
+            .ok()?
             .into_iter()
             .map(|chat| chat.id),
     );
@@ -962,6 +969,16 @@ fn answer_of(posture: Posture) -> Option<purlis_core::browserposture::Answer> {
 pub fn person_will_drive(projects: &[Arc<crate::planes::Held>], program: &str) {
     for held in projects {
         held.browsers().no_longer_unused(program);
+    }
+}
+
+/// **The person took browser `program` over**, in whichever project its chat is, for Usage data
+/// (#10711). Not told by [`person_drove`], which a window that comes back calls too.
+pub fn person_took_over(projects: &[Arc<crate::planes::Held>], program: &str) {
+    for held in projects {
+        if held.browsers().chat_of(program).is_some() {
+            held.person_browsed(program);
+        }
     }
 }
 
@@ -4463,8 +4480,9 @@ fn reaches_said(address: &str, form: Option<&str>) -> String {
     }
 }
 
-/// The event the window hears a chat's browsers ended on, because the person narrowed its
-/// reach.
+/// The event the window hears a note for an open chat's tab on: that its browsers ended because the
+/// person narrowed its reach, which it is named for, or that a sign-in left it on an older runner of
+/// its pool (#10687).
 pub const ENDED: &str = "chat-browsers-ended";
 
 /// What a chat's tab says once its browsers ended because the person narrowed its reach.
@@ -4659,6 +4677,12 @@ pub fn answered(held: &crate::planes::Held, browse: &BrowseAsk, connection: u64)
         let chat = held.chats().id_of(browse.chat);
         held.login_grants()
             .answered(browse.chat, chat.as_deref(), persona.as_deref(), login, ran);
+    }
+    // A browser this chat used today, for Usage data (#10711): not a call that was refused.
+    if let Answer::Browsed { browser, .. } = &answer
+        && let Some((_, program)) = held.browsers().which(browse.chat, Some(browser))
+    {
+        held.a_chat_browsed(browse.chat, &program);
     }
     // The sites the browser held back wait in the registry (#2018).
     if let Answer::Browsed { browsed, .. } = &answer
@@ -5762,6 +5786,7 @@ pub fn allowed_always(
             level: sandbox::grant::Level::You.word().to_owned(),
             at,
             chat: held.chats().recorded_chat(session).map(|chat| chat.name),
+            rest: Default::default(),
         },
     ) {
         // The Allow stands, and is audited; only the Granted list's "when" is lost.
@@ -6169,6 +6194,7 @@ fn sites_kept(
                     level: level.word().to_owned(),
                     at,
                     chat: chat.clone(),
+                    rest: Default::default(),
                 },
             ) {
                 // The Allow stands, and is audited; only the Granted list's "when" is lost.
@@ -6666,4 +6692,4 @@ pub(crate) use takenback::{Back, Left, TakenBack, take_back_from};
 pub use takenback::{Note, Owner, take_back};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

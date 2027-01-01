@@ -210,6 +210,7 @@ fn allow_is_audited_kept_on_this_machine_and_never_written_to_the_registry() {
             level: "you".to_owned(),
             at: 42,
             chat: Some("steward 1".to_owned()),
+            rest: Default::default(),
         }]
     );
     assert_eq!(
@@ -251,6 +252,7 @@ fn the_allowed_chat_is_told_what_now_runs_and_a_tool_only_where_one_is_declared(
     let grant = sandbox::local::VaultGrant {
         vault: "devops".to_owned(),
         persona: "steward".to_owned(),
+        rest: Default::default(),
     };
     for (tooled, said) in [(false, TOLD_DEVOPS), (true, TOLD_DEVOPS_TOOLED)] {
         let told = told_allowed(&grant, tooled, &[]);
@@ -744,6 +746,7 @@ fn the_notice_says_what_became_of_the_line_and_the_line_is_one_paste_and_one_ent
     let grant = sandbox::local::VaultGrant {
         vault: "devops".to_owned(),
         persona: "steward".to_owned(),
+        rest: Default::default(),
     };
     let head = "Allowed. Chats opened as steward can use vault devops in this project on \
                 this machine.";
@@ -967,6 +970,7 @@ fn a_vault_allow_says_which_declared_tools_still_wait_on_their_own_allow() {
     let grant = sandbox::local::VaultGrant {
         vault: "devops".to_owned(),
         persona: "steward".to_owned(),
+        rest: Default::default(),
     };
     let waiting = ["kubectl".to_owned()];
     let said = allowed_said(&grant, Told::Sent, &waiting);

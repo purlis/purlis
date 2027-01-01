@@ -10,7 +10,7 @@ import "./theme/handed.testkit";
 import "@testing-library/jest-dom/vitest";
 import { toHaveValue } from "@testing-library/jest-dom/matchers";
 import { configure } from "@testing-library/react";
-import { afterEach, beforeEach, expect, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, vi } from "vitest";
 import { forgetKeptScopes } from "./chatsScope";
 import { forgetExtensionThemes } from "./Extensions";
 import { forgetEntering } from "./settings/entering";
@@ -21,6 +21,7 @@ import { forgetUnappliedRepos } from "./unappliedRepos";
 import { forgetPaneBands } from "./noticeSettle";
 import { letGoOfKeptTerminals } from "./keptTerminals";
 import { PANE_NOTICES } from "./paneNoticesPref";
+import { endAnnouncer, noAnnouncerOutlivesItsFile } from "./liveAnnouncer.testkit";
 import { forgetStandIn, whyNoPane } from "./storedLayoutGuard.testkit";
 import { isQuarantined } from "./quarantine.testkit";
 import { forgetTheReads } from "./reads";
@@ -38,6 +39,13 @@ vi.mock("@tauri-apps/api/mocks", async (original) => {
       mocks.mockIPC(watched(handler), options)) as typeof mocks.mockIPC,
   };
 });
+// **No announcer timer outlives its file** (#10916, `liveAnnouncer.testkit.ts`): React Aria's
+// announcer is ended after every test, and one started after the last fails the file that
+// started it. The first of the hooks here, because the last registered runs first: what a file's
+// own hooks unmount is gone by then.
+afterEach(endAnnouncer);
+afterAll(noAnnouncerOutlivesItsFile);
+
 // **The quarantine** (`ci/quarantine.toml`, ADR 0127): a test that flaked three times in seven
 // days is skipped by every run but the nightly's, until its fix removes its entry.
 beforeEach((context) => {
@@ -90,6 +98,20 @@ afterEach(() => {
 // `paneNotices.test.ts`, and the tests of the fold ask for it themselves
 // (`PaneNotices.window.test.tsx`, the bell's in `Notice.pane.test.tsx`).
 beforeEach(() => PANE_NOTICES.keep("expanded"));
+
+// **An event's time is on the page's clock** (#11194), `performance.now()`, as every browser's is:
+// jsdom reads the wall clock for it, which is another time origin, and the settle guards count a
+// press from its event's time (`pressBegan.ts`). Taken as the event is first asked, which is as it
+// is sent; a test that holds the page up gives its events their own (`pressMadeAt.testkit.ts`).
+const sentAt = new WeakMap<Event, number>();
+Object.defineProperty(Event.prototype, "timeStamp", {
+  configurable: true,
+  get(this: Event) {
+    const at = sentAt.get(this) ?? performance.now();
+    sentAt.set(this, at);
+    return at;
+  },
+});
 
 // jsdom's window is 1024px wide, the narrowest purlis supports, where the project rail hides
 // itself to leave the work its room (`railRoom.ts`, #3077). A test's window holds the rail beside

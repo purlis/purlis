@@ -359,10 +359,13 @@ pub type Ends = Arc<dyn Fn(u32, Exit) + Send + Sync>;
 /// down, and which are reconnected (#2496).
 pub type Reconnecting = Arc<dyn Fn(Vec<u32>, crate::reconnecting::Reconnection) + Send + Sync>;
 
-/// Told each skill run a runner's event log says started or ended, with the pool whose runner it
-/// is where the host knows it ([`SessionHost::when_skill_runs_heard`], #3084).
-pub type SkillRunsHeard =
-    Arc<dyn Fn(Option<&str>, &purlis_core::skilluse::relayed::Relayed) + Send + Sync>;
+/// Told each line of a runner's event log this window acts on, a skill run (#3084) or what a look
+/// found in a chat's folders there (#10542), with the pool whose runner it is where the host knows
+/// it ([`SessionHost::when_runner_lines_heard`]). Answers why, where the line was not kept: it is
+/// told again at the project's next hold.
+pub type RunnerLinesHeard = Arc<
+    dyn Fn(Option<&str>, &purlis_core::runnerlines::RunnerLine) -> Result<(), String> + Send + Sync,
+>;
 
 /// A view the UI has open, and the size the screen it opened on was drawn for.
 #[derive(Debug, Clone, Copy)]
@@ -385,6 +388,16 @@ pub struct Readiness {
     /// How long the program has written nothing (`purlis_core::session::Session::quiet_for`):
     /// when bytes last arrived, never what they were.
     pub quiet_for: std::time::Duration,
+}
+
+/// What a line typed only at an empty prompt came to ([`SessionHost::input_if_empty`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IfEmpty {
+    Typed,
+    /// The host kept it out: none of it was typed.
+    NotTyped,
+    /// This host can't be asked, and nothing was typed.
+    CannotAsk,
 }
 
 /// Runs the app's sessions, and is the only way anything above it reaches one.
@@ -511,6 +524,13 @@ pub trait SessionHost: Send + Sync {
         None
     }
 
+    /// **Has the host end the program it knows by `program`** ([`Self::program_of`], #2226), and
+    /// does not wait for it to. The chat stays open here: its end is heard as any program's is.
+    /// Nothing where the host runs it no more.
+    fn ends_program(&self, program: &str) {
+        let _ = program;
+    }
+
     /// **Whether the runner chat `id` runs on records its turns** (session protocol 1.78,
     /// #5427): they come back with its code, and one is undone there. False for a chat here,
     /// whose turns the window records itself, and for a runner too old to.
@@ -620,6 +640,19 @@ pub trait SessionHost: Send + Sync {
     /// of what this machine has but what came back from it.
     fn fetch_back_left(&self, workspace: &str, pool: &str) -> Vec<String> {
         self.fetch_back(workspace, pool)
+    }
+
+    /// **Asks the runner of `pool` to let go of the folders of `workspace` whose work this machine
+    /// has fetched** (#10328), after a fetch that settled. It decides on its own disk, and one from
+    /// before that request keeps them. Nothing, where chats run elsewhere.
+    fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+        let _ = (workspace, pool);
+    }
+
+    /// **A chat that ran on `pool` has ended for good, its close said** (#10328): what it committed
+    /// comes back now, and the folder it leaves is asked for with it. Returns at once.
+    fn chat_ended_on(&self, pool: &str) {
+        let _ = pool;
     }
 
     /// **Everything a chat's fresh runner `runner` (`<pool>/fresh-…`) has of `workspace` comes
@@ -762,6 +795,14 @@ pub trait SessionHost: Send + Sync {
         said(Err(purlis_core::dispatchplace::HostUnknown::LinkLost));
     }
 
+    /// **The chats of this project that hold a build slot or wait for one** (D4.2, #8207), by
+    /// number: a folder one stands in is being built in. `Err` where the host that keeps the slots
+    /// did not say, and every chat is then taken to build; none here, by default, where nothing
+    /// keeps slots.
+    fn building_in_a_slot(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
+
     /// **Where chat `number` stands in line for a build slot** (#9561): its place and how many
     /// builds wait in all, where a build of its waits in its host's pool. Asked only as a quiet
     /// note is about to be made, so a task queued for a slot is said to wait for one. None
@@ -784,6 +825,33 @@ pub trait SessionHost: Send + Sync {
     /// its UTF-8; a mouse report in the default encoding is bytes that are not text at all
     /// (charter#493).
     fn input(&self, id: u32, bytes: &[u8]) -> Result<(), String>;
+
+    /// [`Self::input`], with whose bytes they are, which a session host follows the chat's prompt
+    /// by (#10601). A host that follows none only types them, by default.
+    fn input_of(
+        &self,
+        id: u32,
+        whose: purlis_session_protocol::session::Whose,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let _ = whose;
+        self.input(id, bytes)
+    }
+
+    /// **Whether session `id`'s prompt is known to be empty by the host that types into it**, which
+    /// followed its keys from its start (#10601). A host that can't say answers no, by default.
+    fn prompt_is_empty(&self, id: u32) -> bool {
+        let _ = id;
+        false
+    }
+
+    /// **[`Self::input_of`] for a line of purlis's, only where the prompt is empty**, asked and typed
+    /// in one step by the host (#10601). `known_empty` says that the window knows of nothing there.
+    /// A host that can't be asked types nothing, by default.
+    fn input_if_empty(&self, id: u32, bytes: &[u8], known_empty: bool) -> Result<IfEmpty, String> {
+        let _ = (id, bytes, known_empty);
+        Ok(IfEmpty::CannotAsk)
+    }
 
     /// Gives a session's terminal, and the screen its views are drawn from, a new size. The
     /// program hears of it from its terminal, as it would in any other.
@@ -917,10 +985,11 @@ pub trait SessionHost: Send + Sync {
 
     /// **Tell `tell` each skill run a runner that keeps the project in its own checkout logs**
     /// (SK-20b, #3084): each start and end of one, as the runner's event log says it, with the
-    /// pool whose runner it is, so the window logs it in this machine's plane. Called off the
-    /// runtime. Never, where the project's chats run on this machine's disk: their runs are
-    /// logged in it already.
-    fn when_skill_runs_heard(&self, tell: SkillRunsHeard) {
+    /// pool whose runner it is, so the window logs it in this machine's plane; **and what that
+    /// runner's look found in a chat's folders** (#10542). Called off the runtime. Never, where
+    /// the project's chats run on this machine's disk: their runs are logged in it already, and
+    /// this window looks at their folders itself.
+    fn when_runner_lines_heard(&self, tell: RunnerLinesHeard) {
         let _ = tell;
     }
 
@@ -1490,7 +1559,8 @@ pub(crate) mod pretend {
     use purlis_core::session::Exit;
 
     use super::{
-        Ends, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching, Whole,
+        Ends, IfEmpty, NOT_COMPOSED_HERE, Named, Opening, Readiness, SessionHost, Sink, Watching,
+        Whole,
     };
 
     /// Deals numbers, remembers what it was asked to run, and ends a session when a test says
@@ -1519,6 +1589,14 @@ pub(crate) mod pretend {
         /// every other, and a close of it answers `Ok` (#8256).
         listed: Mutex<Vec<u32>>,
         typed: Mutex<Vec<(u32, Vec<u8>)>>,
+        /// Whether it names each program ([`Pretend::names_its_programs`]).
+        names_programs: std::sync::atomic::AtomicBool,
+        /// The programs it was asked to end by that name.
+        programs_ended: Mutex<Vec<String>>,
+        /// Whose each was said to be ([`SessionHost::input_of`]).
+        typed_by: Mutex<Vec<(u32, purlis_session_protocol::session::Whose)>>,
+        /// What it says every prompt holds, where it can be asked ([`Pretend::prompts_hold`]).
+        prompts_hold: Mutex<Option<purlis_session_protocol::session::PromptHolds>>,
         dealt: AtomicU32,
         ends: Mutex<Option<Ends>>,
         /// Why it starts nothing, while a test has it refuse ([`Pretend::refuses`]).
@@ -1542,6 +1620,10 @@ pub(crate) mod pretend {
         while_opening: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         /// Why it types nothing, while a test has it refuse input ([`Pretend::refuses_input`]).
         refusing_input: Mutex<Option<String>>,
+        /// Why it refuses the next thing typed, and that alone ([`Pretend::refuses_next_input`]).
+        refusing_next_input: Mutex<Option<String>>,
+        /// Whether it panics at the next thing typed ([`Pretend::panics_at_next_input`]).
+        panicking_at_next_input: AtomicBool,
         /// The numbers it starts nothing under, and why ([`Pretend::refuses_number`]).
         refusing_numbers: Mutex<Vec<(u32, String)>>,
         /// How long each start takes ([`Pretend::takes`]).
@@ -1627,6 +1709,11 @@ pub(crate) mod pretend {
         fetched: Mutex<Vec<(String, String)>>,
         /// Each chat whose commits it was asked to bring home while it runs (#9796).
         home_asked: Mutex<Vec<(u32, String)>>,
+        /// Each time it was asked for the folders whose work is fetched, by workspace and pool
+        /// (#10328).
+        folders_asked: Mutex<Vec<(String, String)>>,
+        /// Each pool a chat was said to have ended on (#10328).
+        ended_on: Mutex<Vec<String>>,
         /// Whether it says a fetch has finished since a chat's commit (#9796).
         has_fetched: AtomicBool,
         /// Why a fetch back fails, while a test says one does: a fresh runner's whole fetch too.
@@ -1674,6 +1761,8 @@ pub(crate) mod pretend {
         )>,
         /// The chats it says run on a pool's runner, and the pool ([`Pretend::runs_on_pool`]).
         pools: Mutex<Vec<(u32, String)>>,
+        /// The runner each chat's link reached ([`Pretend::reached_over`]).
+        reached: Mutex<Vec<(u32, String)>>,
         /// The chats whose runner records their turns (#5427).
         records_turns: Mutex<Vec<u32>>,
         /// Each undo asked of a runner, by its pool, and what it answers.
@@ -1701,6 +1790,11 @@ pub(crate) mod pretend {
         /// Says chat `id` runs on `pool`'s runner from now on (#2047), as a router does.
         pub fn runs_on_pool(&self, id: u32, pool: &str) {
             lock(&self.seen.pools).push((id, pool.to_owned()));
+        }
+
+        /// Says the link of chat `id` reached the runner `reached` (`<pool>/<runner>@<key>`).
+        pub fn reached_over(&self, id: u32, reached: &str) {
+            lock(&self.seen.reached).push((id, reached.to_owned()));
         }
 
         /// Says the runner chat `id` runs on records its turns (#5427).
@@ -1753,6 +1847,16 @@ pub(crate) mod pretend {
         /// Each chat, and its workspace, whose commits it was asked to bring home (#9796).
         pub fn home_asked(&self) -> Vec<(u32, String)> {
             lock(&self.seen.home_asked).clone()
+        }
+
+        /// Each workspace and pool it was asked for the fetched folders of (#10328).
+        pub fn folders_asked(&self) -> Vec<(String, String)> {
+            lock(&self.seen.folders_asked).clone()
+        }
+
+        /// Each pool a chat was said to have ended on (#10328).
+        pub fn ended_on(&self) -> Vec<String> {
+            lock(&self.seen.ended_on).clone()
         }
 
         /// Each fetch back fails with `why` from now on, or none where it is `None`.
@@ -2066,6 +2170,18 @@ pub(crate) mod pretend {
             *lock(&self.seen.refusing_input) = why.map(str::to_owned);
         }
 
+        /// Refuses the next thing typed with `why`, and takes what comes after it.
+        pub fn refuses_next_input(&self, why: &str) {
+            *lock(&self.seen.refusing_next_input) = Some(why.to_owned());
+        }
+
+        /// Panics at the next thing typed, and takes what comes after it.
+        pub fn panics_at_next_input(&self) {
+            self.seen
+                .panicking_at_next_input
+                .store(true, Ordering::SeqCst);
+        }
+
         /// Refuses a start asked for under `number` with `why`, and starts every other: what
         /// a launch meets when one chat's program will not start and the rest do.
         pub fn refuses_number(&self, number: u32, why: &str) {
@@ -2122,6 +2238,20 @@ pub(crate) mod pretend {
                 .iter()
                 .filter(|(to, _)| *to == id)
                 .map(|(_, bytes)| bytes.clone())
+                .collect()
+        }
+
+        /// What it says every prompt holds from now on; a host that can't be asked, for none.
+        pub fn prompts_hold(&self, holds: Option<purlis_session_protocol::session::PromptHolds>) {
+            *lock(&self.seen.prompts_hold) = holds;
+        }
+
+        /// Whose each write to session `id`'s terminal was said to be, in order.
+        pub fn typed_by(&self, id: u32) -> Vec<purlis_session_protocol::session::Whose> {
+            lock(&self.seen.typed_by)
+                .iter()
+                .filter(|(to, _)| *to == id)
+                .map(|(_, whose)| *whose)
                 .collect()
         }
 
@@ -2255,7 +2385,26 @@ pub(crate) mod pretend {
         }
     }
 
+    impl Pretend {
+        /// From now on it knows chat `id`'s program as `run-<id>`, as a session host knows one.
+        pub fn names_its_programs(&self) {
+            self.seen.names_programs.store(true, Ordering::SeqCst);
+        }
+
+        /// The programs it was asked to end by name ([`SessionHost::ends_program`]).
+        pub fn programs_ended(&self) -> Vec<String> {
+            lock(&self.seen.programs_ended).clone()
+        }
+    }
+
     impl SessionHost for Pretend {
+        fn program_of(&self, id: u32) -> Option<String> {
+            let names = self.seen.names_programs.load(Ordering::SeqCst);
+            (names && lock(&self.seen.listed).contains(&id)).then(|| format!("run-{id}"))
+        }
+        fn ends_program(&self, program: &str) {
+            lock(&self.seen.programs_ended).push(program.to_owned());
+        }
         fn confine(
             &self,
             plan: &purlis_core::sandbox::plan::Plan,
@@ -2453,6 +2602,12 @@ pub(crate) mod pretend {
         fn let_go_of_its_link(&self) {
             *lock(&self.seen.links_let_go) += 1;
         }
+        fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+            lock(&self.seen.folders_asked).push((workspace.to_owned(), pool.to_owned()));
+        }
+        fn chat_ended_on(&self, pool: &str) {
+            lock(&self.seen.ended_on).push(pool.to_owned());
+        }
         fn bring_home_soon(&self, id: u32, workspace: &str) {
             lock(&self.seen.home_asked).push((id, workspace.to_owned()));
         }
@@ -2475,6 +2630,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(chat, _)| *chat == id)
                 .map(|(_, pool)| pool.clone())
+        }
+        fn runner_reached_by(&self, id: u32) -> Option<String> {
+            lock(&self.seen.reached)
+                .iter()
+                .find(|(chat, _)| *chat == id)
+                .map(|(_, reached)| reached.clone())
         }
         fn records_turns_of(&self, id: u32) -> bool {
             lock(&self.seen.records_turns).contains(&id)
@@ -2502,9 +2663,52 @@ pub(crate) mod pretend {
             if let Some(why) = lock(&self.seen.refusing_input).clone() {
                 return Err(why);
             }
+            if let Some(why) = lock(&self.seen.refusing_next_input).take() {
+                return Err(why);
+            }
+            assert!(
+                !self
+                    .seen
+                    .panicking_at_next_input
+                    .swap(false, Ordering::SeqCst),
+                "the pretend host was told to panic"
+            );
             self.reached(format!("typed {id} {}", String::from_utf8_lossy(bytes)));
             lock(&self.seen.typed).push((id, bytes.to_vec()));
             Ok(())
+        }
+        fn input_of(
+            &self,
+            id: u32,
+            whose: purlis_session_protocol::session::Whose,
+            bytes: &[u8],
+        ) -> Result<(), String> {
+            lock(&self.seen.typed_by).push((id, whose));
+            self.input(id, bytes)
+        }
+        fn prompt_is_empty(&self, _id: u32) -> bool {
+            use purlis_session_protocol::session::PromptHolds;
+            *lock(&self.seen.prompts_hold) == Some(PromptHolds::Nothing)
+        }
+        fn input_if_empty(
+            &self,
+            id: u32,
+            bytes: &[u8],
+            known_empty: bool,
+        ) -> Result<IfEmpty, String> {
+            use purlis_session_protocol::session::{PromptHolds, Whose};
+            let holds = *lock(&self.seen.prompts_hold);
+            let may = match holds {
+                None => return Ok(IfEmpty::CannotAsk),
+                Some(PromptHolds::Nothing) => true,
+                Some(PromptHolds::Something) => false,
+                Some(PromptHolds::NotKnown) => known_empty,
+            };
+            if !may {
+                return Ok(IfEmpty::NotTyped);
+            }
+            self.input_of(id, Whose::Purlis, bytes)
+                .map(|()| IfEmpty::Typed)
         }
         fn resize(&self, id: u32, size: Size) -> Result<(), String> {
             self.here(id)?;

@@ -53,15 +53,20 @@ mod asks;
 #[cfg(unix)]
 mod browsers;
 #[cfg(unix)]
+mod clearing;
+#[cfg(unix)]
 mod code;
 #[cfg(unix)]
 mod confining;
 #[cfg(unix)]
 mod connector;
 #[cfg(unix)]
+mod deciding;
+#[cfg(unix)]
 mod grading;
 #[cfg(unix)]
 mod hearing;
+mod home;
 mod hosting;
 #[cfg(unix)]
 mod hostrecord;
@@ -73,6 +78,8 @@ mod killswitch;
 mod lateness;
 #[cfg(unix)]
 mod lifetime;
+#[cfg(unix)]
+mod makingroom;
 #[cfg(unix)]
 mod ownlog;
 #[cfg(unix)]
@@ -104,6 +111,8 @@ pub use browsers::{
     NOT_DRIVING, NoBrowsers, NotActed, NotTaken, Screen, ScreenEnded, THUMBNAIL_EVERY,
 };
 #[cfg(unix)]
+pub use clearing::{ChatsHere, Clears, KNOWN_CHATS, KnownChat, NobodyHere, OpenHere};
+#[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
 pub use confining::{
@@ -114,12 +123,22 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
+pub use deciding::{
+    Asking, Decide, Decided, Decider, DecidesNothing, Hands, NOT_KNOWN_TO_START, ValueLine,
+};
+#[cfg(unix)]
+pub use hearing::{
+    AsksMoved, Channel, HandOn, HandedPrompt, Hear, HearsNothing, InABranchFolder, RunsOn,
+    TurnToUndo, WhenHeard,
+};
+#[cfg(unix)]
+pub use home::{ChatAtHome, Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
-    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, Run, Running, Save,
-    SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
+    HeldToForget, Hosting, Looked, NamedChat, Older, Poke, ReachOf, RouteAgain, RouteDoor,
+    RouteOpenedAgain, Run, Running, Save, SavesNothing, Saving, THE_HOME, Terminals, ToCompose,
+    ToSave, Working,
 };
 #[cfg(target_os = "linux")]
 pub use hosting::{Restarting, ToTakeOver};
@@ -129,6 +148,8 @@ pub use hostrecord::{HOST_RECORD, READ_AT_MOST, Started, this_boot};
 pub use killswitch::{KILL_SWITCH, NoStopsElsewhere, StopsElsewhere};
 #[cfg(unix)]
 pub use lifetime::GRACE;
+#[cfg(unix)]
+pub use makingroom::{MAKING_ROOM_WITHIN, Short};
 /// The session protocol this host speaks, for a binary's [`Compose`].
 #[cfg(unix)]
 pub use purlis_session_protocol as protocol;

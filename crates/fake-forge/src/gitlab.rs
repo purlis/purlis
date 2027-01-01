@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **GitLab mode: GitLab's REST for `group/proj` on gitlab.com** (spec-verified-forge §3.3, the
-//! machine-2 rows), with no GraphQL: a call to `gitlab.com/api/graphql` is an unknown row.
+//! machine-2 rows). Of GraphQL it answers one read, a merge request's head ([`graphql`]); any other
+//! call to `gitlab.com/api/graphql` is an unknown row.
 //!
 //! - The project by its URL-encoded path (`projects/group%2Fproj`) and by its id (`projects/42`);
 //!   any other project is GitLab's `404 Project Not Found`. `user` is tanuki.
+//! - Whether the project has a merge train ([`FakeForge::gitlab_merge_trains`]), left out of its
+//!   answer until a test says, as gitlab.com's Free tier leaves it out; and `metadata`, whose
+//!   `enterprise` is `true` until a test says otherwise ([`FakeForge::gitlab_enterprise`]). **Only
+//!   the answers are modelled**: a merge on a project with a train merges at once here.
 //! - Merge requests: create, read, list, update, `merge`, `pipelines`, `approvals` (with
 //!   `approve`, `unapprove` and `approval_state`) and `notes`, each numbered by an `iid` of the
 //!   project's own, apart from the pipelines' `iid`s.
@@ -62,6 +67,7 @@ use serde_json::{Value, json};
 use crate::{Change, FakeForge, RefEvent, Reply, git_ok};
 
 mod git;
+mod graphql;
 pub(crate) mod model;
 
 use model::{
@@ -330,6 +336,27 @@ impl FakeForge {
             };
             return Some(req.unmodelled(self).unwrap_or_else(|| answer(200, &me)));
         }
+        if below == "metadata" && method == "GET" {
+            let enterprise = self.model().gitlab.enterprise;
+            let metadata = json!({
+                "version": if enterprise { "19.4.0-ee" } else { "19.4.0" },
+                "revision": "c0ffee1234a",
+                "kas": {"enabled": false, "externalUrl": Value::Null, "version": Value::Null},
+                "enterprise": enterprise,
+            });
+            let req = Req {
+                path,
+                url,
+                method,
+                owner: String::new(),
+                rest: String::new(),
+                params,
+            };
+            return Some(
+                req.unmodelled(self)
+                    .unwrap_or_else(|| answer(200, &metadata)),
+            );
+        }
         if let Some(after) = below.strip_prefix("groups/") {
             return self.group_rest(method, path, url, after, params);
         }
@@ -530,13 +557,29 @@ impl FakeForge {
         self.model().gitlab.access_level = level;
     }
 
+    /// Sets what `group/proj`'s answer says of merge trains, its `merge_trains_enabled`: `None`,
+    /// the default, leaves the field out, as GitLab does on a tier that reports no trains and for
+    /// a token that may not read the project's settings.
+    pub fn gitlab_merge_trains(&self, says: Option<bool>) {
+        self.model().gitlab.merge_trains = says;
+    }
+
+    /// Sets whether the instance says it is the Enterprise Edition, the default, or the Community
+    /// Edition (`GET metadata`).
+    pub fn gitlab_enterprise(&self, enterprise: bool) {
+        self.model().gitlab.enterprise = enterprise;
+    }
+
     /// `GET projects/{id}`. `license=true` adds the project's licence, which the fake's has none
     /// of, as GitLab writes that; `with_custom_attributes` adds them only for an administrator,
     /// which the fake's user is not, so it changes nothing (`glab mr create` sends both, #8450).
     fn project(&self, req: &Req) -> Reply {
         let license = req.params.bool("license") == Some(true);
         req.params.bool("with_custom_attributes");
-        let level = self.model().gitlab.access_level;
+        let (level, merge_trains) = {
+            let model = self.model();
+            (model.gitlab.access_level, model.gitlab.merge_trains)
+        };
         let mut project = json!({
             "id": PROJECT_ID,
             "name": "proj",
@@ -567,6 +610,9 @@ impl FakeForge {
             "remove_source_branch_after_merge": false,
             "permissions": {"project_access": {"access_level": level, "notification_level": 3}, "group_access": Value::Null},
         });
+        if let Some(enabled) = merge_trains {
+            project["merge_trains_enabled"] = json!(enabled);
+        }
         if license {
             project["license_url"] = Value::Null;
             project["license"] = Value::Null;

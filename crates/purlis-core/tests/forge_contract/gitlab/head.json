@@ -13,7 +13,7 @@
       },
       "reply": {
         "code": 0,
-        "out": "{\"iid\": 12, \"state\": \"opened\", \"sha\": \"0123456789abcdef0123456789abcdef01234567\", \"target_branch\": \"main\", \"squash\": false, \"squash_on_merge\": true, \"title\": \"Add the parser\", \"author\": {\"username\": \"octo\"}}",
+        "out": "{\"iid\": 12, \"state\": \"opened\", \"sha\": \"0123456789abcdef0123456789abcdef01234567\", \"target_branch\": \"main\", \"source_branch\": \"feature\", \"source_project_id\": 1, \"target_project_id\": 1, \"squash\": false, \"squash_on_merge\": true, \"title\": \"Add the parser\", \"author\": {\"username\": \"octo\"}}",
         "err": ""
       }
     }

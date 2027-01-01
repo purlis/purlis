@@ -1289,8 +1289,9 @@ export type Doing = {
   openStudioChat: (session: number) => void;
   /** Ends the chat's work link, through `chat_work_unlink`; a refusal is the core's sentence. */
   unlinkWorkItem: (session: number) => Promise<Ran>;
-  /** Ends the chat, once the person has answered End… (`EndingChat`). */
-  endChat: (session: number) => void;
+  /** Ends the chat, once the person has answered End… (`EndingChat`), or says why the core did
+   *  not (#10931). */
+  endChat: (session: number) => Promise<Ran>;
   /** Each answers a `Ran`, because a pin can be refused: the stores are bounded, and
    *  "charter pins at most 32 projects — unpin one first" is a sentence the operator can act
    *  on and must therefore reach them. */
@@ -3938,7 +3939,7 @@ export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   putItBack: "folder_put_back (M4)",
   deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
   reveal: "folder_reveal over revealSaid (M4)",
-  startAnyway: "task_start_anyway (phase 4)",
+  startAnyway: "task_start_anyway (U9 draws it)",
   remove: "folders_preview / folders_apply (F2)",
   putAway: "folders_preview / folders_apply (phase 4)",
   clearBuildOutputs: "folders_preview / folders_apply (phase 4)",
@@ -4071,8 +4072,7 @@ export function perform(offer: Offer, doing: Doing): Ran | Promise<Ran> {
     case "unlinkWorkItem":
       return doing.unlinkWorkItem(does.session);
     case "endChat":
-      doing.endChat(does.session);
-      return DID;
+      return doing.endChat(does.session);
     case "pinTab":
       return doing.pinTab(does.tab, does.pinned);
     case "tileAll":

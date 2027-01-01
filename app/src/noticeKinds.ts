@@ -28,6 +28,7 @@ const SANDBOX_SETTING: NoticeKind = { one: "Sandbox setting", many: "Sandbox set
 export const NOTICE_KINDS: Readonly<Record<string, NoticeKind>> = {
   "clone-vouch": { one: "Clone made outside purlis", many: "Clones made outside purlis" },
   "stale-clone": { one: "Stale repo", many: "Stale repos" },
+  "disk-low": { one: "Low disk", many: "Low disks" },
   "forge-sign-in-replaces": {
     one: "Forge token lines replaced by sign-in",
     many: "Forge token lines replaced by sign-in",
@@ -35,6 +36,7 @@ export const NOTICE_KINDS: Readonly<Record<string, NoticeKind>> = {
   "forge-sign-in-needed": { one: "Forge sign-in needed", many: "Forge sign-ins needed" },
   "undeclared-program": { one: "Undeclared program", many: "Undeclared programs" },
   "memory-ended": { one: "Process ended for memory", many: "Processes ended for memory" },
+  "disk-full": { one: "Disk almost full", many: "Tasks on a full disk" },
   "pin-dormant": { one: "Dormant workspace", many: "Dormant workspaces" },
   "chat-resumed": REOPENED,
   "chat-guessed": REOPENED,

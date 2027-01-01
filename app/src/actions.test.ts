@@ -146,7 +146,10 @@ function doing(): Doing & { calls: string[] } {
     restartWithoutSandbox: note("restartWithoutSandbox"),
     restartInSandbox: note("restartInSandbox"),
     moveChat: note("moveChat"),
-    endChat: note("endChat"),
+    endChat: async (session) => {
+      note("endChat")(session);
+      return { ok: true };
+    },
     askPersona: note("askPersona"),
     useSkill: note("useSkill"),
     listLinks: note("listLinks"),
@@ -810,6 +813,7 @@ describe("the one list of actions", () => {
       "Your settings: Chats list",
       "Your settings: Attention",
       "Your settings: Reports",
+      "Your settings: Usage data",
       "Your settings: Diagnostics",
       "Your settings: This machine",
       "Your settings: Browsers",
@@ -2943,7 +2947,11 @@ describe("the palette at fifty chats", () => {
     // group and its Hibernate after, a setting's row. 1500 since G12a (#7208): the project's
     // Repo locks group and its lock row, a setting's row. 1501 since W6: Open work, for the
     // workspace in front. 1506 since #9759: Your settings: Phones, and its four settings' rows.
-    expect(offers).toHaveLength(1506);
+    // 1507 since #10682: Your settings: Diagnostics › Time typing, a setting's row.
+    // 1508 since #10585: Your settings: Phones › Older chats, a setting's row.
+    // 1514 since #10708: Your settings: Usage data, and its five settings' rows.
+    // 1515 since #10709: Your settings: Usage data › Weekly count, a setting's row.
+    expect(offers).toHaveLength(1515);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

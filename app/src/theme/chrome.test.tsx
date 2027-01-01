@@ -72,12 +72,18 @@ import { ForgeTokenSignIn } from "../ForgeTokenSignIn";
 import { UseApplication } from "../settings/oneLogin";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import { ReportConsentDialog, WhatReportsSend } from "../ReportConsent";
+import { PrivacyNoticeDialog } from "../PrivacyNotice";
+import { AskingDialog, UsageDataRow } from "../UsageDataQuestion";
+import { standIn as standInUsageData, standing, TERMS, USAGE_SAMPLE } from "../usageData.testkit";
 import { SentReports } from "../settings/SentReports";
+import { DeleteMyData } from "../settings/UsageDataRows";
 import { startAddingAPool } from "../pools";
 import { ReplaceRunner } from "../settings/PoolLimits";
 import { PairPhone } from "../settings/PairPhone";
 import { RemovePhone } from "../settings/phones";
-import { DiscardHeldRunner, RemovePool } from "../settings/pools";
+import { DiscardHeldRunner } from "../settings/DiscardHeldRunner";
+import { DiscardFoundConversations, RemoveOlderRunner } from "../settings/OlderRunners";
+import { RemovePool } from "../settings/pools";
 import { ForgetPoolDialog } from "../poolsetup/ForgetPool";
 import { LetRunnerGo } from "../KeptRunnerNotice";
 import { RemoveIdentity } from "../AgentIdentityTab";
@@ -86,6 +92,7 @@ import { RemoveProfile } from "../settings/profiles";
 import { StopKeepingTaskScreens } from "../settings/taskScreens";
 import { SpecimenDialog } from "../specimen/Specimen";
 import { LinkWorkItem } from "../LinkWorkItem";
+import { DialogEdge } from "../DialogEdges";
 import { LiveDialog } from "../LiveDialog";
 import { NewBranch } from "../NewBranch";
 import { NewPersona } from "../NewPersona";
@@ -1327,7 +1334,7 @@ const DIALOGS: Opened[] = [
               changed: false,
             },
           ]}
-          onEnd={nothing}
+          onEnd={() => undefined}
           onSmartClose={nothing}
           onCancel={nothing}
         />,
@@ -1432,6 +1439,8 @@ const DIALOGS: Opened[] = [
             paired_at: 1_797_000_000,
             last_seen: null,
             linked: false,
+            approves: null,
+            waiting_key: null,
           }}
           onCancel={nothing}
           onRemove={nothing}
@@ -1479,15 +1488,46 @@ const DIALOGS: Opened[] = [
   },
   {
     name: "discarding a held runner's conversations",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="first" onGoOn={nothing} onCancel={nothing} />,
       ),
   },
   {
+    name: "removing an older runner by hand (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <RemoveOlderRunner
+          pool="builds"
+          older={{
+            runner: "builds-old",
+            standing: { state: "draining", chats: 0 },
+            left: ["a stash in alpha"],
+          }}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
+    name: "removing an older runner whose home holds conversations, asked again (#10184)",
+    file: "settings/OlderRunners.tsx",
+    open: async () =>
+      render(
+        <DiscardFoundConversations
+          runner="builds-old"
+          work={false}
+          unread={null}
+          onGo={nothing}
+          onCancel={nothing}
+        />,
+      ),
+  },
+  {
     name: "discarding a held runner's conversations, asked again",
-    file: "settings/pools.tsx",
+    file: "settings/DiscardHeldRunner.tsx",
     open: async () =>
       render(
         <DiscardHeldRunner name="builds-old" ask="again" onGoOn={nothing} onCancel={nothing} />,
@@ -1572,6 +1612,18 @@ const DIALOGS: Opened[] = [
       render(<SentReports ids={{ id: "sent", labelledBy: "sent-label" }} />);
       fireEvent.click(await screen.findByRole("row", { name: /purlis panicked/ }));
       await screen.findByRole("dialog", { name: "purlis panicked at src/plane.rs:12:5" });
+    },
+  },
+  {
+    name: "what a request to delete usage data needs",
+    file: "settings/UsageDataRows.tsx",
+    open: async () => {
+      standInUsageData({ usage: standing("yes") });
+      render(<DeleteMyData ids={{ id: "delete", labelledBy: "delete-label" }} />);
+      const button = screen.getByRole("button", { name: "Delete my data…" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await screen.findByRole("dialog", { name: "Delete my data" });
     },
   },
   {
@@ -2008,6 +2060,23 @@ const DIALOGS: Opened[] = [
     name: "the ask about a chat mid-turn",
     file: "QuitWarning.tsx",
     open: async () => render(<MidTurn chats={[ENDING]} onWait={nothing} onRestart={nothing} />),
+  },
+  {
+    name: "what stands in for a dialog that could not be drawn",
+    file: "DialogEdges.tsx",
+    open: async () => {
+      // React says the error it caught on the console, by design.
+      const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const Broken = () => {
+        throw new Error("the dialog broke");
+      };
+      render(
+        <DialogEdge onClose={nothing}>
+          <Broken />
+        </DialogEdge>,
+      );
+      said.mockRestore();
+    },
   },
   {
     name: "the question a relaunch asks",
@@ -2492,6 +2561,8 @@ const DIALOGS: Opened[] = [
             below: ["web 7"],
             stopping: false,
             reported: false,
+            can_merge: null,
+            any_can_merge: null,
             session: 6,
             belowToo: false,
             busy: false,
@@ -2693,7 +2764,43 @@ const DIALOGS: Opened[] = [
       await userEvent.click(screen.getByRole("button", { name: "Undo turn 3…" }));
     },
   },
+  {
+    name: "the question about Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => askAboutUsageData(),
+  },
+  {
+    name: "the sample of Usage data (#10707)",
+    file: "UsageDataQuestion.tsx",
+    open: async () => {
+      askAboutUsageData();
+      await userEvent.click(screen.getByRole("button", { name: "See exactly what's sent…" }));
+      await screen.findByRole("dialog", { name: "What usage data sends" });
+    },
+  },
+  {
+    name: "the privacy notice (#10707)",
+    file: "PrivacyNotice.tsx",
+    open: async () => render(<PrivacyNoticeDialog onClose={nothing} />),
+  },
 ];
+
+/** The question about Usage data, of a build that has a recipient, with nothing answered. */
+function askAboutUsageData() {
+  const question = { asks: true, terms: TERMS, sample: USAGE_SAMPLE };
+  render(
+    <AskingDialog
+      title="Usage data"
+      question={question}
+      answered={false}
+      unanswered="Choose first"
+      onSave={nothing}
+      onNotNow={nothing}
+    >
+      <UsageDataRow terms={TERMS} value={null} onChange={nothing} />
+    </AskingDialog>,
+  );
+}
 
 /** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
 async function hostForge(press: string) {

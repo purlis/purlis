@@ -110,6 +110,12 @@ cargo run --manifest-path operator/Cargo.toml --release -- doctor
 It names the cluster it asked (your context and its API server), then checks, in order:
 
 - **Kubernetes 1.36 or later**, from the version the API server reports.
+- **Linux 6.12 or later on the nodes**, from each node's `status.nodeInfo.kernelVersion`. A
+  runner's container runs on its node's kernel, and purlis's sandbox needs Landlock version 6, so
+  every chat on a runner of an older node is refused. A cluster whose every node is older is a
+  finding. Where only some are, or where you may not list nodes, a `note:` line says so and
+  nothing is missing: a Pool can't choose its nodes, so move the older ones to a newer node image
+  or cordon them. Pool setup says the same on its Pool step, before a pool is made.
 - **Upstream agent-sandbox v1.0.6**: its four definitions, each serving `v1beta1`, and its
   controller, `agent-sandbox-system/agent-sandbox-controller`, running the release's image by
   its digest with a ready replica. The same release by its tag alone, or at another digest, is
@@ -128,13 +134,15 @@ It names the cluster it asked (your context and its API server), then checks, in
 
 It exits 1 when anything is missing and 0 when nothing is, so a script can gate the install on
 it. It only reads: it gets the version, the definitions and the controller's deployment, lists
-the namespaces that carry that label, and asks
+the nodes and the namespaces that carry that label, and asks
 the API server what you may do (`SelfSubjectAccessReview`), which the server answers and keeps
-nothing of. What you may not read, or may not ask, is a finding naming the right to ask for.
+nothing of. What you may not read, or may not ask, is a finding naming the right to ask for,
+the nodes aside.
 
 ```text
 ok: asked context kind-team, API server https://127.0.0.1:6443/
 ok: Kubernetes v1.36.4
+ok: Linux 6.12 or later on every node (1)
 ok: you may apply the install's cluster-scoped definitions
 missing: upstream agent-sandbox v1.0.6: not installed. Next: apply it, step 1 of the install: kubectl apply --server-side -k operator/vendor/agent-sandbox/v1.0.6.
 1 missing: install the cluster operator once doctor finds nothing missing
@@ -239,13 +247,44 @@ openssl genpkey -algorithm ed25519 |
 
 # 4. The operator, with its image named by digest: the `install/operator.yaml` of a run's
 #    `operator-image` artifact, which already names it, or this one with the image set.
-kubectl apply --server-side -f operator/deploy/operator.yaml
+#    With the version of purlis it is from, so that an older one leaves it as it is.
+sed -e 's|image: .*|image: ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>|' \
+  -e '/^kind: Deployment$/,/^spec:/s|^metadata:$|metadata:\
+  annotations:\
+    runners.purlis.dev/purlis-version: "<version>"|' \
+  operator/deploy/operator.yaml |
+  kubectl apply --server-side -f -
+```
+
+If step 4 says `kubectl-set` holds the image, it was set with `kubectl set image` before. Run that
+once more with the image you are applying, then step 4 again:
+
+```bash
 kubectl -n purlis-system set image deployment/purlis-cluster-operator \
   operator=ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>
 ```
 
 A build of your own, from [`operator/Dockerfile`](../operator/Dockerfile), is installed the
 same way, with its own repository and digest.
+
+### Updating the operator
+
+An operator from before #11150 refuses to vouch for a runner's pod that the cluster labels with
+its region and zone, and must be updated to one that accepts them. To update, run steps 2 and 4 of the plain
+manifests again, from a checkout of the version you are updating to, or press **Update the
+operator** in Pool setup, on Install. The running pools of the cluster share this operator.
+
+Pool setup installs the image its own release names (or a mirror's, under Options, with the same
+digest); a build that names none takes the image you give it. It offers the update where the
+operator that is there has another digest, and never applies it by itself. It tries the operator's
+manifest with `--dry-run=server` first, so a field somebody else holds stops it before anything
+changes, then applies the policies, the definitions and the operator, and waits until the same pod
+has stayed up for ten seconds.
+
+It writes the version of purlis that applied the operator on its Deployment, as the annotation
+`runners.purlis.dev/purlis-version`, and leaves an operator a newer purlis applied as it is. It
+also leaves alone one that its own install, or the plain manifests with `kubectl`, didn't put
+there, such as the chart's: whoever installed that one updates it.
 
 ## A pool and a claim
 
@@ -314,7 +353,7 @@ spec:
     desktop writes that condition's time in the annotation `runners.purlis.dev/run-again`, which
     you can do by hand too. **That start waits for the runner** (#4403), with the window at its
     usual *Starting…* and its Cancel, until the operator vouches for it, for at most the pool's
-    longest wait for that (`vouchWait`, 5 minutes unless raised); past it, it is refused as any
+    longest wait for that (`vouchWait`, 20 minutes unless changed); past it, it is refused as any
     start on a runner that is down, and the runner still comes back. **A dispatched task waits the
     same way** (#4415), with no second try and no Cancel. The `purlis dispatch` command stops
     listening sooner, so it can say it cannot tell yet whether the chat started; the chat is still
@@ -595,6 +634,22 @@ claimed. Two witnesses say which key that runner holds, and both must agree:
    shared folder, so it is left only in the session host's own. The operator looks at a
    vouched claim again every minute, and takes its statement away once it no longer holds.
 
+**The labels and annotations a runner's pod may carry** (#11092). The operator vouches for a pod
+that carries agent-sandbox's own labels and annotations (`agents.x-k8s.io/`) and exactly two labels
+a platform may set, each with a valid value that is not empty:
+
+- `topology.kubernetes.io/region`
+- `topology.kubernetes.io/zone`
+
+They say where the pod's node is: on a cluster whose nodes have them, such as Oracle's OKE, each pod
+carries them too. The operator
+doesn't compare their values with the node, and nothing of purlis's selects or trusts a pod by them.
+Any other label or annotation refuses the pod: the Claim's `KeyPublished` condition is `False` with
+the reason `NotVouched`, and its message names every label and annotation that was not accepted (the
+first eight of each, then how many more). A desktop adding the pool shows that message once the
+refusal has stood for a little over a minute, and offers no longer wait. Find what sets the label or annotation in your cluster, such as
+an admission webhook, and leave `purlis-runners-*` namespaces out of it.
+
 **Vouching is only as strong as the runner namespace is the requester's own.** Anyone who may
 exec into pods, make pods, or change the pool's objects in a runner namespace can reach its
 runners, read their keys, or pair with them first, whatever the statement says. The operator
@@ -608,7 +663,8 @@ kubeconfig's context for the cluster, the Pool's name and the operator key their
 them. Check its key compares that key with the one the Pool's status names, and shows it only
 where they are the same (#4495); nothing is pinned otherwise. Only Pool setup on the machine that
 made the signing key in that same setup, through the same context and in the same cluster, pins
-without a paste. Give your people the key from the signing key's own Secret, never from a Pool's
+without a paste. Where the context signs in with a program, the window shows that program first and
+reaches the cluster only once the person says yes to it. Give your people the key from the signing key's own Secret, never from a Pool's
 status, which is what their purlis checks it against:
 
 ```bash

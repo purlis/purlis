@@ -225,7 +225,7 @@ describe("a task question's quiz (#4565)", () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     await waitFor(() => expect(box).toHaveValue(""));
     expect(box).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
     await user.keyboard("{Enter}");
     expect(sent).toHaveLength(1);
   });

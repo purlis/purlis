@@ -57,6 +57,10 @@ pub enum Commits {
     /// ([`merged::holding`], #4500). The folder is finished; its branch is kept, as its commits
     /// have not reached its base (D9.1).
     InClosedRequestOnOrigin(u64),
+    /// Its branch is at the very commit the runner's desktop said it fetched, whatever its base
+    /// holds (#10328): only [`crate::sweep::Mode::Fetched`] reads a folder so, and its branch
+    /// goes with it.
+    Fetched,
 }
 
 impl Commits {
@@ -78,6 +82,7 @@ impl Commits {
             Self::InMergedRequest(number) => Some(format!(
                 "its commits are in pull request {number}, which merged"
             )),
+            Self::Fetched => Some("your computer has its commits".to_owned()),
             Self::InRequestMergedElsewhere(_)
             | Self::InClosedRequestOnOrigin(_)
             | Self::InHistory
@@ -501,6 +506,8 @@ impl Folder {
 pub struct Link {
     pub from: Folder,
     pub into: Folder,
+    /// Where it points, resolved: what a clearing of `into`'s build outputs keeps (R-239).
+    pub target: PathBuf,
 }
 
 /// The branch folders of a workspace, of every repo, as git lists them.
@@ -656,6 +663,7 @@ pub(crate) fn linked(
                 found.push(Link {
                     from: from.clone(),
                     into: into.clone(),
+                    target: target.clone(),
                 });
             }
         }
@@ -664,7 +672,7 @@ pub(crate) fn linked(
         unread.sort();
         return Err(std::mem::take(unread));
     }
-    found.sort_by(|a, b| (&a.from, &a.into).cmp(&(&b.from, &b.into)));
+    found.sort_by(|a, b| (&a.from, &a.into, &a.target).cmp(&(&b.from, &b.into, &b.target)));
     found.dedup();
     Ok(found)
 }

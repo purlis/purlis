@@ -33,7 +33,7 @@ use purlis_core::forge::credential::{
 use purlis_core::forge::held::{CredentialTokens, WorkflowTransports, held_forge};
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{PushGate, PushRead, PushVerdict};
-use purlis_core::forge::proxy::{ChatId, ForgeProxy, HeldSink};
+use purlis_core::forge::proxy::{ChatId, ForgeProxy, HeldSink, MergeHeldBy};
 use purlis_core::forge::route::HostScope;
 use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
@@ -683,6 +683,10 @@ impl HeldContext for ProjectContext {
     }
 
     fn merge(&self, chat: &ChatId, request: &Request) -> String {
+        self.merge_held_by(chat, request, None)
+    }
+
+    fn merge_held_by(&self, chat: &ChatId, request: &Request, why: Option<&MergeHeldBy>) -> String {
         let Some(session) = self.session(chat) else {
             return "purlis did not hold this merge: this chat is not open.".to_owned();
         };
@@ -699,7 +703,7 @@ impl HeldContext for ProjectContext {
             request: request.clone(),
             cwd: cwd.display().to_string(),
         };
-        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask))
+        crate::mergeholds::route_said(request, &crate::mergeholds::handed(&self.held, &ask, why))
     }
 
     /// **The chat's branch follows the commit the person's press published** (#8273), where it
@@ -1213,11 +1217,17 @@ pub(crate) fn context_in(
         cache_parent,
         Arc::downgrade(held),
     ));
+    put_in_place(held, &context);
+    context
+}
+
+/// `context` is what project `held`'s held acts read from now on, a held CI-file push's second
+/// sign-in too.
+fn put_in_place(held: &Held, context: &Arc<ProjectContext>) {
     held.held_acts().set_context(context.clone());
     let reads = context.clone();
     held.held_acts()
         .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
-    context
 }
 
 /// **What waits of the merge of request `number` of `repo` on the forge at `host` and `port`, in
@@ -1235,10 +1245,82 @@ pub(crate) fn merge_waits_in(
     number: u64,
 ) -> Option<purlis_core::forge::proxy::MergeWaits> {
     match planes.held_at(project) {
-        Some(held) => crate::mergeholds::waits_in(&*held, host, port, repo, number),
+        Some(held) => {
+            let unread = held.merge_holds().list_is_unread();
+            let waits = crate::mergeholds::waits_in(&*held, host, port, repo, number);
+            // A list read again after the person repaired it is watched from here on (#11212).
+            if unread {
+                crate::mergeholds::opened(&Arc::downgrade(&held));
+            }
+            waits
+        }
         None => planes.queued_merges().and_then(|store| {
             crate::mergeholds::kept_queued(store, project, host, port, repo, number)
         }),
+    }
+}
+
+/// What waits on commit `oid` of `repo` on the forge at `host` and `port`, in the project at
+/// `project` (#10670), as [`merge_waits_in`] reads what waits on a request. A list read again after
+/// the person repaired it is watched from here on.
+pub(crate) fn head_waits_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> Option<purlis_core::forge::proxy::HeadWaits> {
+    let Some(held) = planes.held_at(project) else {
+        return planes
+            .queued_merges()
+            .and_then(|store| crate::mergeholds::kept_head(store, project, host, port, repo, oid));
+    };
+    let unread = held.merge_holds().list_is_unread();
+    let waits = crate::mergeholds::head_waits_in(&*held, host, port, repo, oid);
+    if unread {
+        crate::mergeholds::opened(&Arc::downgrade(&held));
+    }
+    waits
+}
+
+/// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**, in the
+/// project at `project` (#11212), open or not: one that closes now may still list an enqueue (#11229).
+pub(crate) fn on_its_way_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> purlis_core::forge::proxy::OnItsWay {
+    planes
+        .moving_heads(project)
+        .on_its_way(host, port, repo, oid)
+}
+
+/// The file the project at `project` keeps its queued requests in.
+pub(crate) fn queue_list_in(planes: &crate::planes::Planes, project: &Path) -> Option<PathBuf> {
+    match planes.held_at(project) {
+        Some(held) => held.merge_holds().list(),
+        None => planes.queued_merges().map(|store| store.file(project)),
+    }
+}
+
+/// What the route of `chat` reads of it, in the project the app holds open as `held`, with who
+/// tells the person of its merges (#10662).
+pub(crate) fn floors_in(
+    held: Option<Arc<Held>>,
+    chat: &str,
+    chain: Option<&str>,
+) -> purlis_core::forge::mergestance::ChatFloors {
+    use purlis_core::forge::mergestance::ChatFloors;
+    ChatFloors {
+        teller: crate::carriedmerges::teller_of(held.as_ref()),
+        ..match &held {
+            Some(held) => held.chats().route_floors(chat, chain),
+            None => ChatFloors::fixed(chain),
+        }
     }
 }
 
@@ -1259,10 +1341,11 @@ impl HeldSinks for AppHeldSinks {
         chain: Option<&str>,
     ) -> purlis_core::forge::mergestance::ChatFloors {
         use tauri::Manager as _;
-        match self.app.state::<crate::planes::Planes>().held_at(project) {
-            Some(held) => held.chats().route_floors(chat, chain),
-            None => purlis_core::forge::mergestance::ChatFloors::fixed(chain),
-        }
+        floors_in(
+            self.app.state::<crate::planes::Planes>().held_at(project),
+            chat,
+            chain,
+        )
     }
 
     fn merge_waits(
@@ -1284,6 +1367,44 @@ impl HeldSinks for AppHeldSinks {
         )
     }
 
+    fn head_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        use tauri::Manager as _;
+        let planes = self.app.state::<crate::planes::Planes>();
+        head_waits_in(&planes, project, host, port, repo, oid)
+    }
+
+    fn on_its_way(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> purlis_core::forge::proxy::OnItsWay {
+        use tauri::Manager as _;
+        let planes = self.app.state::<crate::planes::Planes>();
+        on_its_way_in(&planes, project, host, port, repo, oid)
+    }
+
+    fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {
+        use tauri::Manager as _;
+        queue_list_in(&self.app.state::<crate::planes::Planes>(), project)
+    }
+
+    fn said_not_ready(&self, project: &Path, host: &str, repo: &str, request: u64, head: &str) {
+        use tauri::Manager as _;
+        if let Some(held) = self.app.state::<crate::planes::Planes>().held_at(project) {
+            crate::carriedmerges::said_not_ready(&held, host, repo, request, head);
+        }
+    }
+
     fn push_gate(
         &self,
         project: &Path,
@@ -1299,6 +1420,20 @@ impl HeldSinks for AppHeldSinks {
             cache_parent: self.cache_parent.clone(),
         }))
     }
+
+    fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        use tauri::Manager as _;
+        open_chats_in(&self.app.state::<crate::planes::Planes>(), project)
+    }
+}
+
+/// The chats `project` has open in `planes` now, those still to start again among them, as the
+/// next write of its record would hold them (#10660). `None` where it is not open there.
+fn open_chats_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+) -> Option<Vec<purlis_core::reopen::Chat>> {
+    Some(planes.held_at(project)?.chats().recorded_chats())
 }
 
 /// **The forge route's sink for project `held`'s held acts**, over its registry and the context
@@ -1399,3 +1534,6 @@ mod tests;
 
 #[cfg(test)]
 mod journey_j4;
+
+#[cfg(all(test, unix))]
+pub(crate) mod over_a_fake;

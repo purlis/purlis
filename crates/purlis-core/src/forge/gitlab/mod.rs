@@ -1182,6 +1182,11 @@ impl Requests for GitLab {
                 record["state"].as_str(),
                 Some("closed" | "merged" | "locked")
             ) && mergeable_of(&record) == super::pr::Mergeable::Conflicts,
+            from: super::pr::HeadBranch::of(
+                record["target_project_id"].as_u64(),
+                record["source_project_id"].as_u64(),
+                record["source_branch"].as_str(),
+            ),
         })
     }
 
@@ -2041,12 +2046,14 @@ impl Requests for GitLab {
                     .about(caller, &RepoRecord::addressed_by(path, Kind::GitLab))?
                     .visibility)
             })?;
-        let record = self.0.ask(caller, &call, &doing)?;
+        let record = self.0.ask_write(caller, &call, &doing)?;
         // A note's answer names no page of its own: it is the request's, at the note's anchor.
         match record["id"].as_u64() {
             Some(id) if !pr.url.is_empty() => Ok(format!("{}#note_{id}", pr.url)),
             Some(_) => Ok(pr.url.clone()),
-            None => Err(ForgeError::new(format!("{doing}: the answer named no id"))),
+            None => Err(ForgeError::unconfirmed(format!(
+                "{doing}: the answer named no id"
+            ))),
         }
     }
 }
@@ -2188,11 +2195,9 @@ impl GitLab {
     /// only, and only in the Enterprise Edition). Any other instance stays unknown: gitlab.com's
     /// Free tier says it is the Enterprise Edition, and its requests are landed by a person.
     fn train_of(&self, caller: &Caller, settings: &Value) -> Option<bool> {
-        merge_train(settings).or_else(|| {
-            let community = self
-                .instance(caller)
-                .is_ok_and(|instance| instance.enterprise == Some(false));
-            community.then_some(false)
+        train_in(settings, None).or_else(|| {
+            let instance = self.0.probe(caller, "metadata").ok()?;
+            train_in(settings, Some(&instance))
         })
     }
 
@@ -2326,6 +2331,19 @@ fn merge_train(settings: &Value) -> Option<bool> {
     settings["merge_trains_enabled"].as_bool()
 }
 
+/// **Whether a GitLab repo lands through a merge train, by all GitLab said**: its project answer
+/// `settings` ([`merge_train`]), or, where that leaves the field out, `false` where `instance`, the
+/// answer to `GET metadata`, says it is the Community Edition, which has no merge trains. `None`,
+/// a train that may be there, for any other instance and for one that did not answer.
+pub(super) fn train_in(settings: &Value, instance: Option<&Value>) -> Option<bool> {
+    merge_train(settings).or_else(|| {
+        let community = instance
+            .and_then(Instance::of)
+            .is_some_and(|instance| instance.enterprise == Some(false));
+        community.then_some(false)
+    })
+}
+
 /// What `doing` says when the repo does not say whether it has a merge train ([`merge_train`]).
 fn train_unknown(doing: &str) -> String {
     format!(
@@ -2355,3 +2373,7 @@ mod protects_tests;
 #[cfg(test)]
 #[path = "tests/status_tests.rs"]
 mod status_tests;
+
+#[cfg(test)]
+#[path = "tests/train_tests.rs"]
+mod train_tests;

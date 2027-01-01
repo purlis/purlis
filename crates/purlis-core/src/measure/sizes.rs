@@ -55,6 +55,10 @@ struct Entry {
     folder: Folder,
     #[serde(flatten)]
     sizes: FolderSizes,
+    /// Each build output's own bytes, by its path in the folder: absent in a file written before
+    /// a clearing read them (#8206), and measured again with the folder.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    outputs: BTreeMap<String, u64>,
 }
 
 /// The file as it is stored.
@@ -69,6 +73,8 @@ struct Stored {
 pub struct Sizes {
     dir: PathBuf,
     folders: BTreeMap<Folder, FolderSizes>,
+    /// Each measured build output's bytes, by its folder and its path in it.
+    outputs: BTreeMap<Folder, BTreeMap<String, u64>>,
 }
 
 impl Sizes {
@@ -82,15 +88,18 @@ impl Sizes {
     /// not this user's alone or does not read, since they are rebuilt by measuring.
     pub fn load(data: &Path, root: &Path) -> Sizes {
         let dir = Self::dir(data, root);
-        let folders = read(&dir.join(FILE))
-            .map(|file| {
-                file.folders
-                    .into_iter()
-                    .map(|entry| (entry.folder, entry.sizes))
-                    .collect()
-            })
-            .unwrap_or_default();
-        Sizes { dir, folders }
+        let mut sizes = Sizes {
+            dir,
+            ..Sizes::none()
+        };
+        for entry in read(&sizes.dir.join(FILE))
+            .map(|file| file.folders)
+            .unwrap_or_default()
+        {
+            sizes.set_outputs(&entry.folder, entry.outputs);
+            sizes.set(entry.folder, entry.sizes);
+        }
+        sizes
     }
 
     /// **Sizes kept in memory alone**, for a worker that keeps no file: [`Sizes::save`] is
@@ -99,6 +108,22 @@ impl Sizes {
         Sizes {
             dir: PathBuf::new(),
             folders: BTreeMap::new(),
+            outputs: BTreeMap::new(),
+        }
+    }
+
+    /// **What the build output at `path` in `folder` held when it was last measured**, in bytes:
+    /// what a clearing says it freed (#8206, C56). `None` where it was not measured.
+    pub fn output(&self, folder: &Folder, path: &str) -> Option<u64> {
+        self.outputs.get(folder)?.get(path).copied()
+    }
+
+    /// Keeps `outputs`, each measured build output's bytes by its path in `folder`, as its own.
+    pub fn set_outputs(&mut self, folder: &Folder, outputs: BTreeMap<String, u64>) {
+        if outputs.is_empty() {
+            self.outputs.remove(folder);
+        } else {
+            self.outputs.insert(folder.clone(), outputs);
         }
     }
 
@@ -115,6 +140,7 @@ impl Sizes {
     /// Forgets `folder`'s figures: it is gone.
     pub fn forget(&mut self, folder: &Folder) {
         self.folders.remove(folder);
+        self.outputs.remove(folder);
     }
 
     /// Marks `folder` as due to be measured again, keeping its figures until it is.
@@ -141,6 +167,8 @@ impl Sizes {
             };
             !matches!(path.symlink_metadata(), Err(why) if why.kind() == io::ErrorKind::NotFound)
         });
+        self.outputs
+            .retain(|folder, _| self.folders.contains_key(folder));
     }
 
     /// Writes the figures to the file, replacing it whole.
@@ -153,6 +181,7 @@ impl Sizes {
                 .map(|(folder, sizes)| Entry {
                     folder: folder.clone(),
                     sizes: *sizes,
+                    outputs: self.outputs.get(folder).cloned().unwrap_or_default(),
                 })
                 .collect(),
         };

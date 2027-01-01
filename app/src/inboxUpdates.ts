@@ -38,7 +38,7 @@
  * **Dismiss all and Mark all read act on updates alone** (I-10): no ask is ever answered in
  * bulk ({@link useInboxUpdates}).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "./here";
 import { onMergePressed } from "./asks";
 import { awaySaid } from "./AwayRefusals";
@@ -61,6 +61,7 @@ import { ROOT_UPDATE_REFUSED_SAID, type Noticed } from "./chatState";
 import { qualifierOf, shownOf } from "./finished";
 import { KEPT_FOR_MS } from "./inboxRules";
 import { finishedBucketOf } from "./taskBuckets";
+import { waitingOnRequest } from "./shownState";
 import type { SentDraft } from "./ReportDraftNotices";
 
 /** The time now, in ms: when the window first saw an update that has no time of its own. */
@@ -104,6 +105,7 @@ export const KIND_SAID: Record<UpdateKind, string> = {
   "turn-finished": "Turn finished",
   "chat-failed": "Chat failed",
   "merge-to-check": "Check a merge",
+  "merge-carried": "Merged without your press",
 };
 
 /**
@@ -139,6 +141,7 @@ const FROM: Record<UpdateKind, UpdateFrom> = {
   "turn-finished": "mine",
   "chat-failed": "mine",
   "merge-to-check": "mine",
+  "merge-carried": "mine",
 };
 
 /** The list an update of `kind` is listed in. */
@@ -184,11 +187,17 @@ export function reportSentUpdates(sent: readonly SentDraft[]): UpdateNoted[] {
  * says when it ended, in the count its row is in (`finishedBucketOf`), worded as the row
  * words it. A row with no time it ended is no update: nothing places it. Nor is one that ended
  * a day or more before `now`: it is past what is kept.
+ *
+ * **A task that waits on its request is one at its report** (#10654): its row finishes only with
+ * the request, which may be days later. It has the key its finished row will have, so the core
+ * keeps the one line for both while it keeps the first.
  */
 export function taskUpdates(
   finished: Iterable<FinishedTask>,
   nameOf: (session: number) => string,
   now: number,
+  /** The open chats: a task among them that waits on its request has reported. */
+  open: Iterable<Pick<OpenChat, "session" | "from">> = [],
 ): UpdateNoted[] {
   const out: UpdateNoted[] = [];
   for (const task of finished) {
@@ -205,7 +214,40 @@ export function taskUpdates(
       says: more === undefined ? `${task.name}: ${word}` : `${task.name}: ${word} · ${more}`,
     });
   }
+  for (const { session, from } of open) {
+    if (from?.task !== true || from.request == null || !from.waiting?.reported) continue;
+    const reported = Date.parse(from.waiting.reported);
+    if (Number.isNaN(reported) || now - reported >= KEPT_FOR_MS) continue;
+    out.push({
+      key: `task:${from.waiting.id}`,
+      kind: "task-done",
+      at: secondsOf(reported),
+      session: from.chat,
+      chain: [nameOf(from.chat)],
+      says: `${nameOf(session)}: ${waitingOnRequest(from.request).word}`,
+    });
+  }
   return out;
+}
+
+/** The requests the tasks of a chat that came back left open, and where they are merged (#10653). */
+function leftOpen(requests: NonNullable<OpenChat["requests_open"]>): string {
+  const byRepo = new Map<string | null, number[]>();
+  for (const { repo, request } of requests) {
+    byRepo.set(repo, [...(byRepo.get(repo) ?? []), request]);
+  }
+  const named = [...byRepo].map(([repo, numbers]) => {
+    const sorted = [...numbers].sort((one, other) => one - other);
+    const of = repo === null ? "" : ` of ${repo}`;
+    return `${sorted.length === 1 ? "request" : "requests"} ${inWords(sorted.map(String))}${of}`;
+  });
+  const them = requests.length === 1 ? "it" : "them";
+  return `Its tasks opened ${inWords(named)}: merge ${them} in the Review tab`;
+}
+
+/** `parts` as a sentence lists them: "12", "12 and 15", "12, 15 and 18". */
+function inWords(parts: readonly string[]): string {
+  return parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
 /**
@@ -216,16 +258,16 @@ export function resumeUpdates(chats: Iterable<OpenChat>, now: number): UpdateNot
   const out: UpdateNoted[] = [];
   for (const chat of chats) {
     if (chat.resumed === null && chat.fresh === null) continue;
+    const came =
+      chat.resumed !== null ? "Resumed its conversation" : `Came back as a new chat: ${chat.fresh}`;
+    const requests = chat.requests_open ?? [];
     out.push({
       key: `resumed:${chat.session}:${chat.resumed ?? `fresh:${chat.fresh}`}`,
       kind: "resumed",
       at: secondsOf(now),
       session: chat.session,
       chain: [chat.name],
-      says:
-        chat.resumed !== null
-          ? "Resumed its conversation"
-          : `Came back as a new chat: ${chat.fresh}`,
+      says: requests.length === 0 ? came : `${came}. ${leftOpen(requests)}`,
     });
   }
   return out;
@@ -525,17 +567,23 @@ export function useInboxUpdates(plane: PlaneId, derived: readonly UpdateNoted[])
     ask(plane, () => commands.noteInboxUpdates(plane, fresh));
   }, [plane, derived, ask]);
 
+  /** What the sources say now, read as a press settles them all: `settle` stays one function while
+   *  they move, so the standing lines handed it are not drawn again for each new update. */
+  const sayNow = useRef(derived);
+  useLayoutEffect(() => {
+    sayNow.current = derived;
+  }, [derived]);
   const settle = useCallback(
     (keys: readonly string[] | null, how: UpdateSettled) => {
+      const each = keys ?? sayNow.current.map((one) => one.key);
       setSettled((was) => {
         const now = new Map(was);
-        for (const key of keys ?? derived.map((one) => one.key))
-          if (now.get(key) !== "dismissed") now.set(key, how);
+        for (const key of each) if (now.get(key) !== "dismissed") now.set(key, how);
         return now;
       });
       ask(plane, () => commands.settleInboxUpdates(plane, keys === null ? null : [...keys], how));
     },
-    [plane, derived, ask],
+    [plane, ask],
   );
 
   const setAside = useCallback(

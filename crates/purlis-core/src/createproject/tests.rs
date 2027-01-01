@@ -622,3 +622,81 @@ fn a_first_commit_of_a_file_with_a_second_name_is_refused() {
         "the object store holds the file: {said}"
     );
 }
+
+/// #10710: what Usage data is told of a creation that was refused is a reason of its fixed list.
+#[test]
+fn each_refused_creation_is_told_as_a_blocked_step_with_its_reason() {
+    use crate::usagedata::blocked_on_this_thread;
+    let told = |reason| [Blocked::CreateProject(reason)];
+    let _ = blocked_on_this_thread();
+    for kind in BOTH {
+        for (scene, hands, reason) in [
+            (
+                "signed_out",
+                Fake::default(),
+                CreateProjectReason::NotSignedIn,
+            ),
+            (
+                "name_taken",
+                Fake::default(),
+                CreateProjectReason::NameTaken,
+            ),
+            // What the work on this machine says is no reason purlis knows.
+            (
+                "owners_only",
+                Fake::failing_at(Stage::Committing),
+                CreateProjectReason::Other,
+            ),
+        ] {
+            let (_dir, folder) = place();
+            let (answer, _, _) = run(kind, scene, &hands, &folder, None);
+            assert!(answer.is_err(), "{kind:?} {scene}");
+            assert_eq!(blocked_on_this_thread(), told(reason), "{kind:?} {scene}");
+        }
+
+        let (_dir, folder) = place();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+        let (answer, _, _) = run(kind, "owners_only", &Fake::default(), &folder, None);
+        assert!(answer.is_err());
+        assert_eq!(
+            blocked_on_this_thread(),
+            told(CreateProjectReason::FolderNotUsable)
+        );
+
+        // Neither one that is made nor one the person called off is blocked.
+        let (_dir, folder) = place();
+        let (answer, _, _) = run(kind, "made", &Fake::default(), &folder, None);
+        assert!(answer.is_ok(), "{answer:?}");
+        let (_dir, folder) = place();
+        let off_at = Some(Stage::Checking);
+        let (answer, _, _) = run(kind, "owners_only", &Fake::default(), &folder, off_at);
+        assert!(answer.is_ok(), "{answer:?}");
+        assert_eq!(blocked_on_this_thread(), []);
+    }
+}
+
+#[test]
+fn a_forges_refusal_has_the_reason_its_kind_is() {
+    let plan = plan(Kind::GitHub, Path::new("/unused"));
+    let reason = |failure, stage| {
+        forge_refused(&plan, &ForgeError::of(failure, "said".to_owned()), stage).reason
+    };
+    let making = Stage::CreatingRepo;
+    assert_eq!(
+        reason(Failure::Forbidden, making),
+        CreateProjectReason::NoAccess
+    );
+    assert_eq!(
+        reason(Failure::Transport, making),
+        CreateProjectReason::Unreachable
+    );
+    assert_eq!(
+        reason(Failure::Conflict, Stage::Checking),
+        CreateProjectReason::Other
+    );
+    assert_eq!(
+        reason(Failure::Unrecognised, making),
+        CreateProjectReason::Other
+    );
+}

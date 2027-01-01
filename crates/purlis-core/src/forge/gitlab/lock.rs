@@ -278,6 +278,8 @@ fn protection(
         rulesets,
         classic: Vec::new(),
         sign_in_can_bypass: None,
+        checks_bypassed: Vec::new(),
+        checks_bypass_unsaid: Vec::new(),
         ci: Some(ci),
         roles_only: !rules.is_empty() && !rules.iter().any(names_a_user_or_group),
         unread_group_rules: group,

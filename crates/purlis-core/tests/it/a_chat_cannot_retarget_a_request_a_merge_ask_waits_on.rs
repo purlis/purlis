@@ -190,6 +190,11 @@ fn a_retarget_of_a_queued_request_is_refused_in_words_for_the_queue() {
             Refusal::RetargetWhileQueueBeingRead,
             &["still checking", "queued", "try again shortly"][..],
         ),
+        (
+            MergeWaits::ListUnread,
+            Refusal::RetargetWhileListUnread,
+            &["can't read its list", "may be in it", "Only the person"][..],
+        ),
     ] {
         let (s, _) = scene_where(&[("acme/app", 7), ("group/proj", 3)], what);
         for out in [

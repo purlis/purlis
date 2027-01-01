@@ -123,11 +123,13 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
       });
   };
 
-  const waiting = step.at === "code" ? (step.now?.waiting ?? null) : null;
+  const phone = step.at === "code" ? (step.now?.waiting ?? null) : null;
+  const readsOnly = step.at === "code" && step.now?.reads_only === true;
   const used = step.at === "code" && step.text === null;
   return (
     <Dialog
       onClose={onClose}
+      screen="pair_phone"
       title="Pair a phone"
       subtitle="The phone will read this machine's Inbox and answer its chats' questions"
       cancel={step.at === "paired" ? false : undefined}
@@ -139,7 +141,8 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
             : {
                 children: "Pair phone",
                 variant: "grants",
-                isDisabled: waiting === null || number.length !== DIGITS,
+                // eslint-disable-next-line purlis/button-at-work -- `waiting` is the name of a phone that asks: what the press lacks
+                isDisabled: phone === null || number.length !== DIGITS,
                 "aria-disabled": sending || undefined,
                 "aria-busy": sending,
                 onPress: confirm,
@@ -168,17 +171,18 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
         </>
       )}
 
-      {used && waiting === null && (
+      {used && phone === null && (
         <p className="pending" role="status" aria-busy="true">
-          A phone scanned the code. Unlock it to go on…
+          A phone scanned the code. If it asks for Face ID or Touch ID, use it to go on…
         </p>
       )}
 
-      {waiting !== null && (
+      {phone !== null && (
         <>
           <p role="status">
-            <bdi>{waiting}</bdi> asks to be paired. Type the six digits it shows.
+            <bdi>{phone}</bdi> asks to be paired. Type the six digits it shows.
           </p>
+          {readsOnly && <p>This phone can read here, and can't approve.</p>}
           <TextField
             label="Number on the phone"
             inputMode="numeric"

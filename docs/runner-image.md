@@ -61,12 +61,11 @@ own, as long as it keeps the contract below.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and
-  the old runner keeps its chats until they end, then is removed, or is held with its home if it
-  stops during that. One that had stopped already, or whose container was removed outside
-  purlis, is held only where its home holds a chat's conversation, read by a short-lived
-  container of the new image with no network and the old home read-only; Devices then offers to
-  bring those conversations back to the new runner's home, at the same place there, or to
-  discard them. A sign-in is held by one
+  the old runner keeps its chats until they end, then is removed. Its chats' conversations are
+  copied to the new runner's home first, at the same place there, by a short-lived container of
+  the new image with no network and the old home read-only, whether the old runner runs, stopped
+  or had its container removed outside purlis (#10753). Where some can't be copied, the old runner
+  is held (#10737): Devices names their chats and why, and offers to try again or to discard them. A sign-in is held by one
   runner at a time: while the old runner has chats, a new chat on the new runner asks to sign
   in there. Once the old runner's last chat has ended, and before it is removed with its home
   volume, its profiles' sign-ins are carried to the new runner's home volume, on the Docker
@@ -209,6 +208,7 @@ It adds:
   this one.
 - **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
   **`curl`**.
+- **`unzip`**, which `tools/story-baselines-pull.mjs` unpacks a run's story pictures with.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
   its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package
@@ -221,6 +221,14 @@ project's clone, on that volume too. Each of these outlives the chat, so the sec
 project downloads and compiles only what changed. A chat reaches crates.io and the npm registry
 through its sandbox's *Toolchains* preset. The image needs nothing from `static.rust-lang.org`
 at run time.
+
+**An ended chat's build outputs are cleared** (#10748). The session host does it by itself, with no
+desktop linked. Once a chat is closed and its folder's build outputs (`target/`, `node_modules/`,
+`dist/`) are unused for an hour, they go. While the runner's disk is low, those of folders whose
+commits reached their base and of chats idle for an hour go too, the longest unused first, until
+there is room again. The folder, its branch and uncommitted work stay, and so do the caches above.
+A build still running in the background keeps its outputs. Each clearing is a line in the runner's
+event log. On an SSH host only the project copies in purlis's data home are looked at.
 
 **One download serves every chat of a project.** The project's chats share one `CARGO_HOME`, so
 what one downloads the others have. cargo holds its package-cache lock while it downloads and

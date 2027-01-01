@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use crate::harness::{Harness, SessionId};
 use crate::profiles::{self, Profile};
 use crate::reopen::{Fresh, Reopened};
+use crate::usagedata::{self, Blocked, Refusal, StartChatReason};
 
 /// What the operator picked, and what the record remembers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -229,6 +230,23 @@ impl Ready {
             .or_else(|| self.harness.map(Harness::declared))
     }
 
+    /// **This start with `message` as the chat's first**, by the route its harness takes one
+    /// ([`crate::handoff::first_message_argv`]): last on its line, since nothing may come after a
+    /// positional prompt. The start as it was, where its harness has no such route or it runs none:
+    /// whether it starts without the message or not at all is its caller's to say.
+    #[expect(clippy::result_large_err, reason = "the start itself, given back")]
+    pub fn told(mut self, message: &str) -> Result<Self, Self> {
+        let words = self
+            .harness
+            .and_then(|harness| crate::handoff::first_message_argv(harness.name(), message));
+        let Some(words) = words else {
+            return Err(self);
+        };
+        self.args.extend(words);
+        self.first_message = Some(message.to_owned());
+        Ok(self)
+    }
+
     /// Every argument after [`Self::program`], with `armed` — the arguments that arm the
     /// harness for this session alone ([`crate::harness::StateHooks`]) — in their place.
     ///
@@ -404,21 +422,41 @@ fn ready_given(
     )
 }
 
+/// Every way of readying a chat ends here, so a chat that cannot start is told to Usage data once,
+/// whichever one asked (#10710).
 fn ready_given_on(
+    start: &Start,
+    root: &Path,
+    declared: &crate::harness_declaration::Declarations,
+    on: (&crate::sandbox::Machine, Composed),
+    has: &dyn Fn(&str) -> bool,
+    launch: &(profiles::ProfileSet, profiles::IgnoreCheck),
+) -> Result<Ready, String> {
+    ready_or_why(start, root, declared, on, has, launch).map_err(|refused| {
+        if let Some(reason) = refused.reason {
+            usagedata::step_was_blocked(Blocked::StartChat(reason));
+        }
+        refused.said
+    })
+}
+
+/// [`ready_given_on`], with why a chat that cannot start cannot.
+fn ready_or_why(
     start: &Start,
     root: &Path,
     declared: &crate::harness_declaration::Declarations,
     (machine, composed): (&crate::sandbox::Machine, Composed),
     has: &dyn Fn(&str) -> bool,
     (set, check): &(profiles::ProfileSet, profiles::IgnoreCheck),
-) -> Result<Ready, String> {
+) -> Result<Ready, Refusal<Option<StartChatReason>>> {
     // Judged as the machine that composes the chat judges it: a runner, for one composed there.
     let on_a_runner = composed == Composed::OnARunner || machine.is_a_runner();
     let Some(name) = start.profile.as_deref() else {
         return Err(
             "this chat is not on a harness profile, so there is nothing to start it from — \
              pick one."
-                .to_owned(),
+                .to_owned()
+                .into(),
         );
     };
     let Some(profile) = set.get(name) else {
@@ -439,7 +477,8 @@ fn ready_given_on(
             crate::shown::short(name),
             refused,
             fix
-        ));
+        )
+        .into());
     };
     let persona = match start.persona.as_deref() {
         None => None,
@@ -452,7 +491,7 @@ fn ready_given_on(
         && let Some(why) =
             crate::personaverbs::chatstart::unenforced(root, &who, Harness::of_kind(&profile.kind))
     {
-        return Err(why);
+        return Err(why.into());
     }
 
     let here = start.cwd.clone().unwrap_or_else(|| root.to_path_buf());
@@ -474,8 +513,13 @@ fn ready_given_on(
         .collect();
     // The gate. Startable kind, ignored file, approved command — one call, so no caller can
     // start a chat past a check another caller makes.
-    if let Some(why) = crate::wiring::refusal_in(profile, root, declared) {
-        return Err(why);
+    match crate::wiring::stopped_in(profile, root, declared) {
+        None => {}
+        Some(crate::wiring::Stopped::CannotStart(why)) => return Err(why.into()),
+        // The window asks for the approval and starts it: no step that is blocked (#10710).
+        Some(crate::wiring::Stopped::NotApproved(said)) => {
+            return Err(Refusal { reason: None, said });
+        }
     }
     // And where `[policy] trust` let an unapproved command through, the person is told (Q329).
     notices.extend(crate::wiring::unapproved_notice(profile, root, declared));
@@ -505,7 +549,10 @@ fn ready_given_on(
         )
     {
         crate::profilestore::sign_in::waits_on(root, profile);
-        return Err(why);
+        return Err(Refusal {
+            reason: Some(StartChatReason::AgentNotSignedIn),
+            said: why,
+        });
     }
 
     let harness = Harness::of_kind(&profile.kind);
@@ -593,10 +640,12 @@ fn ready_given_on(
             // (D-1410e): neither reads as "the sandbox is off".
             let plane = crate::sandbox::Plane::read(root);
             if plane.missing() {
-                return Err(crate::sandbox::NotStarted::PlaneMissing.to_string());
+                return Err(crate::sandbox::NotStarted::PlaneMissing.to_string().into());
             }
             if plane.unreadable() {
-                return Err(crate::sandbox::NotStarted::PlaneUnreadable.to_string());
+                return Err(crate::sandbox::NotStarted::PlaneUnreadable
+                    .to_string()
+                    .into());
             }
             // A chat that came from a phone runs in a sandbox or not at all (#9914).
             if start.made.came_from_a_phone() && start.without_sandbox.is_none() {
@@ -604,7 +653,8 @@ fn ready_given_on(
                     "purlis cannot sandbox a {} chat yet.",
                     crate::shown::short(&profile.kind)
                 ))
-                .to_string());
+                .to_string()
+                .into());
             }
             // Its own sandbox, or the one an administrator's policy requires (D-1423-1).
             let locks = crate::sandbox::policy::Locks::of(root);
@@ -624,7 +674,8 @@ fn ready_given_on(
                         .opt_out_refused()
                         .filter(|_| !its_own)
                         .map_or_else(String::new, |policy| format!(" {policy}"))
-                ));
+                )
+                .into());
             }
             (None, None)
         }
@@ -649,7 +700,7 @@ fn ready_given_on(
         {
             crate::profilestore::sandbox_only::waits_on(root, harness);
         }
-        return Err(why);
+        return Err(why.into());
     }
     let (mut added, session, how) = match &declared {
         Some(declared) => declared_arguments(declared, profile, start),
@@ -665,7 +716,10 @@ fn ready_given_on(
     let mut argv = match pinned {
         Some(argv) => argv,
         None => crate::programs::resolve_argv(&profiles::expanded_command(profile, &home))
-            .map_err(|gone| format!("{} Nothing was started.", gone.said()))?,
+            .map_err(|gone| Refusal {
+                reason: Some(StartChatReason::AgentNotInstalled),
+                said: format!("{} Nothing was started.", gone.said()),
+            })?,
     };
     let mut program = argv.remove(0);
     // **A chat another chat asked for never runs asking nobody** (#1446): where `[policy] mode`
@@ -702,7 +756,8 @@ fn ready_given_on(
                     "Profile '{profile}' starts its harness with {named}, and a chat that came \
                      from your phone starts with its prompts on. Nothing was started. Start it on \
                      a profile that keeps them on."
-                ));
+                )
+                .into());
             }
             let whose = if phones {
                 "a chat that came from your phone"

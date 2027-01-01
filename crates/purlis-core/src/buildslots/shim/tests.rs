@@ -493,6 +493,87 @@ fn a_build_held_at_one_place_says_again_that_it_waits() {
     assert_eq!(still(&said), 0, "{said:#?}");
 }
 
+/// What a build that began to wait `ago` says as the host tells it its place, tells it the same
+/// place again, and sends it on narrow.
+fn said_after_waiting(ago: Duration) -> Vec<String> {
+    let now = Instant::now();
+    let mut told = Waited {
+        started: now.checked_sub(ago).unwrap(),
+        every: Duration::ZERO,
+        place: None,
+        said: now,
+    };
+    let (mine, mut host) = UnixStream::pair().unwrap();
+    for line in [
+        place_line(),
+        place_line(),
+        Said::Overflow { overflow: 2 }.line(),
+    ] {
+        host.write_all(&line).unwrap();
+    }
+    let mut said = Vec::new();
+    let within = (Duration::from_secs(5), Duration::from_secs(5));
+    let answered = answers(
+        mine,
+        Shape::of(12),
+        &mut told,
+        &mut |line| said.push(line.to_owned()),
+        within,
+    );
+    assert!(matches!(
+        answered,
+        Answered::Run(2, How::Overflow, None, Some(_))
+    ));
+    said
+}
+
+/// **Each line about a wait says how long the build really waited, and whether it hit the
+/// limit** (#10684): the narrow line always said 20 minutes, so a longer wait could not be seen.
+/// A build can go narrow before 20 minutes of its own, since the host counts from its chat's
+/// first unmet request: the line then says that it is the chat that hit the limit. The seconds
+/// are left out here, as a slow machine may add one.
+#[test]
+fn a_wait_is_said_as_long_as_it_was_and_whether_it_hit_the_limit() {
+    for (minutes, waiting, narrow) in [
+        (
+            3,
+            "20-minute limit not hit",
+            "its chat hit the 20-minute limit",
+        ),
+        (20, "20-minute limit hit", "20-minute limit hit"),
+        (47, "20-minute limit hit", "20-minute limit hit"),
+    ] {
+        let said = said_after_waiting(Duration::from_secs(minutes * 60));
+        let expected = [
+            (
+                format!(
+                    "purlis: waiting for a build slot: 1st in line, 3 of 3 slots held. Waited \
+                     {minutes}m "
+                ),
+                format!("s ({waiting}). Run long builds in the background."),
+            ),
+            (
+                format!("purlis: still waiting for a build slot after {minutes}m "),
+                format!(
+                    "s ({waiting}): 1st in line, 3 of 3 slots held. Past 20 minutes a build goes \
+                     on without a slot, 2 cores wide, as soon as fewer than 3 do."
+                ),
+            ),
+            (
+                format!("purlis: waited {minutes}m "),
+                format!("s for a build slot ({narrow}): building now, 2 cores wide"),
+            ),
+        ];
+        assert_eq!(said.len(), expected.len(), "{said:#?}");
+        for (line, (starts, ends)) in said.iter().zip(&expected) {
+            assert!(
+                line.starts_with(starts) && line.ends_with(ends),
+                "{line:?} is not {starts:?} … {ends:?}"
+            );
+        }
+    }
+}
+
 /// A build of `program` with `args`, in `temp`.
 fn a_build(temp: &Path, program: &str, args: &[&str], forwards_signals: bool) -> Build {
     Build {

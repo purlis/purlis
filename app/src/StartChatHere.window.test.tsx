@@ -33,8 +33,8 @@ const ALPHA = `${PLANE}/workspaces/alpha`;
 type Asked = { cmd: string; args: Record<string, unknown> };
 
 /** One workspace with one clone and one branch holding `README.md`; `refuse` is what the core
- *  says to a start, when it refuses it. */
-function core({ refuse }: { refuse?: string } = {}) {
+ *  says to a start, when it refuses it, and `holding` keeps its answer until it settles. */
+function core({ refuse, holding }: { refuse?: string; holding?: Promise<void> } = {}) {
   const asked: Asked[] = [];
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -87,7 +87,7 @@ function core({ refuse }: { refuse?: string } = {}) {
     if (cmd === "piece_file") return { kind: "text", text: "# svc\n\nnotes\n" };
     if (cmd === "start_chat_here") {
       if (refuse !== undefined) throw refuse;
-      return {
+      const started = {
         session: 7,
         name: "7",
         label: "About README.md",
@@ -96,6 +96,7 @@ function core({ refuse }: { refuse?: string } = {}) {
         text: "@README.md",
         copied: null,
       };
+      return holding === undefined ? started : holding.then(() => started);
     }
     if (cmd === "chat_states") return [];
     if (cmd === "chats_that_would_not_start") return [];
@@ -154,6 +155,25 @@ describe("Start a chat here, from a file's preview (#1151)", () => {
     );
     // Its tab opens, named for the file, as the row's start opens one.
     expect((await screen.findAllByText("About README.md")).length).toBeGreaterThan(0);
+  });
+
+  it("starts one chat when it is pressed again while the first starts (#10930)", async () => {
+    let letGo = () => {};
+    const holding = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    const asked = core({ holding });
+    render(<App />);
+
+    await startFromThePreview();
+    const start = screen.getByRole("button", { name: /^Start a chat here on README\.md/ });
+    await userEvent.click(start);
+
+    expect(starts(asked)).toHaveLength(1);
+    expect(start).toHaveAttribute("aria-busy", "true");
+    letGo();
+    expect((await screen.findAllByText("About README.md")).length).toBeGreaterThan(0);
+    expect(starts(asked)).toHaveLength(1);
   });
 
   it("says the core's refusal where the window says what an action answered", async () => {

@@ -103,6 +103,34 @@ impl From<&crate::tlsroute::Files> for TlsShown {
 pub struct Met {
     pub key: HostKey,
     pub known: Option<HostKey>,
+    /// Whether the person's own ssh marks the key met as revoked for the machine.
+    pub revoked: bool,
+    /// Whether the person's own ssh trusts an authority for the machine, which purlis can't
+    /// check the key met by.
+    pub authority: bool,
+}
+
+impl Met {
+    /// **Whether the person's ssh knows the machine by the key met**: it does, it knows another or
+    /// marks this one revoked, or it knows none (`None`).
+    #[must_use]
+    pub fn known_by_this_key(&self) -> Option<bool> {
+        if self.revoked {
+            return Some(false);
+        }
+        self.known.as_ref().map(|known| *known == self.key)
+    }
+
+    /// **Whether the person's ssh knows the machine only by a key of another type** than the one
+    /// met: no mismatch, and not a machine it knows by this key either.
+    #[must_use]
+    pub fn known_by_another_type(&self) -> bool {
+        !self.revoked
+            && self
+                .known
+                .as_ref()
+                .is_some_and(|known| known.algorithm() != self.key.algorithm())
+    }
 }
 
 /// A key, as Connect shows it.
@@ -207,7 +235,7 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
         }
         let (words, next) = said_with_next(finding);
         return (
-            Reading::attention(words, next),
+            Reading::attention(words, next).ending_with(last_line(finding)),
             machine,
             Some(cause(finding)),
         );
@@ -290,22 +318,8 @@ pub(super) fn reading(connect: &Connecting) -> (Reading, Machine, Option<&'stati
         );
     };
     machine.key = Some((&met.key).into());
-    machine.known = met.known.as_ref().map(|known| *known == met.key);
-    let finding = match machine.known {
-        Some(true) => format!(
-            "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
-             use this machine for the pool."
-        ),
-        Some(false) => format!(
-            "This is the key {host} shows, and your SSH knows a different one for {host}. Check \
-             it on {host} before you trust it: this happens when a machine is reinstalled, and \
-             can mean something else is answering in its place."
-        ),
-        None => format!(
-            "This is the key {host} shows. Check it on {host} before you trust it: run the \
-             command under See what this does there, and compare the two."
-        ),
-    };
+    machine.known = met.known_by_this_key();
+    let finding = key_says(met, &host);
     (
         Reading::to_do(
             finding,
@@ -358,7 +372,7 @@ fn reading_tls(connect: &Connecting) -> (Reading, Machine, Option<&'static str>)
         }
         let (words, next) = said_with_next(finding);
         return (
-            Reading::attention(words, next),
+            Reading::attention(words, next).ending_with(last_line(finding)),
             machine,
             Some(cause(finding)),
         );
@@ -496,6 +510,47 @@ pub(super) fn followed(connect: &Connecting) -> Option<super::Prefill> {
     })
 }
 
+/// **What is said of the key a first contact met**, by what the person's own ssh knows of `host`:
+/// for a pool with Docker and for one without.
+pub(super) fn key_says(met: &Met, host: &str) -> String {
+    match met.known_by_this_key() {
+        _ if met.revoked => revoked_said(host),
+        // Not a mismatch: a machine has a key of each type. Not a key its ssh knows either.
+        Some(false) if met.known_by_another_type() => format!(
+            "This is the key {host} shows. Your SSH knows {host} by a key of another type, not by \
+             this one, so it can't tell you whether this is the same machine. Check it on {host} \
+             before you trust it: run the command under See what this does there, and compare \
+             the two. It can also mean something else is answering in its place."
+        ),
+        Some(true) => format!(
+            "This is the key {host} shows, and your SSH already knows it for {host}. Trust it to \
+             use this machine for the pool."
+        ),
+        Some(false) => format!(
+            "This is the key {host} shows, and your SSH knows a different one for {host}. Check \
+             it on {host} before you trust it: this happens when a machine is reinstalled, and \
+             can mean something else is answering in its place."
+        ),
+        None if met.authority => format!(
+            "This is the key {host} shows. Your SSH trusts an authority for {host}, and purlis \
+             can't check this key by it. Check it on {host} before you trust it: run the command \
+             under See what this does there, and compare the two."
+        ),
+        None => format!(
+            "This is the key {host} shows. Check it on {host} before you trust it: run the \
+             command under See what this does there, and compare the two."
+        ),
+    }
+}
+
+/// What is said of a key the person's own ssh marks as revoked for `host`.
+fn revoked_said(host: &str) -> String {
+    format!(
+        "This is the key {host} shows, and your SSH marks it as revoked for {host}. Don't trust \
+         it unless you know why it was revoked: something else may be answering in its place."
+    )
+}
+
 /// **A made pool's machine, met again by Check and trust again** (#6270, ADR 0123 §3): the key it
 /// shows now beside the one trusted, and Trust this machine, which pins only what is confirmed.
 fn met_again(
@@ -505,7 +560,7 @@ fn met_again(
     met: &Met,
 ) -> (Reading, Machine, Option<&'static str>) {
     machine.key = Some((&met.key).into());
-    machine.known = met.known.as_ref().map(|known| *known == met.key);
+    machine.known = met.known_by_this_key();
     let (finding, does) = if met.key == pin.host_key {
         (
             format!(
@@ -530,6 +585,11 @@ fn met_again(
                  runs now, then checks that Docker answers there."
             ),
         )
+    };
+    let finding = if met.revoked {
+        revoked_said(host)
+    } else {
+        finding
     };
     (
         Reading::to_do(
@@ -611,7 +671,7 @@ const CONNECT_DOES: &str = "Reads the key the machine shows, and keeps nothing. 
 
 /// **Every word [`cause`] says**, each once: what a finding may be told by where its own words,
 /// which can name a host, a user or a path, may not go (#7865).
-pub const CAUSES: [&str; 26] = [
+pub const CAUSES: [&str; 27] = [
     "no-such-name",
     "no-answer",
     "not-ssh",
@@ -619,6 +679,7 @@ pub const CAUSES: [&str; 26] = [
     "not-met-through",
     "pool-pin-changed",
     "sign-in-refused",
+    "sign-in-late",
     "no-engine",
     "not-allowed",
     "engine-silent",
@@ -648,9 +709,11 @@ pub fn cause(finding: &Finding) -> &'static str {
         Finding::NoAnswer { .. } => "no-answer",
         Finding::NotSsh { .. } => "not-ssh",
         Finding::NotMet { .. } => "not-met",
-        Finding::NotMetThrough { .. } => "not-met-through",
+        // The same check: purlis couldn't meet the machine, and can't tell what stopped it.
+        Finding::NotMetThrough { .. } | Finding::KeyNotChecked { .. } => "not-met-through",
         Finding::KeyChanged { .. } => "pool-pin-changed",
         Finding::SignInRefused { .. } => "sign-in-refused",
+        Finding::SignInLate { .. } => "sign-in-late",
         Finding::NoEngine { .. } => "no-engine",
         Finding::NotAllowed { .. } => "not-allowed",
         Finding::EngineSilent { .. } => "engine-silent",
@@ -678,16 +741,22 @@ pub fn cause(finding: &Finding) -> &'static str {
 /// **What a finding says** (ADR 0123 §7's words), the same in the window and in `purlis pool`.
 #[must_use]
 pub fn said(finding: &Finding) -> String {
-    said_with_next(finding).0
+    said_and_next(finding).0
 }
 
 /// **What a finding says, and its one way on**, the same in the window and in `purlis pool
 /// doctor`.
 #[must_use]
 pub fn said_and_next(finding: &Finding) -> (String, Option<Action>) {
-    said_with_next(finding)
+    let (mut words, next) = said_with_next(finding);
+    if let Some(line) = last_line(finding) {
+        words.push('\n');
+        words.push_str(&line);
+    }
+    (words, next)
 }
 
+/// [`said_and_next`], less its [`last_line`].
 fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
     let again = |label: &str, does: &str| {
         Some(Action {
@@ -757,6 +826,15 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             ),
             check_again(),
         ),
+        Finding::KeyNotChecked { host, said } => (
+            format!(
+                "purlis couldn't sign in to {host}{}. It then couldn't read {host}'s key, so it \
+                 couldn't check that this is still the machine you trusted. Check that {host} is \
+                 on, and that your jump host or VPN is up if you use one, then check again.",
+                shown(said)
+            ),
+            check_again(),
+        ),
         Finding::KeyChanged {
             host, pinned, now, ..
         } => (
@@ -779,7 +857,18 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
         Finding::SignInRefused { host } => (
             format!(
                 "{host} didn't accept your sign-in. purlis signs in with your SSH agent and never \
-                 asks for a password. Add your key to the agent with `ssh-add`, then check again."
+                 asks for a password. Add your key to the agent with `ssh-add`, then check again. \
+                 If `ssh-add -l` in your terminal lists it already, purlis can't see an agent \
+                 only your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then \
+                 check again."
+            ),
+            check_again(),
+        ),
+        Finding::SignInLate { host } => (
+            format!(
+                "Signing in to {host} didn't finish within {} minutes. If your SSH agent or \
+                 security key asked you to approve it, check again and approve it there.",
+                crate::sshroute::SIGN_IN_WITHIN.as_secs() / 60
             ),
             check_again(),
         ),
@@ -800,11 +889,10 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             ),
             check_again(),
         ),
-        Finding::EngineSilent { host, said } => (
+        Finding::EngineSilent { host, .. } => (
             format!(
-                "Docker on {host} isn't answering yet{}. purlis keeps trying; if Docker isn't \
-                 running there, start it, then check again.",
-                shown(said)
+                "Docker on {host} isn't answering yet. purlis keeps trying; if Docker isn't \
+                 running there, start it, then check again."
             ),
             check_again(),
         ),
@@ -980,10 +1068,10 @@ fn said_with_next(finding: &Finding) -> (String, Option<Action>) {
             check_again(),
         ),
         Finding::KernelShort { host, short } => (kernel_short_said(host, short), check_again()),
-        Finding::ImageUnreachable { host, registry } => (
+        Finding::ImageUnreachable { host, registry, .. } => (
             format!(
                 "{host} couldn't download the runner image. Check that {host} can reach \
-                 {registry}, then check again."
+                 {registry} and may download the image from it, then check again."
             ),
             check_again(),
         ),
@@ -1064,13 +1152,52 @@ fn user_or_you(user: &str) -> String {
     }
 }
 
-fn shown(said: &str) -> String {
+pub(super) fn shown(said: &str) -> String {
     if said.trim().is_empty() {
         String::new()
     } else {
         // Its own closing full stop goes, so the sentence doesn't end ".).".
-        let said = crate::shown::short(said.trim());
+        let said = crate::shown::short(&crate::shown::without_userinfo(said.trim()));
         format!(" (it said: {})", said.trim_end_matches('.'))
+    }
+}
+
+/// **Why a run of `docker` gave nothing, as a line of its own**: what Docker said, marked as
+/// Docker's and less what every such refusal starts with, else what purlis says of a run that
+/// ended otherwise. It is one line whatever it holds, and nothing of purlis's comes after it on
+/// that line, so none of it can read as purlis's. It is given twice [`shown`]'s room: Docker names
+/// an image by its digest first, and why it was refused comes last.
+pub(super) fn docker_said(said: &str) -> Option<String> {
+    let said = said.trim();
+    let dockers = said
+        .strip_prefix("docker ")
+        .and_then(|ran| ran.split_once(" failed:"))
+        .filter(|(run, _)| !run.contains(' '))
+        .map(|(_, words)| words.trim());
+    let (by, words) = match dockers {
+        Some(words) => (
+            "Docker said",
+            words
+                .strip_prefix("Error response from daemon:")
+                .unwrap_or(words)
+                .trim(),
+        ),
+        None => ("Why", said),
+    };
+    let words = crate::shown::without_userinfo(words);
+    (!words.is_empty()).then(|| {
+        let words = crate::shown::readable(&words, 2 * crate::shown::DISPLAY_LIMIT);
+        format!("{by}: {words}")
+    })
+}
+
+/// The line of its own a finding ends with ([`docker_said`]), where it has one.
+fn last_line(finding: &Finding) -> Option<String> {
+    match finding {
+        Finding::ImageUnreachable { said, .. } | Finding::EngineSilent { said, .. } => {
+            docker_said(said)
+        }
+        _ => None,
     }
 }
 
@@ -1088,6 +1215,11 @@ fn beyond_the_refused_sign_in(said: &str) -> String {
 /// the person to compare, and the engine check, by hand.
 #[must_use]
 pub fn by_hand(route: Option<&str>) -> super::See {
+    by_hand_of(route, None)
+}
+
+/// [`by_hand`], naming the file of the key the machine showed, where one was met.
+fn by_hand_of(route: Option<&str>, met: Option<&HostKey>) -> super::See {
     if let Some(tcp) = route.filter(|route| crate::tlsroute::is_tcp(route)) {
         return by_hand_tls(tcp, None);
     }
@@ -1103,8 +1235,9 @@ pub fn by_hand(route: Option<&str>) -> super::See {
              only read."
         ),
         text: format!(
-            "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n\
+            "ssh-keygen -lf {}\n\
              docker -H {} info --format '{{{{.ID}}}}'",
+            met.map_or(crate::sshroute::ED25519_KEY_THERE, HostKey::file_there),
             crate::shellseg::shell_quote(&address)
         ),
     }
@@ -1309,7 +1442,7 @@ pub fn see(connect: &Connecting) -> super::See {
         .unwrap_or_else(
             || match route.filter(|route| crate::tlsroute::is_tcp(route)) {
                 Some(tcp) => by_hand_tls(tcp, connect.tls.as_ref()),
-                None => by_hand(route),
+                None => by_hand_of(route, connect.met.as_ref().map(|met| &met.key)),
             },
         )
 }
@@ -1431,6 +1564,13 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
             ),
             format!("ssh-add -l\nssh-add\n{to} -o BatchMode=yes true"),
         ),
+        Finding::KeyNotChecked { host, .. } | Finding::SignInLate { host } => see(
+            format!(
+                "This signs in to {host} as purlis does, never asking for a password, and prints \
+                 what SSH says as it goes, so you can see where it stops. It changes nothing there."
+            ),
+            format!("{to} -v -o BatchMode=yes true"),
+        ),
         Finding::NoEngine { host, .. } => see(
             format!(
                 "The first shows which of Docker's sockets {host} has. The second starts Docker \
@@ -1531,7 +1671,7 @@ fn see_of(finding: &Finding, connect: &Connecting) -> Option<super::See> {
             ),
             format!("{docker} system df\n{docker} image prune"),
         ),
-        Finding::ImageUnreachable { host, registry } => {
+        Finding::ImageUnreachable { host, registry, .. } => {
             let asked = format!("curl -sSI https://{registry}/v2/");
             if tls {
                 see(
@@ -1663,6 +1803,7 @@ pub fn trust_chosen_for(
     fingerprint: &str,
     image: Option<&crate::dockerpool::Image>,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let docker = &docker.recording_pulls_in(config);
     if crate::tlsroute::is_tcp(&chosen.route) {
         let Some(files) = &chosen.tls else {
             return Ok(Err(Finding::Here(crate::sshroute::PLAIN_TCP.to_owned())));
@@ -1730,6 +1871,14 @@ pub fn trust_and_create(
     desktop: &purlis_session_protocol::hostlink::Pinned,
 ) -> Result<Result<super::asked::Created, Finding>, crate::runners::Refused> {
     let pool = asked.pool().map_err(crate::runners::Refused::Other)?;
+    // Before the machine is contacted: a name the add would refuse is refused with nothing done.
+    crate::runners::sshhost::name_usable(config, pool.name())?;
+    if !crate::tlsroute::is_tcp(&chosen.route)
+        && let Ok((engine_links, _)) = crate::sshroute::pool::folders_for(docker)
+    {
+        crate::sshroute::socket_of(&engine_links, pool.name())
+            .map_err(crate::runners::Refused::Other)?;
+    }
     if let Err(finding) = trust_chosen_for(config, docker, chosen, fingerprint, Some(pool.image()))?
     {
         return Ok(Err(finding));
@@ -1906,6 +2055,7 @@ pub fn trust_pool_at(
     chosen: &super::Chosen,
     fingerprint: &str,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let docker = &docker.recording_pulls_in(config);
     let was = remote_of(config, name)?;
     let Some(pool) = crate::runners::pools(config)?
         .into_iter()
@@ -2147,8 +2297,13 @@ pub fn meet(docker: &crate::dockerpool::Docker, route: &Route) -> Result<Met, Fi
     crate::sshroute::connect::reachable(route, &resolved)?;
     let key = crate::sshroute::connect::meet(&ssh, route, &resolved, &settings_in)?;
     let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
-    let known = crate::sshroute::connect::known_to_the_person(&resolved, home.as_deref());
-    Ok(Met { key, known })
+    let known = crate::sshroute::connect::known_to_the_person(&resolved, home.as_deref(), &key);
+    Ok(Met {
+        key,
+        known: known.key,
+        revoked: known.revoked,
+        authority: known.authority,
+    })
 }
 
 /// **What Trust this machine does**: the machine at `route` met again, its key held to
@@ -2176,14 +2331,8 @@ pub fn trust(
         )));
     }
     let connecting = crate::sshroute::connecting_name();
-    let found = crate::sshroute::connect::probe(
-        &ssh,
-        route,
-        &connecting,
-        &key,
-        &settings_in,
-        &resolved.user,
-    )?;
+    let found =
+        crate::sshroute::connect::probe(&ssh, route, &connecting, &key, &settings_in, &resolved)?;
     let opening = crate::sshroute::forward::Opening {
         ssh: &ssh,
         route: &found,

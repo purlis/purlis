@@ -20,7 +20,12 @@ use super::*;
 mod browsers_back;
 #[cfg(unix)]
 mod draining;
+#[cfg(unix)]
+mod lost_starts;
+mod makingroom;
 mod movingcode;
+mod pooldisk;
+mod prompts;
 mod upgrading;
 
 /// The window's connection to the host `hosting` serves as, over in-memory links, run on
@@ -233,7 +238,7 @@ fn a_chat_on_a_link_nothing_else_holds_is_told_as_its_pool_is_removed() {
 fn a_pool_removed_is_no_longer_held_untrusted_by_its_name() {
     let window = Arc::new(Connection::default());
     let pool = window.to_a_pool("builds");
-    let _ = pool.ran_unsandboxed();
+    let _ = pool.ran_unsandboxed(&not_said());
     assert!(window.untrusts("builds"));
     window.pool_removed("builds", false);
     assert!(!window.untrusts("builds"));
@@ -701,6 +706,18 @@ fn a_chat_keeps_the_number_it_already_answers_to_and_numbers_are_dealt_past_it()
     assert_eq!(hosted.sessions.running(), [7, 8]);
     assert_eq!(hosted.sessions.dealt(), 8);
     assert_eq!(hosted.sessions.process_id(7), Some(4242));
+}
+
+/// #10618: the host a window asks may not be the project's home, so what that home dealt since the
+/// window opened is read before each deal.
+#[test]
+fn a_window_deals_past_what_the_projects_home_dealt_since_it_opened() {
+    let hosted = hosted();
+    assert_eq!(hosted.sessions.deal(), 1);
+
+    purlis_core::homenumbers::keep(&hosted.root, 9, None).unwrap();
+
+    assert_eq!(hosted.sessions.deal(), 10);
 }
 
 #[test]
@@ -1328,7 +1345,11 @@ struct HooksHeard {
     board: purlis_core::hookchannel::KeptBoard,
     /// What hands a line on to the window as it crosses the link, whatever it holds.
     raw: Arc<Mutex<Option<purlis_host::HandOn>>>,
+    /// The project's home, where the host was given what makes one (#10619).
+    home: TheHome,
 }
+
+type TheHome = Arc<std::sync::OnceLock<Arc<dyn purlis_host::Decider>>>;
 
 impl HooksHeard {
     /// What the project's listener would hear an admitted line with.
@@ -1353,12 +1374,22 @@ impl purlis_host::Hear for HooksHeard {
         let relaying = purlis_core::hookwire::relay::Relaying::new(self.board.handing_on(hand_on));
         // As the host's own channel is told where it holds the project (#3400).
         relaying.of_project_at(path);
+        // As the host's own channel tells its home (#10619).
+        relaying.telling_of_values_untaken({
+            let home = Arc::clone(&self.home);
+            Box::new(move |chat, value| {
+                if let Some(home) = home.get() {
+                    home.no_window_took_the_value(chat, value);
+                }
+            })
+        });
         *self.relaying.lock().unwrap() = Some(Arc::clone(&relaying));
         Ok(Some(Arc::new(StandInChannel {
             relaying,
             issued: Arc::clone(&self.issued),
             replies: Arc::clone(&self.replies),
             board: self.board.clone(),
+            home: Arc::clone(&self.home),
         })))
     }
 }
@@ -1368,9 +1399,50 @@ struct StandInChannel {
     issued: Arc<Mutex<Vec<u32>>>,
     replies: Arc<Mutex<Vec<serde_json::Value>>>,
     board: purlis_core::hookchannel::KeptBoard,
+    home: TheHome,
+}
+
+impl StandInChannel {
+    fn at_home<T>(
+        &self,
+        told: impl FnOnce(&dyn purlis_host::Decider) -> Result<T, String>,
+    ) -> Result<T, String> {
+        told(&**self.home.get().ok_or("this host decides nothing")?)
+    }
 }
 
 impl purlis_host::Channel for StandInChannel {
+    fn decides_with(&self, decider: Arc<dyn purlis_host::Decider>) {
+        let _ = self.home.set(decider);
+    }
+
+    fn home_told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
+        if self.home.get().is_none() {
+            return Ok(serde_json::Value::Null);
+        }
+        self.at_home(|home| home.told(link, facts))
+    }
+
+    fn home_takes_masks(&self, link: u64, part: &str) -> Result<(), String> {
+        self.at_home(|home| home.takes_masks(link, part))
+    }
+
+    fn home_gives_masks(&self, link: u64, list: &str, at: usize) -> Result<String, String> {
+        self.at_home(|home| home.gives_masks(link, list, at))
+    }
+
+    fn link_takes(&self, link: u64) {
+        if let Some(home) = self.home.get() {
+            home.held_by(link);
+        }
+    }
+
+    fn link_leaves(&self, link: u64) {
+        if let Some(home) = self.home.get() {
+            home.let_go_by(link);
+        }
+    }
+
     fn report_to(&self, number: u32) -> Result<session::Reporting, String> {
         self.issued.lock().unwrap().push(number);
         Ok(session::Reporting {
@@ -2580,6 +2652,44 @@ fn what_no_put_back_reattached_is_closed_and_what_it_did_runs_on() {
     assert!(!kept.seen().stopped);
     assert!(!back.sessions.left_running(2));
     assert_eq!(back.sessions.running(), [1]);
+}
+
+/// #10618: a chat the project's home started is never ended for having no tab here, and where which
+/// those are cannot be read, none is.
+#[test]
+fn what_the_projects_home_started_is_never_ended_for_having_no_tab() {
+    use purlis_core::homechats;
+    for unreadable in [false, true] {
+        let host = Comeback::new();
+        let first = host.window();
+        for number in [1, 2] {
+            first
+                .sessions
+                .open(Some(number), &a_shell("true"), &|_| {})
+                .unwrap();
+        }
+        let (homes, left) = (host.runs.ran()[0].1.clone(), host.runs.ran()[1].1.clone());
+        let id = lock(&first.sessions.running)[&1].id.clone();
+        first.crashes();
+        let entry = serde_json::json!({
+            "v": if unreadable { 99 } else { 1 },
+            "chats": [{"id": id, "number": 1, "began": true, "sandbox": "on"}],
+        });
+        let file = homechats::path(&host.root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, entry.to_string()).unwrap();
+
+        let back = host.window();
+        assert!(back.sessions.left_running(1), "the premise");
+        back.sessions.close_what_was_not_reattached();
+
+        if !unreadable {
+            until("the one nobody knows is ended", || left.seen().stopped);
+        }
+        assert!(!homes.seen().stopped);
+        assert_eq!(back.sessions.left_running(2), unreadable);
+        assert!(back.sessions.left_running(1), "to be taken back later");
+    }
 }
 
 #[test]
@@ -4431,11 +4541,14 @@ fn a_pool_a_chat_ran_on_without_the_sandbox_is_untrusted_though_its_record_canno
         Arc::new(move |pool: &str| ended.lock().unwrap().push(pool.to_owned()))
     });
 
-    assert!(window.ran_unsandboxed().is_ok(), "no pool");
+    assert!(window.ran_unsandboxed(&not_said()).is_ok(), "no pool");
     assert!(ended.lock().unwrap().is_empty());
 
     let pool = window.to_a_pool("builds");
-    assert!(pool.ran_unsandboxed().is_err(), "its record cannot be read");
+    assert!(
+        pool.ran_unsandboxed(&not_said()).is_err(),
+        "its record cannot be read"
+    );
     assert!(window.untrusts("builds") && pool.untrusts("builds"));
     assert!(!window.untrusts("other"));
     assert_eq!(*ended.lock().unwrap(), ["builds"]);
@@ -4443,7 +4556,11 @@ fn a_pool_a_chat_ran_on_without_the_sandbox_is_untrusted_though_its_record_canno
 
 /// A runner's event log, as a stand-in keeps it: the lines a test writes into it (#3084).
 #[derive(Clone, Default)]
-struct RunnersLog(Arc<Mutex<Vec<session::Event>>>);
+struct RunnersLog(
+    Arc<Mutex<Vec<session::Event>>>,
+    /// How many of its first lines it let go of.
+    Arc<std::sync::atomic::AtomicU64>,
+);
 
 const RUNNERS_DEVICE: &str = "01JB0RUNNER0000000000000000";
 
@@ -4473,6 +4590,15 @@ struct RunnersLogFrom {
 
 impl purlis_host::ReadsLog for RunnersLogFrom {
     fn read(&mut self) -> Result<Vec<session::Pushed>, String> {
+        let gone = self.log.1.load(Ordering::SeqCst);
+        if self.after < gone {
+            let after = std::mem::replace(&mut self.after, gone);
+            return Ok(vec![session::Pushed::Missed {
+                device: RUNNERS_DEVICE.into(),
+                after,
+                resumes_at: gone + 1,
+            }]);
+        }
         let lines: Vec<session::Event> = self
             .log
             .0
@@ -4508,6 +4634,96 @@ impl purlis_host::Record for RunnersLog {
     }
 }
 
+use purlis_core::runnerlines::RunnerLine;
+
+/// The skill run `line` is.
+fn the_skill_run(line: &RunnerLine) -> purlis_core::skilluse::relayed::Relayed {
+    match line {
+        RunnerLine::SkillRun(run) => run.clone(),
+        other => panic!("no skill run: {other:?}"),
+    }
+}
+
+/// **#10542: what a runner's look found while no window was linked is told once one links again**,
+/// once, from the runner's own log.
+#[test]
+fn what_a_runners_look_found_while_no_window_was_linked_is_told_once_one_links_again() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let runtime = a_runtime();
+    let log = RunnersLog::default();
+    let runner = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .recording_with(log.clone());
+    let desktop = runtime.block_on(async move { a_desktop_relaying_to(runner) });
+    let config = tempfile::tempdir().expect("this machine's config home");
+    let linked = |desktop: purlis_host::Hosting| {
+        let config = config.path().to_path_buf();
+        runtime
+            .block_on(async move {
+                let link = a_bare_link_to(purlis_host::Routed::new(desktop), || {}).await?;
+                HostLink::over_relayed_keeping(
+                    link,
+                    tokio::runtime::Handle::current(),
+                    || {},
+                    None,
+                    Some("builds"),
+                    Some(&config),
+                )
+                .await
+            })
+            .expect("the window's link is relayed")
+    };
+    let hearing = |link: &HostLink| {
+        let told: Arc<Mutex<Vec<String>>> = Arc::default();
+        link.hear_runner_lines(PROJECT, {
+            let told = Arc::clone(&told);
+            Arc::new(move |_pool, line| match line {
+                RunnerLine::Arrived(found) => {
+                    assert_eq!(found.project, PROJECT);
+                    told.lock().unwrap().extend(found.paths.clone());
+                    Ok(())
+                }
+                other => panic!("no finding: {other:?}"),
+            })
+        });
+        told
+    };
+    let found = |name: &str| {
+        log.write(
+            purlis_core::sandbox::arrived::AUDITED,
+            serde_json::json!({
+                "project": PROJECT,
+                "root": "/data/projects/p",
+                "paths": [format!("/data/projects/p/{name}")],
+                "unread": [],
+                "cut_short": false,
+            }),
+        );
+    };
+
+    let first = linked(desktop.clone());
+    let told = hearing(&first);
+    found(".envrc");
+    until("the first is told", || !told.lock().unwrap().is_empty());
+    until("how far it was told is kept", || {
+        purlis_core::runnercursors::logged_up_to(config.path(), RUNNERS_DEVICE, PROJECT) == Some(1)
+    });
+    drop(first);
+    found(".mcp.json");
+
+    let again = linked(desktop);
+    let told = hearing(&again);
+
+    until("the one found meanwhile is told", || {
+        !told.lock().unwrap().is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(*told.lock().unwrap(), [".mcp.json"]);
+    drop(again);
+}
+
 /// **A pool runner's chats' skill runs reach the window from the runner's own log** (SK-20b,
 /// #3084): through the desktop's host, which relays the window's link to the runner, each
 /// `skill.started` and `skill.ended` the runner writes is told once to whoever logs the runs of
@@ -4537,11 +4753,12 @@ fn a_runners_skill_runs_are_told_once_each_from_its_log_over_the_relayed_link() 
         })
         .expect("the window's link is relayed");
     let told: Arc<Mutex<Vec<Relayed>>> = Arc::default();
-    link.hear_skill_runs("01J9PRJCT00000000000000000", {
+    link.hear_runner_lines("01J9PRJCT00000000000000000", {
         let told = Arc::clone(&told);
-        Arc::new(move |pool, run| {
+        Arc::new(move |pool, line| {
             assert_eq!(pool, None, "a link knows no pool: its router says which");
-            told.lock().unwrap().push(run.clone());
+            told.lock().unwrap().push(the_skill_run(line));
+            Ok(())
         })
     });
 
@@ -4648,9 +4865,12 @@ fn a_runners_skill_runs_made_while_no_window_read_its_log_are_told_once_the_wind
     };
     let hearing = |link: &HostLink| {
         let told: Arc<Mutex<Vec<Relayed>>> = Arc::default();
-        link.hear_skill_runs(PROJECT, {
+        link.hear_runner_lines(PROJECT, {
             let told = Arc::clone(&told);
-            Arc::new(move |_pool, run| told.lock().unwrap().push(run.clone()))
+            Arc::new(move |_pool, line| {
+                told.lock().unwrap().push(the_skill_run(line));
+                Ok(())
+            })
         });
         told
     };
@@ -4717,9 +4937,12 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     };
     let telling = || {
         let told: Arc<Mutex<Vec<String>>> = Arc::default();
-        let tell: crate::host::SkillRunsHeard = {
+        let tell: crate::host::RunnerLinesHeard = {
             let told = Arc::clone(&told);
-            Arc::new(move |_, run: &Relayed| told.lock().unwrap().push(run.run.clone()))
+            Arc::new(move |_, line| {
+                told.lock().unwrap().push(the_skill_run(line).run);
+                Ok(())
+            })
         };
         (told, tell)
     };
@@ -4727,7 +4950,7 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     let shared = Shared::default();
     lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
     for seq in 1..=(MOST_SKILL_LINES_HELD as u64 + 3) {
-        shared.skill_line(seq, run(seq));
+        shared.skill_line(seq, RunnerLine::SkillRun(run(seq)));
     }
     assert!(!lock(&shared.runner_log).now().missed);
     let (told, tell) = telling();
@@ -4744,10 +4967,161 @@ fn a_projects_hand_off_says_the_lines_let_go_past_its_cursor_and_hears_on_withou
     let (told, tell) = telling();
     unsaid.hand_off("01J9PRJCT00000000000000000", tell);
     lock(&unsaid.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
-    unsaid.skill_line(1, run(1));
+    unsaid.skill_line(1, RunnerLine::SkillRun(run(1)));
     until("a line after its device was said is told", || {
         told.lock().unwrap().len() == 1
     });
+}
+
+/// #10542: lines the runner's log let go of before this window read them may have held a finding, so
+/// each project held on the link is told of the gap, where its cursor is before it.
+#[test]
+fn a_gap_in_a_runners_log_is_told_to_a_project_that_had_not_read_it() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let runtime = a_runtime();
+    let log = RunnersLog::default();
+    for _ in 0..3 {
+        log.write("hook.stop", serde_json::json!({}));
+    }
+    log.1.store(2, Ordering::SeqCst);
+    let config = tempfile::tempdir().expect("this machine's config home");
+    purlis_core::runnercursors::keep(config.path(), RUNNERS_DEVICE, PROJECT, 1).unwrap();
+    let runner = Hosting::running_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+    )
+    .recording_with(log);
+    let desktop = runtime.block_on(async move { a_desktop_relaying_to(runner) });
+    let kept_in = config.path().to_path_buf();
+    let link = runtime
+        .block_on(async move {
+            let link = a_bare_link_to(purlis_host::Routed::new(desktop), || {}).await?;
+            HostLink::over_relayed_keeping(
+                link,
+                tokio::runtime::Handle::current(),
+                || {},
+                None,
+                Some("builds"),
+                Some(&kept_in),
+            )
+            .await
+        })
+        .expect("the window's link is relayed");
+    let (told, tell) = told_as_words(|_| true);
+    link.hear_runner_lines(PROJECT, tell);
+
+    until("the gap is told", || !told.lock().unwrap().is_empty());
+    assert_eq!(*told.lock().unwrap(), ["a gap"]);
+    drop(link);
+}
+
+/// A finding of a chat's in a runner's log, naming `name`.
+fn a_finding(name: &str) -> RunnerLine {
+    RunnerLine::Arrived(purlis_core::sandbox::arrived::relayed::Relayed {
+        chat: "01K6W0RKER000000000000000B".into(),
+        project: "01J9PRJCT00000000000000000".into(),
+        at: 1_793_440_800,
+        paths: vec![name.into()],
+        unread: Vec::new(),
+        cut_short: false,
+    })
+}
+
+/// What a project held on a link was told, and what tells it: each line as a word, kept where
+/// `keeps` says so.
+fn told_as_words(
+    keeps: impl Fn(&str) -> bool + Send + Sync + 'static,
+) -> (Arc<Mutex<Vec<String>>>, crate::host::RunnerLinesHeard) {
+    let told: Arc<Mutex<Vec<String>>> = Arc::default();
+    let tell: crate::host::RunnerLinesHeard = {
+        let told = Arc::clone(&told);
+        Arc::new(move |_, line| {
+            let word = match line {
+                RunnerLine::SkillRun(_) => "a skill run".to_owned(),
+                RunnerLine::Arrived(found) => found.paths.concat(),
+                RunnerLine::Missed => "a gap".to_owned(),
+            };
+            let kept = keeps(&word);
+            told.lock().unwrap().push(word);
+            kept.then_some(()).ok_or_else(|| "not now".to_owned())
+        })
+    };
+    (told, tell)
+}
+
+/// #10542: how far a project was told its runner's log never moves past a line it did not keep: the
+/// project is told from that line on again at its next hold, on this link or on a later one.
+#[test]
+fn a_finding_a_project_did_not_keep_is_told_again_at_its_next_hold() {
+    use purlis_core::runnercursors::logged_up_to;
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let config = tempfile::tempdir().expect("this machine's config home");
+    let shared = Shared::default();
+    *lock(&shared.cursors) = Some(config.path().to_path_buf());
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    let up_to = || logged_up_to(config.path(), RUNNERS_DEVICE, PROJECT);
+
+    let (told, tell) = told_as_words(|word| word != ".envrc");
+    shared.hand_off(PROJECT, tell);
+    for (seq, name) in [(1, ".mcp.json"), (2, ".envrc"), (3, ".vscode")] {
+        shared.skill_line(seq, a_finding(name));
+    }
+    until("each is told", || told.lock().unwrap().len() == 3);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(up_to(), Some(1), "before the one not kept");
+
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("it is told from there again", || up_to() == Some(3));
+    assert_eq!(*told.lock().unwrap(), [".envrc", ".vscode"]);
+    // Held once more, with nothing owed, it is told nothing twice.
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    shared.skill_line(4, a_finding(".idea"));
+    until("the next is told", || !told.lock().unwrap().is_empty());
+    assert_eq!(*told.lock().unwrap(), [".idea"]);
+}
+
+/// #10542: no number of skill runs lets go of a finding that waits for its project's hold, and
+/// findings that were let go of are told as a gap, before those still held.
+#[test]
+fn a_finding_is_held_apart_from_skill_runs_and_one_let_go_of_is_told_as_a_gap() {
+    const PROJECT: &str = "01J9PRJCT00000000000000000";
+    let run = RunnerLine::SkillRun(purlis_core::skilluse::relayed::Relayed {
+        chat: "01K6W0RKER000000000000000B".into(),
+        run: "01K6RUN0000000000000000000".into(),
+        at_ms: 1_793_440_800_000,
+        line: purlis_core::skilluse::relayed::Line::Started {
+            skill: "review".into(),
+            started_by: purlis_core::skills::runs::StartedBy::SkillTool,
+            level: None,
+            tree: None,
+        },
+    });
+    let shared = Shared::default();
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    shared.skill_line(1, a_finding(".envrc"));
+    for seq in 2..=(MOST_SKILL_LINES_HELD as u64 + 3) {
+        shared.skill_line(seq, run.clone());
+    }
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("the lines held are told", || {
+        told.lock().unwrap().len() >= MOST_SKILL_LINES_HELD
+    });
+    assert_eq!(told.lock().unwrap()[0], ".envrc");
+
+    let shared = Shared::default();
+    lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 0, None);
+    for seq in 1..=(MOST_FINDINGS_HELD as u64 + 1) {
+        shared.skill_line(seq, a_finding(&format!("{seq}/.envrc")));
+    }
+    let (told, tell) = told_as_words(|_| true);
+    shared.hand_off(PROJECT, tell);
+    until("the findings held are told", || {
+        told.lock().unwrap().len() > MOST_FINDINGS_HELD
+    });
+    assert_eq!(told.lock().unwrap()[..2], ["a gap", "2/.envrc"]);
 }
 
 /// A hold is a runner's use as much as a skill line is: past the most cursors, an idle runner
@@ -4766,15 +5140,19 @@ fn a_projects_hold_keeps_its_runners_cursors_from_going_before_a_gone_runners() 
     *lock(&shared.cursors) = Some(config.path().to_path_buf());
     lock(&shared.runner_log).starts_at(RUNNERS_DEVICE.into(), 40, Some(5));
 
-    shared.hand_off(PROJECT, Arc::new(|_, _| {}));
+    shared.hand_off(PROJECT, Arc::new(|_, _| Ok(())));
     let logged = Arc::new(std::sync::atomic::AtomicBool::new(false));
     shared.log(vec![SkillLogged {
+        again: None,
         tell: Some((
             {
                 let logged = Arc::clone(&logged);
-                Arc::new(move |_, _| logged.store(true, Ordering::SeqCst))
+                Arc::new(move |_, _| {
+                    logged.store(true, Ordering::SeqCst);
+                    Ok(())
+                })
             },
-            purlis_core::skilluse::relayed::Relayed {
+            RunnerLine::SkillRun(purlis_core::skilluse::relayed::Relayed {
                 chat: "01K6W0RKER000000000000000B".into(),
                 run: "01K6RUN0000000000000000000".into(),
                 at_ms: 1_793_440_800_000,
@@ -4784,7 +5162,7 @@ fn a_projects_hold_keeps_its_runners_cursors_from_going_before_a_gone_runners() 
                     level: None,
                     tree: None,
                 },
-            },
+            }),
         )),
         keep: None,
     }]);
@@ -5755,6 +6133,317 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
 
     assert_eq!(link.version().minor, 38);
     assert!(!link.lists_all_it_holds);
+}
+
+/// #10619: this machine's own host of a version that knows them, and no runner's, whatever it says.
+#[test]
+fn what_this_window_masks_is_for_this_machines_own_host_alone() {
+    let knows = session::KNOWS_MASKS;
+    let older = purlis_session_protocol::version::Version {
+        minor: knows.minor - 1,
+        ..knows
+    };
+    assert!(may_be_given_masks(knows, false));
+    assert!(!may_be_given_masks(older, false));
+    for version in [older, knows] {
+        assert!(!may_be_given_masks(version, true), "a runner's");
+    }
+}
+
+/// #2226: by the id of the run, so one started since goes on.
+#[test]
+fn a_run_ended_by_its_id_ends_at_the_host_and_no_other_does() {
+    let hosted = hosted();
+    let open = || {
+        let id = hosted.sessions.open(None, &a_shell("true"), &|_| {});
+        (id.expect("a chat starts"), hosted.runs.last())
+    };
+    let (first, ends) = open();
+    let (second, goes_on) = open();
+    let run = hosted.sessions.program_of(first).expect("its run");
+    assert_ne!(hosted.sessions.program_of(second), Some(run.clone()));
+
+    hosted.sessions.ends_program(&run);
+
+    until("the host ends that run", || ends.seen().stopped);
+    // And again, once it has ended: nothing else is ended for it.
+    hosted.sessions.ends_program(&run);
+    let (_third, started_since) = open();
+    assert!(!goes_on.seen().stopped);
+    assert!(!started_since.seen().stopped);
+}
+
+/// #2226: the host says that what a project's home holds moved, and the window asks it what.
+#[test]
+fn a_home_that_moved_is_asked_what_it_holds_and_another_project_s_is_not() {
+    let runtime = a_runtime();
+    let hosting = Hosting::hearing_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+        HooksHeard::default(),
+    );
+    let between = Between::new(hosting, false);
+    let (_dir, root) = a_project();
+    let (_link, hooks, sessions, _moved) = a_window_of(&between, &root, &runtime);
+    sessions
+        .open(None, &a_shell("true"), &|_| {})
+        .expect("a chat starts in the held project");
+    let relayed = hooks.relayed_from_the_host().expect("relayed");
+    let woken = relayed.home().wakes_for_tests();
+    let moves = |project: String| {
+        let moved = session::Pushed::HomeMoved { project };
+        between.pushes.send(moved).expect("the window listens");
+    };
+
+    moves("01J9PRJCTANOTHER0000000000".to_owned());
+    assert!(woken.recv_timeout(Duration::from_millis(300)).is_err());
+    assert!(!relayed.home().is_to_ask_what_moved());
+
+    moves(purlis_core::scaffold::planefile::id_to_hold_by(&root).unwrap());
+    woken
+        .recv_timeout(PATIENCE)
+        .expect("the home is asked what it holds");
+    // Asked though this window has nothing new to tell it.
+    assert!(relayed.home().is_to_ask_what_moved());
+}
+
+/// A host that answers each telling as one that takes masks does, and keeps whether it was given any.
+#[derive(Clone)]
+struct TakesMasks {
+    host: Hosting,
+    given: Arc<Mutex<Vec<bool>>>,
+}
+
+impl session::Host for TakesMasks {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        if let session::Command::TellHome { masks, .. } = &command {
+            self.given.lock().unwrap().push(masks.is_some());
+            let holds = purlis_core::decider::HomeHolds {
+                lines_ended: Some(4),
+                since: Some(9),
+                ..Default::default()
+            };
+            return Ok(Answer::HomeHolds(serde_json::to_value(holds).unwrap()));
+        }
+        self.host.call(command, peer).await
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        self.host.subscribe(since, peer).await
+    }
+}
+
+/// #10619: what a runner's host says of the masks it takes is not heard, and it is given none; this
+/// machine's own is heard, and given them.
+#[test]
+fn a_runners_host_that_says_it_takes_masks_is_given_none_and_not_heard_to_say_so() {
+    let runtime = a_runtime();
+    for on_a_pool in [false, true] {
+        let given = Arc::<Mutex<Vec<bool>>>::default();
+        let host = TakesMasks {
+            host: Hosting::running_with(ComposesNothing, StandIns::default()),
+            given: Arc::clone(&given),
+        };
+        let mut link = runtime
+            .block_on(async {
+                let (a, b) = tokio::io::duplex(1 << 20);
+                let speaks = session::speaks;
+                let client = a_bare_link_speaking(a, b, host, || {}, speaks(), speaks()).await?;
+                HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+            })
+            .expect("the window speaks to the host");
+        link.pool = on_a_pool.then(|| "a-pool".to_owned());
+        let link = Arc::new(link);
+        let tells = home_teller(&link, "project");
+
+        let holds = tells(purlis_core::decider::Telling::default(), None).expect("it is told");
+
+        let heard = (holds.lines_ended, holds.since);
+        let list = purlis_core::secrets::seen::given::Masks::default().as_a_list(None);
+        let taken = tells(
+            purlis_core::decider::Telling::default(),
+            Some(&list.parts[0]),
+        );
+        if on_a_pool {
+            assert_eq!(heard, (None, None));
+            assert!(taken.is_err());
+            assert_eq!(*given.lock().unwrap(), [false]);
+        } else {
+            assert_eq!(heard, (Some(4), Some(9)));
+            assert!(taken.is_ok());
+            assert_eq!(*given.lock().unwrap(), [false, true]);
+        }
+    }
+}
+
+/// A host that gives the part it is asked for of whatever list it is asked of, and keeps what it was
+/// asked.
+#[derive(Clone)]
+struct GivesMasks {
+    host: Hosting,
+    asked: Arc<Mutex<Vec<(String, usize)>>>,
+}
+
+impl session::Host for GivesMasks {
+    async fn call(
+        &self,
+        command: session::Command,
+        peer: &session::Peer,
+    ) -> Result<Answer, session::Refusal> {
+        if let session::Command::HomeMasks { list, at, .. } = &command {
+            self.asked.lock().unwrap().push((list.clone(), *at));
+            let list = purlis_core::secrets::seen::given::Masks::default().as_a_list(None);
+            let part = serde_json::to_string(&list.parts[0]).unwrap();
+            return Ok(Answer::HomeMasks(session::GivenMasks::new(part)));
+        }
+        self.host.call(command, peer).await
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &session::Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, session::Refusal> {
+        self.host.subscribe(since, peer).await
+    }
+}
+
+/// #10619: a window takes what a host masks from this machine's own alone, of a version that gives it,
+/// and asks no other.
+#[test]
+fn only_this_machines_own_host_of_a_version_that_gives_them_is_asked_for_what_it_masks() {
+    let runtime = a_runtime();
+    let gives = session::GIVES_MASKS;
+    for (minor, on_a_pool, is_asked) in [
+        (gives.minor, false, true),
+        (gives.minor - 1, false, false),
+        (gives.minor, true, false),
+    ] {
+        let asked = Arc::<Mutex<Vec<(String, usize)>>>::default();
+        let host = GivesMasks {
+            host: Hosting::running_with(ComposesNothing, StandIns::default()),
+            asked: Arc::clone(&asked),
+        };
+        let answers = purlis_session_protocol::version::Speaks::new([
+            purlis_session_protocol::version::Version { minor, ..gives },
+        ]);
+        let mut link = runtime
+            .block_on(async {
+                let (a, b) = tokio::io::duplex(1 << 20);
+                let client =
+                    a_bare_link_speaking(a, b, host, || {}, session::speaks(), answers).await?;
+                HostLink::over(client, tokio::runtime::Handle::current(), || {}).await
+            })
+            .expect("the window speaks to the host");
+        link.pool = on_a_pool.then(|| "a-pool".to_owned());
+        assert_eq!(link.version().minor, minor);
+        let link = Arc::new(link);
+        let asks_for = home_asker(&link, "project");
+
+        let key = purlis_core::decider::alone::THE_KEY;
+        let part = asks_for(key, 2);
+
+        assert_eq!(part.is_ok(), is_asked, "{minor} {on_a_pool}");
+        let once = is_asked.then(|| (key.to_owned(), 2));
+        assert_eq!(*asked.lock().unwrap(), Vec::from_iter(once));
+    }
+}
+
+/// #10619: a home on this machine, over a link as the window's own is: a chat reads a value that the
+/// window does not take. The window hears of it over the link, and then takes from that home what the
+/// value is looked for by.
+#[test]
+fn a_window_is_told_of_a_value_it_did_not_take_and_then_masks_it_as_its_home_does() {
+    use purlis_core::secrets::seen;
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let remembered = tempfile::tempdir().expect("a folder");
+    let stops_and_starts = || seen::starts_again_for_tests(Some(remembered.path().to_path_buf()));
+    stops_and_starts();
+    let (_dir, _planes, held) = crate::planes::fixtures::a_project();
+    let chat = purlis_core::reopen::Chat {
+        program: "/bin/sh".to_owned(),
+        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+        name: "sh".to_owned(),
+        ..Default::default()
+    };
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    let session = held.chats().start(&chat, size).expect("it runs");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let channel = HooksHeard::default();
+    let hosting = Hosting::hearing_with(
+        crate::sessionhost::Composes::as_the_tests_ship(),
+        StandIns::default(),
+        channel.clone(),
+    )
+    .deciding_with(purlis_core::decider::Decides::as_the_app(|| {}));
+    let (_project, root) = a_project();
+    let (_link, hooks, sessions, _moved) = a_window_of(&hosting, &root, &runtime);
+    let named = Arc::<Mutex<Vec<(u32, bool)>>>::default();
+    hooks.when_a_value_is_untaken(Arc::new({
+        let (held, named) = (Arc::clone(&held), Arc::clone(&named));
+        move |untaken| {
+            held.chats().is_named_by_its_host(untaken.chat);
+            let is_kept = held.chats().may_repeat_one_not_masked(untaken.chat);
+            named.lock().unwrap().push((untaken.chat, is_kept));
+        }
+    }));
+    hooks.home().follows(Arc::downgrade(&held));
+    hooks.home().is_awaited();
+    sessions
+        .open(Some(session), &a_shell("true"), &|id| {
+            hooks.board().opened(id, None, None);
+        })
+        .expect("the host starts it, and so holds the project");
+    until("the home answered the window", || {
+        !held.chats().may_repeat_one_not_masked(session)
+    });
+    let value = "read-as-no-window-took-it-Qq1";
+    let is_masked = || !seen::found_for_a_phone(&format!("run {value} now")).is_empty();
+    assert!(!is_masked());
+
+    // Nothing in this window answers a chat's asks, so it does not say that it took the value.
+    let read = purlis_core::hookwire::VaultValueReadAsk {
+        chat: session,
+        value: value.to_owned(),
+        kept_at_home: None,
+    };
+    let answer = (channel.hearing().answer)(1, purlis_core::hookwire::Ask::VaultValueRead(read));
+
+    assert!(
+        matches!(answer, purlis_core::hookwire::Answer::No { .. }),
+        "{answer:?}"
+    );
+    until("the window was told of the chat", || {
+        !named.lock().unwrap().is_empty()
+    });
+    assert_eq!(*named.lock().unwrap(), [(session, true)]);
+    until("the window took what its home masks", is_masked);
+    until("a phone reads the chat again", || {
+        !held.chats().may_repeat_one_not_masked(session)
+    });
+    let id = held.chats().id_of(session).expect("it has an id");
+    assert!(!seen::is_marked(&id), "and is not kept from it for good");
+    // Nothing but this window keeps what it took, so the next one starts with the chat marked.
+    stops_and_starts();
+    assert!(seen::is_marked(&id));
+    held.chats().end_all();
 }
 
 /// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past

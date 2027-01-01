@@ -106,6 +106,7 @@ fn the_open_marker_exists_only_for_an_open_removal_mark() {
                 ws: c.folder.ws.clone(),
                 repo: c.folder.repo.clone(),
                 piece: c.folder.piece.clone(),
+                line: None,
             },
         )
         .unwrap();

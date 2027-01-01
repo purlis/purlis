@@ -216,6 +216,306 @@ fn allow_once_given_after_the_wait_ran_out_runs_the_retry_and_nudges_the_chat() 
 }
 
 #[test]
+fn the_asker_hears_of_the_answer_before_its_run_is_made_ready() {
+    // #10691: the asker stops waiting a second past the hold, counted from the last frame. An
+    // answer at the hold's end is followed by the run's making ready, which can take longer than
+    // that, so the answer is a frame of its own and the asker's clock counts again from it.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let want = || printenv(project.path(), &["X"]);
+    let frames = answered(project.path(), want(), &asks, RunAnswer::Once);
+    let started = frames
+        .iter()
+        .position(|frame| *frame == Frame::Started)
+        .expect("it ran");
+    let answered_at = frames
+        .iter()
+        .position(|frame| matches!(frame, Frame::Note(note) if *note == answered_said("printenv")))
+        .unwrap_or_else(|| panic!("the answer is told: {frames:?}"));
+    assert!(answered_at < started, "{frames:?}");
+
+    // One the person did not allow is told that alone.
+    let refused = answered(project.path(), want(), &asks, RunAnswer::Refuse);
+    assert!(
+        !refused.contains(&Frame::Note(answered_said("printenv"))),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_allow_once_whose_asker_hung_up_is_kept_for_its_retry() {
+    // #10691: the command that asked has ended (its harness stopped it, or it stopped waiting),
+    // and the answer still reached the run held for it. Nothing runs for nobody, and Allow once
+    // is not spent on it.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let chat = the_chat(project.path());
+    let want = || printenv(project.path(), &["X"]);
+    let (app, asker) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            crate::sandbox::tools::SEARCH_HERE
+                .with(|dirs| *dirs.borrow_mut() = Some(vec!["/usr/bin".into(), "/bin".into()]));
+            serve_asking(
+                &chat,
+                want(),
+                Box::new(std::io::BufReader::new(app.try_clone().unwrap())),
+                Box::new(app),
+                Wrap::Unwrapped,
+                Missing {
+                    asks: &asks,
+                    within: Duration::from_secs(60),
+                    moved: &|| {},
+                    run_gate: None,
+                },
+            );
+        });
+        let open = open_ask(&asks, || run.is_finished());
+        drop(asker);
+        asks.answer_run(open.id, RunAnswer::Once, window()).unwrap();
+        run.join().unwrap();
+    });
+    assert_eq!(asks.given_runs().len(), 1, "Allow once is still there");
+    let retried = run_with(&chat, want(), &asks, Duration::ZERO);
+    assert_eq!(retried.last(), Some(&Frame::Exit(0)), "{retried:?}");
+    assert!(asks.given_runs().is_empty(), "and goes with the retry");
+}
+
+/// The line the app asks a command with whether it still waits, and the command's answer to it
+/// (#11003), as they are on the wire.
+const STILL_THERE: &str = r#""still_there""#;
+
+/// `want` as a command that answers [`STILL_THERE`] writes it, read as the app reads its line.
+fn acknowledging(want: &Wanted) -> Wanted {
+    let mut line = serde_json::to_value(want).unwrap();
+    line["acks"] = true.into();
+    serde_json::from_value(line).unwrap()
+}
+
+/// `want` run by a chat over a connection, allowed once as it asks. `hears` is the command: given
+/// each line the app writes and its own end to answer on, it says whether it goes on listening,
+/// and hangs up where it does not. The lines it heard.
+fn allowed_once_over_a_connection(
+    root: &Path,
+    want: Wanted,
+    asks: &Asks,
+    mut hears: impl FnMut(&str, &mut std::os::unix::net::UnixStream) -> bool,
+) -> Vec<String> {
+    let chat = the_chat(root);
+    let (app, mut asker) = std::os::unix::net::UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        let run = scope.spawn(|| {
+            crate::sandbox::tools::SEARCH_HERE
+                .with(|dirs| *dirs.borrow_mut() = Some(vec!["/usr/bin".into(), "/bin".into()]));
+            serve_asking(
+                &chat,
+                want,
+                Box::new(std::io::BufReader::new(app.try_clone().unwrap())),
+                Box::new(app),
+                Wrap::Unwrapped,
+                Missing {
+                    asks,
+                    within: Duration::from_secs(60),
+                    moved: &|| {},
+                    run_gate: None,
+                },
+            );
+        });
+        let open = open_ask(asks, || run.is_finished());
+        asks.answer_run(open.id, RunAnswer::Once, window()).unwrap();
+        let mut heard = Vec::new();
+        for line in std::io::BufReader::new(asker.try_clone().unwrap()).lines() {
+            let line = line.unwrap();
+            let goes_on = hears(&line, &mut asker);
+            // The last frame ends it, as it does for the command: the app reads its input until
+            // it hangs up.
+            let ended = matches!(
+                serde_json::from_str(&line),
+                Ok(Frame::Exit(_) | Frame::Refused { .. })
+            );
+            heard.push(line);
+            if ended || !goes_on {
+                break;
+            }
+        }
+        drop(asker);
+        run.join().unwrap();
+        heard
+    })
+}
+
+/// Where in `heard` the line that says the run starts is.
+fn starting_at(heard: &[String]) -> Option<usize> {
+    let said = serde_json::to_string(&Frame::Note(starting_said("printenv"))).unwrap();
+    heard.iter().position(|line| *line == said)
+}
+
+#[test]
+fn an_allow_once_whose_asker_goes_before_it_acknowledges_the_start_is_kept() {
+    // #11003: the command stops waiting just as the app says the run is about to start. What the
+    // app wrote landed, and nobody read it: only the command's own answer says it is there.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let want = || printenv(project.path(), &["X"]);
+    let heard =
+        allowed_once_over_a_connection(project.path(), acknowledging(&want()), &asks, |line, _| {
+            line != STILL_THERE && !line.contains("which the person allowed once")
+        });
+    assert_eq!(
+        asks.given_runs().len(),
+        1,
+        "Allow once is still there: {heard:?}"
+    );
+    let retried = run_with(&the_chat(project.path()), want(), &asks, Duration::ZERO);
+    assert_eq!(retried.last(), Some(&Frame::Exit(0)), "{retried:?}");
+    assert!(asks.given_runs().is_empty(), "and goes with the retry");
+}
+
+#[test]
+fn an_allow_once_goes_once_its_asker_acknowledges_the_start() {
+    let project = project();
+    let asks = Asks::new(project.path());
+    let mut kept_when_asked = None;
+    let heard = allowed_once_over_a_connection(
+        project.path(),
+        acknowledging(&printenv(project.path(), &["X"])),
+        &asks,
+        |line, asker| {
+            if line == STILL_THERE {
+                kept_when_asked = Some(asks.given_runs().len());
+                writeln!(asker, "{STILL_THERE}").unwrap();
+            }
+            true
+        },
+    );
+    assert_eq!(
+        kept_when_asked,
+        Some(1),
+        "asked before it is spent: {heard:?}"
+    );
+    let asked = heard.iter().position(|line| line == STILL_THERE).unwrap();
+    let starting = starting_at(&heard).unwrap_or_else(|| panic!("said to start: {heard:?}"));
+    assert!(asked < starting, "{heard:?}");
+    assert_eq!(heard.last().unwrap(), r#"{"exit":0}"#, "{heard:?}");
+    assert!(asks.given_runs().is_empty(), "spent on its run");
+}
+
+#[test]
+fn an_allow_once_whose_asker_never_acknowledges_the_start_is_kept_and_said_so() {
+    // Its connection is open and nothing answers on it: a command that is stopped, not gone.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let heard = allowed_once_over_a_connection(
+        project.path(),
+        acknowledging(&printenv(project.path(), &["X"])),
+        &asks,
+        |_, _| true,
+    );
+    let last: Frame = serde_json::from_str(heard.last().unwrap()).unwrap();
+    let Frame::Refused { why, code } = last else {
+        panic!("a refusal: {heard:?}");
+    };
+    assert_eq!(code, WAITING_ON_THE_PERSON, "one to try again: {why}");
+    assert!(why.contains("Allow is kept"), "{why}");
+    assert_eq!(starting_at(&heard), None, "{heard:?}");
+    assert_eq!(asks.given_runs().len(), 1, "Allow once is still there");
+}
+
+#[test]
+fn a_command_of_an_older_purlis_is_not_asked_to_acknowledge_and_still_runs() {
+    // It knows no such line, and would take one for an app that does not run its command.
+    let project = project();
+    let asks = Asks::new(project.path());
+    let heard = allowed_once_over_a_connection(
+        project.path(),
+        printenv(project.path(), &["X"]),
+        &asks,
+        |_, _| true,
+    );
+    assert!(!heard.iter().any(|line| line == STILL_THERE), "{heard:?}");
+    assert!(starting_at(&heard).is_some(), "{heard:?}");
+    assert_eq!(heard.last().unwrap(), r#"{"exit":0}"#, "{heard:?}");
+    assert!(asks.given_runs().is_empty(), "spent on its run");
+}
+
+/// The app's end of a run that has the person take the grant back as soon as the command is told
+/// of the answer, which is before its run is made ready.
+struct TakesItBack {
+    wire: Wire,
+    asks: Arc<Asks>,
+}
+
+impl Write for TakesItBack {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if String::from_utf8_lossy(bytes).contains("the person answered") {
+            for given in self.asks.given_runs() {
+                self.asks.revoke_run(given.id, window()).unwrap();
+            }
+        }
+        self.wire.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.wire.flush()
+    }
+}
+
+#[test]
+fn a_grant_taken_back_while_its_run_is_made_ready_says_the_refusal_alone() {
+    // #11003: for a command that acknowledges and one of an older purlis, and for either grant.
+    for acks in [true, false] {
+        for answer in [RunAnswer::Once, RunAnswer::ForChat] {
+            let project = project();
+            let asks = Arc::new(Asks::new(project.path()));
+            let chat = the_chat(project.path());
+            let mut want = curl(project.path(), &["--version"]);
+            if answer == RunAnswer::Once {
+                want = printenv(project.path(), &["X"]);
+            }
+            if acks {
+                want = acknowledging(&want);
+            }
+            let program = want.command[0].clone();
+            let wire = Wire::default();
+            let writer = TakesItBack {
+                wire: wire.clone(),
+                asks: Arc::clone(&asks),
+            };
+            let (reader, _keep) = held_open();
+            std::thread::scope(|scope| {
+                let run = scope.spawn(|| {
+                    crate::sandbox::tools::SEARCH_HERE.with(|dirs| {
+                        *dirs.borrow_mut() = Some(vec!["/usr/bin".into(), "/bin".into()]);
+                    });
+                    serve_asking(
+                        &chat,
+                        want,
+                        reader,
+                        Box::new(writer),
+                        Wrap::Unwrapped,
+                        Missing {
+                            asks: &asks,
+                            within: Duration::from_secs(60),
+                            moved: &|| {},
+                            run_gate: None,
+                        },
+                    );
+                });
+                let open = open_ask(&asks, || run.is_finished());
+                asks.answer_run(open.id, answer, window()).unwrap();
+                run.join().unwrap();
+            });
+            let said = String::from_utf8(wire.0.lock().unwrap().clone()).unwrap();
+            assert!(said.contains("or taken back"), "{program}: {said}");
+            assert!(
+                !said.contains("which the person allowed once"),
+                "{program}: {said}"
+            );
+        }
+    }
+}
+
+#[test]
 fn dont_allow_tells_the_chat_and_it_is_not_asked_again_about_that_program_and_vault() {
     let project = project();
     let asks = Asks::new(project.path());

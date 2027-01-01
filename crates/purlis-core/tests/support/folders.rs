@@ -47,6 +47,7 @@ pub fn task_folder(f: &Fixture, task: &str, ended: bool) -> Cut {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     };
     let cut = dispatchplace::cut(&f.plane, &repo, task, &id, &Isolated::default()).expect("cut");
     task_record(f, id, &cut.repo, &cut.piece, &cut.branch, task, ended);
@@ -82,6 +83,7 @@ pub fn task_record(
                 workspace: Some(f.ws.clone()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: None,
             worker: Worker {
@@ -89,6 +91,7 @@ pub fn task_record(
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some(task.to_owned()),
             place: Place {
@@ -101,7 +104,9 @@ pub fn task_record(
                     there_before: false,
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
+                rest: Default::default(),
             },
             brief: "b".to_owned(),
             report_owed: true,

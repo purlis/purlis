@@ -214,6 +214,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // #9760): the person's at this machine alone. Its session host takes them from no other link.
     "phones_shown",
     "remove_phone",
+    "settle_phone_key",
     "set_phone_route",
     "pair_phone",
     "confirm_phone",
@@ -221,6 +222,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Each chat's Chat state as the window's page worked it out, for a paired phone (#10130):
     // what this window's own page tells of a project it holds, which no link tells for it.
     "phone_chat_states",
+    // The open chats a phone is shown the conversation of only, and the person's press that lets phones
+    // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
+    "chats_from_before",
+    "show_chat_on_phones",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -617,6 +622,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "repo_branch_change",
     // Reveal in {Finder} of a folder purlis set aside (A4.3, R-124): the person's, from their window.
     "folder_reveal",
+    // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
+    "folders_apply",
+    // Start anyway on a task that waits for disk (D5, R-264, R-315): the person's alone.
+    "task_start_anyway",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
     "allow_sandbox_block",
     "allow_sandbox_block_for_tasks",
@@ -793,10 +802,25 @@ pub const WINDOW_ONLY: &[&str] = &[
     "keep_report_consent",
     // The reports this machine sent, with their bytes (#5689): the person's own record.
     "reports_sent",
+    // The person's answer about Usage data (#10706, ADR 0083), what waits and what was sent:
+    // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
+    "usage_data",
+    "answer_usage_data",
+    // Whether the updater takes the weekly count here (#10709, ADR 0083): the person's to say, as
+    // Usage data is.
+    "weekly_count",
+    "set_weekly_count",
+    // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
+    // chat may say for them.
+    "changes_looked_at",
+    // That the person got stuck on a screen of purlis's own, for the same data (#10805).
+    "got_stuck",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",
     "set_detailed_remote_log",
+    // And its Time typing: what a window measures of its own keys is the person's to say.
+    "time_typing",
     // The sample bytes of each kind of report (#5688): shown to the person before they answer.
     "report_samples",
     // The report drafts chats wrote for the person (#5694): only the person reads, edits, files
@@ -1127,6 +1151,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_check_and_trust_again",
     "pool_setup_trust_again",
     "pools_pin_changed",
+    // A pool's runner with no room (#10752): the Notice is the person's, who alone opens the pool.
+    "pools_no_room",
+    // Each pool's disk and the Notice of a low one (#10756): the person's, for the same reason.
+    "pools_disk",
     // The profiles to sign in again on a pool's new runner (#10174): the Notice is the
     // person's, who alone signs in there.
     "pools_sign_in_again",
@@ -1213,6 +1241,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Letting an older runner go with work no fetch brings (ruled 2026-11-07): that work goes
     // with it, so the person's press alone.
     "docker_pool_let_runner_go",
+    // Removing an older runner by hand (#10184): its home goes with it, and what only it holds, so
+    // the person's press alone.
+    "docker_pool_remove_older_runner",
     // The runner image this version's release names (2026-10-30): the Add a pool dialog's
     // default image, read through the updater, for the person's own window.
     "runner_image_of_this_version",
@@ -1226,6 +1257,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Which kubeconfig context a cluster pool signs in by (#10265): it runs this machine's kubectl
     // with the person's credentials, so only their own press in their window does.
     "set_cluster_pool_context",
+    // The program a kubeconfig's context signs in with, and the person's yes to it: no chat or link
+    // says yes for them.
+    "sign_in_program",
+    "sign_in_program_confirm",
     // The person's mark that a cluster pool is their own (#4071): half of what lets its runner
     // receive vault values and tokens, so only their own press in their window sets it.
     "set_cluster_pool_owned",
@@ -1549,6 +1584,9 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_setup_cancel",
     // A forge token pasted for a sign-in (#1814, ADR 0077 §4): the same rule.
     "forge_sign_in_with_token",
+    // One value of a kubeconfig's sign-in program, which may be a credential, on the person's press
+    // of Show (ADR 0052 as amended 2026-12-31).
+    "sign_in_program_value",
 ];
 
 /// **A part of a reply that is the window's alone** (#1146): a link is served the method, and
@@ -1697,6 +1735,10 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
     // whose fresh reading is a local one.
     "folder_why_kept",
+    // What a Remove takes and leaves, and the first proposal's list (F2.2, #8164): reads of the
+    // model, whose yes stays the window's.
+    "folders_preview",
+    "proposal_preview",
     // The runners a re-arm re-arms with this machine (#2051): a read, as whether it is stopped.
     // The project's `[policy]` as it stands for you (Q308): a read; Accept stays the window's.
     "project_policy_state",
@@ -1794,6 +1836,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "harness_cards",
     "harness_setup_found",
     "hide_window",
+    // Why a paired phone shows none of a project's chats for now (#10619): a read.
+    "home_waits",
     "ignore_needs_you",
     "import_instructions",
     "inbox_shown",
@@ -1801,6 +1845,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "quiet_now",
     "installed_extensions",
     "locate_project",
+    // The project's low disks, for the title bar's notice (#10747): a read, as `repos_model` is.
+    "low_disks",
     "mcp_failures",
     // What a chat's missing-skills Notice says (#2768), read as an MCP failure is.
     "chat_skills_missing",
@@ -1900,6 +1946,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // How much of a view its pane has drawn, which paces the view (#4733): beside
     // `watch_session`, a link's pane reports its own.
     "session_drawn",
+    // The other build of the session host the window goes on with, while it is one (#10478).
+    "session_host_another_build",
     // Whether the session host is failing, and what the window says of it (#2007).
     "session_host_failing",
     // Why the session host is not run in the background, if it could not be (FD-17).

@@ -574,17 +574,29 @@ impl Waited {
     }
 
     /// **The host said it is `place` in line, `held` of `slots` slots held**: said where that
-    /// changed, and otherwise once every [`Asking::still_waits_every`], with how long it has
-    /// waited and when it goes on without a slot (#10468).
+    /// changed, and otherwise once every [`Asking::still_waits_every`] with when it goes on
+    /// without a slot (#10468). Both say how long it has waited, and whether that hit the limit
+    /// (#10684).
     fn told(&mut self, place: usize, held: usize, slots: usize, narrow: usize) -> Option<String> {
         let at = format!("{} in line, {held} of {slots} slots held.", ordinal(place));
+        let waited = self.started.elapsed();
+        let limit = if waited >= super::WAITS_AT_MOST {
+            limit_hit()
+        } else {
+            format!("{} not hit", the_limit())
+        };
         let line = if self.place != Some((place, held, slots)) {
-            format!("purlis: waiting for a build slot: {at} Run long builds in the background.")
+            format!(
+                "purlis: waiting for a build slot: {at} Waited {} ({limit}). Run long builds in \
+                 the background.",
+                spoken(waited)
+            )
         } else if self.said.elapsed() >= self.every {
             format!(
-                "purlis: still waiting for a build slot after {}: {at} Past {} minutes a build \
-                 goes on without a slot, {narrow} cores wide, as soon as fewer than {slots} do.",
-                spoken(self.started.elapsed()),
+                "purlis: still waiting for a build slot after {} ({limit}): {at} Past {} \
+                 minutes a build goes on without a slot, {narrow} cores wide, as soon as fewer \
+                 than {slots} do.",
+                spoken(waited),
                 super::WAITS_AT_MOST.as_secs() / 60
             )
         } else {
@@ -594,6 +606,32 @@ impl Waited {
         self.said = Instant::now();
         Some(line)
     }
+
+    /// **The host sent it on, `width` cores wide**: how long it waited, and whose wait hit the
+    /// limit. The host counts from its chat's first unmet request, so a build that asked later
+    /// goes on before its own wait gets there (#10684).
+    fn sent_on(&self, width: usize) -> String {
+        let waited = self.started.elapsed();
+        let limit = if waited >= super::WAITS_AT_MOST {
+            limit_hit()
+        } else {
+            format!("its chat hit the {}", the_limit())
+        };
+        format!(
+            "purlis: waited {} for a build slot ({limit}): building now, {width} cores wide",
+            spoken(waited)
+        )
+    }
+}
+
+/// `20-minute limit`: how long a chat waits for a slot ([`super::WAITS_AT_MOST`]).
+fn the_limit() -> String {
+    format!("{}-minute limit", super::WAITS_AT_MOST.as_secs() / 60)
+}
+
+/// `20-minute limit hit`.
+fn limit_hit() -> String {
+    format!("{} hit", the_limit())
 }
 
 enum Answered {
@@ -655,11 +693,7 @@ fn answers(
                     How::Unslotted => None,
                 };
                 if how == How::Overflow {
-                    say(&format!(
-                        "purlis: waited {} minutes for a build slot: building now, {width} cores \
-                         wide",
-                        super::WAITS_AT_MOST.as_secs() / 60
-                    ));
+                    say(&told.sent_on(width));
                 }
                 return Answered::Run(width, how, why, lease);
             }

@@ -140,12 +140,15 @@ pub enum Name {
     /// A start waiting on another chat's send of the same code to the same runner, with how much
     /// of that send has gone (#10411, `runnercode/turns.rs`).
     CodeWait,
+    /// A send of code or a start waiting while its runner makes room on its disk, inside the step
+    /// that waits (#10752, `hostedsessions.rs`).
+    MakingRoom,
 }
 
 impl Name {
     /// Every step of the contract: those of a start in the order it meets them, then each added
     /// since at the end, as the contract grows.
-    pub const ALL: [Name; 30] = [
+    pub const ALL: [Name; 31] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -176,6 +179,7 @@ impl Name {
         Name::WorktreeTakeBack,
         Name::RunnerBusy,
         Name::CodeWait,
+        Name::MakingRoom,
     ];
 
     /// The step's word, as its line says it.
@@ -211,6 +215,7 @@ impl Name {
             Name::WorktreeTakeBack => "worktree_take_back",
             Name::RunnerBusy => "runner_busy",
             Name::CodeWait => "code_wait",
+            Name::MakingRoom => "making_room",
         }
     }
 }

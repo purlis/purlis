@@ -144,6 +144,10 @@ pub struct Wanted {
     /// last try ([`super::mcpstart`]): what the app tells the person of when it fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<super::mcpstart::McpStart>,
+    /// **The asker answers [`Frame::StillThere`]** (#11003). An asker of an earlier build says
+    /// nothing here and is never sent that frame, which it would read as no app at all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acks: bool,
 }
 
 /// **How [`Wanted::environment`] is written on the line** (#1407 review). Each variable whose
@@ -237,6 +241,9 @@ pub enum Frame {
     Started,
     /// A line in purlis's voice, for stderr.
     Note(String),
+    /// Whether the asker still waits, which it answers with [`Input::StillThere`] and says
+    /// nothing of. Sent only to one that does ([`Wanted::acks`]).
+    StillThere,
     /// Redacted bytes of the child's stdout, base64.
     Stdout(String),
     /// Redacted bytes of the child's stderr, base64.
@@ -247,7 +254,8 @@ pub enum Frame {
     Refused { why: String, code: i32 },
 }
 
-/// What the asker writes after its ask, once the child has [`Frame::Started`].
+/// What the asker writes after its ask: its stdin once the child has [`Frame::Started`], and an
+/// answer to [`Frame::StillThere`] before that.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Input {
@@ -255,6 +263,8 @@ pub enum Input {
     Stdin(String),
     /// The asker's stdin has ended.
     StdinClosed,
+    /// The asker still waits, as [`Frame::StillThere`] asked.
+    StillThere,
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -302,7 +312,8 @@ const UNKNOWN_HARNESS_DEADLINE: Duration = Duration::from_secs(180);
 /// (91 seconds on Claude Code and opencode, 8.5 on Codex), or [`UNKNOWN_HARNESS_DEADLINE`] where
 /// that is not known. The
 /// clock counts again from each frame, and the app sends a note as it raises an ask (which it
-/// holds for [`super::ask::holds_for`] that harness), so an open ask is never cut off; the
+/// holds for [`super::ask::holds_for`] that harness) and another as it is answered
+/// ([`answered_said`]), so an open ask is never cut off, nor the run its answer allows; the
 /// deadline is for an app that has gone quiet.
 #[cfg(unix)]
 pub(crate) fn of_the_app(harness: Option<crate::harness::Harness>) -> Patience {
@@ -875,6 +886,7 @@ fn exchange(
                 .collect(),
             stdin: feed.has_stdin(),
             mcp,
+            acks: true,
         },
         ..Ask::default()
     };
@@ -946,6 +958,10 @@ fn exchange(
                 }
             }
             Frame::Note(note) => io.say(Say::Info(note.into())),
+            // One that can't be answered is an app gone, which the next read finds.
+            Frame::StillThere => {
+                let _ = said_to_the_app(&stream, &Input::StillThere);
+            }
             Frame::Stdout(bytes) => {
                 if !spoke {
                     spoke = true;
@@ -974,6 +990,17 @@ fn exchange(
             }
         }
     }
+}
+
+/// Writes `input` to the app as one line.
+#[cfg(unix)]
+fn said_to_the_app(
+    mut stream: &std::os::unix::net::UnixStream,
+    input: &Input,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(input).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    stream.write_all(&line)
 }
 
 /// **The asker's wait on the app, before the child starts** (R-356, Q232): never silent, never
@@ -1497,6 +1524,69 @@ fn need_of(
     }
 }
 
+/// **What the asker is told once the person's answer lets its run of `program` go on** (#10691).
+/// The asker stops waiting [`super::ask::EXEC_WAITS_PAST_THE_HOLD`] past the hold, counted from
+/// the last frame, and making the run ready can take longer: with no frame of its own, an answer
+/// given at the hold's end started a command whose asker had stopped listening.
+fn answered_said(program: &str) -> String {
+    format!("the person answered; going on with `{program}`")
+}
+
+/// What the asker is told as its run of `program` takes the person's Allow once.
+fn starting_said(program: &str) -> String {
+    format!("starting `{program}`, which the person allowed once")
+}
+
+/// How long the app waits for an asker's answer to [`Frame::StillThere`]: one that still waits
+/// answers at once, and this is well inside the shortest wait of an asker ([`of_the_app`]).
+const ACKNOWLEDGED_WITHIN: Duration = Duration::from_secs(5);
+
+/// What asking an asker whether it still waits came to.
+enum StillWaits {
+    /// It does. Its input, to be read on.
+    Yes(Box<dyn BufRead + Send>),
+    /// Its connection has ended.
+    Gone,
+    /// It is connected and did not say so in time.
+    Silent,
+}
+
+/// **Asks the asker whether it still waits, and hears it say so** (#11003). A frame that was
+/// written says nothing of whether it was read: an asker that stops waiting as it lands is gone
+/// all the same, and through a session host a write never fails.
+fn still_waits(
+    mut reader: Box<dyn BufRead + Send>,
+    writer: &mut dyn Write,
+    within: Duration,
+) -> StillWaits {
+    if send(writer, &Frame::StillThere).is_err() {
+        return StillWaits::Gone;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On a thread of its own, since not every reader has a deadline: one still reading when the
+    // time is up ends with its connection.
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let answer = match (&mut reader).take(A_FRAME_IS_AT_MOST).read_line(&mut line) {
+            Ok(0) | Err(_) => StillWaits::Gone,
+            Ok(_) if matches!(serde_json::from_str(&line), Ok(Input::StillThere)) => {
+                StillWaits::Yes(reader)
+            }
+            Ok(_) => StillWaits::Silent,
+        };
+        let _ = tx.send(answer);
+    });
+    rx.recv_timeout(within).unwrap_or(StillWaits::Silent)
+}
+
+/// What an asker that did not say it still waits is told, in case it reads on.
+fn not_acknowledged_said(program: &str) -> String {
+    format!(
+        "this command did not tell purlis it was still waiting, so `{program}` did not run and \
+         the person's Allow is kept: run it again"
+    )
+}
+
 /// **Holds a run on its one notice** (#5242), telling the app's gate it took the run, so no vault
 /// ask is raised beside it. What it came to, or the chat's refusal.
 fn held_on(
@@ -1509,15 +1599,24 @@ fn held_on(
         gate.took_it
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    match missing
+    let program = need.bound.program_name();
+    let mut asked = false;
+    let held = missing
         .asks
         .allowed_or_held(need, missing.within, &mut |line: &str| {
+            asked = true;
             (missing.moved)();
             say(line);
-        }) {
+        });
+    match held {
         RunHeld::Refused { line } => Err((1, line)),
         RunHeld::StillOpen { line } => Err((WAITING_ON_THE_PERSON, line)),
-        held => Ok(held),
+        held => {
+            if asked {
+                say(&answered_said(&program));
+            }
+            Ok(held)
+        }
     }
 }
 
@@ -2799,6 +2898,22 @@ pub(crate) fn chat_writes(asker: &Asker, confines: &Confines) -> Vec<PathBuf> {
     confined_writes(confines, asker.folder.as_deref())
 }
 
+/// **Every folder a brokered run on `machine` takes no program from**: what the chat may write
+/// ([`chat_writes`]), and the stand-ins for its project's own tools (#10270), which no chat writes
+/// but which run what the project's files say, and a chat writes those.
+fn takes_no_program_from(
+    machine: &crate::sandbox::Machine,
+    asker: &Asker,
+    confines: &Confines,
+) -> Vec<PathBuf> {
+    let mut folders = chat_writes(asker, confines);
+    folders.extend(crate::sandbox::project_tools::folder_of(
+        machine,
+        &asker.root,
+    ));
+    folders
+}
+
 /// [`chat_writes`] for a chat in `folder` held to `confines`: the one list, for a brokered run
 /// and for the program a chat's start hands it ([`crate::sandbox::Applied::chat_writes`]).
 pub(crate) fn confined_writes(confines: &Confines, folder: Option<&Path>) -> Vec<PathBuf> {
@@ -3910,7 +4025,7 @@ pub(crate) fn serve_recorded(
     asker: &Asker,
     wanted: Wanted,
     handed: Option<&Handed>,
-    reader: Box<dyn BufRead + Send>,
+    mut reader: Box<dyn BufRead + Send>,
     mut writer: Box<dyn Write + Send>,
     wrap: Wrap,
     told: Told,
@@ -4352,7 +4467,7 @@ pub(crate) fn serve_recorded(
     }
     // What the tool runs by a bare name is never from a folder the chat may write
     // (D-PE-ruling-2): the project, the chat's folder, its grants and the temporary folders
-    // are taken off the `PATH` it starts from.
+    // are taken off the `PATH` it starts from. Nor through the project's own tools (#10270).
     if let Some(path) = base
         .iter()
         .rev()
@@ -4363,7 +4478,11 @@ pub(crate) fn serve_recorded(
         exec::set_var(
             &mut base,
             "PATH",
-            crate::sandbox::tools::path_outside(&path, &asker.root, &chat_writes(asker, confines)),
+            crate::sandbox::tools::path_outside(
+                &path,
+                &asker.root,
+                &takes_no_program_from(&crate::sandbox::Machine::this(), asker, confines),
+            ),
         );
     }
     // At the floor (#2071) the run's proxy carries every host, as its chat's does.
@@ -4567,6 +4686,8 @@ pub(crate) fn serve_recorded(
                             }
                             return refuse(&mut *writer, 1, why);
                         }
+                        let answered = answered_said(&command_name(&command[0]));
+                        let _ = send(&mut *writer, &Frame::Note(answered));
                         filled.push(key);
                     }
                     // Stored where this run does not read it: said, so the chat runs it again
@@ -4602,20 +4723,51 @@ pub(crate) fn serve_recorded(
         Err(Stopped::Signal(code)) => return refuse(&mut *writer, code, "stopped".to_owned()),
     };
     // The grant it goes under is used now, as it starts: Allow once goes with this run, and a
-    // grant taken back meanwhile stops it (#5242).
-    if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants)
-        && !asks.granted(bound)
-    {
-        return refuse(
-            &mut *writer,
-            1,
-            format!(
-                "the person's Allow for {} with vault {} was used by another run of this command, \
-                 or taken back, so this one did not run",
-                bound.program_name(),
-                bound.vault
-            ),
-        );
+    // grant taken back meanwhile stops it (#5242), with nothing said of a start (#11003).
+    if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants) {
+        let program = bound.program_name();
+        // Allow once is spent on no asker that has gone (#10691): its harness stopped it, or it
+        // stopped waiting. It stays for the retry. A grant for the chat is not used up, so its
+        // run asks and says nothing here.
+        let once = asks.covers(bound) && !asks.covers_for_the_chat(bound);
+        let kept_for_its_retry = || {
+            tracing::info!(
+                "purlis: chat {}'s command had ended before its run started, so nothing ran and \
+                 its Allow once is kept",
+                asker.chat
+            );
+        };
+        if once && wanted.acks {
+            match still_waits(reader, &mut *writer, ACKNOWLEDGED_WITHIN) {
+                StillWaits::Yes(input) => reader = input,
+                StillWaits::Gone => return kept_for_its_retry(),
+                StillWaits::Silent => {
+                    return refuse(
+                        &mut *writer,
+                        WAITING_ON_THE_PERSON,
+                        not_acknowledged_said(&program),
+                    );
+                }
+            }
+        } else if once && send(&mut *writer, &Frame::Note(starting_said(&program))).is_err() {
+            // An asker of an earlier build can't be asked: a line that can't be sent is all that
+            // tells it has gone, so it is told before the grant is taken.
+            return kept_for_its_retry();
+        }
+        if !asks.granted(bound) {
+            return refuse(
+                &mut *writer,
+                1,
+                format!(
+                    "the person's Allow for {program} with vault {} was used by another run of \
+                     this command, or taken back, so this one did not run",
+                    bound.vault
+                ),
+            );
+        }
+        if once && wanted.acks {
+            let _ = send(&mut *writer, &Frame::Note(starting_said(&program)));
+        }
     }
     let _ = values.set(prepared.secret_values());
     let mut prepared = prepared;
@@ -5738,6 +5890,8 @@ fn listen(
                 }
                 // The child's stdin ends; the connection stays, and its end is the asker's.
                 Ok(Input::StdinClosed) => stdin = None,
+                // Asked and answered before the child started ([`still_waits`]).
+                Ok(Input::StillThere) => {}
                 Err(_) => {
                     gone.store(true, Ordering::SeqCst);
                     return;

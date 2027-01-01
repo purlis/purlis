@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::checks::{Annotation, Checks, FailedCheck};
+use super::checks::{Annotation, Checks, FailedCheck, Required};
 use super::cli::Cli;
 use super::pr::{
     Asking, AutoMerge, Changes, Closed, Gate, HeadAt, Image, Landing, MergeAs, MergedAt, Opened,
@@ -809,6 +809,14 @@ pub enum BranchRules {
     Unreadable,
 }
 
+/// **What one read of a branch's rules says** ([`Requests::base_rules`], #10800).
+#[derive(Debug)]
+pub struct BaseRules {
+    pub lock: super::lock::Facts,
+    /// The checks a request into the branch must pass, or why they were not read.
+    pub required: Result<Required, ForgeError>,
+}
+
 /// Pull requests, merge requests on GitLab: opening, reading, merging and their checks.
 pub trait Requests {
     /// Open a request from `head` into `base` in the repo at `path`, or update charter's own
@@ -948,6 +956,17 @@ pub trait Requests {
     /// row read one answer ([`crate::mergehold::read`]). A read that fails is in the facts.
     fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts;
 
+    /// **The rules of `branch`, read once for both facts a merge into it needs** (#10800): the
+    /// lock, as [`Self::lock_facts`] reads it with `branch` as the one that publishes, and the
+    /// checks it requires, as [`Self::required_checks`] does. On GitHub both come of the same
+    /// answers, so they never disagree. A forge whose lock names no check is asked for each.
+    fn base_rules(&self, caller: &Caller, path: &str, branch: &str) -> BaseRules {
+        BaseRules {
+            lock: self.lock_facts(caller, path, &[branch.to_owned()]),
+            required: self.required_checks(caller, path, branch),
+        }
+    }
+
     /// **Whether the forge's own rules keep `branch` of the repo at `path` from a chat** (#9296):
     /// what a chat's forge route asks before a push makes or moves the branch, made yet or not.
     ///
@@ -1084,6 +1103,20 @@ pub trait Requests {
     /// a merge request's own pipelines, and GitHub reads a commit's checks with no request at
     /// all, so its body does not use it.
     fn checks_at(&self, caller: &Caller, path: &str, sha: &str, request: u64) -> Checks;
+
+    /// **The checks a request must pass before it merges into `branch`** of the repo at `path`
+    /// (#10785), by name: GitHub's, from the branch's rulesets and its classic protection.
+    /// [`Required::Unnamed`] on a forge that names none (GitLab judges its pipeline whole). A read
+    /// that fails is an error, never no check, and an answer purlis does not read whole is
+    /// [`Required::Unreadable`].
+    fn required_checks(
+        &self,
+        _caller: &Caller,
+        _path: &str,
+        _branch: &str,
+    ) -> Result<Required, ForgeError> {
+        Ok(Required::Unnamed)
+    }
 
     /// What one failed check found, the first few ([`super::checks::ANNOTATIONS_READ`]): a
     /// GitHub check run's annotations, failures first, or the failed jobs of a GitLab

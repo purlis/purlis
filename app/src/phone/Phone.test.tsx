@@ -997,7 +997,7 @@ describe("an ask's answers", () => {
     const { act: acts, user } = phone({ unlock: () => unlocked.promise });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    expect(screen.getByText("Unlock your phone to answer: Allow once.")).toBeInTheDocument();
+    expect(screen.getByText("Use Face ID to answer: Allow once.")).toBeInTheDocument();
     expect(acts).not.toHaveBeenCalled();
     await act(async () => unlocked.settle({ is: "unlocked", proof: "signed" }));
     await screen.findByText("Answered: Allow once.");
@@ -1092,7 +1092,7 @@ describe("an ask's answers", () => {
     });
     await openTheAsk(user);
     await user.click(button("Allow once"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     await user.click(button("Try again"));
     await screen.findByText("Answered: Allow once.");
@@ -1263,6 +1263,7 @@ describe("what a chat made", () => {
     if (what === "changes") await showTab(user, "Changes");
     await screen.findByText(said);
     expect(screen.getByText(/Open the chat on your computer to read it/)).toBeInTheDocument();
+    expect(screen.queryByText(/may hold a secret/)).toBeNull();
   });
 
   /** A home whose screen says what the test says, and how many of its watches are open. */
@@ -1321,6 +1322,100 @@ describe("what a chat made", () => {
     await reads("first");
   });
 
+  it("says how a chat from before is shown, offers no Try again, and draws its screen once it comes", async () => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+
+    says({ is: "withheld", fromBefore: true });
+
+    await screen.findByText("This screen can't be shown here");
+    expect(
+      screen.getByText(/^purlis may not know every secret this chat has shown/),
+    ).toHaveTextContent(
+      "Settings › You › This machine › Phones › Older chats on your computer and press Show on phones",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    says(shows("first"));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  /** A home whose chat is kept from phones, as the app sends it (`follow` in `phonescreens.rs`): each watch is
+   *  told at once what the screen is now, and of each change. One told that the chat is refused ends there. */
+  const kept = (was: ScreenSaid) => {
+    let now = was;
+    const open = new Set<(said: ScreenSaid) => void>();
+    const tell = (told: (said: ScreenSaid) => void) => {
+      if (now.is === "withheld" && !now.waits && !now.fromBefore) open.delete(told);
+      told(now);
+    };
+    const watch = vi.fn<Home["screen"]>((_chat, told) => {
+      open.add(told);
+      tell(told);
+      return () => void open.delete(told);
+    });
+    const becomes = (said: ScreenSaid) =>
+      act(() => {
+        now = said;
+        [...open].forEach(tell);
+      });
+    return { watch, becomes };
+  };
+
+  it("says that a screen can't be shown yet, and draws it once it comes", async () => {
+    const { watch, becomes } = kept({ is: "withheld", waits: true });
+    await openScreen({ screen: watch });
+
+    await screen.findByText("The screen can't be shown yet");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    becomes(shows("first"));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that a screen that waited is on the computer once it is refused, and asks again when pressed", async () => {
+    const { watch, becomes } = kept({ is: "withheld", waits: true });
+    const { user } = await openScreen({ screen: watch });
+    await screen.findByText("The screen can't be shown yet");
+
+    becomes({ is: "withheld" });
+
+    await screen.findByText("This screen can't be shown here");
+    becomes(shows("first"));
+    expect(screen.getByText("This screen can't be shown here")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that changes can't be shown yet, and reads them again when asked", async () => {
+    let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, waits: true };
+    const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
+    await openChat(user, /^Footer links/);
+    await showTab(user, "Changes");
+    await screen.findByText("The list of changes can't be shown yet");
+
+    read = { masked: true, shown: { base: "main", files: [] } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Nothing changed compared with main");
+  });
+
+  it("says how the changes of a chat from before are shown, and reads them again when asked", async () => {
+    let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, fromBefore: true };
+    const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
+    await openChat(user, /^Footer links/);
+    await showTab(user, "Changes");
+    await screen.findByText("The list of changes can't be shown here");
+    expect(screen.getByText(/press Show on phones/)).toBeInTheDocument();
+
+    // The person pressed it meanwhile, at the computer.
+    read = { masked: true, shown: { base: "main", files: [] } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Nothing changed compared with main");
+  });
+
   it("stops following a chat's screen when another part of the chat is shown, or its page is left", async () => {
     const { watch, says, open } = followed();
     const { user } = await openScreen({ screen: watch });
@@ -1370,6 +1465,7 @@ describe("what a chat made", () => {
       .fn<Home["history"]>()
       .mockResolvedValueOnce({ masked: true, shown: { rows: ["newer"], earlier: 1 } })
       .mockResolvedValueOnce({ masked: false })
+      .mockResolvedValueOnce({ masked: false, waits: true })
       .mockResolvedValueOnce({ masked: true, shown: { rows: ["older"] } });
     const { user } = await openScreen({ screen: watch, history });
     says(shows("now"));
@@ -1378,9 +1474,13 @@ describe("what a chat made", () => {
     await user.click(button("Show earlier lines"));
     await screen.findByText("Those lines can't be shown here. Open them on your computer.");
     await user.click(button("Show earlier lines"));
+    await screen.findByText(
+      "Those lines can't be shown yet. They may be shown in a moment. Try again.",
+    );
+    await user.click(button("Show earlier lines"));
     await reads("older");
     expect(lines()).toContain("newer");
-    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1]);
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1, 1]);
     expect(button("Show earlier lines")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
   });
@@ -1494,7 +1594,7 @@ describe("a running chat", () => {
     await openOrderPage(user);
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
     await user.click(button("Send"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was sent.");
+    await screen.findByText("Face ID didn't go through, so nothing was sent.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
   });
@@ -1531,6 +1631,33 @@ describe("a running chat", () => {
     await screen.findByText(/^Stopped\./);
     expect(acts).toHaveBeenCalledWith({ stop: { chat: ORDER_PAGE, run: "r4" } });
     expect(unlock).not.toHaveBeenCalled();
+  });
+
+  it("shows Send at work once it is pressed, and keeps Stop… off (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    const send = button("Send");
+    const stop = button("Stop…");
+    await user.click(send);
+    await waitFor(() => expect(send.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveFocus();
+    expect(stop).toHaveAttribute("aria-disabled", "true");
+    expect(stop).not.toHaveAttribute("aria-busy");
+  });
+
+  it("shows Stop… at work once the stop is agreed to, and not Send (#10789)", async () => {
+    const never = () => new Promise<Acted>(() => undefined);
+    const { user } = phone({ shown: running(), home: { act: never } });
+    await openOrderPage(user);
+    const stop = button("Stop…");
+    const send = button("Send");
+    await user.click(stop);
+    await user.click(await screen.findByRole("button", { name: "Stop chat" }));
+    await waitFor(() => expect(stop.querySelector(".spinning")).not.toBeNull());
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    expect(send).not.toHaveAttribute("aria-busy");
   });
 
   it("offers neither while the computer is not reached", async () => {
@@ -1656,7 +1783,7 @@ describe("a new chat", () => {
     });
     await compose(user);
     await user.click(button("Start chat"));
-    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    await screen.findByText("Face ID didn't go through, so nothing was started.");
     expect(acts).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
   });

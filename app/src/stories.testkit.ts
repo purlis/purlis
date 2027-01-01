@@ -106,6 +106,28 @@ export async function keysOnTheEnginesKeyboard(keys: string): Promise<boolean> {
   return true;
 }
 
+/** The global the story tests put the engine's wheel on (`.storybook/at-rest.setup.ts`). */
+export const ENGINE_WHEEL_GLOBAL = "__PURLIS_STORY_ENGINE_WHEEL__";
+
+/** How far a wheel turns, in px: down or to the right when more than 0. */
+export type WheelTurn = { x: number; y?: number } | { x?: number; y: number };
+
+/**
+ * **The engine's own wheel, turned over `element`** (#10940), at its centre: a `WheelEvent` a
+ * script dispatches scrolls nothing, so only this one says which box takes it. Says whether it
+ * turned: only a story test can, never Storybook's own page, where the wheel is the person's.
+ */
+export async function turnTheEnginesWheel(element: Element, by: WheelTurn): Promise<boolean> {
+  const turn = (globalThis as Record<string, unknown>)[ENGINE_WHEEL_GLOBAL];
+  if (typeof turn !== "function") {
+    if (cellInTest() !== undefined)
+      throw new Error("a story test has no engine's wheel (.storybook/at-rest.setup.ts)");
+    return false;
+  }
+  await (turn as (element: Element, by: WheelTurn) => Promise<void>)(element, by);
+  return true;
+}
+
 /** The short window the operator's complaint was of (#3389): about 500 px tall. */
 export const SHORT_WINDOW = { width: 800, height: 500 } as const;
 
@@ -210,6 +232,15 @@ const LANDS_WITHIN_MS = 3_000;
  */
 export async function untilFocused(target: () => Element | null, step: string): Promise<void> {
   await untilTheKeyboard(target, step, "on", (wanted, at) => at === wanted);
+}
+
+/**
+ * **The button pressed shows its work** (#10789), which it does 150 ms after the press. A story that
+ * ends on a press still under way waits for it: the browser's picture of a page whose mark starts
+ * turning while the picture is taken never comes back.
+ */
+export async function untilAtWork(button: () => Element): Promise<void> {
+  await waitFor(() => expect(button()).toHaveAttribute("data-pending"));
 }
 
 /**
@@ -508,12 +539,34 @@ export async function untilFocusInSight(step: string): Promise<void> {
  * For a story that pictures what sits under its pane's fold.
  */
 export function scrollIntoItsPane(element: Element): void {
-  let pane = element.parentElement;
-  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
-  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  const pane = paneOf(element);
   // A pane with nothing under its fold stays as it is: the browser holds `scrollTop` at 0.
   const [box, room] = [element.getBoundingClientRect(), pane.getBoundingClientRect()];
   pane.scrollTop += box.top - room.top - (room.height - box.height) / 2;
+}
+
+/**
+ * **The pane `element` scrolls in, at its end** (`step` names where in the story), and still there
+ * a frame later. For a story whose walk by Tab leaves a pane where the route left it (#8468): the
+ * end is one place whatever scrolled it before. Throws, saying where the pane is, when something
+ * scrolls it away.
+ */
+export async function scrolledToItsEnd(element: Element, step: string): Promise<void> {
+  const pane = paneOf(element);
+  // A scroll asked for as the keyboard moved runs first, so it is not left to run after.
+  await nextFrame();
+  pane.scrollTop = pane.scrollHeight;
+  await nextFrame();
+  const left = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  if (left > 1) throw new Error(`${step}: scrolled away from its end, by ${Math.round(left)} px`);
+}
+
+/** The nearest ancestor of `element` that scrolls. */
+function paneOf(element: Element): Element {
+  let pane = element.parentElement;
+  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
+  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  return pane;
 }
 
 /** Whether `element` is a pane its content scrolls up and down in, overflowing now or not. */

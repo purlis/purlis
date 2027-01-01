@@ -308,16 +308,20 @@ fn an_older_claude_code_goes_through_the_proxy_all_the_same() {
 }
 
 #[test]
-fn what_waits_for_a_chat_is_not_denied_since_its_hooks_run_inside() {
+fn what_waits_for_a_chat_is_denied_to_reads_too_though_its_hooks_run_inside() {
     let place = place(FULL, true);
     let wrap = wrap_of(&started(&place, &place.home.join("work")));
+    let of_what_waits: Vec<_> = wrap
+        .denied
+        .iter()
+        .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
+        .collect();
+    assert!(!of_what_waits.is_empty(), "{:?}", wrap.denied);
     assert!(
-        wrap.denied
+        of_what_waits
             .iter()
-            .filter(|denial| denial.path.ends_with(crate::handback::DIR_NAME))
-            .all(|denial| denial.access != crate::sandbox::Access::ReadWrite),
-        "{:?}",
-        wrap.denied
+            .all(|denial| denial.access == crate::sandbox::Access::ReadWrite),
+        "{of_what_waits:?}"
     );
 }
 
@@ -724,8 +728,9 @@ fn left_in(home: &Path) -> Vec<String> {
 }
 
 /// A chat may move a folder it filled and shut into the lock's place: purlis opens it again and
-/// leaves nothing of it.
-#[cfg(unix)]
+/// leaves nothing of it. On Linux, where Claude Code is wrapped: macOS moves no folder its owner
+/// may not write (#10552).
+#[cfg(target_os = "linux")]
 #[test]
 fn a_lock_whose_folders_are_shut_is_taken_out_too() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -742,6 +747,21 @@ fn a_lock_whose_folders_are_shut_is_taken_out_too() {
         claude_wrap::no_planted_locks(home);
         assert_eq!(left_in(home), Vec::<String>::new(), "{mode:o}");
     }
+}
+
+/// A renewal may let its lock go between purlis finding it and looking in it: that one holds
+/// nothing, so what takes its place is let be.
+#[test]
+fn a_lock_let_go_of_since_it_was_found_holds_nothing() {
+    let home = tempfile::tempdir().expect("a folder");
+    let lock = home.path().join(".oauth_refresh.lock");
+    assert!(!claude_wrap::leftovers::holds_something(&lock), "let go of");
+
+    std::fs::write(&lock, "").expect("a file");
+    assert!(
+        claude_wrap::leftovers::holds_something(&lock),
+        "what cannot be looked in is no renewal's"
+    );
 }
 
 /// A lock found planted may have been cleared and taken by a renewal before purlis moves it: that

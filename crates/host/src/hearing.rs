@@ -25,11 +25,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{Answer, Exit, Refusal, Reporting};
+use purlis_session_protocol::session::{
+    Answer, Exit, PromptHolds, PromptKey, Refusal, Reporting, Whose,
+};
 
 /// Hands line `id`, as JSON, on to whoever holds the project: `false` when nobody is there to
 /// hear it.
 pub type HandOn = Arc<dyn Fn(u64, serde_json::Value) -> bool + Send + Sync + 'static>;
+
+/// Tells the host that the asks a channel holds moved ([`Channel::asks_moved_tells`]).
+pub type AsksMoved = Arc<dyn Fn() + Send + Sync + 'static>;
 
 /// Opens a held project's hook channel.
 pub trait Hear: Send + Sync + 'static {
@@ -70,6 +75,29 @@ pub struct RunsOn<'a> {
     /// The folder it works in.
     pub folder: Option<&'a Path>,
     pub process: u32,
+    /// What its prompt was known to hold as the last host stopped, where it was (#10601).
+    pub prompt: Option<&'a HandedPrompt>,
+    /// Its prompt key, for a harness's chat.
+    pub prompt_key: Option<&'a PromptKey>,
+}
+
+/// Who is told of the next line heard of a chat ([`Channel::prompt_to_keep`]).
+pub type WhenHeard = Box<dyn FnOnce() + Send>;
+
+/// **What a chat's prompt is known to hold, for the next host** (#10601): said only as a host stops
+/// to be started again ([`Channel::prompt_to_keep`]). Never the words, nor how many.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HandedPrompt {
+    pub holds: PromptHolds,
+    /// The harness the chat runs, as its environment names it: its prompt is followed by that.
+    pub harness: String,
+}
+
+/// Not what it holds: it is in no log.
+impl std::fmt::Debug for HandedPrompt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HandedPrompt(..)")
+    }
 }
 
 /// **How a chat starts in a branch folder this host made for it** (#9608, #9923): what its
@@ -104,6 +132,9 @@ pub trait Channel: Send + Sync + 'static {
     /// Chat `number`'s program is process `pid`: its lines are read from it, and from what runs
     /// inside it, and from nothing else.
     fn bind(&self, number: u32, pid: u32);
+    /// Chat `number` is about to be started with `env`, before [`Self::bind`]: this channel reads
+    /// there what it needs to know of its prompt (#10601).
+    fn starts_with(&self, _number: u32, _env: &[(std::ffi::OsString, std::ffi::OsString)]) {}
     /// Chat `number`'s program `pid` ended: its token and its program are forgotten.
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
@@ -131,10 +162,37 @@ pub trait Channel: Send + Sync + 'static {
     /// what [`Self::to_keep`] answered the last host, and `live` reads that confinement as it is.
     /// One whose `kept` cannot be used whole is held as if there were none.
     fn takes_back(&self, _number: u32, _kept: &serde_json::Value, _live: Option<crate::ReachOf>) {}
+    /// What the next host needs to go on with the stop of chat `number`
+    /// ([`crate::Decider::stop_to_keep`]).
+    fn stop_to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        None
+    }
+    /// Chat `number` ran on from the last host, which kept `kept` of its stop.
+    fn takes_a_stop_over(&self, _number: u32, _kept: &serde_json::Value) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.
     fn commits_in(&self, _starts: &InABranchFolder<'_>) {}
+    /// **`bytes` are about to be typed into chat `number`** (#10601), and `whose` they are,
+    /// where the client said: told before its program reads them, so before any hook they set
+    /// off. A channel that follows no prompt ignores it.
+    fn typed(&self, _number: u32, _whose: Option<Whose>, _bytes: &[u8]) {}
+    /// What [`Self::typed`] told of chat `number` last did not reach its program.
+    fn not_typed(&self, _number: u32) {}
+    /// What chat `number`'s prompt holds, by what [`Self::typed`] told of it (#10601). A channel
+    /// that follows no prompt can't say.
+    fn prompt_holds(&self, _number: u32) -> PromptHolds {
+        PromptHolds::NotKnown
+    }
+    /// **What chat `number`'s prompt is known to hold, for the next host** (#10601), asked once
+    /// nothing more is typed into it here. None where that is not known, or could change with no key
+    /// typed. The next host's channel is told it at [`Hear::left_running`].
+    ///
+    /// **`heard` is called once, as anything is heard of the chat after this**, before whoever said
+    /// it is answered: the next host never hears that line, so the answer here holds no more.
+    fn prompt_to_keep(&self, _number: u32, _heard: WhenHeard) -> Option<HandedPrompt> {
+        None
+    }
     /// What the window replied to line `id`.
     fn replied(&self, id: u64, reply: serde_json::Value);
     /// The window made `moved` of chat `number` on its board: the board this channel keeps
@@ -152,14 +210,76 @@ pub trait Channel: Send + Sync + 'static {
     /// No window holds the project now: its last link ended (#2006). A line handed on that
     /// waits for that window's reply is let go of, and heard by the board this channel keeps.
     fn no_window(&self) {}
-    /// **A link holds the project now** (#10009), told each time one does, outside the host's
+    /// **`link` holds the project now** (#10009), told each time one does, outside the host's
     /// hold: what the channel kept for a window while none held it is handed on to it now. A
     /// channel that keeps nothing for a window ignores it.
-    fn window_holds(&self) {}
+    fn window_holds(&self, _link: u64) {}
+    /// **`link` takes the project** (#10619), told under the host's hold and before any line is
+    /// handed to it, so its [`crate::Decider`] never learns late who a line went to. It returns at
+    /// once, and calls nothing of the host.
+    fn link_takes(&self, _link: u64) {}
+    /// `link` holds the project no more, told as [`Self::link_takes`] is.
+    fn link_leaves(&self, _link: u64) {}
+    /// **`link` holds the project no more** (#10773), told outside the host's hold: another may
+    /// still. Where none does, [`Self::no_window`] is told after it.
+    fn link_let_go(&self, _link: u64) {}
     /// **Which processes are windows this host links now**: `is_one` answers for a pid each time
     /// it is asked, and never once the host has gone. Told once, as the channel is opened. A
     /// channel that hands a window nothing over a socket of the window's own ignores it.
     fn windows_linked(&self, _is_one: Arc<dyn Fn(u32) -> bool + Send + Sync + 'static>) {}
+    /// **What answers this project's chats' quick questions in the home** (#10617): asked before
+    /// a window is. Given once, as the channel is opened. A channel given none, or that asks
+    /// none, hands every question to the window.
+    fn decides_with(&self, _decider: Arc<dyn crate::Decider>) {}
+    /// Why chat `_number` may start no chat ([`crate::Decider::starts_nothing`]). A channel that knows
+    /// nothing of its chats lets none start one.
+    fn starts_nothing(&self, _number: u32) -> Option<String> {
+        Some(crate::NOT_KNOWN_TO_START.to_owned())
+    }
+    /// This host started `_program`, chat `_number`, for chat `_asker`: why it ends at once, where it does
+    /// ([`crate::Decider::started_for`]).
+    fn started_for(&self, _asker: u32, _number: u32, _program: &str) -> Option<String> {
+        Some(crate::NOT_KNOWN_TO_START.to_owned())
+    }
+    /// The window on `link` is about to tell `_facts` ([`crate::Decider::notes_presses`]).
+    fn home_notes(&self, _link: u64, _facts: &serde_json::Value) {}
+    /// The window on `link` told `facts` of this project's chats, for its decider (1.130):
+    /// answers what the home holds that the window should too, `null` where nothing decides here, or why
+    /// nothing was kept, in a sentence.
+    fn home_told(
+        &self,
+        _link: u64,
+        _facts: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        Ok(serde_json::Value::Null)
+    }
+    /// **The asks this channel holds itself** (#10619, ADR 0134): its project's home raises them,
+    /// whether a window holds the project or none does. Each as a client is shown it, masked. A
+    /// channel that raises none holds none, and the asks of its project are the window's to give.
+    fn asks(&self) -> Vec<purlis_session_protocol::asks::AskShown> {
+        Vec::new()
+    }
+    /// `moved` is called each time [`Self::asks`] may answer otherwise, from any thread and with
+    /// nothing of the channel's locked. Given once, as the channel is opened.
+    fn asks_moved_tells(&self, _moved: AsksMoved) {}
+    /// **Carries out `answer`, the first the host took to an ask of [`Self::asks`]**, on the hook
+    /// that waits for it. It blocks, so the host calls it off its runtime.
+    fn answer_ask(
+        &self,
+        _answer: &purlis_session_protocol::asks::AnswerToCarry,
+    ) -> purlis_session_protocol::asks::AskOutcome {
+        purlis_session_protocol::asks::AskOutcome::Gone {}
+    }
+    /// **The window on `link` gives its project's home `part` of what it masks** (#10619), as the
+    /// core says it, or why it was not taken, in a sentence that quotes none of it.
+    fn home_takes_masks(&self, _link: u64, _part: &str) -> Result<(), String> {
+        Err("this host takes no masks".to_owned())
+    }
+    /// **Part `at` of the list `list` of what the project's home alone masks** (#10619), for the
+    /// window on `link`, or why it is given none, in a sentence that quotes none of it.
+    fn home_gives_masks(&self, _link: u64, _list: &str, _at: usize) -> Result<String, String> {
+        Err("this host has no masks to give".to_owned())
+    }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the
     /// chats it hears, answered [`Answer::TurnUndone`] or [`Answer::UndoWaits`]. A channel that
     /// records no turns refuses it.

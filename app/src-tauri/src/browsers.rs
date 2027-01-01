@@ -1211,11 +1211,12 @@ mod hosted {
         /// chat ran, or may have run, on one of them without the sandbox, as this machine keeps
         /// it or this window holds it. None where none did.
         fn untrusted(&self, pool: &str) -> Option<String> {
-            let kept = self.connection.runners_config().is_some_and(|config| {
-                purlis_core::runnertaint::pool_ran_unsandboxed(&config, pool)
-            });
+            let config = self.connection.runners_config();
+            let kept = config
+                .as_ref()
+                .is_some_and(|config| purlis_core::runnertaint::pool_ran_unsandboxed(config, pool));
             (kept || self.connection.untrusts(pool))
-                .then(|| purlis_core::runnertaint::refused_on(pool))
+                .then(|| purlis_core::runnertaint::refused_on(config.as_deref(), pool))
         }
 
         /// **Ends every browser the window started on pool `pool`** (D-2050-28), once a chat ran,
@@ -2327,6 +2328,7 @@ pub async fn open_browser(
             let listing = held.browsers().listing();
             held.browsers().opened_by_the_person(&program);
             held.browsers_listed_since(listing);
+            held.person_browsed(&program);
             Ok(program)
         })
         .await
@@ -2393,6 +2395,9 @@ pub async fn go_browser(
                 return Err(why);
             }
             let went = browsers.go(&program, &address, &reach);
+            if matches!(went, Ok(Went::Went { .. })) {
+                held.person_browsed(&program);
+            }
             let Some(session) = handed else {
                 // What it held back waits on the person, and only what the ask names whole,
                 // with the answers the scopes policy leaves open offer (#2176).
@@ -2587,6 +2592,7 @@ pub async fn take_over_browser(
             browsers.take_over(&program)?;
             crate::browserneedsyou::taken_over(&projects, &program);
             crate::chatbrowsers::person_drove(&projects, &program, true);
+            crate::chatbrowsers::person_took_over(&projects, &program);
             Ok(())
         })
         .await

@@ -175,6 +175,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "ApprovePlane.tsx": {
+    count: 1,
+    why:
+      "a project's approval question, saying that its yes was pressed before it had stood " +
+      "(#11035): its own answers are the way out",
+  },
   "BlockWaysOut.tsx": {
     count: 2,
     why:
@@ -219,8 +225,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "to press (ADR 0038), so their way out is the explorer's Read again on the same read (NO-4)",
   },
   "ChangeActions.tsx": {
-    count: 4,
-    why: ACTION,
+    count: 5,
+    why:
+      ACTION +
+      ". And what a running Push waits for, git or the forge (#10977): a live value, gone as the " +
+      "push answers",
   },
   "AddToAChat.tsx": {
     count: 1,
@@ -261,14 +270,26 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "DeleteWorkspace.tsx": {
-    count: 2,
-    why: ACTION,
+    count: 3,
+    why:
+      `${ACTION}; and, for a screen reader alone, how much git found that would be discarded, ` +
+      "which lands after the question opened: part of the question, answered by it (#11105)",
+  },
+  "DrawingBoundary.tsx": {
+    count: 1,
+    why:
+      "what stands in the place of a pane, a split or the window that could not be drawn " +
+      "(#10944): it is the whole of that part, not a line over it, and Show it again is its way out",
   },
   "Doctor.tsx": {
     count: 2,
     why:
       "the Doctor dialog's own refusal, and what its last Fix changed or why it was refused " +
       "(FX-1): inside the dialog, over the rows it changed",
+  },
+  "EndingChat.tsx": {
+    count: 1,
+    why: ACTION + ": the end the core refused, in the End… dialog that asked for it (#10931)",
   },
   "Explorer.tsx": {
     count: 3,
@@ -292,12 +313,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "FindBar.tsx": { count: 1, why: "the find bar's match count, a live value" },
   "FinishedTasks.tsx": {
-    count: 1,
+    count: 2,
     why:
       ACTION +
       ": a finished task that could not be reopened, on its row beside Reopen. The core's " +
       "sentence says why (its folder is gone, its harness named no conversation), and its " +
-      "report is still on the row to read (#1485)",
+      "report is still on the row to read (#1485); and why Clear finished was refused, on the " +
+      "row it was pressed on (#10931)",
   },
   "FirstRun.tsx": {
     count: 6,
@@ -377,6 +399,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "loading mark is its description, which a screen reader hears only on reaching it, and " +
       "there is nothing to fix or dismiss while a project loads",
   },
+  "ProposedChangeTab.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "PublishProject.tsx": {
     count: 3,
     why:
@@ -418,6 +444,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ACTION +
       ". An ask's answer, or a reply, the source refused: said in that ask's own row, which stays (#1692); a task's answer given in its row that the core refused, said under its box with what was typed kept (#5651); an approved dispatch's start, step by step, in its own row until the runner answers, which then says what it started or why not (#9606)",
   },
+  "RunnerWriteTab.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "SameAskRow.tsx": {
     count: 1,
     why:
@@ -435,6 +465,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       ACTION +
       ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
+  },
+  "WorkingFor.tsx": {
+    count: 1,
+    why: 'aria-live="off", which announces nothing: the seconds an act has run, inside a Notice or a row, never read out as they count (#10789)',
   },
   "KillSwitch.tsx": {
     count: 1,
@@ -582,11 +616,16 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "SandboxOffer.tsx": { count: 1, why: "the answer's refusal, inside the sandbox offer's Notice" },
   "PlaneView.tsx": {
-    count: 2,
+    count: 1,
     why:
-      "a screen reader's one polite line about a pane the keyboard did not ask for (#4767), and " +
-      "the one about a new Blocking ask (ADR 0121 decision 25): heard, never drawn; the ask is " +
-      "answered in Asks, where the ✋ leads",
+      "a screen reader's one polite line about a pane the keyboard did not ask for (#4767): " +
+      "heard, never drawn",
+  },
+  "AsksRead.tsx": {
+    count: 1,
+    why:
+      "a screen reader's one polite line about a new Blocking ask (ADR 0121 decision 25): " +
+      "heard, never drawn; the ask is answered in Asks, where the ✋ leads",
   },
   "PoolSetup.tsx": {
     count: 2,
@@ -622,6 +661,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "the code family's Copy saying it copied or couldn't (#4481), heard once and never seen twice",
   },
+  "SandboxChoose.tsx": {
+    count: 1,
+    why: ACTION,
+  },
   "SavingView.tsx": {
     count: 3,
     why:
@@ -647,14 +690,15 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "UnsavedWorkQuestion.tsx": { count: 1, why: ACTION },
   "SigningSetupDialog.tsx": {
-    count: 19,
+    count: 20,
     why:
       ACTION +
       ". Set up signing's own lines (#5628, #5629, #5631), inside its dialog: each step's progress " +
       "while it runs by itself (reading, making the key, asking GitHub for a code, adding the " +
       "key, the wait on GitHub's page, the watch for a key added by hand, the check), each " +
       "step's refusal in the core's or the forge's words, the Verified line, GitLab's wait for a " +
-      "first signed push, the by-hand step's key the Keychain wouldn't give (#5681), and the email " +
+      "first signed push, the by-hand step's key the Keychain wouldn't give (#5681) and why the forge could not be " +
+      "asked for its keys on I've added it (#10931), and the email " +
       "step's reading, its no-verified-email sentence and its refusal; its Try again, Check again, Use this email, Done and Cancel are the way out",
   },
   "SkillBudget.tsx": {
@@ -837,6 +881,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "way, that the chat no longer waits, that the computer is not reached, and why an Allow " +
       "did nothing yet; the card's own answers and Back are the ways on",
   },
+  "phone/Approvals.tsx": {
+    count: 3,
+    why:
+      "what this phone approves with (ADR 0136 as amended 2026-12-26), beside the control it is " +
+      "about: why the phone is reading only, with its Open Settings or Pair again; that the " +
+      "computer waits for a press; and what came of making a new key, over its Continue",
+  },
   "phone/ChangesPage.tsx": {
     count: 1,
     why: "a file's change being opened, in the place it is drawn in (#9763)",
@@ -879,11 +930,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "ended, so it is read on the computer",
   },
   "phone/Reading.tsx": {
-    count: 4,
+    count: 5,
     why:
-      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
-      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
-      "is read on the computer",
+      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, or " +
+      "not shown yet (#10619), each with its Try again, or holding what could not be masked or " +
+      "too large to send (#9913), which is read on the computer",
   },
   "phone/ScreenPage.tsx": {
     count: 6,
@@ -912,10 +963,15 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
   },
   "settings/phones.tsx": {
-    count: 1,
+    count: 2,
     why:
       "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
-      "under the switch and beside the network and port that change it",
+      "under the switch and beside the network and port that change it; and that a phone's new " +
+      "key changed before the press (ADR 0136), beside the buttons to press again",
+  },
+  "settings/olderChats.tsx": {
+    count: 1,
+    why: "what a press on an older chat just did (#10585), a polite line under the list it is in",
   },
   "settings/HostForge.tsx": {
     count: 2,

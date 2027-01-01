@@ -4,6 +4,8 @@
 import { useEffect, useState } from "react";
 import { commands, type BlockChoices, type ChatBlocked } from "./bindings";
 import { asksMoved } from "./asks";
+import { useSettledPlace } from "./inboxRowParts";
+import { NOTICE_MOVED_JUST_NOW } from "./noticeSettle";
 import { inTheWindow } from "./personaHostsAllow";
 import { inertly } from "./sandboxBlocks";
 import { Choice, Field, SettingRow } from "./settings/components";
@@ -35,7 +37,8 @@ export function chooseSaid(block: ChatBlocked): string {
  * The core judges it as it judges a socket the sandbox named, and on a yes tells the window the
  * block again, now naming it: this Notice gives way to the named one, with what allowing it
  * means and Allow once, for this chat and always. A choice it refuses is said here, with why,
- * and the person may choose again.
+ * and the person may choose again. It waits until it has stood where it is, as every answer in
+ * the grants look does (#11115, ADR 0097), and a press sooner is said here too.
  */
 export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string }) {
   const what = block.choose === "service" ? "service" : "socket";
@@ -43,9 +46,16 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
   const [picked, setPicked] = useState<string>();
   const [typed, setTyped] = useState("");
   const [said, setSaid] = useState<string>();
+  /** How many presses came too soon: each draws its words anew, so the same ones are read again. */
+  const [earlyPresses, setEarlyPresses] = useState(0);
   const [busy, setBusy] = useState(false);
   const shown = { operation: block.operation, kind: block.kind, what, target: "" } as const;
   const { plane, session, operation, kind } = block;
+  // It asks on its own box, so it waits wherever its Notice stands, alone too. What it found draws
+  // the button.
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLDivElement>(
+    `${session} ${operation} ${kind} ${listed !== undefined}`,
+  );
 
   useEffect(() => {
     let gone = false;
@@ -72,6 +82,11 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
   const target = picked === ANOTHER ? typed.trim() : (picked ?? "");
   const choose = () => {
     if (busy || target === "") return;
+    if (tooSoon()) {
+      setSaid(NOTICE_MOVED_JUST_NOW);
+      setEarlyPresses((n) => n + 1);
+      return;
+    }
     setBusy(true);
     setSaid(undefined);
     void commands
@@ -98,7 +113,7 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
   const none = listed !== undefined && listed.choices.length === 0;
 
   return (
-    <div className="block-allow" id={id}>
+    <div className="block-allow" id={id} ref={drawnAt}>
       {listed === undefined ? (
         said === undefined && <p>Looking for what purlis can allow on this machine…</p>
       ) : (
@@ -139,13 +154,23 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
             />
           )}
           <ButtonRow size="sm" className="block-allow-actions">
-            <Button size="sm" variant="grants" isDisabled={busy || target === ""} onPress={choose}>
+            <Button
+              size="sm"
+              variant="grants"
+              pending={busy}
+              isDisabled={target === ""}
+              onPress={choose}
+            >
               {what === "socket" ? "Use this socket" : "Use this service"}
             </Button>
           </ButtonRow>
         </>
       )}
-      {said !== undefined && <p>{said}</p>}
+      {said !== undefined && (
+        <p key={earlyPresses} role="alert">
+          {said}
+        </p>
+      )}
     </div>
   );
 }

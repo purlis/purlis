@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { listen } from "./here";
 
 import { commands, SESSION_BUS_ANSWERS, type BusNotice } from "./bindings";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
 import { MidTurn, wouldInterrupt, type Ending } from "./QuitWarning";
 import { Notice } from "./Notice";
 
@@ -33,6 +34,8 @@ export function SessionBusNotice({ chats = [] }: { chats?: readonly Ending[] }) 
   const [dismissed, setDismissed] = useState(false);
   /** Whether the ask about mid-turn chats is up. */
   const [asking, setAsking] = useState(false);
+  /** Why the last restart was refused, said in the line it was pressed in (#10931). */
+  const [refused, setRefused] = useState<string>();
 
   useEffect(() => {
     let gone = false;
@@ -55,7 +58,13 @@ export function SessionBusNotice({ chats = [] }: { chats?: readonly Ending[] }) 
 
   // Live, so a chat that finishes its turn while the ask is up leaves it.
   const midTurn = chats.filter(wouldInterrupt);
-  const restart = () => void commands.restartOnTheSessionBus().catch(() => undefined);
+  const restart = async () => {
+    setRefused(undefined);
+    const asked = await commands
+      .restartOnTheSessionBus()
+      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    if (asked.status === "error") setRefused(asked.error);
+  };
   const toRestart = () => (midTurn.length === 0 ? restart() : setAsking(true));
 
   if (!notice || dismissed) return null;
@@ -74,18 +83,23 @@ export function SessionBusNotice({ chats = [] }: { chats?: readonly Ending[] }) 
         {notice.says}
         {notice.can_restart &&
           " The session bus answers now. A restart ends every chat, and the next launch offers them back."}
+        {refused !== undefined && ` ${refused}`}
       </Notice>
-      {asking && (
-        <MidTurn
-          title="Restart with the full desktop integration"
-          chats={midTurn}
-          onWait={() => setAsking(false)}
-          onRestart={() => {
-            setAsking(false);
-            restart();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {asking && (
+          <DialogEdge onClose={() => setAsking(false)}>
+            <MidTurn
+              title="Restart with the full desktop integration"
+              chats={midTurn}
+              onWait={() => setAsking(false)}
+              onRestart={() => {
+                setAsking(false);
+                void restart();
+              }}
+            />
+          </DialogEdge>
+        )}
+      </DialogEdges>
     </>
   );
 }

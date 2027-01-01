@@ -44,6 +44,7 @@ fn a_task(chat: ChatRef) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -51,6 +52,7 @@ fn a_task(chat: ChatRef) -> Opening {
             harness: Some("claude".to_owned()),
             profile: None,
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place::default(),
@@ -64,6 +66,7 @@ fn done(text: &str) -> Report {
         outcome: Outcome::Done,
         text: text.to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     }
 }
 
@@ -472,4 +475,57 @@ fn an_ended_task_is_not_found_for_a_chat_its_own_record_does_not_name_10560() {
     let found = ledger(&root).ended_for(&root, &steward(), &worker(11));
 
     assert_eq!(ids(&found), Vec::<String>::new());
+}
+
+/// #11059: a task that reported blocked and then waits on its request runs again, whatever the
+/// summary holds of it, and whoever writes it there once more.
+#[test]
+fn a_dispatch_that_goes_on_after_it_ended_blocked_is_running_whatever_the_summary_says() {
+    let (_d, root) = project();
+    let id = dispatchrecord::open(&root, a_task(worker(1)), at("2026-10-07T12:00:00Z"))
+        .unwrap()
+        .id;
+    let blocked = Ending {
+        report: Some(Report {
+            outcome: Outcome::Blocked,
+            ..done("Which one?")
+        }),
+        usage: None,
+    };
+    let when = at("2026-10-07T12:01:00Z");
+    assert!(dispatchrecord::close(&root, &id, blocked, when).unwrap());
+    let mut roster = Running::default();
+    let mut on_the_roster = || {
+        let later = std::time::SystemTime::now() + dispatchrecord::A_FOLDER_TIME_SETTLES;
+        ids(roster.orphaned_at(&root, later, &steward(), |_| false))
+    };
+    assert!(ids(ledger(&root).running()).is_empty());
+    assert!(on_the_roster().is_empty());
+    let as_it_ended = summary(&root);
+    assert!(as_it_ended.contains(&id), "precondition");
+
+    assert!(dispatchrecord::starts_waiting(&root, &id, 12).unwrap());
+
+    let is_running = std::slice::from_ref(&id);
+    assert_eq!(ids(ledger(&root).running()), is_running);
+    assert_eq!(on_the_roster(), is_running);
+    // A reader that read it before it went on writes what it found.
+    std::fs::write(dispatchrecord::dir(&root).join(SUMMARY_NAME), &as_it_ended).unwrap();
+    assert_eq!(ids(ledger(&root).running()), is_running);
+    assert_eq!(
+        ids(dispatchrecord::running_for(&root, &worker(1)).iter()),
+        is_running
+    );
+
+    let when = at("2026-10-07T13:00:00Z");
+    assert!(dispatchrecord::wait_over(&root, &id, "It merged.", None, when).unwrap());
+    assert!(ids(ledger(&root).running()).is_empty());
+    assert!(on_the_roster().is_empty());
+    assert_eq!(
+        going_on(&root),
+        Default::default(),
+        "the summary's word is good again"
+    );
+    ledger(&root);
+    assert!(summary(&root).contains(&id));
 }

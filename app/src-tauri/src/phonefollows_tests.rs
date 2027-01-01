@@ -27,11 +27,18 @@ const RUN: &str = "R1";
 struct Fake {
     ledger: Mutex<Ledger>,
     gone: AtomicBool,
+    /// Why none of it is read, while it is not gone.
+    kept: Mutex<Option<PhoneConversation>>,
 }
 
 impl Fake {
     fn ledger(&self) -> MutexGuard<'_, Ledger> {
         self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Is kept from phones, and wakes nobody.
+    fn is_kept(&self, why: Option<PhoneConversation>) {
+        *self.kept.lock().unwrap_or_else(PoisonError::into_inner) = why;
     }
 
     fn answers(&self, text: &str) {
@@ -43,9 +50,11 @@ impl Fake {
 
 impl Conversation for Fake {
     fn why_not(&self) -> Option<PhoneConversation> {
-        self.gone
-            .load(Ordering::SeqCst)
-            .then_some(PhoneConversation::Gone {})
+        if self.gone.load(Ordering::SeqCst) {
+            return Some(PhoneConversation::Gone {});
+        }
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.clone()
     }
 
     fn wakes(&self, wakes: &Wakes) {
@@ -59,6 +68,34 @@ impl Conversation for Fake {
     fn began_here(&self) -> bool {
         true
     }
+
+    fn task_named(&self, task: u32, name: String) -> String {
+        format!("{name}, as {task} is named now")
+    }
+}
+
+#[test]
+fn a_task_is_named_as_it_is_when_its_entry_is_sent() {
+    let chat = Fake::default();
+    let kind = Kind::Task {
+        chat: 7,
+        name: "steward 7".to_owned(),
+        ended: None,
+    };
+    chat.ledger()
+        .keep_turns(|turns| turns.keep(CHAT, RUN, 1000, Masked::of(kind)));
+    let phone = Phone::follows(chat);
+
+    let (shown, _) = phone.next();
+
+    let PhoneConversation::Start { entries, .. } = shown else {
+        panic!("no start: {shown:?}");
+    };
+    let named = entries.into_iter().map(|one| match one.kind {
+        PhoneEntryKind::Task { name, .. } => name,
+        other => panic!("a task, not {other:?}"),
+    });
+    assert_eq!(named.collect::<Vec<_>>(), ["steward 7, as 7 is named now"]);
 }
 
 type Answers = Box<dyn FnOnce(Took) + Send>;
@@ -417,7 +454,10 @@ fn a_batch_that_cannot_be_masked_in_time_is_opened_on_the_computer_until_the_nex
         taken.masked(until)
     });
     let (shown, came_to) = phone.next();
-    assert_eq!(shown, PhoneConversation::OpenOnYourComputer {});
+    assert_eq!(
+        shown,
+        PhoneConversation::OpenOnYourComputer { waits: false }
+    );
     came_to(Took::Watched);
 
     slow.store(false, Ordering::SeqCst);
@@ -431,6 +471,30 @@ fn a_batch_that_cannot_be_masked_in_time_is_opened_on_the_computer_until_the_nex
     phone.reads(shown);
     came_to(Took::Watched);
     phone.comes_to_hold(&["one", "two"]);
+}
+
+/// #10619: whether it may be shown soon is said anew each time that changes, though nothing of the chat moves.
+#[test]
+fn a_chat_that_waits_is_said_to_be_refused_once_it_is_and_comes_by_itself_once_it_is_read() {
+    let kept = |waits| PhoneConversation::OpenOnYourComputer { waits };
+    let chat = Fake::default();
+    chat.answers("one");
+    chat.is_kept(Some(kept(true)));
+    let mut phone = Phone::follows(chat);
+    let told = |phone: &Phone, waits| {
+        let (shown, came_to) = phone.next();
+        assert_eq!(shown, kept(waits));
+        came_to(Took::Watched);
+    };
+    told(&phone, true);
+
+    phone.chat.is_kept(Some(kept(false)));
+    told(&phone, false);
+    phone.chat.is_kept(Some(kept(true)));
+    told(&phone, true);
+
+    phone.chat.is_kept(None);
+    phone.comes_to_hold(&["one"]);
 }
 
 #[test]

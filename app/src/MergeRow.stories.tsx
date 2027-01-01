@@ -27,11 +27,28 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
+  app_unchecked: false,
+  waiting: [],
+  failed: [],
+  unknown: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: 1_763_000_000,
   ruleset,
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
+  key_only: false,
+  reason: null,
+  owner: null,
+  pushes_unread: null,
+  vouch: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -48,7 +65,10 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
   ask: `merge:3:o/r#12@${HEAD}`,
   says: "Merge request 12 of o/r at 0123456789ab? There is no undo.",
   options: [
-    { id: "merge", label: "Merge", allows: true },
+    // The core offers no press over a required check that failed or is not known (#10798).
+    ...(shown.failed?.length || shown.unknown?.length
+      ? []
+      : [{ id: "merge", label: "Merge", allows: true }]),
     { id: "dont-merge", label: "Don't merge", allows: false },
   ],
   source: "merge-hold",
@@ -59,6 +79,7 @@ const hold = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): Shown => 
     number: 12,
     head: HEAD,
     facts: facts(ruleset, shown),
+    queues: false,
     performing: null,
   },
   risk: {
@@ -208,4 +229,145 @@ export const AMovedHeadNeedsTheOnceMorePress: Story = {
       }),
     ).toBeVisible();
   },
+};
+
+const says =
+  (sentence: string): Story["play"] =>
+  async ({ canvasElement }) => {
+    await expect(rowOf(canvasElement)).toHaveTextContent(sentence);
+  };
+
+/** **A required check failed** (#10798): the row names it and says what brings Merge back, and
+ *  its answers are Don't merge alone. */
+export const ARequiredCheckFailed: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { checks: "FAILED", by_required: true, failed: ["gate"] },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "Failed: gate. Re-run it on the forge, or have the chat push a fix. You can merge once it passes.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
+};
+
+/** **The state of a required check isn't known** (#10798): the row names it and says the way out
+ *  (#11058), and its answers are Don't merge alone. */
+export const ARequiredCheckNotKnown: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { checks: "UNKNOWN", by_required: true, unknown: ["gate"] },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "purlis can't tell whether this required check passed: gate. It asks the forge again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).queryByRole("button", { name: "Merge" })).toBeNull();
+  },
+};
+
+/** **The forge did not give the repo's lock in time** (#11125): Merge is offered, and the row says it
+ *  may not go through yet. */
+export const TheForgeIsSlow: Story = {
+  args: {
+    ruleset: "unknown",
+    shown: { by_required: true, ruleset_why: "the forge did not say in time", lock_late: true },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "the forge did not say in time. Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).getByRole("button", { name: "Merge" })).toBeVisible();
+  },
+};
+
+/** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
+export const VouchedReady: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      reason:
+        "Held whatever `guards.merge` says: its base isn't one `guards.merge_lineage_bases` lists.",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says("Vouched ready by `Verify request 12`."),
+};
+
+/** Held only because the project's `[merge_lineage]` waits for its Accept: the rule that held it
+ *  comes first, and the row says what is missing (R-241). */
+export const OnlyTheAcceptForMergeLineageIsMissing: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      key_only: true,
+      reason:
+        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step.",
+      pushed_here: false,
+      owner: "`Fix the parser`",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says(
+    "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+  ),
+};
+
+/** A chat said not ready of the head (#10656). */
+export const SaidNotReady: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { vouch: { said: "not-ready", chat: "`Verify request 12`" } },
+  },
+  play: says("`Verify request 12` said not ready."),
+};
+
+/** No chat vouched for the head (#10656). */
+export const NoVouch: Story = {
+  args: { ruleset: "protects", shown: { vouch: { said: "nobody" } } },
+  play: says("No chat has vouched for this head."),
+};
+
+/** The head of a chat the person started, which no chat above it can vouch for (#10661). */
+export const NoChatAboveCanVouch: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      reason: "No chat above `Fix the parser` can vouch for it, so the merge is yours to press.",
+      owner: "`Fix the parser`",
+      vouch: { said: "nobody" },
+    },
+  },
+  play: says("No chat above `Fix the parser` can vouch for it, so the merge is yours to press."),
+};
+
+/** Another chat pushed the head, and purlis's record names it (#10656). */
+export const NamesTheChatThatPushedTheHead: Story = {
+  args: {
+    ruleset: "protects",
+    shown: { pushed_here: false, owner: "`Fix the parser`", vouch: { said: "nobody" } },
+  },
+  play: says("`Fix the parser` pushed this head."),
+};
+
+/** purlis can't read its record of the vouches: its path is drawn inertly (#10656). */
+export const VouchesUnread: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      vouch: {
+        said: "unread",
+        path: "/home/dev/.config/purlis/request-\u202evouches.jsonl",
+        line: 3,
+      },
+    },
+  },
+  play: says("(line 3). Merges that need a vouch are held."),
 };

@@ -192,6 +192,18 @@ pub struct Detail {
         skip_serializing_if = "crate::skillspan::PromptMarks::is_empty"
     )]
     pub prompt_marks: crate::skillspan::PromptMarks,
+    /// On a `UserPromptSubmit` of a harness whose prompt was measured: the digest of the whole
+    /// prompt ([`crate::promptline::WholePrompt`]), so the session host knows that the line it
+    /// typed is all there was in it (#10601). Never the prompt itself, never kept at rest
+    /// ([`crate::hookwire::Report::at_rest`]) and never on a board
+    /// ([`crate::hookwire::Report::without_its_digest`]). Absent from an older hook, and on every
+    /// other event, which proves nothing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::promptline::WholePrompt::lenient"
+    )]
+    pub whole_prompt: Option<Box<crate::promptline::WholePrompt>>,
     /// On a `StopFailure`: which kind of error ended the turn, as the harness's own category
     /// names it (#5718). Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -202,6 +214,11 @@ pub struct Detail {
     /// not read. Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sign_in_refused: bool,
+    /// On a `Stop`: the harness said this turn ended before, and that a hook had stopped it from
+    /// ending (`stop_hook_active`), so what was heard between belongs to it (#10601). Absent on
+    /// every other event, and from an older hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
     /// The folder the chat's harness says it works in now, as its adapter reads the payload's
     /// `cwd` ([`crate::harness::HarnessAdapter::reported_folder`], #6367): where a relative path
     /// in its pane starts ([`crate::panelinks::folder`]), and nothing else. Never kept at rest
@@ -209,6 +226,14 @@ pub struct Detail {
     /// is not read, and where the payload names no plain absolute folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<std::path::PathBuf>,
+}
+
+impl Detail {
+    /// On a `Stop`: whether the chat's own work is still out, which may wake it for a turn no line
+    /// began.
+    pub fn work_is_out(&self) -> bool {
+        self.helpers_at_work || !self.own_work.is_nothing()
+    }
 }
 
 /// **Which kind of error ended a turn** (#5718), read from the harness's own category of it
@@ -2021,7 +2046,7 @@ impl Board {
     /// its chat's ask and never the end of its turn, so `waits` is not asked of it.
     pub fn reported_while(&mut self, report: &crate::hookwire::Report, waits: Waits) -> bool {
         self.tell(report.chat, || Move::Reported {
-            report: report.clone(),
+            report: report.without_its_digest(),
             waits,
         });
         let Some(tracked) = self.chats.get_mut(&report.chat) else {
@@ -2301,6 +2326,15 @@ impl Board {
         self.chats
             .get(&number)
             .is_some_and(|tracked| tracked.spoke(speaker))
+    }
+
+    /// **Whether this board would take `report` as the word of chat `number`'s own run**, for who
+    /// hears it before the board does: the first one of a run is adopted, and one after a `/clear`
+    /// followed, only as the board takes it. Moves nothing.
+    pub fn would_take(&self, number: u32, report: &crate::hookwire::Report) -> bool {
+        self.chats
+            .get(&number)
+            .is_some_and(|tracked| tracked.clone().take(report))
     }
 
     /// A tool hook of chat `number`'s own said `said` ([`Chat::tool_said`], #1601): it may have

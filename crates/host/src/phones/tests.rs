@@ -34,7 +34,9 @@ use super::*;
 use crate::standin::StandIns;
 use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
 
+mod approval_keys;
 mod follows;
+mod home_asks;
 mod screens;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -75,7 +77,13 @@ impl Keys {
             name: "Sam's iPhone".into(),
             link_key: hex(&self.link),
             device_key: public(&self.device_key),
-            signing_key: public(&self.signing_key),
+            // Paired before there were approval keys, and far from its last day.
+            approves: HeldKey::OldKey {
+                key: public(&self.signing_key),
+                until: u64::MAX,
+            },
+            waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         }
@@ -154,6 +162,9 @@ impl Record for Log {
                 why,
                 unwritten,
             } => format!("{device} refused {} after {unwritten}", why.word()),
+            PhoneEvent::KeySettled { device, used } => format!("{device} key used {used}"),
+            PhoneEvent::KeyPastItsDay { device } => format!("{device} key past its day"),
+            PhoneEvent::KeyWaitOver { device } => format!("{device} key wait over"),
             PhoneEvent::NotPaired { why, tried } => {
                 format!("not paired {} of {tried}", why.word())
             }
@@ -494,16 +505,19 @@ async fn settled() {
 }
 
 fn is_refused(outcome: &Outcome) -> bool {
-    matches!(outcome, Outcome::Refused { .. })
+    matches!(
+        outcome,
+        Outcome::Refused { .. } | Outcome::NoApprovalKey { .. }
+    )
 }
 
 #[test]
 fn a_phones_record_is_read_by_the_next_host() {
     let folder = tempfile::tempdir().unwrap();
-    let phones = Phones::kept_in(folder.path(), HOME);
+    let phones = Phones::kept_in(folder.path(), HOME, 7);
     phones.add(phone().record()).unwrap();
 
-    let next = Phones::kept_in(folder.path(), HOME).now().unwrap();
+    let next = Phones::kept_in(folder.path(), HOME, 7).now().unwrap();
 
     assert_eq!(next.phones.len(), 1);
     assert_eq!(next.phones[0].device, PHONE);
@@ -515,7 +529,8 @@ fn a_phones_record_is_read_by_the_next_host() {
 fn records_that_cannot_be_read_admit_nobody_and_are_never_written_over() {
     for said in [
         "{\"version\":1,\"phones\":[{",
-        "{\"version\":2,\"phones\":[]}",
+        "{\"version\":2,\"phones\":[{",
+        "{\"version\":3,\"phones\":[]}",
     ] {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(PHONES);
@@ -523,7 +538,7 @@ fn records_that_cannot_be_read_admit_nobody_and_are_never_written_over() {
             .unwrap()
             .replace_file(PHONES, said.as_bytes())
             .unwrap();
-        let phones = Arc::new(Phones::kept_in(folder.path(), HOME));
+        let phones = Arc::new(Phones::kept_in(folder.path(), HOME, 7));
         let keys = phone();
 
         assert!(phones.now().is_err());
@@ -549,7 +564,7 @@ fn a_key_already_paired_is_refused() {
         match of {
             0 => record.link_key = phone().record().link_key,
             1 => record.device_key = phone().record().device_key,
-            _ => record.signing_key = phone().record().signing_key,
+            _ => record.approves = phone().record().approves,
         }
         assert!(phones.add(record).is_err(), "key {of}");
     }
@@ -591,7 +606,10 @@ fn a_removed_phones_proof_admits_nothing_and_its_signing_key_is_gone() {
     assert!(phones.remove(PHONE).unwrap());
 
     assert!(phones.admit(&proved(&keys, &proof), 7).is_none());
-    assert!(phones.signing_key(PHONE).is_none());
+    assert!(matches!(
+        phones.signing_key(PHONE, 7),
+        Err(NotHeld::NotPaired)
+    ));
     assert!(phones.while_paired(PHONE, || ()).is_none());
 }
 
@@ -1060,6 +1078,30 @@ async fn a_message_is_handed_to_the_window_as_the_phones_once() {
             format!("{PHONE} send - {chat} Done")
         ]
     );
+}
+
+/// Only a window hands a phone's words to a chat, so nothing a phone sends reaches one that a home
+/// settles for, and no Smart close of a window that comes back finds words typed behind it (#2226).
+#[tokio::test]
+async fn a_message_to_a_chat_whose_project_no_window_holds_is_refused() {
+    let mut home = Home::hearing(Vec::new(), Arc::new(AtomicU64::new(2))).await;
+    a_chat_runs(&home).await;
+    // A client that is no window takes the place of the one there was, which goes.
+    let (other, told) = linked_to(&home.host, Scope::Terminal).await;
+    home.window = Arc::new(other);
+    home.told = told;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_message(&snapshot, "Carry on."))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("no purlis window"), "{why}");
 }
 
 #[tokio::test]
@@ -1705,7 +1747,13 @@ async fn a_window_before_1_123_is_never_asked_for_a_conversation_and_the_phone_o
 
     let id = on.asks_to_read(&snapshot, RUN, Reads::Conversation).await;
 
-    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+    assert_eq!(
+        on.reading(id).await,
+        Reading::OpenOnYourComputer {
+            from_before: false,
+            waits: false
+        }
+    );
     assert!(!home.was_handed_a_read().await);
     // What it does know, it is still asked.
     let id = on.asks_to_read(&snapshot, RUN, Reads::Report).await;
@@ -1740,11 +1788,17 @@ async fn a_read_the_window_could_not_mask_reaches_the_phone_as_nothing_to_open_o
     let mut on = home.linked().await;
     let snapshot = on.reads().await;
 
-    let id = on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
-    home.reads_for_a_phone(PhoneRead::OpenOnYourComputer {})
-        .await;
+    // And whether that is because the chat is from before is handed on as the window says it.
+    for (from_before, waits) in [(false, false), (true, false), (false, true)] {
+        let id = on.asks_to_read(&snapshot, RUN, Reads::Changes).await;
+        home.reads_for_a_phone(PhoneRead::OpenOnYourComputer { from_before, waits })
+            .await;
 
-    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+        assert_eq!(
+            on.reading(id).await,
+            Reading::OpenOnYourComputer { from_before, waits }
+        );
+    }
 }
 
 #[tokio::test]
@@ -1763,7 +1817,13 @@ async fn an_answer_of_another_kind_than_the_phone_asked_for_shows_nothing() {
     })
     .await;
 
-    assert_eq!(on.reading(id).await, Reading::OpenOnYourComputer {});
+    assert_eq!(
+        on.reading(id).await,
+        Reading::OpenOnYourComputer {
+            from_before: false,
+            waits: false
+        }
+    );
 }
 
 #[tokio::test]
@@ -2952,4 +3012,88 @@ async fn a_window_too_full_to_hear_the_person_left_the_phone_is_told_again_on_a_
     }
     assert!(told_left, "the window was not told again");
     assert!(!host.windows_told_at_a_phone());
+}
+
+/// Homes of the one project whose folder it names.
+struct HomeOfItsProject(String);
+
+impl crate::Homes for HomeOfItsProject {
+    fn is_the_home(&self) -> Result<bool, String> {
+        Ok(true)
+    }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &session::AtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn kept(&self) -> Result<Vec<session::AtHome>, String> {
+        Ok(vec![session::AtHome {
+            project: PROJECT.into(),
+            path: self.0.clone(),
+            stands: session::HomeStands::Open,
+        }])
+    }
+    fn open(&self, _: &std::path::Path, _: Option<&str>) -> Result<session::AtHome, String> {
+        Err("nothing is opened here".into())
+    }
+    fn dealt(&self, _: &std::path::Path) -> Result<u32, String> {
+        Ok(0)
+    }
+    fn deals(&self, _: &std::path::Path, _: u32, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn starts(&self, _: &std::path::Path, _: &crate::ChatAtHome) -> Result<(), String> {
+        Ok(())
+    }
+    fn began(
+        &self,
+        _: &std::path::Path,
+        _: &str,
+        _: Option<&str>,
+        _: Option<u32>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn is_over(&self, _: &std::path::Path, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn leave(&self, path: &std::path::Path) -> crate::Left {
+        crate::Left {
+            root: path.to_owned(),
+            was: Ok(false),
+        }
+    }
+}
+
+/// #10618: a project's home starts chats with no window, and none for a phone, whose start a window
+/// takes as before.
+#[tokio::test]
+async fn a_projects_home_with_no_window_starts_no_chat_for_a_phone() {
+    let mut home = Home::showing_its_project().await;
+    let path = home.folder.path().display().to_string();
+    home.host
+        .clone()
+        .being_home_with(HomeOfItsProject(path))
+        .open_its_projects();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    home.the_windows_link_ends().await;
+
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    let came_to = on.does(sent).await;
+
+    assert!(
+        matches!(came_to, Outcome::Gone {} | Outcome::Refused { .. }),
+        "{came_to:?}"
+    );
+    assert!(home.linked().await.reads().await.chats.is_empty());
+    let itself = crate::NamedChat {
+        project: PROJECT.into(),
+        ..crate::NamedChat::default()
+    };
+    home.host
+        .start_as_home(itself, None)
+        .await
+        .expect("the premise: it is the home and starts one itself");
 }

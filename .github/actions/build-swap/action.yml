@@ -1,0 +1,28 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# **Swap for the build's one large compile** (#7200). Compiling `purlis_app_lib`'s tests is one
+# rustc of 12.1 to 12.4 GB (measured on all four parts, 2026-11-20, with and without debug info:
+# dropping the debug info changed nothing), and the machine peaks at 14.1 to 15.4 of the runner's
+# 16.0 GB with the image's 4 GB of swap beside it. A build that overlaps it with another large
+# compile ran out and the runner shut down (exit 143, "the runner has received a shutdown
+# signal"). 12 GB of swap on the runner's temporary disk turns that into a slower build, not a
+# dead runner; a build that fits never touches it. Costs a second.
+#
+# Every Linux job that compiles those tests runs this before its build. `tools/build-swap.test.mjs`
+# fails for one in ci.yml that does not, and for the operator's kind job: that job and the two
+# parity builds had no swap until #10522, and their runners died this way.
+name: Build swap
+description: Replaces a hosted Linux runner's swap with 12 GB on its temporary disk.
+runs:
+  using: composite
+  steps:
+    - name: Swap, 12 GB, on the temporary disk
+      shell: bash
+      run: |
+        sudo swapoff -a
+        sudo fallocate -l 12G /mnt/purlis-swap
+        sudo chmod 600 /mnt/purlis-swap
+        sudo mkswap /mnt/purlis-swap
+        sudo swapon /mnt/purlis-swap
+        free -m

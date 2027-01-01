@@ -572,6 +572,29 @@ describe("the Skill studio's changes", () => {
     expect(screen.queryByRole("switch", { name: /^Pin deploy/ })).toBeNull();
   });
 
+  it("shows a persona's change at work on the button pressed, and keeps the others off (#10789)", async () => {
+    let done: (it: unknown) => void = () => undefined;
+    const held = () =>
+      new Promise((settle) => {
+        done = settle;
+      });
+    const asked = core([deploy], null, { persona_skill: held });
+    const user = userEvent.setup();
+    renderStudio(asPersona("reviewer"));
+    await openSkill("skill-deploy", user);
+    const add = await screen.findByRole("button", { name: /^Add .* to reviewer$/ });
+    await user.click(add);
+    await waitFor(() => expect(add.querySelector(".spinning")).not.toBeNull());
+    expect(add).toHaveFocus();
+    await user.click(add);
+    expect(asked.filter((one) => one.cmd === "persona_skill")).toHaveLength(1);
+    const more = screen.getByRole("button", { name: "More for deploy" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    expect(more).not.toHaveAttribute("aria-busy");
+    done(null);
+    await waitFor(() => expect(more).not.toHaveAttribute("aria-disabled"));
+  });
+
   it("offers no pin on a built-in skill or on a hidden copy (SK-15d)", async () => {
     core(
       [

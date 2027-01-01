@@ -38,6 +38,11 @@
 //! is made and pinned by purlis like the others, a `.git` at its top is denied, and a link planted
 //! for it is taken out. They give no write anywhere else.
 //!
+//! **One size limit for a project's compile caches together** ([`PROJECT_MB`], [`limit_mb`];
+//! D-DISK-12, #10751). sccache holds each cache folder to the limit its own server was started
+//! with, so each chat's is the project's limit shared out over the folders there are as it starts.
+//! No value of the person's reaches a chat: every `SCCACHE_*` variable it inherited is dropped.
+//!
 //! **A server of the chat's own, on a socket in the chat's own temp folder** ([`socket_in`]).
 //! sccache's client hands each compile to a server, which runs the compiler. The default server
 //! listens on loopback port 4226, where any program of this Mac may answer, the person's own
@@ -127,10 +132,9 @@ impl Declared {
     /// The compile cache of the project whose cache home is `home`, for a chat at `level` running
     /// as `persona`, on `machine`. `None` where the persona's name is not one a folder may have.
     pub fn of(home: &Path, machine: &Machine, level: Level, persona: Option<&str>) -> Option<Self> {
-        let dir = folder(home, level, persona)?;
-        let top = home.join(DIR);
+        let (dir, above) = split_in(&home.join(DIR), level, persona)?;
         Some(Self {
-            above: vec![top.clone(), top.join(level_word(level))],
+            above: above.to_vec(),
             dir,
             conf: home.join(CONF),
             search: crate::programs::search_dirs_from(
@@ -147,7 +151,7 @@ impl Declared {
     }
 }
 
-/// The level's folder name in [`DIR`].
+/// The level's folder name in [`DIR`], and in any folder split as it is ([`split_in`]).
 fn level_word(level: Level) -> &'static str {
     match level {
         Level::Full => "full",
@@ -159,12 +163,26 @@ fn level_word(level: Level) -> &'static str {
 /// `sccache/<level>/<persona>`, [`NO_PERSONA`] for a chat of none. `None` where `persona` is not
 /// a name purlis could have minted ([`crate::personas::valid_name`]).
 pub fn folder(home: &Path, level: Level, persona: Option<&str>) -> Option<PathBuf> {
+    split_in(&home.join(DIR), level, persona).map(|(dir, _)| dir)
+}
+
+/// **The folder in `top` of a chat at `level` running as `persona`**, `<level>/<persona>`
+/// ([`NO_PERSONA`] for a chat of none), with the folders purlis makes above it, `top` first: how
+/// what one chat leaves for a later one to run is kept from a chat of another persona or level.
+/// `None` where `persona` is not a name purlis could have minted
+/// ([`crate::personas::valid_name`]).
+pub(super) fn split_in(
+    top: &Path,
+    level: Level,
+    persona: Option<&str>,
+) -> Option<(PathBuf, [PathBuf; 2])> {
     let persona = match persona {
         None => NO_PERSONA,
         Some(name) if crate::personas::valid_name(name) => name,
         Some(_) => return None,
     };
-    Some(home.join(DIR).join(level_word(level)).join(persona))
+    let of_level = top.join(level_word(level));
+    Some((of_level.join(persona), [top.to_path_buf(), of_level]))
 }
 
 /// Where a chat's sccache server listens: in the folder Claude Code roots the chat's commands'
@@ -199,24 +217,49 @@ pub fn resolved(found: &Path, writable: &[PathBuf]) -> Option<PathBuf> {
     Some(real)
 }
 
+/// Who may change a file or folder a chat's program is taken from ([`held_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holder {
+    /// Root or this account, and nobody else.
+    Ours,
+    /// Its group or others too.
+    Others,
+    /// Another account, whose it is.
+    AnotherAccount,
+}
+
+/// Who may change what is at `path`. One that cannot be read is said to be another account's.
+#[cfg(unix)]
+pub(super) fn held_by(path: &Path) -> Holder {
+    use std::os::unix::fs::MetadataExt as _;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.uid() != 0 && meta.uid() != rustix::process::getuid().as_raw() => {
+            Holder::AnotherAccount
+        }
+        Ok(meta) if meta.mode() & 0o022 != 0 => Holder::Others,
+        Ok(_) => Holder::Ours,
+        Err(_) => Holder::AnotherAccount,
+    }
+}
+
+/// Off unix no file is known to be this account's alone.
+#[cfg(not(unix))]
+pub(super) fn held_by(_path: &Path) -> Holder {
+    Holder::AnotherAccount
+}
+
 /// Whether the program at `real`, a real file, is owned as one a chat may be handed: neither it
 /// nor its folder writable by its group or by others, its folder owned by root or by this user,
 /// and the file itself writable by nobody (as Homebrew installs one) or owned by root. One
 /// `cargo install` left writable by its owner is not taken until `chmod a-w` makes it so.
 #[cfg(unix)]
 pub fn owned_as_a_program(real: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let me = rustix::process::getuid().as_raw();
-    let Some(folder) = real.parent() else {
-        return false;
-    };
-    let (Ok(file), Ok(folder)) = (std::fs::metadata(real), std::fs::metadata(folder)) else {
-        return false;
-    };
-    file.mode() & 0o022 == 0
-        && folder.mode() & 0o022 == 0
-        && (folder.uid() == 0 || folder.uid() == me)
-        && (file.uid() == 0 || (file.uid() == me && file.mode() & 0o200 == 0))
+    use std::os::unix::fs::MetadataExt as _;
+    held_by(real) == Holder::Ours
+        && real
+            .parent()
+            .is_some_and(|folder| held_by(folder) == Holder::Ours)
+        && std::fs::metadata(real).is_ok_and(|file| file.uid() == 0 || file.mode() & 0o200 == 0)
 }
 
 /// Off unix no program is owned as one: no wrapper is handed there.
@@ -248,10 +291,48 @@ pub const WAITS: u32 = 50;
 /// compile. The cost is a server that idles on for that long after the chat's last compile.
 pub const IDLE_SECONDS: u32 = 2 * 60 * 60;
 
+/// **The most a project's compile caches hold together**, in sccache's megabytes (2^20 bytes).
+/// Measured on purlis's own repo, its app crate left out (#10751): one build of its tests leaves
+/// 775 MB of libraries, each compressed on its own, and a check build adds up to 287 MB. This holds
+/// some nine such pairs.
+pub const PROJECT_MB: u64 = 10 * 1024;
+
+/// **The least one cache folder's share is**, in the same megabytes: below it a cache no longer
+/// holds what one build of a large project makes, and saves nothing: the pair above is just over
+/// 1 GiB. The floor wins: up to five folders stay within [`PROJECT_MB`] together, and each one more
+/// may add this much to it.
+pub const LEAST_MB: u64 = 2 * 1024;
+
+/// **The size limit of the cache folder `dir`** (`SCCACHE_CACHE_SIZE`, [`script`]), in the same
+/// megabytes: [`PROJECT_MB`] shared out evenly over the folders of the project's personas and
+/// levels ([`folder`]), `dir` always one of them, and never less than [`LEAST_MB`]. A folder made
+/// later takes its share from the others' as each one's next server starts, which then drops what
+/// it used least recently.
+pub fn limit_mb(dir: &Path) -> u64 {
+    let folders = |of: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(of)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect()
+    };
+    let others = dir
+        .ancestors()
+        .nth(2)
+        .into_iter()
+        .flat_map(folders)
+        .flat_map(|level| folders(&level))
+        .filter(|one| one != dir)
+        .count();
+    (PROJECT_MB / u64::try_from(others + 1).unwrap_or(u64::MAX)).max(LEAST_MB)
+}
+
 /// What the file Claude Code reads before each of the chat's commands says for the compile
 /// cache: every `SCCACHE_*` variable the command inherited dropped, then the wrapper `program`,
-/// the cache's folder, its config and the chat's own server's `socket` set. Read by the chat's
-/// sandboxed commands alone, never by its harness ([`self`]).
+/// the cache's folder and its size limit ([`limit_mb`]), its config and the chat's own server's
+/// `socket` set. Read by the chat's sandboxed commands alone, never by its harness ([`self`]).
 ///
 /// **Only inside the chat's sandbox** (#7935). Claude Code reads the file before a command the
 /// person runs with `!` too, and runs that one outside its sandbox. A server started there would
@@ -312,7 +393,8 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          SCCACHE_DIR={dir}\n\
          SCCACHE_CONF={conf}\n\
          SCCACHE_SERVER_UDS={socket}\n\
-         export RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CONF SCCACHE_SERVER_UDS\n\
+         SCCACHE_CACHE_SIZE={limit}M\n\
+         export RUSTC_WRAPPER SCCACHE_DIR SCCACHE_CONF SCCACHE_SERVER_UDS SCCACHE_CACHE_SIZE\n\
          # Its server, started here where none answers (#7935): sccache's own start binds a\n\
          # socket the sandbox refuses. A stopped server leaves its socket, so ask the socket.\n\
          # Never through a link planted in the chat's temp folder.\n\
@@ -338,6 +420,7 @@ pub fn script(program: &Path, declared: &Declared, socket: &Path) -> String {
          fi\n\
          unset purlis_sccache_inside\n",
         dir = quoted(&declared.dir),
+        limit = limit_mb(&declared.dir),
         socket = quoted(socket),
     )
 }

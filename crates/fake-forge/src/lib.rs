@@ -32,6 +32,7 @@ pub mod serve;
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
 pub use github::model::{MergeMethod, REPO_ID};
 pub use github::queue::{MergeQueue, QueueEntry};
+pub use github::rules::Rules;
 
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
@@ -528,6 +529,7 @@ impl FakeForge {
                 br#"{"message":"Not Found"}"#.to_vec(),
             ),
             ("POST", "api.github.com/graphql") => self.github_graphql(&request.body),
+            ("POST", "gitlab.com/api/graphql") => self.gitlab_graphql(path, &request.body),
             ("PUT", "api.github.com/repos/acme/app/pulls/1/merge") => Self::json(
                 r#"{"merged":true,"sha":"abc","message":"Pull Request successfully merged"}"#,
             ),

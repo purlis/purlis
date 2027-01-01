@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 use crate::forge::ForgeError;
 use crate::forge::checks::{FAILED_NAMED, FailedCheck};
 use crate::forge::pr::Ready;
+use crate::unknownkeys::Unknown;
 
 /// The longest reason kept, in bytes: a forge's refusal can quote a page of rules.
 const WHY_LIMIT: usize = 600;
@@ -106,6 +107,8 @@ pub struct Merging {
     pub checks: Vec<FailedCheck>,
     /// Only ever with [`MergeState::Waiting`].
     pub needs: Option<Needs>,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl Merging {
@@ -116,6 +119,7 @@ impl Merging {
             why: bounded(&why.into()),
             checks: Vec::new(),
             needs: None,
+            rest: Default::default(),
         }
     }
 
@@ -180,6 +184,7 @@ impl Merging {
                     .map(|check| check.clone().read_by(None))
                     .collect(),
                 needs: None,
+                rest: Default::default(),
             },
             Err(why) => Merging::new(
                 MergeState::Waiting,
@@ -205,14 +210,19 @@ impl Merging {
         let mut kept = json!({
             "state": self.state.word(),
             "why": self.why,
-            "checks": self.checks.iter().map(|check| json!({
-                "name": check.name,
-                "url": check.url,
-            })).collect::<Vec<_>>(),
+            "checks": self.checks.iter().map(|check| {
+                let mut kept = json!({
+                    "name": check.name,
+                    "url": check.url,
+                });
+                check.rest.put_into(&mut kept);
+                kept
+            }).collect::<Vec<_>>(),
         });
         if let Some(needs) = self.needs {
             kept["needs"] = json!(needs.word());
         }
+        self.rest.put_into(&mut kept);
         kept
     }
 
@@ -226,8 +236,9 @@ impl Merging {
             .map(|all| {
                 all.iter()
                     .take(FAILED_NAMED)
-                    .map(|check| {
-                        FailedCheck::of(
+                    .map(|check| FailedCheck {
+                        rest: Unknown::of(check, &["name", "url"]),
+                        ..FailedCheck::of(
                             check.get("name").and_then(Value::as_str),
                             check.get("url").and_then(Value::as_str),
                         )
@@ -245,6 +256,7 @@ impl Merging {
                 .and_then(Value::as_str)
                 .and_then(Needs::parse)
                 .filter(|_| state == MergeState::Waiting),
+            rest: Unknown::of(kept, &["state", "why", "checks", "needs"]),
         })
     }
 

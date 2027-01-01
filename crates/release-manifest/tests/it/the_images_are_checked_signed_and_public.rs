@@ -183,7 +183,10 @@ fn only_a_green_gate_on_a_push_to_this_repositorys_main_publishes() {
         assert_eq!(call.needs(), ["checks", "kind"], "{}", image.gate);
         assert_eq!(
             call.condition(),
-            Some("github.event_name == 'push' && github.ref == 'refs/heads/main'"),
+            Some(
+                "${{ !cancelled() && needs.checks.result == 'success' && needs.kind.result == \
+                 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+            ),
             "{}",
             image.gate
         );

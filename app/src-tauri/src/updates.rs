@@ -32,6 +32,8 @@
 //! 0030), and the status line's item for it asks `adopt::version_report`, never a comparison
 //! of its own. This module deliberately does not restate it.
 
+mod announce;
+
 use std::sync::{Mutex, PoisonError};
 
 use purlis_core::updates::{Channel, NotAKey, pubkey_usable};
@@ -246,17 +248,18 @@ struct WeeklyClaim {
 
 impl WeeklyClaim {
     /// The claim, when this check is the machine's first of the week and the week could be
-    /// noted; `None` otherwise, and always under `DO_NOT_TRACK`.
+    /// noted; `None` otherwise, and always under `DO_NOT_TRACK` or where the person turned the
+    /// count off (#10709), which is asked under the store's lock, as the week is claimed.
     fn take() -> Option<WeeklyClaim> {
-        use purlis_core::updates::{DO_NOT_TRACK, IsoWeek, do_not_track, weekly_due};
-        if do_not_track(std::env::var_os(DO_NOT_TRACK).as_deref()) {
+        use purlis_core::updates::{IsoWeek, opted_out_here, weekly_due};
+        if opted_out_here() {
             return None;
         }
         let root = purlis_core::machine::config_root()?;
         let week = IsoWeek::now();
         let mut claimed = None;
         purlis_core::machine::update(&root, |store| {
-            if weekly_due(store.weekly, week, false) {
+            if weekly_due(store.weekly, week, store.weekly_off) {
                 claimed = Some(store.weekly);
                 store.weekly = Some(week);
             }
@@ -299,18 +302,21 @@ fn answered_with_a_manifest<T>(result: &Result<T, tauri_plugin_updater::Error>) 
     came_back(result) && !matches!(result, Err(tauri_plugin_updater::Error::ReleaseNotFound))
 }
 
-/// A notification, because the window is often hidden — closing it hides it (ADR 0025).
+/// A notification, because the window is often hidden — closing it hides it (ADR 0025). Once a
+/// version, and held back as the other notifications are ([`announce`]).
 fn tell_the_operator<R: Runtime>(app: &tauri::AppHandle<R>, offer: &Offer) {
     use tauri_plugin_notification::NotificationExt;
-    let _ = app
-        .notification()
-        .builder()
-        .title(format!("purlis {} is available", offer.version))
-        .body(format!(
-            "on the {} channel. Install it from purlis, and purlis will restart.",
-            offer.channel
-        ))
-        .show();
+    announce::announce(app, &offer.version, || {
+        let _ = app
+            .notification()
+            .builder()
+            .title(format!("purlis {} is available", offer.version))
+            .body(format!(
+                "on the {} channel. Install it from purlis, and purlis will restart.",
+                offer.channel
+            ))
+            .show();
+    });
 }
 
 /// Download the offered update and put it in place.
@@ -517,6 +523,50 @@ pub async fn set_update_channel(channel: String) -> Result<(), String> {
         "set_update_channel",
         "changing the update channel",
         move || set_channel(chosen),
+    )
+    .await
+}
+
+/// The weekly count as Settings shows it (#10709).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct WeeklyCount {
+    /// What the person chose: on until they turn it off.
+    pub on: bool,
+    /// Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+    /// says.
+    pub do_not_track: bool,
+}
+
+fn config_root() -> Result<std::path::PathBuf, String> {
+    purlis_core::machine::config_root().ok_or_else(|| {
+        "This machine has no config home, so purlis never counts it and keeps no choice about it."
+            .to_owned()
+    })
+}
+
+/// Whether the weekly count is on at this machine, and whether `DO_NOT_TRACK` stops it anyway. The
+/// window's alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn weekly_count() -> Result<WeeklyCount, String> {
+    crate::answer("weekly_count", "reading the weekly count's switch", || {
+        Ok(WeeklyCount {
+            on: purlis_core::updates::weekly_count_on(&config_root()?)?,
+            do_not_track: purlis_core::updates::opted_out_here(),
+        })
+    })
+    .await
+}
+
+/// Turns the weekly count on or off at this machine, from the next check. It never touches the
+/// answer about Usage data. The window's alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_weekly_count(on: bool) -> Result<(), String> {
+    crate::answer(
+        "set_weekly_count",
+        "turning the weekly count on or off",
+        move || purlis_core::updates::set_weekly_count(&config_root()?, on),
     )
     .await
 }
@@ -808,6 +858,11 @@ mod tests {
     /// A manifest server on loopback that answers every path with an older version, and keeps
     /// each request's bytes as they arrived.
     fn recording_server() -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+        recording_server_of("0.0.1")
+    }
+
+    /// [`recording_server`], answering with `version`.
+    fn recording_server_of(version: &'static str) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -821,7 +876,9 @@ mod tests {
                 keep.lock()
                     .unwrap()
                     .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let body = r#"{"version":"0.0.1","notes":"","pub_date":"2020-01-01T00:00:00Z","url":"http://127.0.0.1:1/x","signature":"x"}"#;
+                let body = format!(
+                    r#"{{"version":"{version}","notes":"","pub_date":"2020-01-01T00:00:00Z","url":"http://127.0.0.1:1/x","signature":"x"}}"#
+                );
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -925,6 +982,104 @@ mod tests {
             ));
             assert!(matches!(found, Ok(None)), "{found:?}");
         }
+    }
+
+    /// #10709: the week is claimed only while the count is on, and turning it off and on again in a
+    /// week that was counted claims it no second time.
+    #[test]
+    fn no_week_is_claimed_while_the_weekly_count_is_off() {
+        use purlis_core::updates::set_weekly_count;
+        if std::env::var_os(SWITCH_CHILD).is_none() {
+            let store = tempfile::tempdir().expect("a machine store");
+            purlis_core::testrun::rerun(
+                &["updates::tests::no_week_is_claimed_while_the_weekly_count_is_off"],
+                &[
+                    (SWITCH_CHILD, std::ffi::OsStr::new("1")),
+                    (purlis_core::updates::DO_NOT_TRACK, std::ffi::OsStr::new("")),
+                    (purlis_core::machine::HOME_VAR, store.path().as_os_str()),
+                    ("XDG_CONFIG_HOME", std::ffi::OsStr::new("")),
+                ],
+            );
+            return;
+        }
+        let root = purlis_core::machine::config_root().expect("a config home");
+        set_weekly_count(&root, false).expect("it is kept");
+        assert!(WeeklyClaim::take().is_none(), "claimed while it was off");
+        set_weekly_count(&root, true).expect("it is kept");
+        assert!(WeeklyClaim::take().is_some(), "not claimed while it was on");
+        set_weekly_count(&root, false).expect("it is kept");
+        set_weekly_count(&root, true).expect("it is kept");
+        assert!(WeeklyClaim::take().is_none(), "one week claimed twice");
+    }
+
+    /// Set in the child [`a_weekly_count_turned_off_reads_no_weekly_file_and_still_finds_the_update`]
+    /// runs in.
+    const SWITCH_CHILD: &str = "CHARTER_TEST_UPDATER_WEEKLY_SWITCH_CHILD";
+
+    /// #10709: with the weekly count turned off in Settings, no check reads the weekly manifest and
+    /// each still finds the update. Turned on again, the next check is counted.
+    #[test]
+    fn a_weekly_count_turned_off_reads_no_weekly_file_and_still_finds_the_update() {
+        use purlis_core::updates::{set_weekly_count, weekly_count_on};
+        if std::env::var_os(SWITCH_CHILD).is_none() {
+            let (base, seen) = recording_server_of("999.0.0");
+            let store = tempfile::tempdir().expect("a machine store");
+            purlis_core::testrun::rerun(
+                &[
+                    "updates::tests::a_weekly_count_turned_off_reads_no_weekly_file_and_still_finds_the_update",
+                ],
+                &[
+                    (SWITCH_CHILD, std::ffi::OsStr::new("1")),
+                    (WEEKLY_SERVER, std::ffi::OsStr::new(&base)),
+                    (purlis_core::updates::DO_NOT_TRACK, std::ffi::OsStr::new("")),
+                    (purlis_core::machine::HOME_VAR, store.path().as_os_str()),
+                    ("XDG_CONFIG_HOME", std::ffi::OsStr::new("")),
+                ],
+            );
+            let seen = seen.lock().unwrap().clone();
+            let lines: Vec<&str> = seen
+                .iter()
+                .map(|r| r.lines().next().unwrap_or(""))
+                .collect();
+            assert_eq!(
+                lines,
+                [
+                    "GET /latest.json HTTP/1.1",
+                    "GET /latest.json HTTP/1.1",
+                    "GET /latest-weekly.json HTTP/1.1",
+                ]
+            );
+            return;
+        }
+        let base = std::env::var(WEEKLY_SERVER).expect("the server");
+        let root = purlis_core::machine::config_root().expect("a config home");
+        let mut context = tauri_context!(test = true);
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": A_KEY, "endpoints": [format!("{base}/latest.json")] }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .expect("the app builds with its updater");
+        let check = || {
+            let found = tauri::async_runtime::block_on(offer_from(
+                app.handle(),
+                Channel::Stable,
+                &format!("{base}/latest.json"),
+                &format!("{base}/latest-weekly.json"),
+            ));
+            let offer = found.expect("the check is answered").expect("an update");
+            assert_eq!(offer.version, "999.0.0");
+        };
+        assert_eq!(weekly_count_on(&root), Ok(true), "on until turned off");
+        set_weekly_count(&root, false).expect("it is kept");
+        assert_eq!(weekly_count_on(&root), Ok(false));
+        check();
+        check();
+        assert_eq!(purlis_core::machine::read(&root).store.weekly, None);
+        set_weekly_count(&root, true).expect("it is kept");
+        check();
     }
 
     /// The machine's hostname, for the test above to look for.

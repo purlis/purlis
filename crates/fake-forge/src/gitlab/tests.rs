@@ -234,8 +234,37 @@ fn the_user_is_the_tokens_owner_tanuki() {
     fx.no_unknown();
 }
 
+/// The one GraphQL read the fake answers: where a merge request stands, by its project and `iid`.
 #[test]
-fn a_gitlab_graphql_call_is_an_unknown_row() {
+fn a_merge_requests_head_is_read_by_graphql() {
+    let fx = Fx::new();
+    let head = fx.forge.push_from_elsewhere("work", "work.rs", "work\n");
+    let open = json!({"source_branch": "work", "target_branch": "main", "title": "Work"});
+    let iid = fx.send("POST", &format!("{API}merge_requests"), &open).body["iid"].to_string();
+    let read = |path: &str, iid: &str| {
+        let query = "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
+                     mergeRequest(iid: $iid) { sourceBranch targetBranch diffHeadSha \
+                     sourceProject { fullPath } forceRemoveSourceBranch } } }";
+        let asked = json!({"query": query, "variables": {"path": path, "iid": iid}});
+        let answer = fx.send("POST", "https://gitlab.com/api/graphql", &asked);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        answer.body["data"]["project"].clone()
+    };
+
+    assert_eq!(
+        read("group/proj", &iid)["mergeRequest"],
+        json!({
+            "sourceBranch": "work", "targetBranch": "main", "diffHeadSha": head,
+            "sourceProject": {"fullPath": "group/proj"}, "forceRemoveSourceBranch": false,
+        })
+    );
+    assert_eq!(read("group/proj", "99"), json!({ "mergeRequest": null }));
+    assert_eq!(read("group/other", &iid), Value::Null);
+    fx.no_unknown();
+}
+
+#[test]
+fn any_other_gitlab_graphql_call_is_an_unknown_row() {
     let fx = Fx::new();
 
     let answer = fx.send(
@@ -1754,5 +1783,29 @@ fn the_fakes_issue_answers_have_the_shapes_the_gitlab_recordings_hold() {
         "{changed}"
     );
     assert_eq!(changed["milestone"]["title"], "v1", "{changed}");
+    fx.no_unknown();
+}
+
+#[test]
+fn the_project_and_the_instance_say_of_merge_trains_what_the_test_set() {
+    let fx = Fx::new();
+    let said = || fx.get("").body.get("merge_trains_enabled").cloned();
+    assert_eq!(said(), None, "left out until a test says");
+    for enabled in [true, false] {
+        fx.forge.gitlab_merge_trains(Some(enabled));
+        assert_eq!(said(), Some(json!(enabled)));
+    }
+    fx.forge.gitlab_merge_trains(None);
+    assert_eq!(said(), None);
+
+    let metadata = || {
+        fx.send("GET", "https://gitlab.com/api/v4/metadata", &Value::Null)
+            .body
+    };
+    assert_eq!(metadata()["enterprise"], true);
+    assert_eq!(metadata()["version"], "19.4.0-ee");
+    fx.forge.gitlab_enterprise(false);
+    assert_eq!(metadata()["enterprise"], false);
+    assert_eq!(metadata()["version"], "19.4.0");
     fx.no_unknown();
 }

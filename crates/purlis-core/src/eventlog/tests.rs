@@ -1369,6 +1369,7 @@ fn a_drained_line_is_recorded_under_the_chat_and_run_it_ran_in_and_says_it_was_s
             chat: 3,
             seq: 1,
             line: Spooled::Tool(call),
+            heard: false,
         },
         Drained::Gap {
             chat: 3,
@@ -1485,21 +1486,25 @@ fn a_spooled_event_says_spooled_after_what_it_always_said() {
             chat: 3,
             seq: 1,
             line: Spooled::Report(report(3, crate::state::Event::SessionStart)),
+            heard: false,
         },
         Drained::Line {
             chat: 3,
             seq: 2,
             line: Spooled::Refused(refused(3)),
+            heard: false,
         },
         Drained::Line {
             chat: 9,
             seq: 3,
             line: Spooled::Report(report(9, crate::state::Event::Stop)),
+            heard: false,
         },
         Drained::Line {
             chat: 9,
             seq: 4,
             line: Spooled::Refused(refused(9)),
+            heard: false,
         },
     ] {
         recorder.spooled(plane, item).unwrap();
@@ -1535,6 +1540,7 @@ fn a_drained_line_of_a_chat_the_host_cannot_name_is_recorded_under_its_number() 
                 chat: 9,
                 seq: 1,
                 line: Spooled::Report(report(9, crate::state::Event::Stop)),
+                heard: false,
             },
         )
         .unwrap();
@@ -3564,6 +3570,45 @@ fn sent(text: &str) -> crate::hookwire::Report {
     let mut sent = report(3, crate::state::Event::UserPromptSubmit);
     sent.detail.prompt_marks = crate::skillspan::PromptMarks::of(text, &salt_of_3());
     sent
+}
+
+/// #10601: the log is handed the report as it was heard, and writes no digest of the prompt.
+#[test]
+fn a_prompts_digest_is_in_no_file_of_the_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let plane = a_plane();
+    let mut host = recorder(dir.path());
+    let whole = crate::promptline::WholePrompt::of("go on", &salt_of_3()).unwrap();
+    let digest = serde_json::to_string(&whole).unwrap();
+    let mut sent = report(3, crate::state::Event::UserPromptSubmit);
+    sent.detail.whole_prompt = Some(Box::new(whole));
+    host.report(plane.path(), &sent, Followed::No).unwrap();
+
+    let events = read(dir.path()).unwrap();
+    assert!(events.iter().any(|e| e.kind == "hook.userpromptsubmit"));
+    for file in files_under(dir.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        assert!(
+            !text.contains(digest.trim_matches('"')),
+            "{}",
+            file.display()
+        );
+        assert!(!text.contains("whole_prompt"), "{}", file.display());
+    }
+}
+
+/// Every file under `dir`.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
 }
 
 #[test]

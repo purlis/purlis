@@ -30,6 +30,7 @@ import {
 import { SandboxChoose, chooseSaid, mayChoose } from "./SandboxChoose";
 import { useLevelWhys } from "./SandboxChanged";
 import { SAID } from "./menuWords";
+import { pressBegan } from "./pressBegan";
 import { SETTLE_MS } from "./TaskBlocksNotice";
 import { moreRefusedSaid, useRefusedMore } from "./refusedMore";
 import { RestartEndsLine } from "./RestartEnds";
@@ -293,7 +294,7 @@ export function SandboxBlockNotice({
         </pre>
         <ButtonRow size="sm" className="block-report-actions">
           {inTheWindow(commands, "fileSandboxBlockReport") && (
-            <Button size="sm" variant="primary" isDisabled={filing} onPress={() => file(draft)}>
+            <Button size="sm" variant="primary" pending={filing} onPress={() => file(draft)}>
               File report
             </Button>
           )}
@@ -393,17 +394,18 @@ function PointKubectl({ block, onPointed }: { block: HeldBlock; onPointed: () =>
   if (!inTheWindow(commands, "kubeContexts") || !inTheWindow(commands, "pointKubectl")) return null;
   const list = () => {
     setBusy(true);
-    void commands
+    return commands
       .kubeContexts()
       .then((answer) => {
         if (answer.status === "error") setSaid(answer.error);
         else setContexts(answer.data);
       })
+      .catch((err: unknown) => setSaid(`purlis could not read your kubeconfig: ${String(err)}`))
       .finally(() => setBusy(false));
   };
   const point = (context: string) => {
     setBusy(true);
-    void commands
+    return commands
       .pointKubectl(block.plane, block.session, context)
       .then((answer) => {
         if (answer.status === "error") setSaid(answer.error);
@@ -414,13 +416,14 @@ function PointKubectl({ block, onPointed }: { block: HeldBlock; onPointed: () =>
           onPointed();
         }
       })
+      .catch((err: unknown) => setSaid(`purlis could not point kubectl at it: ${String(err)}`))
       .finally(() => setBusy(false));
   };
   return (
     <Card className="block-kubectl" id={id}>
       {pointed ? null : contexts === undefined ? (
         <ButtonRow size="sm">
-          <Button size="sm" isDisabled={busy} onPress={list}>
+          <Button size="sm" unavailable={busy} onPress={list}>
             Point kubectl at it…
           </Button>
         </ButtonRow>
@@ -433,7 +436,7 @@ function PointKubectl({ block, onPointed }: { block: HeldBlock; onPointed: () =>
             {contexts.map((context) => (
               <li key={context.name}>
                 {context.refused === null ? (
-                  <Button size="sm" isDisabled={busy} onPress={() => point(context.name)}>
+                  <Button size="sm" unavailable={busy} onPress={() => point(context.name)}>
                     Use {inertly(context.name)}
                   </Button>
                 ) : (
@@ -451,7 +454,7 @@ function PointKubectl({ block, onPointed }: { block: HeldBlock; onPointed: () =>
   );
 }
 
-/** The time now: when a host joined, read once in the render that draws it, or when pressed. */
+/** The time now: when a host joined, read once in the render that draws it. */
 const joinedAt = () => performance.now();
 
 /**
@@ -536,7 +539,7 @@ function AllowNotice({
    * it join, or as the window's store held it, so a Notice drawn again keeps the guard.
    */
   const tooSoon = () => {
-    if (joinedAt() - Math.max(joined.at, block.joined ?? -Infinity) < SETTLE_MS) {
+    if (pressBegan() - Math.max(joined.at, block.joined ?? -Infinity) < SETTLE_MS) {
       setSaid(
         "A host joined this Notice just now, so nothing was allowed. Read the hosts it lists and " +
           "answer again.",
@@ -590,7 +593,7 @@ function AllowNotice({
     const targets = hosts.length > 0 ? asking : [target];
     sayWay(words, targets);
     const hadRunOut = ranOut;
-    void (async () => {
+    return (async () => {
       const done: string[] = [];
       const refused: string[] = [];
       let last: Allowed | undefined;
@@ -685,7 +688,7 @@ function AllowNotice({
    */
   const tellToRetry = () => {
     if (busy) return;
-    if (joinedAt() - owedSince < SETTLE_MS) {
+    if (pressBegan() - owedSince < SETTLE_MS) {
       setSaid(
         "This button appeared just now, so nothing was put in the chat's prompt. Press it again.",
       );
@@ -995,13 +998,12 @@ function AllowNotice({
               size="sm"
               variant="grants"
               key={option.id}
-              isDisabled={
-                busy || target === "" || (option.id === "project" && readOnly !== undefined)
-              }
+              unavailable={busy}
+              isDisabled={target === "" || (option.id === "project" && readOnly !== undefined)}
               tooltip={option.id === "project" ? readOnly : undefined}
-              onPress={(press) => {
-                if (mayAct(press.target)) allow(option.id, option.label);
-              }}
+              onPress={(press) =>
+                mayAct(press.target) ? allow(option.id, option.label) : undefined
+              }
             >
               {option.label}
             </Button>
@@ -1012,13 +1014,14 @@ function AllowNotice({
   );
   // Only the levels policy leaves open (#1343); Keep blocked always.
   const keep: NoticeAction | undefined =
-    keepSaid === undefined ? undefined : { label: keepSaid, onPress: keepBlocked };
+    keepSaid === undefined ? undefined : { label: keepSaid, onPress: keepBlocked, busy };
   const allows: NoticeAction[] = [
     ...(main !== undefined
       ? [
           {
             label: main.label,
-            onPress: () => allow(main.id, main.label),
+            onPress: () => void allow(main.id, main.label),
+            busy,
             off: main.id === "project" ? readOnly : undefined,
             allows: true,
           },
@@ -1028,7 +1031,8 @@ function AllowNotice({
       ? [
           {
             label: everywhere.label,
-            onPress: () => allow(everywhere.id, everywhere.label),
+            onPress: () => void allow(everywhere.id, everywhere.label),
+            busy,
             allows: true,
           },
         ]

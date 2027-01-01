@@ -278,25 +278,42 @@ mod probe {
                     }),
                 )
             }
-            // A test server that stopped (#3396): bound on 127.0.0.1 at port 0, closed, then
-            // dialled at the port it had. With a file named, its port is written there and the
-            // dial waits for `<file>.go`, so a test can put something else on the port first.
+            // A test server that stopped (#3396): bound on 127.0.0.1 at port 0, listening, closed,
+            // then dialled at the port it had. It prints the port once bound and `closed` once
+            // closed, and waits for a line after each. Between the two the test binds the port
+            // too, which both sockets allow (`SO_REUSEADDR`) while neither listens: so the port
+            // is never let go for another program to take.
             "picked-closed-dial" => {
-                let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-                    .and_then(|listener| listener.local_addr())
-                    .map_err(|why| name(&why))?
-                    .port();
-                if !word(1).is_empty() {
-                    io(std::fs::write(word(1), port.to_string()))?;
-                    let go = format!("{}.go", word(1));
-                    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                    while std::fs::symlink_metadata(&go).is_err() {
-                        if std::time::Instant::now() > until {
-                            return Err("no go".to_owned());
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(20));
+                use nix::sys::socket::{
+                    AddressFamily, Backlog, SockFlag, SockType, SockaddrIn, bind, getsockname,
+                    listen, setsockopt, socket, sockopt,
+                };
+                use std::os::fd::AsRawFd;
+                let said = |why: nix::errno::Errno| format!("{why:?}");
+                let told_to_go_on = |step: &str| {
+                    println!("{step}");
+                    match std::io::stdin().read_line(&mut String::new()) {
+                        Ok(read) if read > 0 => Ok(()),
+                        _ => Err("no go".to_owned()),
                     }
-                }
+                };
+                let server = socket(
+                    AddressFamily::Inet,
+                    SockType::Stream,
+                    SockFlag::SOCK_CLOEXEC,
+                    None,
+                )
+                .map_err(said)?;
+                bind(server.as_raw_fd(), &SockaddrIn::new(127, 0, 0, 1, 0)).map_err(said)?;
+                // After the bind, which puts a socket of the supervisor's in this one's place.
+                setsockopt(&server, sockopt::ReuseAddr, &true).map_err(said)?;
+                let port = getsockname::<SockaddrIn>(server.as_raw_fd())
+                    .map_err(said)?
+                    .port();
+                told_to_go_on(&port.to_string())?;
+                listen(&server, Backlog::new(128).map_err(said)?).map_err(said)?;
+                drop(server);
+                told_to_go_on("closed")?;
                 io(
                     std::net::TcpStream::connect(("127.0.0.1", port)).and_then(|mut stream| {
                         stream.write_all(b"hi")?;

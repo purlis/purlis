@@ -341,7 +341,7 @@ export function CreateOnForge({
     );
 
   const listed = owners.kind === "listed" ? owners.owners : undefined;
-  const ready = !!listed && !!owner && !!folder?.folder && !creating;
+  const given = !!listed && !!owner && !!folder?.folder;
 
   return (
     <div className="create-on-forge">
@@ -354,7 +354,7 @@ export function CreateOnForge({
         aria-busy={creating}
         onSubmit={(event) => {
           event.preventDefault();
-          if (ready) withGit(create);
+          if (given && !creating) withGit(create);
         }}
       >
         <SettingRow
@@ -416,10 +416,15 @@ export function CreateOnForge({
           <p className="get-project-folder ui-text-secondary">
             Goes into <code className="where">{folder?.folder ?? "—"}</code>
           </p>
-          <Button variant="ghost" isDisabled={creating} onPress={choose}>
+          <Button variant="ghost" unavailable={creating} onPress={choose}>
             Choose a folder…
           </Button>
-          <Button variant={ready ? "primary" : "secondary"} type="submit" isDisabled={!ready}>
+          <Button
+            variant={given ? "primary" : "secondary"}
+            type="submit"
+            pending={creating}
+            isDisabled={!given}
+          >
             Create project
           </Button>
         </div>

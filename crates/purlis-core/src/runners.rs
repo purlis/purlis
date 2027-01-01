@@ -1427,7 +1427,7 @@ fn change_pool_profiles(
     write(config_root, &held)
 }
 
-/// **The values chosen for pool `name`'s limits** (spec #4275), of either kind; none set where no
+/// **The values chosen for pool `name`'s limits** (spec #4275), of any kind; none set where no
 /// such pool is kept, so purlis's defaults hold.
 pub fn chosen_limits_of(
     config_root: &Path,
@@ -1445,11 +1445,12 @@ pub struct PoolLimitsHeld {
     pub chosen: crate::poollimits::Chosen,
     /// Values in its row its limits can't be, each following purlis's default (#4381).
     pub refused: Vec<crate::poollimits::RefusedValue>,
-    /// A Docker pool, which has no limit only a cluster pool has.
-    pub docker: bool,
+    /// What the pool runs chats on, which decides the limits it has.
+    pub kind: crate::poollimits::PoolKind,
 }
 
 fn limits_in(held: &Held, name: &str) -> Option<PoolLimitsHeld> {
+    use crate::poollimits::PoolKind;
     let docker = held.pools.iter().find(|pool| pool.name() == name);
     let cluster = held.clusters.iter().find(|pool| pool.name() == name);
     docker
@@ -1458,13 +1459,21 @@ fn limits_in(held: &Held, name: &str) -> Option<PoolLimitsHeld> {
                 .with_shape_in(pool.set.chosen)
                 .on_a_runner_of(runner_memory_of(held, pool)),
             refused: pool.refused_limits.clone(),
-            docker: true,
+            kind: PoolKind::Docker,
         })
         .or_else(|| {
             cluster.map(|pool| PoolLimitsHeld {
                 chosen: *pool.chosen,
                 refused: pool.refused_limits.clone(),
-                docker: false,
+                kind: PoolKind::Cluster,
+            })
+        })
+        .or_else(|| {
+            let host = held.hosts.iter().find(|pool| pool.name() == name);
+            host.map(|pool| PoolLimitsHeld {
+                chosen: *pool.chosen,
+                refused: pool.refused_limits.clone(),
+                kind: PoolKind::Host,
             })
         })
 }
@@ -1507,23 +1516,18 @@ fn limit_may_be(
     if let Some(value) = value {
         limits.chosen.check(id, value).map_err(Refused::Other)?;
     }
-    // A runner's own shape is this machine's to make: never a cluster pool's, and checked with
-    // the pool's other values, as a new pool's are.
-    if id.limit().shapes_runner() {
-        let Some(pool) = held.pools.iter().find(|pool| pool.name() == name) else {
-            return Err(Refused::Other(format!(
-                "{} of a cluster pool's runner is its team's to set, in its cluster",
-                id.limit().plain
-            )));
-        };
-        pool.with_set(set_shaping(pool.set, id, value)?)?;
-    }
-    // A reset takes a value the file should never have held off the row (#4381).
-    if value.is_some()
-        && limits.docker
-        && let Some(why) = id.limit().not_on_docker(name)
+    // A reset takes a value the file should never have held off the row (#4381): never one that
+    // shapes a runner, which no row but a Docker pool's is read with.
+    if (value.is_some() || id.limit().shapes_runner())
+        && let Some(why) = id.limit().not_on(limits.kind, name)
     {
         return Err(Refused::Other(why));
+    }
+    // A runner's own shape is checked with the pool's other values, as a new pool's are.
+    if id.limit().shapes_runner()
+        && let Some(pool) = held.pools.iter().find(|pool| pool.name() == name)
+    {
+        pool.with_set(set_shaping(pool.set, id, value)?)?;
     }
     Ok(limits)
 }
@@ -1567,7 +1571,7 @@ pub fn answer_wait_in(chosen: &crate::poollimits::Chosen) -> std::time::Duration
 }
 
 /// **Sets pool `name`'s limit `id` to `value`**, or, `None`, back to purlis's default (spec
-/// #4275), of either kind, under the file's lock. It applies as the limit says
+/// #4275), of any kind, under the file's lock. It applies as the limit says
 /// ([`crate::poollimits::TakesEffect`]). A value [`crate::poollimits::Limit::check`] refuses, or no such pool, is
 /// refused, and what is kept stays.
 pub fn set_pool_limit(
@@ -1620,12 +1624,9 @@ fn set_limit_in(
         }
         pool.refused_limits.retain(|one| one.limit != id);
     } else if let Some(pool) = held.clusters.iter_mut().find(|pool| pool.name == name) {
-        if id.limit().shapes_runner() {
-            return Err(Refused::Other(format!(
-                "{} of a cluster pool's runner is its team's to set, in its cluster",
-                id.limit().plain
-            )));
-        }
+        *pool.chosen = pool.chosen.with(id, value);
+        pool.refused_limits.retain(|one| one.limit != id);
+    } else if let Some(pool) = held.hosts.iter_mut().find(|pool| pool.name() == name) {
         *pool.chosen = pool.chosen.with(id, value);
         pool.refused_limits.retain(|one| one.limit != id);
     }
@@ -1801,6 +1802,10 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
+    // So does what was said of its full disk (#10752).
+    crate::poolroom::had_room(name);
+    // And of how full it is (#10756).
+    crate::pooldisk::forget(name);
     // A choice left behind must never stop a removal, which has already changed the record.
     if let Err(why) = crate::poolsetup::forget_pool_locked(config_root, name) {
         tracing::warn!("purlis: pool {name}'s Pool setup choices are kept: {why}");
@@ -2134,6 +2139,8 @@ pub fn remove_locked(
 ) -> Result<Removed, Refused> {
     let kept = named(config_root, name)?
         .ok_or_else(|| Refused::Other(format!("no runner named {name} is kept on this machine")))?;
+    // Before its row goes, which says its image was run (#10755).
+    crate::pulledimages::note_ran(config_root, &kept);
     if let Err(stands) = engine_stands(&kept, docker) {
         if stands.forgotten {
             // Kept as left behind before its row goes, so it is in one record or the other
@@ -2932,7 +2939,8 @@ fn plain_pool_from_row(row: &serde_json::Value) -> Option<Pool> {
     };
     let name = text("name")?;
     // The same checks as the command's. A bad value costs that limit alone (#4381).
-    let (chosen, refused_limits) = crate::poollimits::Chosen::read_row(fields, Some(name));
+    let (chosen, refused_limits) =
+        crate::poollimits::Chosen::read_row(fields, crate::poollimits::PoolKind::Docker, name);
     let set = Set {
         millicpus,
         memory_mib: count(fields.get("memory"))?,
@@ -3370,9 +3378,13 @@ impl ClusterPool {
         }
     }
 
-    /// `kubectl`, pointed at this pool's kubeconfig and context.
+    /// `kubectl`, pointed at this pool's kubeconfig and context, and holding the programs its
+    /// runs start, which are judged again before the first of them (#11088).
     pub fn kubectl(&self, kubectl: &Kubectl) -> Kubectl {
-        kubectl.clone().pointed_at(&self.kubeconfig, &self.context)
+        kubectl
+            .clone()
+            .pointed_at(&self.kubeconfig, &self.context)
+            .holding(self.holds.iter().cloned())
     }
 }
 
@@ -3472,7 +3484,8 @@ pub fn cluster_pools(config_root: &Path) -> Result<Vec<ClusterPool>, Refused> {
 /// code transfer's line gives them, read once per transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bearing {
-    /// `cluster`, `remote-docker` or `docker`; `unknown` where no pool of the name is kept.
+    /// `cluster`, `ssh-host`, `remote-docker` or `docker`; `unknown` where no pool of the name is
+    /// kept.
     pub pool: &'static str,
     /// Whether a runner of the name is kept, of any kind.
     pub kept: bool,
@@ -3481,17 +3494,24 @@ pub struct Bearing {
     pub successor: bool,
 }
 
+/// **Whether the link to a pool of the kind `pool`, as a [`Bearing`] says it, leaves this machine**:
+/// where the link may be slower than a forge is (D4 of #9337). A native SSH host's does (#10847).
+#[must_use]
+pub fn leaves_this_machine(pool: &str) -> bool {
+    matches!(pool, CLUSTER | REMOTE_DOCKER | SSH_HOST)
+}
+
 /// [`Bearing`] of `pool` and `runner` under `config_root`, from one reading of the file;
 /// refused where it cannot be read.
 pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, Refused> {
     let held = load(config_root)?;
     let kind = if held.clusters.iter().any(|kept| kept.name() == pool) {
-        "cluster"
+        CLUSTER
     } else if held.hosts.iter().any(|kept| kept.name() == pool) {
         SSH_HOST
     } else {
         match held.pools.iter().find(|kept| kept.name() == pool) {
-            Some(kept) if kept.on_another_machine() => "remote-docker",
+            Some(kept) if kept.on_another_machine() => REMOTE_DOCKER,
             Some(_) => "docker",
             None => "unknown",
         }
@@ -4233,7 +4253,14 @@ fn cluster_pool_from_row(row: &serde_json::Value) -> Option<ClusterPool> {
     {
         return None;
     }
-    let (chosen, refused_limits) = crate::poollimits::Chosen::read_row(fields, None);
+    let (chosen, refused_limits) = crate::poollimits::Chosen::read_row(
+        fields,
+        crate::poollimits::PoolKind::Cluster,
+        fields
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default(),
+    );
     let chosen = chosen.under_team(fields.get("teamLimits"));
     let profiles = match fields.get("profiles") {
         None => None,

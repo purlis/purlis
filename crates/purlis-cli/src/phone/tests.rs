@@ -10,6 +10,8 @@ fn phone(device: &str, name: &str) -> PairedPhone {
         paired_at: 100,
         last_seen: None,
         linked: false,
+        approves: None,
+        waiting_key: None,
     }
 }
 

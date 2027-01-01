@@ -3,9 +3,9 @@
 
 //! **Every `Disk` field is filled from the readings** (R-283's later part, D3, H-12): two
 //! `Volume` fakes, one under pressure. `read_at` is the clock's wall time at the reading,
-//! `hysteresis` is `Limits.hysteresis` in bytes, so the window reads the dismissed notice's step
-//! from the model and never holds the number, and `waiting_for_disk` is empty until phase 4's
-//! D5. The mounts are the test's temporary folders, so they are named in the snapshot by role.
+//! `hysteresis` is the disk's own step in bytes, so the window reads the dismissed notice's step
+//! from the model and never holds the number, and `waiting_for_disk` is empty, since no
+//! task waits here. The mounts are the test's temporary folders, so they are named in the snapshot by role.
 //!
 //! `REPOSMODEL_SNAPSHOT_BLESS=1` writes the snapshot again, and its diff is read before it is
 //! committed.
@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::reposmodel::{MergeWatchState, ReposModel};
-use purlis_core::sweep::Limits;
 
 use super::{GB, both_lanes, then_idle, two_disks, worker_on};
 
@@ -28,12 +27,7 @@ fn a_two_disk_model_serializes_as_its_snapshot() {
     then_idle(&clock, || worker.swept(&both_lanes(), &[]));
     let mut seen = worker.disks();
     for disk in &mut seen.disks {
-        assert_eq!(
-            disk.hysteresis,
-            5e9,
-            "Limits.hysteresis in bytes: {:?}",
-            Limits::default().hysteresis
-        );
+        assert_eq!(disk.hysteresis, 5e9, "the step of a disk of 100 GB or more");
         assert!(disk.waiting_for_disk.is_empty());
         disk.mount = if disk.mount == disks.alpha.display().to_string() {
             "<alpha's disk>".to_owned()

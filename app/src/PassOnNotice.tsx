@@ -6,6 +6,7 @@ import { commands, type PassOnShown, type PlaneId, type WaitingShown } from "./b
 import { Notice, type NoticeAction } from "./Notice";
 import { inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
+import { pressBegan } from "./pressBegan";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { READS, useHeld } from "./reads";
 
@@ -14,8 +15,6 @@ export const WAITS_MINUTES = 10;
 
 /** The time a list is drawn at, read in the render that draws a changed list. */
 const drawnAt = () => performance.now();
-/** The time a press lands at. */
-const pressedAt = () => performance.now();
 
 /** Whether root `one` has a question for the person to answer: asked, or asked and lapsed. */
 export function asksThePerson(one: PassOnShown): boolean {
@@ -108,7 +107,7 @@ export function PassOnTasks({
   const cancel = (id: number) => {
     if (busy) return;
     setBusy(true);
-    void commands
+    return commands
       .cancelPassOnTask(plane, root, id)
       .then((done) => onSaid(done.status === "error" ? done.error : done.data))
       .catch((err: unknown) => onSaid(`purlis could not cancel it: ${String(err)}`))
@@ -125,13 +124,8 @@ export function PassOnTasks({
           <Button
             size="sm"
             aria-label={`Cancel task ${inertly(one.name)}`}
-            // Unavailable while the core answers, never disabled: a disabled button loses the
-            // keyboard in WebKit when a frame is drawn before it is enabled again (#9850).
-            aria-disabled={busy || undefined}
-            aria-busy={busy}
-            onPress={(press) => {
-              if (mayAct(press.target)) cancel(one.id);
-            }}
+            unavailable={busy}
+            onPress={(press) => (mayAct(press.target) ? cancel(one.id) : undefined)}
           >
             Cancel task
           </Button>
@@ -220,7 +214,7 @@ export function PassOnNotice({
   }
   if (!asksThePerson(root)) return null;
   const tooSoon = () => {
-    if (pressedAt() - drawn.at < SETTLE_MS) {
+    if (pressBegan() - drawn.at < SETTLE_MS) {
       setSaid(
         "This question was drawn or changed just now, so nothing was answered. Read the tasks " +
           "it lists and answer again.",
@@ -233,7 +227,7 @@ export function PassOnNotice({
     if (busy || tooSoon()) return;
     setBusy(true);
     setSaid(undefined);
-    void commands
+    return commands
       .answerPassOn(plane, root.session, run, ids)
       .then((done) => {
         if (done.status === "error") setSaid(done.error);
@@ -264,10 +258,8 @@ export function PassOnNotice({
             <Button
               size="sm"
               variant="grants"
-              isDisabled={busy}
-              onPress={(press) => {
-                if (mayAct(press.target)) answer(true);
-              }}
+              unavailable={busy}
+              onPress={(press) => (mayAct(press.target) ? answer(true) : undefined)}
             >
               Run them without the sandbox
             </Button>
@@ -275,7 +267,7 @@ export function PassOnNotice({
             <Button
               size="sm"
               autoFocus
-              isDisabled={busy}
+              unavailable={busy}
               onPress={() => {
                 setConfirming(false);
                 confirmButton.current?.focus();

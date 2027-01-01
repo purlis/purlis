@@ -104,6 +104,7 @@ fn opening(brief: &str) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -116,12 +117,14 @@ fn opening(brief: &str) -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: dispatchrecord::Place {
             workspace: Some("alpha".to_owned()),
             folder: Some(WORKED_IN.to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: brief.to_owned(),
         report_owed: true,
@@ -656,6 +659,7 @@ fn reported_to_nobody(root: &Path) -> (dispatchrecord::Record, Handback) {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -690,7 +694,7 @@ fn an_orphaned_task_s_report_is_kept_on_its_record_and_handed_to_its_asker_reope
         "the workspace's copy is gone, so the reopened chat's start does not read it too"
     );
     // …and left for its own next turn, under the number it has now.
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
     assert_eq!(
         dispatchrecord::read(&root, &record.id).unwrap().undelivered,
@@ -699,6 +703,29 @@ fn an_orphaned_task_s_report_is_kept_on_its_record_and_handed_to_its_asker_reope
 
     // Once: a second reopen is handed nothing.
     assert!(take_back(&root, by_the_steward).is_empty());
+}
+
+/// Whose words the one report waiting for `whose` holds, as its file says.
+fn whose_waits(root: &Path, whose: For<'_>) -> Vec<handback::Whose> {
+    let waiting = handback::waiting(root, whose);
+    assert_eq!(waiting.len(), 1);
+    handback::whose_words(root, &waiting[0].folder, &[waiting[0].name.clone()])
+}
+
+#[test]
+fn a_report_handed_over_late_or_kept_again_says_which_task_it_is_of() {
+    let its = [handback::Whose::Chat(TASK_ID.to_owned())];
+    let (_d, root) = project();
+    let (record, _report) = reported_to_nobody(&root);
+    let owing = take_back(&root, by_the_steward);
+
+    give_back(&root, &owing);
+    assert_eq!(whose_waits(&root, For::Place(&alpha())), its);
+
+    let owing = take_back(&root, by_the_steward);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
+    assert_eq!(whose_waits(&root, For::Chat(12)), its);
+    assert_eq!(record.worker.chat.id.as_deref(), Some(TASK_ID));
 }
 
 #[test]
@@ -711,7 +738,7 @@ fn a_report_another_chat_read_from_the_workspace_still_reaches_the_asker_reopene
     let owing = take_back(&root, by_the_steward);
 
     assert_eq!(owing.len(), 1);
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }
 
@@ -783,6 +810,7 @@ fn a_kept_name_off_disk_that_is_not_one_purlis_gives_takes_nothing() {
     let mut bent = record.clone();
     bent.undelivered = Some(dispatchrecord::Undelivered {
         kept: Some("../reopen.json".to_owned()),
+        rest: Default::default(),
     });
     assert!(!dispatchrecord::sound(&bent));
 }
@@ -824,6 +852,7 @@ fn a_task_the_person_stopped_is_told_as_a_stop_and_one_still_running_as_nothing(
                 outcome: Outcome::Stopped,
                 text: handback::STOPPED.to_owned(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -871,7 +900,10 @@ fn a_dispatch_whose_chat_neither_came_back_nor_waits_ends_and_is_kept_for_its_as
     );
     assert_eq!(
         record.undelivered,
-        Some(dispatchrecord::Undelivered { kept: None })
+        Some(dispatchrecord::Undelivered {
+            kept: None,
+            rest: Default::default(),
+        })
     );
     // The chat that asked, brought back later, is told it ended without one.
     let owing = take_back(&root, by_the_steward);
@@ -1148,7 +1180,7 @@ fn two_reopens_at_once_hand_a_report_over_once_between_them() {
             std::thread::spawn(move || {
                 barrier.wait();
                 let owing = take_back(&root, by_the_steward);
-                hand_to(&root, &owing, chat)
+                hand_to(&root, &owing, chat).len()
             })
         })
         .collect();
@@ -1184,7 +1216,7 @@ fn a_start_that_never_finished_leaves_the_report_owed_on_its_record_and_the_next
     );
     // The next reopen is handed it, from the record, once.
     let owing = take_back(&root, by_the_steward);
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
     assert!(take_back(&root, by_the_steward).is_empty());
 }
@@ -1224,7 +1256,7 @@ fn a_hand_over_that_cannot_be_written_is_given_back() {
     let blocked = handback::dir(&root).join("chat-12");
     std::fs::write(&blocked, "").unwrap();
 
-    assert_eq!(hand_to(&root, &owing, 12), 0);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 0);
 
     // Owed again on its record, and kept for its workspace again.
     let kept = dispatchrecord::read(&root, &record.id)
@@ -1237,7 +1269,7 @@ fn a_hand_over_that_cannot_be_written_is_given_back() {
     std::fs::remove_file(&blocked).unwrap();
     let owing = take_back(&root, by_the_steward);
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
-    assert_eq!(hand_to(&root, &owing, 12), 1);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
 }
 
@@ -1249,7 +1281,7 @@ fn a_start_given_back_after_another_reopen_handed_it_over_keeps_nothing_again() 
     let second = take_back(&root, by_the_steward);
 
     // The second started and was handed it; the first did not start.
-    assert_eq!(hand_to(&root, &second, 12), 1);
+    assert_eq!(hand_to(&root, &second, 12).len(), 1);
     give_back(&root, &first);
 
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
@@ -1268,7 +1300,7 @@ fn a_copy_kept_again_while_another_reopen_started_goes_with_its_claim() {
 
     // The first did not start, and kept it for the workspace again; the second then started.
     give_back(&root, &first);
-    assert_eq!(hand_to(&root, &second, 12), 1);
+    assert_eq!(hand_to(&root, &second, 12).len(), 1);
 
     assert!(handback::take(&root, For::Place(&alpha())).is_empty());
     assert_eq!(handback::take(&root, For::Chat(12)), [report]);
@@ -1537,6 +1569,7 @@ fn pending_for_the_steward(root: &Path) -> Handback {
                 outcome: Outcome::Done,
                 text: report.summary.clone(),
                 changed: dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -2147,4 +2180,116 @@ fn a_plain_chat_marked_ended_with_its_runner_comes_back_ended_at_the_next_launch
 
     assert_eq!(launch.back, record, "it comes back, mark and all");
     assert!(launch.ended_with_its_runner(&marked));
+}
+
+#[test]
+fn a_copy_kept_after_its_host_marked_the_report_owed_is_named_and_goes_with_the_hand_over() {
+    let (_d, root) = project();
+    let made = dispatched(&root);
+    let worker = made.worker.chat.clone();
+    let ended = dispatchrecord::ended_unwatched(
+        &root,
+        worker.id.as_deref().expect("its id"),
+        worker.chat,
+        at("2026-10-09T08:30:00Z"),
+    );
+    assert_eq!(
+        ended, 1,
+        "precondition: the host marked it owed, with no copy kept"
+    );
+    let settled = dispatchrecord::read(&root, &made.id).unwrap();
+    let report = report_of(&root, &settled).expect("its report");
+    let file = handback::leave_at(&root, For::Place(&alpha()), &report).unwrap();
+    let kept = handback::kept_name(&root, &file).expect("a kept report has a name");
+
+    assert!(dispatchrecord::kept_undelivered(&root, &made.id, Some(&kept)).unwrap());
+
+    // The first name given is the one kept.
+    let other = format!("workspace-alpha/{}-{}.json", "0".repeat(24), "a".repeat(32));
+    assert!(handback::a_kept_name(&other), "precondition");
+    assert!(!dispatchrecord::kept_undelivered(&root, &made.id, Some(&other)).unwrap());
+
+    let owing = take_back(&root, by_the_steward);
+    assert_eq!(hand_to(&root, &owing, 12).len(), 1);
+    assert!(handback::take(&root, For::Place(&alpha())).is_empty());
+    assert_eq!(handback::take(&root, For::Chat(12)), [report]);
+}
+
+// ---- a task that waits on its request (#10653) ----------------------------------------------------
+
+/// The task as it waits on request 12, with its running dispatch that says so.
+fn a_waiting_task(root: &Path) -> (Chat, dispatchrecord::Record) {
+    let mut task = the_task();
+    if let Some(from) = task.from.as_mut() {
+        from.report = Owed::Waiting { request: 12 };
+    }
+    task.own_work = None;
+    task.own_pieces = Vec::new();
+    task.mid_turn = false;
+    let record = dispatched(root);
+    assert!(dispatchrecord::starts_waiting(root, &record.id, 12).unwrap());
+    (task, dispatchrecord::read(root, &record.id).unwrap())
+}
+
+#[test]
+fn a_waiting_task_at_rest_is_put_back_asleep_and_its_asker_is_told_what_it_waits_for() {
+    let (_dir, root) = project();
+    let (task, record) = a_waiting_task(&root);
+
+    let launch = at_launch(&root, &recorded(vec![the_steward(), task]), &[record]);
+
+    assert_eq!(numbers(&launch.back.chats).len(), 2);
+    assert!(launch.back.chats[1].hibernated.is_some());
+    assert!(launch.waits(TASK_ID));
+    assert_eq!(launch.told(&launch.back.chats[1]), None);
+    assert!(launch.not_resumed.is_empty() && launch.waits_ended.is_empty());
+    let told = launch.told(&launch.back.chats[0]).expect("its wake line");
+    assert!(told.contains("waits for request 12"), "{told}");
+    assert!(told.contains("Review tab"), "{told}");
+}
+
+#[test]
+fn a_waiting_task_owing_a_fix_carries_on_until_it_reports_that_fix() {
+    let (_dir, root) = project();
+    let (task, record) = a_waiting_task(&root);
+    let now = at("2026-10-09T09:00:00Z");
+    let fix = crate::dispatchtalk::Kind::FollowUp;
+    dispatchrecord::said_by(&root, &record.id, fix, None, "The build is red.", now).unwrap();
+    let open = recorded(vec![the_steward(), task]);
+    let launched = || {
+        let record = dispatchrecord::read(&root, &record.id).unwrap();
+        at_launch(&root, &open, &[record])
+    };
+
+    let owing = launched();
+    assert!(owing.back.chats[1].hibernated.is_none());
+    assert_eq!(owing.told(&owing.back.chats[1]).as_deref(), Some(CARRY_ON));
+
+    let report = dispatchrecord::Report {
+        outcome: dispatchrecord::Outcome::Done,
+        text: "Fixed.".to_owned(),
+        changed: Default::default(),
+        rest: Default::default(),
+    };
+    let ending = dispatchrecord::Ending {
+        report: Some(report),
+        usage: None,
+    };
+    dispatchrecord::reported_while_waiting(&root, &record.id, ending, now).unwrap();
+    let reported = launched();
+    assert!(reported.back.chats[1].hibernated.is_some());
+    assert_eq!(reported.told(&reported.back.chats[1]), None);
+}
+
+#[test]
+fn a_waiting_task_nothing_can_resume_is_left_out_and_is_no_failure() {
+    let (_dir, root) = project();
+    let (mut task, record) = a_waiting_task(&root);
+    task.resume = None;
+
+    let launch = at_launch(&root, &recorded(vec![the_steward(), task]), &[record]);
+
+    assert_eq!(launch.back.chats.len(), 1);
+    assert_eq!(launch.waits_ended.len(), 1);
+    assert!(launch.not_resumed.is_empty(), "it had reported");
 }

@@ -915,6 +915,15 @@ impl Blocks {
         self.noticed().get(&session).copied()
     }
 
+    /// The turn of chat `session`'s board a Notice was last [`Self::raised`] in, while an ask
+    /// the person answers is still open for it: what [`Self::waits_on_a_notice`] weighs, for the
+    /// project's home to weigh against the board it keeps (#10617).
+    pub(crate) fn asks_from_turn(&self, session: u32) -> Option<u32> {
+        // Let go of `noticed` before the asks are read: never two of these locks at once.
+        let raised = self.noticed().get(&session).copied();
+        raised.filter(|_| self.asks_open(session))
+    }
+
     /// **Whether chat `session` waits on the person over a block's Notice** (#1663): a Notice
     /// went up in the turn its board counts as `turn` now, that turn has ended (`waiting`),
     /// and an ask the person answers is still open for it (#8904): never a block that raised

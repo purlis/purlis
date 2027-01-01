@@ -1213,6 +1213,7 @@ pub fn written(
         let grant = sandbox::local::VaultGrant {
             vault: line.vault.to_owned(),
             persona: line.persona.to_owned(),
+            rest: Default::default(),
         };
         let target = grant.target();
         audit(

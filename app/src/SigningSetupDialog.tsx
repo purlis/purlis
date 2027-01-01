@@ -50,6 +50,10 @@ export function cantVerify(account: Pick<SigningAccount, "forge" | "host">): str
 
 type Key = { at: "explain" } | { at: "making" } | { at: "refused"; why: string };
 
+/** What a press of I've added it came to: the forge is being asked, doesn't list the key yet, or
+ *  could not be asked, and why (#10931). */
+type Look = { at: "looking" } | { at: "absent" } | { at: "refused"; why: string };
+
 type Add =
   | { at: "adding" }
   | { at: "ask" }
@@ -58,7 +62,7 @@ type Add =
   | { at: "declined"; why: string }
   /** `unread`: why the key couldn't be read from the Keychain (macOS was told no, or it isn't
    *  there), so nothing was copied and there is no key to show (#5681). */
-  | { at: "by-hand"; copied: boolean; unread?: string }
+  | { at: "by-hand"; copied: boolean; unread?: string; look?: Look }
   | { at: "trouble"; why: string };
 
 /** The forge's reasons a commit's email is not one of the account's verified ones. */
@@ -382,6 +386,28 @@ export function SigningSetupDialog({
     return () => clearInterval(every);
   }, [watching, lookNow]);
 
+  /** I've added it: the same look, whose answer is said, since the person asked. */
+  const looking = now.step === "add" && now.add.at === "by-hand" && now.add.look?.at === "looking";
+  const lookAsked = () => {
+    if (looking) return;
+    const on = { kind, host };
+    const say = (look: Look) =>
+      setNow((was) =>
+        was.step === "add" && was.add.at === "by-hand"
+          ? { step: "add", add: { ...was.add, look } }
+          : was,
+      );
+    say({ at: "looking" });
+    void commands
+      .signingKeyListed(on)
+      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+      .then((listed) => {
+        if (listed.status === "error") say({ at: "refused", why: listed.error });
+        else if (listed.data) check(on);
+        else say({ at: "absent" });
+      });
+  };
+
   const login = account?.login ?? "your account";
   const at = now.step === "key" ? 0 : now.step === "add" ? 1 : now.step === "check" ? 2 : 3;
   const rail: RailStep[] = [
@@ -401,10 +427,20 @@ export function SigningSetupDialog({
   const current = STEP_IDS[Math.min(at, 2)];
   const lookingBack = showing !== null && showing !== current && at < 3;
 
+  // Unavailable while it works, never disabled, so a refusal finds the keyboard on it (#9835).
+  const atWork = (busy: boolean, working: string) => ({
+    "aria-disabled": busy || undefined,
+    "aria-busy": busy,
+    working,
+  });
   const main = (): {
     children: string;
     onPress: () => void;
     isDisabled?: boolean;
+    pending?: boolean;
+    "aria-disabled"?: boolean;
+    "aria-busy"?: boolean;
+    working?: string;
     reserve?: string[];
   } => {
     if (lookingBack) return { children: "Back to where you were", onPress: () => setShowing(null) };
@@ -417,7 +453,7 @@ export function SigningSetupDialog({
         return {
           children: now.key.at === "refused" ? "Try again" : "Make my key",
           reserve: ["Make my key", "Try again"],
-          isDisabled: now.key.at === "making",
+          ...atWork(now.key.at === "making", "Making your key…"),
           onPress: makeKey,
         };
       case "add":
@@ -442,7 +478,8 @@ export function SigningSetupDialog({
               : {
                   children: "I've added it",
                   reserve: ["Try again", "I've added it"],
-                  onPress: lookNow,
+                  pending: looking,
+                  onPress: lookAsked,
                 };
           case "trouble":
             return { children: "Try again", onPress: () => add({ kind, host }) };
@@ -461,7 +498,7 @@ export function SigningSetupDialog({
         }
         return {
           children: "Check again",
-          isDisabled: now.check.at === "checking",
+          ...atWork(now.check.at === "checking", "Checking…"),
           onPress: () => check({ kind, host }),
         };
       case "done":
@@ -811,8 +848,14 @@ function AddBody({
               <code aria-label="This Mac's public signing key">{shownKey.public_key}</code>
             </Card>
           )}
+          {add.look?.at === "refused" && (
+            <p className="trouble said-in-full" role="alert">
+              {add.look.why}
+            </p>
+          )}
           <p className="pending" role="status" aria-busy="true">
-            Waiting for it to appear on {login}…
+            {add.look?.at === "absent" && `${forge} doesn't list it yet. `}Waiting for it to appear
+            on {login}…
           </p>
         </>
       );

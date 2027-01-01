@@ -6,10 +6,13 @@
 //! hands its sandbox every denied path in one argument, and macOS holds a whole command line to
 //! 1 MiB, so rules past that leave the chat unable to run any command.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::super::grant::Grants;
-use super::super::{At, Decided, Form, Level, Machine, Words, claude, decide};
+use super::super::{
+    Access, At, Class, Decided, Denial, Form, Level, Machine, Reach, Words, claude, decide,
+};
 use super::{armed_with, compiled_at, glob_regex, holds, listed, machine, ruled, settings_in};
 use crate::harness::Harness;
 use crate::hoststart::read_here_in;
@@ -107,6 +110,46 @@ fn every_other_name_of_the_spool_is_refused_under_every_spelling_of_its_path() {
         written.to_uppercase(),
     ] {
         only_its_own_is_open(&after, &read_here_in(Path::new(&spelling)));
+    }
+}
+
+/// A path denied inside the chat's own folder stays denied to its Edit tool, with what is below it, in
+/// whichever case the denial spells it: its rule was left out for the whole spool's, which the folder
+/// takes out (#11065). The rest of the folder opens.
+#[test]
+fn a_path_denied_inside_the_chats_own_folder_stays_denied_to_its_edit_tool() {
+    let root = tempfile::tempdir().expect("a project");
+    let home = machine().home.expect("a home");
+    let spool = read_here_in(&home.join("Library/Application Support"));
+    let own = spool.join(PROJECT).join(OWN);
+    let capitals = PathBuf::from(own.join("shouted").display().to_string().to_uppercase());
+    let mut compiled = compiled_at(root.path(), None, &Grants::default());
+    for path in [own.join("held"), capitals] {
+        compiled.denied.paths.push(Denial {
+            class: Class::LaterCode,
+            path,
+            access: Access::Write,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        });
+    }
+    let before = claude::settings(&compiled).expect("compiles");
+    let after = before.spooling_reads_here(Some(&own));
+    for (settings, opens) in [(&before, false), (&after, true)] {
+        let read: Vec<_> = ruled(settings, "Edit")
+            .iter()
+            .map(|glob| glob_regex(glob))
+            .collect();
+        for held in ["held", "held/below", "shouted", "shouted/below"] {
+            assert!(
+                holds(&read, &own.join(held)),
+                "{held} is open, with a folder of its own: {opens}"
+            );
+        }
+        for free in ["held-beside", "00000000000000000001.json"] {
+            assert_eq!(!holds(&read, &own.join(free)), opens, "{free}");
+        }
     }
 }
 
@@ -454,6 +497,160 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
             given,
             "{padding} and {after} bytes more"
         );
+    }
+}
+
+/// Every path Claude Code hands its sandbox to deny, each once: the sandbox's own two lists, and the
+/// Read and Edit rules, which it holds a command to as well.
+fn denied_paths(settings: &claude::Settings) -> BTreeSet<String> {
+    let mut paths: BTreeSet<String> = ["denyRead", "denyWrite"]
+        .iter()
+        .flat_map(|key| listed(settings, key))
+        .collect();
+    for tool in ["Read(", "Edit("] {
+        let rules = settings
+            .deny
+            .iter()
+            .filter_map(|rule| rule.strip_prefix(tool));
+        // `//` before a path from the root, and none before one read against the chat's folder.
+        paths.extend(
+            rules
+                .filter_map(|rule| rule.strip_suffix(')'))
+                .map(|rule| rule.strip_prefix('/').unwrap_or(rule).to_owned()),
+        );
+    }
+    paths
+}
+
+/// Whether `rule` is one for a spelling past ASCII: it has such a character, and is not a glob for the
+/// names beside a read-here folder, whose class of them ends on U+FFFF.
+fn is_past_ascii(rule: &str) -> bool {
+    !rule.is_ascii() && !rule.contains('\u{ffff}')
+}
+
+/// `rule` with each character past ASCII that a disk takes for plain letters read as those letters, as
+/// macOS's sandbox read `ſ` in the merge queue's run of 2026-12-28.
+fn read_as_plain_letters(rule: &str) -> String {
+    rule.chars()
+        .map(|c| {
+            let plain = crate::casefold::folded(c.encode_utf8(&mut [0; 4]));
+            if !c.is_ascii() && plain.is_ascii() {
+                plain
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The most paths, and bytes of rules, a chat may come to in the test below.
+const MOST_PATHS: usize = 2400;
+const MOST_TEXT: usize = 480 * 1024;
+/// The most of them that may be for a spelling past ASCII, in rules and in bytes.
+const MOST_PAST_ASCII: usize = 100;
+const MOST_PAST_ASCII_TEXT: usize = 8 * 1024;
+
+/// #10736: what a chat's rules come to with a read-here folder, at the floor, where they are the most.
+/// Claude Code writes several lines for each path into the one argument macOS holds to 1 MiB, so the
+/// paths count as well as their text: with 5,026 of them, 873 KB in its four lists, the merge queue's
+/// macOS run could start no command.
+#[test]
+fn a_chats_rules_stay_inside_what_macos_starts_a_command_with() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = dir.path().canonicalize().expect("resolved");
+    let (applied, root, home) = a_chat_with(0, &base);
+    let Form::ClaudeCode(settings) = applied.form_in(Some(&root)) else {
+        panic!("compiled for Claude Code");
+    };
+    let spool = read_here_in(&home.join("Library/Application Support"));
+    let whole = settings.spooling_reads_here(Some(&spool.join(PROJECT).join(OWN)));
+    let (paths, bytes) = (denied_paths(&whole).len(), whole.rule_text());
+    let past: Vec<String> = whole
+        .deny
+        .iter()
+        .cloned()
+        .chain(listed(&whole, "denyRead"))
+        .chain(listed(&whole, "denyWrite"))
+        .filter(|rule| is_past_ascii(rule))
+        .collect();
+    let added: usize = past.iter().map(String::len).sum();
+    assert!(paths <= MOST_PATHS, "{paths} paths");
+    assert!(bytes <= MOST_TEXT, "{bytes} bytes");
+    assert!(!past.is_empty(), "none is written");
+    assert!(
+        past.len() <= MOST_PAST_ASCII && added <= MOST_PAST_ASCII_TEXT,
+        "past ASCII: {} rules, {added} bytes",
+        past.len()
+    );
+}
+
+/// #10736: whichever way a matcher reads a character past ASCII, no rule written for one shuts what a
+/// chat works in: its own read-here folder, at either level, or a folder that only shares a name with
+/// one on the way to a held file. `/**/purliſ` did, and macOS read it as `/**/purlis`.
+#[test]
+fn no_rule_for_a_spelling_past_ascii_shuts_a_chats_own_folders() {
+    let spool = read_here_in(Path::new("/Users/someone/Library/Application Support"));
+    let own = spool.join(PROJECT).join(OWN);
+    let root = tempfile::tempdir().expect("a project");
+    for level in [Level::Full, Level::Floor] {
+        let compiled = super::super::Compiled {
+            level,
+            ..compiled_at(root.path(), None, &Grants::default())
+        };
+        let after = claude::settings(&compiled)
+            .expect("compiles")
+            .spooling_reads_here(Some(&own));
+        // A rule with no `/` first is read against the chat's folder, so it holds nothing outside it.
+        let globs: Vec<String> = denied_paths(&after)
+            .into_iter()
+            .filter(|glob| is_past_ascii(glob) && glob.starts_with('/'))
+            .collect();
+        assert!(!globs.is_empty(), "{level:?}: none is written");
+        let mut open = vec![
+            own.clone(),
+            own.join("00000000000000000001.json"),
+            PathBuf::from("/Users/someone/work/purlis/checkout/tools/seatbelt-case.sh"),
+            PathBuf::from("/Users/someone/work/workspaces/notes.md"),
+            PathBuf::from("/Users/someone/work/config/settings.json"),
+        ];
+        if level == Level::Full {
+            // Written there: another project's state folder and manifest, and a repository's hooks.
+            for name in [".purlis/planted", "purlis.toml", ".git/hooks/pre-commit"] {
+                open.push(Path::new("/tmp/one").join(name));
+            }
+        }
+        for glob in globs {
+            for read in [glob.clone(), read_as_plain_letters(&glob)] {
+                let regex = glob_regex(&read);
+                for path in &open {
+                    let path = path.display().to_string();
+                    assert!(!regex.is_match(&path), "{level:?}: {glob} shuts {path}");
+                }
+            }
+        }
+    }
+}
+
+/// #10736: each rule for a spelling past ASCII is a held name's own: read as plain letters, it is a rule
+/// the chat has already, for the same tool and in the same folders.
+#[test]
+fn each_rule_for_a_spelling_past_ascii_is_a_plain_rule_the_chat_has() {
+    let root = tempfile::tempdir().expect("a project");
+    let plain = |rule: &str| claude::uncased(rule).to_ascii_lowercase();
+    for level in [Level::Full, Level::Floor] {
+        let compiled = super::super::Compiled {
+            level,
+            ..compiled_at(root.path(), None, &Grants::default())
+        };
+        let settings = claude::settings(&compiled).expect("compiles");
+        let (past, others): (Vec<&String>, Vec<&String>) =
+            settings.deny.iter().partition(|rule| is_past_ascii(rule));
+        let others: BTreeSet<String> = others.into_iter().map(|rule| plain(rule)).collect();
+        assert!(!past.is_empty(), "{level:?}: none is written");
+        for rule in past {
+            let read = plain(&read_as_plain_letters(rule));
+            assert!(others.contains(&read), "{level:?}: {rule} reads as {read}");
+        }
     }
 }
 

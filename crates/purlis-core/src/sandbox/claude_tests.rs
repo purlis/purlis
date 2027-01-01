@@ -13,6 +13,7 @@ use super::{Compiled, Level, Machine, Os, Plane, applied_of, claude, compiler};
 use crate::harness::Harness;
 
 mod deny_prefix;
+mod large_project_rules;
 mod read_here_rules;
 
 /// Open hosts (a preset and the project's own, a private address and port among them) and a
@@ -889,9 +890,7 @@ fn a_hook_socket_in_the_per_user_fallback_folder_is_never_the_chat_s_to_write() 
         .filter_map(serde_json::Value::as_str)
         .collect();
     assert!(deny_write.contains(&named.as_str()), "{deny_write:?}");
-    for rule in [format!("Edit(/{named})"), format!("Edit(/{named}/**)")] {
-        assert!(settings.deny.contains(&rule), "{rule}: {:?}", settings.deny);
-    }
+    assert!(settings.keeps("Edit", &named), "{:?}", settings.deny);
     assert_eq!(
         settings.sandbox["network"]["allowUnixSockets"],
         json!([socket.display().to_string()])
@@ -1068,15 +1067,15 @@ fn a_claude_code_chats_ssh_route_runs_the_purlis_beside_the_app_as_its_proxy() {
 
 /// A deny glob as the regex Claude Code's sandbox reads it as, enough for the globs a held name
 /// is written in: `/**/` any folders, a trailing `/**` anything below, `*` within a name, a `[..]`
-/// class as it is, every other character as itself. Matched in either case but for a class, as
-/// macOS's volumes fold names.
+/// class as it is, every other character as itself. A plain letter outside a class matches either case of
+/// itself and nothing past ASCII: macOS compares bytes, and the disk alone takes one name for another.
 fn glob_matches(glob: &str, path: &str) -> bool {
     glob_regex(glob).is_match(path)
 }
 
 /// `glob` as the regex [`glob_matches`] reads it by, for a test that asks it of many paths.
 fn glob_regex(glob: &str) -> regex::Regex {
-    let mut regex = String::from("(?i)^");
+    let mut regex = String::from("^");
     let chars: Vec<char> = glob.chars().collect();
     let mut at = 0;
     while at < chars.len() {
@@ -1097,17 +1096,21 @@ fn glob_regex(glob: &str) -> regex::Regex {
             let end = at + closes.expect("a class that closes");
             // A class is matched as it stands, as Claude Code's own matcher does: one of both cases
             // holds both. How macOS folds one is [`read_here_rules::folded_regex`]'s.
-            regex.push_str("(?-i:");
             for &c in &chars[at..=end] {
                 if c == '.' {
                     regex.push('\\');
                 }
                 regex.push(c);
             }
-            regex.push(')');
             at = end + 1;
         } else {
-            regex.push_str(&regex::escape(&chars[at].to_string()));
+            let own = chars[at];
+            if own.is_ascii_alphabetic() {
+                let (lower, upper) = (own.to_ascii_lowercase(), own.to_ascii_uppercase());
+                regex.push_str(&format!("[{lower}{upper}]"));
+            } else {
+                regex.push_str(&regex::escape(&own.to_string()));
+            }
             at += 1;
         }
     }
@@ -1166,7 +1169,7 @@ fn a_claude_code_chat_at_the_floor_holds_purlis_socket_names_in_every_case() {
         assert!(!held(path), "{path} is held");
     }
     // Held from the Edit tool too, by the same rules.
-    for rule in ["Edit(//**/hooks.sock)", "Edit(//**/purlis-serve/**)"] {
+    for rule in ["Edit(//**/hooks.sock)", "Edit(//**/purlis-serve)"] {
         assert!(settings.deny.contains(&rule.to_owned()), "{rule}");
     }
     // Not held below the floor's own write rules at a lower level: the floor alone writes `/`.

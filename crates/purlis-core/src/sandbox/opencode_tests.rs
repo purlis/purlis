@@ -609,7 +609,7 @@ fn every_later_code_name_is_denied_at_any_depth_of_the_chat_directory() {
         .replace('.', "\\\\.");
     assert!(
         profile.contains(&format!(
-            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$\"))"
+            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$\"))"
         )),
         "{profile}"
     );
@@ -1177,14 +1177,11 @@ mod live {
         assert!(!store.join("forged.json").exists());
     }
 
-    /// What waits to be told to a chat on its next turn (D-T59-19) is read under the wrap: the
-    /// wrap is around the whole harness, so the hook that delivers a report runs inside it and
-    /// reads the report's file. It is never written there (#3721): the hook asks the app over
-    /// the hook socket to take what it read (`TookHandbacks`), and the app removes the file, so
-    /// no chat can put a line in purlis's voice into another chat's turn.
+    /// What waits to be told to a chat on its next turn (D-T59-19) is neither read, listed nor
+    /// removed under the wrap, though the wrap is around the whole harness and the hook that hands a
+    /// report over runs inside it: that hook asks the app for it over the hook socket (#10619).
     #[test]
-    fn a_report_left_for_a_wrapped_chat_is_read_by_its_hook_under_the_wrap_and_removed_only_by_the_app()
-     {
+    fn a_report_left_for_a_wrapped_chat_is_neither_read_nor_listed_nor_removed_under_the_wrap() {
         use crate::active::Place;
         use crate::handback::{self, For, Handback};
 
@@ -1222,13 +1219,12 @@ mod live {
         let confinement = applied.confine().expect("confined").expect("a wrap");
         let line = line_in(&applied, &cwd, None, &confinement).expect("starts");
 
-        // What the hook does under the wrap: read the file.
         let read = run(&line, &format!("cat '{}'", file.display()));
-        assert!(read.status.success(), "{read:?}");
-        assert!(
-            String::from_utf8_lossy(&read.stdout).contains("the queue is clear"),
-            "{read:?}"
-        );
+        assert!(!read.status.success(), "{read:?}");
+        assert!(read.stdout.is_empty(), "{read:?}");
+        let listed = run(&line, &format!("ls '{}'", waiting.display()));
+        assert!(!listed.status.success(), "{listed:?}");
+        assert!(listed.stdout.is_empty(), "{listed:?}");
         // Removing it is the app's, never the chat's.
         let removed = run(&line, &format!("rm '{}'", file.display()));
         assert!(!removed.status.success(), "{removed:?}");
@@ -1703,7 +1699,7 @@ fn every_denial_class_is_held_by_every_harness_charter_compiles_for() {
                         let escaped = root.display().to_string().replace('.', "\\\\.");
                         (
                             format!(
-                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$"
+                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$"
                             ),
                             false,
                         )

@@ -264,7 +264,7 @@
       "why": "A chat's hook reports its blocks and connections into the network record as they happen; no window command writes them."
     },
     {
-      "at": "planes.rs record_approval",
+      "at": "planes.rs approving",
       "writes": null,
       "why": "It writes this machine's approval of a project, which no lane's read draws."
     },
@@ -576,6 +576,11 @@
     },
     {
       "at": "updates.rs take",
+      "writes": null,
+      "why": "It writes the updater's own record, which no lane's read draws."
+    },
+    {
+      "at": "updates/announce.rs claim",
       "writes": null,
       "why": "It writes the updater's own record, which no lane's read draws."
     },

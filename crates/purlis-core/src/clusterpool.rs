@@ -841,6 +841,9 @@ const PURLIS: &str = crate::dockerpool::PURLIS;
 /// leads to and the machine's own folders ([`crate::programs::SYSTEM_BIN`]), where a
 /// kubeconfig's credential plugin is found when it is installed beside kubectl or system-wide.
 /// One elsewhere is named in the kubeconfig by its absolute path.
+///
+/// **Nothing runs before it is judged** (#11088, [`crate::programtrust`]): its program, and each
+/// one it is known to sign in with ([`Kubectl::holding`]), once, before its first run.
 #[derive(Debug, Clone)]
 pub struct Kubectl {
     program: PathBuf,
@@ -855,6 +858,77 @@ pub struct Kubectl {
     within: Option<std::time::Duration>,
     /// When every run of a check is up, where they share a time ([`Kubectl::all_within`]).
     until: Option<std::time::Instant>,
+    /// The other programs its runs may start ([`Kubectl::holding`]).
+    holds: Vec<PathBuf>,
+    /// Whether it and `holds` are trusted, once asked: its clones hold the same programs.
+    trusted: std::sync::Arc<std::sync::OnceLock<Result<(), String>>>,
+    /// Whether a run of this check was ended because its time was up ([`Kubectl::ran_out`]).
+    ran_out: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Why each kubectl found before this one isn't used ([`Kubectl::passed_over`]).
+    passed_over: Vec<String>,
+    /// Whether its runs read every file the person's `KUBECONFIG` names
+    /// ([`Kubectl::reading_every_file`]).
+    every_file: bool,
+    /// Whether it is a test's own: the temporary folder it is in isn't judged then. Only a test
+    /// build has the field, so in a build that ships there is nothing to set.
+    #[cfg(any(test, feature = "test-support"))]
+    stand_in: bool,
+}
+
+/// The kubectl used of those found on a machine ([`first_trusted`]).
+#[derive(Debug, PartialEq, Eq)]
+struct Found {
+    program: PathBuf,
+    /// Why each found before it isn't used.
+    passed_over: Vec<String>,
+    /// What was judged of it, where it was judged already.
+    judged: Option<Result<(), String>>,
+}
+
+/// `whys` on one line: numbered where there are several, so where each one's command ends is clear.
+pub(crate) fn each_of(whys: &[String]) -> String {
+    match whys {
+        [why] => why.clone(),
+        whys => whys
+            .iter()
+            .zip(1..)
+            .map(|(why, at)| format!("({at}) {why}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// **The first of `candidates` that `judge` trusts** (#11088), or the first of all, refused with
+/// what is wrong with each. One alone is left to be judged before its first run.
+fn first_trusted(
+    mut candidates: Vec<PathBuf>,
+    judge: impl Fn(&std::path::Path) -> Result<(), String>,
+) -> Option<Found> {
+    if candidates.len() < 2 {
+        return candidates.pop().map(|program| Found {
+            program,
+            passed_over: Vec::new(),
+            judged: None,
+        });
+    }
+    let mut passed_over = Vec::new();
+    for program in &candidates {
+        match judge(program) {
+            Ok(()) => {
+                return Some(Found {
+                    program: program.clone(),
+                    passed_over,
+                    judged: Some(Ok(())),
+                });
+            }
+            Err(why) => passed_over.push(why),
+        }
+    }
+    Some(Found {
+        program: candidates.swap_remove(0),
+        passed_over: Vec::new(),
+        judged: Some(Err(each_of(&passed_over))),
+    })
 }
 
 /// What a run of kubectl answered ([`Kubectl::answered`]).
@@ -896,7 +970,17 @@ const MOST_PRINTED: u64 = 1024 * 1024;
 const MOST_SAID: u64 = 16 * 1024;
 
 impl Kubectl {
+    /// A test's own kubectl, by its path. Only a test build has it: a build that ships runs the
+    /// kubectl found on this machine alone ([`Kubectl::on_this_machine`]).
+    #[cfg(any(test, feature = "test-support"))]
     pub fn at(program: impl Into<PathBuf>) -> Kubectl {
+        Kubectl {
+            stand_in: true,
+            ..Kubectl::of(program)
+        }
+    }
+
+    fn of(program: impl Into<PathBuf>) -> Kubectl {
         Kubectl {
             program: program.into(),
             kubeconfig: None,
@@ -905,7 +989,67 @@ impl Kubectl {
             cache_dir: None,
             within: None,
             until: None,
+            holds: Vec::new(),
+            trusted: std::sync::Arc::default(),
+            ran_out: std::sync::Arc::default(),
+            passed_over: Vec::new(),
+            every_file: false,
+            #[cfg(any(test, feature = "test-support"))]
+            stand_in: false,
         }
+    }
+
+    /// **This kubectl, whose runs may also start `programs`** (#11088): what its kubeconfig signs
+    /// in with. They are judged with it, before its next run.
+    #[must_use]
+    pub fn holding(mut self, programs: impl IntoIterator<Item = PathBuf>) -> Kubectl {
+        self.holds.extend(programs);
+        self.trusted = std::sync::Arc::default();
+        self
+    }
+
+    /// **Refused unless only the person and the system can change it, and each program it holds**
+    /// (#11088, [`crate::programtrust`]). Asked of the disk once, and again for a kubectl found
+    /// or pointed at a pool anew.
+    pub fn trusted(&self) -> Result<(), Refused> {
+        self.trusted
+            .get_or_init(|| self.judged_now())
+            .clone()
+            .map_err(Refused::Other)
+    }
+
+    fn judged_now(&self) -> Result<(), String> {
+        let programs: Vec<&std::path::Path> = std::iter::once(&self.program)
+            .chain(&self.holds)
+            .map(PathBuf::as_path)
+            .collect();
+        // A test's own is judged below the temporary folder it is in, and a bare name isn't.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.stand_in {
+            let programs: Vec<&std::path::Path> = programs
+                .into_iter()
+                .filter(|program| program.is_absolute())
+                .collect();
+            return crate::programtrust::trusted_in_a_test(&programs);
+        }
+        crate::programtrust::trusted(&programs)
+    }
+
+    /// **Refused unless only the person and the system can change `file`**, a kubeconfig its runs
+    /// read, and every folder it is reached through: whoever writes one chooses the program it
+    /// signs in with. One that isn't there is no refusal: kubectl says so.
+    pub fn trusted_to_read(&self, file: &std::path::Path) -> Result<(), Refused> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.stand_in {
+            return crate::programtrust::trusted_to_read_in_a_test(file).map_err(Refused::Other);
+        }
+        crate::programtrust::trusted_to_read(file).map_err(Refused::Other)
+    }
+
+    /// **Why each kubectl found before this one isn't used** (#11088): others could change it, in
+    /// the words that put it right. Empty where this is the first one found.
+    pub fn passed_over(&self) -> &[String] {
+        &self.passed_over
     }
 
     /// This kubectl, each run ended and refused once `within` is up (#4071): what a check that
@@ -921,7 +1065,15 @@ impl Kubectl {
     #[must_use]
     pub fn all_within(mut self, all: std::time::Duration) -> Kubectl {
         self.until = Some(std::time::Instant::now() + all);
+        self.ran_out = std::sync::Arc::default();
         self
+    }
+
+    /// **Whether a run of this check got no answer in its time** (#11087), since
+    /// [`Kubectl::all_within`] began it: then what the check didn't learn is unknown, and says
+    /// nothing of the cluster.
+    pub fn ran_out(&self) -> bool {
+        self.ran_out.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How long a run started now is given.
@@ -977,6 +1129,10 @@ impl Kubectl {
     /// its absolute folders alone. A window started from the Finder has a `PATH` that names
     /// none. Its runs are given a `PATH` of its own folders and the machine's (above). Refused,
     /// saying how to get one, where there is none.
+    ///
+    /// Of several, the first that only the person and the system can change is used (#11088),
+    /// and says why it isn't an earlier one ([`Kubectl::passed_over`]). Where there is none, a
+    /// run of it is refused with what is wrong with each.
     pub fn on_this_machine(
         path: Option<&str>,
         home: Option<&std::path::Path>,
@@ -1001,17 +1157,26 @@ impl Kubectl {
             .flat_map(|path| path.split(':'))
             .filter(|dir| dir.starts_with('/'))
             .map(|dir| std::path::Path::new(dir).join("kubectl"));
-        let program = installed
-            .chain(in_home)
-            .chain(on_path)
-            .find(|candidate| crate::programs::runnable(candidate))
-            .ok_or_else(|| {
-                Refused::Other(
-                    "purlis found no kubectl on this machine; install kubectl, with Homebrew or \
-                     your cluster's own instructions, and try again"
-                        .into(),
-                )
-            })?;
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for candidate in installed.chain(in_home).chain(on_path) {
+            if !candidates.contains(&candidate) && crate::programs::runnable(&candidate) {
+                candidates.push(candidate);
+            }
+        }
+        let Found {
+            program,
+            passed_over,
+            judged,
+        } = first_trusted(candidates, |program| {
+            crate::programtrust::trusted(&[program])
+        })
+        .ok_or_else(|| {
+            Refused::Other(
+                "purlis found no kubectl on this machine; install kubectl, with Homebrew or \
+                 your cluster's own instructions, and try again"
+                    .into(),
+            )
+        })?;
         // Its own folder, the one its link leads to, then the machine's own: never a folder of
         // the home or of the window's `PATH`, so nothing put there is run as a credential
         // plugin by a run of this machine's own.
@@ -1034,7 +1199,9 @@ impl Kubectl {
         let path = std::env::join_paths(folders).ok();
         Ok(Kubectl {
             path,
-            ..Kubectl::at(program)
+            passed_over,
+            trusted: std::sync::Arc::new(judged.map(Into::into).unwrap_or_default()),
+            ..Kubectl::of(program)
         })
     }
 
@@ -1063,23 +1230,39 @@ impl Kubectl {
                 ("PATH".into(), path.clone()),
                 ("KUBERC".into(), "off".into()),
             ],
-            CLEARED.iter().map(std::ffi::OsString::from).collect(),
+            CLEARED
+                .iter()
+                .filter(|_| !self.every_file)
+                .map(std::ffi::OsString::from)
+                .collect(),
         )
     }
 
-    /// **This kubectl, with `folder` added to the `PATH` of its runs** (#7192): the one folder a
-    /// kubeconfig's credential plugin was found in, never the person's whole shell `PATH`. An
-    /// absolute folder only, and not twice; a kubectl held by its path alone is left as it is.
+    /// **This kubectl, with `folder` first on the `PATH` of its runs** (#7192): the one folder a
+    /// kubeconfig's credential plugin was found in, never the person's whole shell `PATH`. First,
+    /// so the plugin that was found is the one kubectl starts, whatever else holds one of its
+    /// name (#11088). An absolute folder only, and not twice; a kubectl held by its path alone is
+    /// left as it is.
     #[must_use]
     pub fn with_plugin_folder(mut self, folder: &std::path::Path) -> Kubectl {
         let Some(path) = self.path.take() else {
             return self;
         };
         let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        if folder.is_absolute() && !folders.iter().any(|one| one == folder) {
-            folders.push(folder.to_path_buf());
+        if folder.is_absolute() {
+            folders.retain(|one| one != folder);
+            folders.insert(0, folder.to_path_buf());
         }
         self.path = std::env::join_paths(folders).ok().or(Some(path));
+        self
+    }
+
+    /// **This kubectl, reading the kubeconfig as the person's own terminal does**: every file
+    /// `KUBECONFIG` names. Only for `kubectl config view`, which reaches no cluster: a run that does
+    /// names its one file ([`Kubectl::with_kubeconfig`], #3292).
+    #[must_use]
+    pub fn reading_every_file(mut self) -> Kubectl {
+        self.every_file = true;
         self
     }
 
@@ -1099,6 +1282,22 @@ impl Kubectl {
 
     pub fn program(&self) -> &std::path::Path {
         &self.program
+    }
+
+    /// **Where a path a kubeconfig names is**, as kubectl reads it: one that isn't whole is from the
+    /// kubeconfig's own folder. `default` is the file this kubectl reads where it is pointed at
+    /// none. `None` where neither is known.
+    #[must_use]
+    pub fn beside_the_kubeconfig(
+        &self,
+        named: &std::path::Path,
+        default: Option<&std::path::Path>,
+    ) -> Option<PathBuf> {
+        if named.is_absolute() {
+            return Some(named.to_path_buf());
+        }
+        let kubeconfig = self.kubeconfig.as_deref().or(default)?;
+        Some(kubeconfig.parent()?.join(named))
     }
 
     /// The words before every command: the kubeconfig and the context.
@@ -1213,6 +1412,34 @@ impl Kubectl {
         args
     }
 
+    /// How what is said of a kubectl that could not be started begins.
+    fn not_started(&self) -> String {
+        format!("{} could not be run: ", self.program.display())
+    }
+
+    /// **Whether no later read of the Claim `namespace`/`name` could answer**, once one failed with
+    /// `why`: this kubectl could not be started, or the read was Forbidden and the cluster, asked,
+    /// says no to it and nothing more. A no with a reason or a warning may be an authorizer that
+    /// failed, so it may pass, as anything else may.
+    ///
+    /// Forbidden is read from kubectl's own words, which decide nothing elsewhere: here they only
+    /// shorten a wait, and only together with that no.
+    fn never_reads_claim(&self, namespace: &str, name: &str, why: &Refused) -> bool {
+        let why = why.to_string();
+        if why.starts_with(&self.not_started()) {
+            return true;
+        }
+        if !why.contains("(Forbidden)") {
+            return false;
+        }
+        let claim = format!("claims.runners.purlis.dev/{name}");
+        let may = self.asked(
+            &["auth", "can-i", "get", &claim, "--namespace", namespace],
+            None,
+        );
+        may.is_ok_and(|may| !may.ok && may.printed.trim() == "no" && may.said.is_empty())
+    }
+
     /// Runs kubectl with `args`, handing it `input`, and answers what it printed, up to `most`
     /// bytes. What it says on standard error is only shown, never read to decide anything.
     pub fn run(&self, args: &[String], input: Option<&str>, most: u64) -> Result<String, Refused> {
@@ -1246,6 +1473,7 @@ impl Kubectl {
                 .cloned()
                 .unwrap_or_default()
         };
+        self.trusted()?;
         let mut command = std::process::Command::new(&self.program);
         let (env, cleared) = self.environment();
         command.envs(env);
@@ -1262,10 +1490,13 @@ impl Kubectl {
         )
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
+            if matches!(&why, Unanswered::NotFinished(why) if why.kind() == std::io::ErrorKind::TimedOut)
+            {
+                self.ran_out
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             Refused::Other(match why {
-                Unanswered::NotStarted(why) => {
-                    format!("{} could not be run: {why}", self.program.display())
-                }
+                Unanswered::NotStarted(why) => format!("{}{why}", self.not_started()),
                 Unanswered::PrintedTooMuch => format!(
                     "kubectl {} printed more than the {most} bytes purlis reads of it, so it was \
                      ended. {}",
@@ -1395,37 +1626,6 @@ impl Kubectl {
         Ok(named.to_owned())
     }
 
-    /// **What the Claim `namespace`/`name`'s `Ready` condition says**, to show why its runner is
-    /// not vouched for yet; `None` where it says nothing. Only shown, never read to decide.
-    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
-        let held = self
-            .json(
-                &[
-                    "get",
-                    "claims.runners.purlis.dev",
-                    name,
-                    "--namespace",
-                    namespace,
-                    "--output",
-                    "json",
-                ],
-                None,
-            )
-            .ok()?;
-        let ready = held
-            .pointer("/status/conditions")?
-            .as_array()?
-            .iter()
-            .find(|one| one.get("type").and_then(serde_json::Value::as_str) == Some("Ready"))?;
-        let field = |name: &str| ready.get(name).and_then(serde_json::Value::as_str);
-        let said: Vec<&str> = [field("reason"), field("message")]
-            .into_iter()
-            .flatten()
-            .filter(|said| !said.is_empty())
-            .collect();
-        (!said.is_empty()).then(|| crate::shown::short(&said.join(": ")))
-    }
-
     /// **Where the Claim `namespace`/`name`'s runner has got to** (#3709), for a window waiting on
     /// it; `None` where it is not on its way, or the Claim could not be read. Only shown, never
     /// read to decide.
@@ -1464,6 +1664,15 @@ impl Kubectl {
     /// cluster its status names.
     pub fn pool_pin(&self, pool: &str) -> Result<PoolPin, Refused> {
         PoolPin::first(pool, &self.pool(pool)?)
+    }
+
+    /// **What the Claim `namespace`/`name` says of its runner**, to show why it is not vouched
+    /// for yet; `None` where it says nothing. Only shown, never read to decide.
+    pub fn claim_said(&self, namespace: &str, name: &str) -> Option<String> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(waiting::said_of)
     }
 
     /// **Claims a runner of `pool` in `namespace`**, as `requester` (who this kubeconfig is,
@@ -1522,24 +1731,7 @@ impl Kubectl {
             ],
             None,
         )?;
-        if held
-            .pointer("/metadata/deletionTimestamp")
-            .is_some_and(|since| !since.is_null())
-        {
-            return Ok(None);
-        }
-        let field = |name: &str| {
-            held.pointer(&format!("/status/linkKey/{name}"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        Ok(field("statement")
-            .zip(field("signature"))
-            .map(|(text, signature)| Signed {
-                text,
-                signature,
-                next_signature: field("nextSignature"),
-            }))
+        Ok(statement_of(&held))
     }
 
     /// **Whether the runner of the Claim `namespace`/`name` of the Pool `pool` is still serving**,
@@ -1792,6 +1984,16 @@ impl Kubectl {
             MOST_PRINTED,
         )
         .map(|_| comes_back)
+    }
+
+    /// Whether the runner of the Claim `namespace`/`name` is asleep, or on its way back
+    /// ([`resting_of`]); `None` where it is neither, or the Claim could not be read. Only shown,
+    /// and it wakes nothing.
+    pub fn resting(&self, namespace: &str, name: &str) -> Option<Resting> {
+        self.claim_json(namespace, name)
+            .ok()?
+            .as_ref()
+            .and_then(resting_of)
     }
 
     /// **What the Claim `namespace`/`name` says of its deletion** (#3981), where its operator gave
@@ -2365,9 +2567,9 @@ pub fn before_link(
 }
 
 /// **Claims a kept runner of `pool` as `name` in `namespace`, and pairs it with `desktop`**
-/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for at most
-/// `patience` until the operator vouches for its key (asked every `every`), then paired over this
-/// desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
+/// (#3292): made as who this kubeconfig is ([`Kubectl::whoami`]), waited on for
+/// `patience` until the operator vouches for its key (asked every `every`), and longer while its
+/// runner waits for a node or its image ([`waiting`]), then paired over this desktop's own `kubectl exec` ([`pair`]). What fails deletes the claim it made, and says what
 /// the claim last said of itself.
 pub fn claim_and_pair(
     kubectl: &Kubectl,
@@ -2399,8 +2601,13 @@ pub fn claim_and_pair(
         uid,
         requester,
     };
-    let paired = vouched_within(kubectl, pin, &claimed, patience, every)
-        .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
+    let paired = waiting::vouched_within(
+        kubectl,
+        pin,
+        &claimed,
+        &waiting::Waits::given(patience, every),
+    )
+    .and_then(|vouched| pair(kubectl, &claimed, &vouched, desktop));
     if let Ok(paired) = &paired
         && let Err(why) = tell_the_mint_port(
             kubectl,
@@ -2431,35 +2638,27 @@ pub fn claim_and_pair(
     })
 }
 
-/// The statement on `claimed`, once the operator has written one, asked every `every` for at
-/// most `patience`.
-fn vouched_within(
-    kubectl: &Kubectl,
-    pin: &PoolPin,
-    claimed: &Claimed,
-    patience: std::time::Duration,
-    every: std::time::Duration,
-) -> Result<Vouched, Refused> {
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(vouched) = vouched_for(kubectl, pin, claimed)? {
-            return Ok(vouched);
-        }
-        if start.elapsed() >= patience {
-            let said = kubectl
-                .claim_said(&claimed.namespace, &claimed.name)
-                .map(|said| format!(" The claim says: {said}."))
-                .unwrap_or_default();
-            return Err(Refused::WaitRanOut(format!(
-                "the cluster operator did not vouch for the runner of claim {}/{} within {} \
-                 seconds, so purlis deleted the claim.{said}",
-                claimed.namespace,
-                claimed.name,
-                patience.as_secs()
-            )));
-        }
-        std::thread::sleep(every);
+/// The statement and its signatures on the Claim `held`: none on one being deleted
+/// ([`Kubectl::statement`]).
+fn statement_of(held: &serde_json::Value) -> Option<Signed> {
+    if held
+        .pointer("/metadata/deletionTimestamp")
+        .is_some_and(|since| !since.is_null())
+    {
+        return None;
     }
+    let field = |name: &str| {
+        held.pointer(&format!("/status/linkKey/{name}"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+    };
+    field("statement")
+        .zip(field("signature"))
+        .map(|(text, signature)| Signed {
+            text,
+            signature,
+            next_signature: field("nextSignature"),
+        })
 }
 
 /// What a desktop writes on a Claim to run its idle runner again (#3980):
@@ -2503,6 +2702,30 @@ pub fn suspended_for_being_idle(held: &serde_json::Value) -> bool {
             })
 }
 
+/// How a runner that isn't serving, and is only resting, stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resting {
+    /// Suspended for being idle, until its desktop asks for it.
+    Asleep,
+    /// Its desktop asked, and it isn't back yet.
+    ComingBack,
+}
+
+/// [`Resting`] of the runner of the Claim `held`.
+pub fn resting_of(held: &serde_json::Value) -> Option<Resting> {
+    let asked = run_again_word(held);
+    if suspended_for_being_idle(held) {
+        // The word is the suspension's own time, so one for an earlier suspension says nothing.
+        return Some(if asked.is_some() && asked == idle_since(held) {
+            Resting::ComingBack
+        } else {
+            Resting::Asleep
+        });
+    }
+    (asked.is_some() && statement_of(held).is_none() && stage_of(held).is_some())
+        .then_some(Resting::ComingBack)
+}
+
 /// **Where a runner on its way has got to** (#3709), in the words Pool setup uses: no Claim, pod or
 /// node, for a reader who has never heard of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2512,6 +2735,10 @@ pub struct RunnerStage {
     /// The cluster's own words for why it waits, where it gave them.
     pub cluster_said: Option<String>,
 }
+
+/// What the operator's words for an image that can't be pulled hold, before why
+/// (`operator/src/stage.rs`).
+const NOT_PULLED: &str = "is not pulled yet: ";
 
 /// What a stage says where the cluster gave a reason for the wait.
 const STUCK: &str = "This is taking a while. The cluster says why below. Your admin can act on it.";
@@ -2548,7 +2775,7 @@ pub fn stage_of(held: &serde_json::Value) -> Option<RunnerStage> {
         "Pulling" => (
             "Downloading the runner image",
             "Only the first runner on a machine needs this. It can take a few minutes.",
-            why("is not pulled yet: "),
+            why(NOT_PULLED),
         ),
         "Starting" => ("Starting your runner", "Almost there.", None),
         "Idle" => (
@@ -2586,6 +2813,7 @@ pub fn deletion_notice_of(held: &serde_json::Value) -> Option<String> {
 }
 
 pub mod idle;
+mod waiting;
 
 #[cfg(test)]
 pub(crate) mod tests;

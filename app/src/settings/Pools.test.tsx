@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { questionSettles } from "../approvePlane.testkit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
@@ -10,6 +11,7 @@ import type {
   ClusterPoolRow,
   NativeHostRow,
   PoolChangeAt,
+  PoolLimitsPage,
   PoolLink,
   PoolNamedBy,
   PoolProfileRow,
@@ -65,9 +67,13 @@ const a_cluster_pool = (name: string): ClusterPoolRow => ({
 let pools: PoolRow[];
 let clusters: ClusterPoolRow[];
 let natives: NativeHostRow[];
+/** What `pool_limits` answers for every pool, where a test says. */
+let poolLimits: PoolLimitsPage | undefined;
 let clustersAdded: unknown[];
 /** What `add_cluster_pool` refuses with, where a test says. */
 let addRefused: unknown;
+/** Whether the context picked signs in with a program the person hasn't said yes to. */
+let signsInUnasked = false;
 let opened: string[];
 let link: PoolLink;
 let version: PoolVersion;
@@ -98,6 +104,37 @@ let removeCame: { refused: string } | PoolRemoval | undefined;
 let forgotten: unknown[];
 /** What Update runner comes to, where a test holds it back (#10265). */
 let moving: Promise<unknown> | undefined;
+
+/** The Code group's largest code, as the core hands it to a pool's page. */
+const CODE_LIMITS: PoolLimitsPage = {
+  groups: [
+    {
+      label: "Code",
+      help: "What purlis sends to the runner.",
+      applies: "Applies from the next attempt.",
+      code_file: null,
+      settings: [],
+      limits: [
+        {
+          key: "codeSize",
+          plain: "Largest code sent to a runner",
+          unit: "MiB",
+          default: 2048,
+          default_said: "2048 MiB",
+          set: null,
+          applies: null,
+          refused: null,
+          highest_said: null,
+          default_by_team: false,
+          suggested: null,
+          suggested_said: null,
+        },
+      ],
+    },
+  ],
+  advanced: [],
+  waiting: [],
+};
 /** Every command the window sent, in order (#6271). */
 let calls: { cmd: string; args: unknown }[];
 
@@ -121,8 +158,10 @@ beforeEach(() => {
   calls = [];
   clusters = [];
   natives = [];
+  poolLimits = undefined;
   clustersAdded = [];
   addRefused = undefined;
+  signsInUnasked = false;
   opened = [];
   link = { state: "linked" };
   version = {
@@ -139,6 +178,7 @@ beforeEach(() => {
     owed_why: null,
     left: [],
     not_checked: [],
+    older: [],
   };
   added = [];
   removed = [];
@@ -195,6 +235,34 @@ beforeEach(() => {
         } satisfies PoolsShown;
       if (cmd === "cluster_contexts")
         return { kubeconfig: "/home/op/.kube/config", contexts: ["team", "kind"], current: "team" };
+      if (cmd === "sign_in_program")
+        return {
+          asks: signsInUnasked
+            ? {
+                id: "q1",
+                context: a.context,
+                kubeconfig: "/work/team.yaml",
+                program: "/opt/bin/team-login",
+                arguments: [],
+                variables: [],
+                server: null,
+                proxy: null,
+                certificate_file: null,
+                certificate: null,
+                certificate_name: null,
+                unencrypted: false,
+                unchecked: false,
+                acts_as: [],
+                interactive_mode: null,
+                cluster_details: null,
+                changed: [],
+              }
+            : null,
+        };
+      if (cmd === "sign_in_program_confirm") {
+        signsInUnasked = false;
+        return null;
+      }
       // Shown only once the key pasted is the Pool's (#4495).
       if (cmd === "cluster_pool_key") {
         const pasted = a.pasted as string | null;
@@ -207,6 +275,14 @@ beforeEach(() => {
         const row = a_cluster_pool((a.adding as { name: string }).name);
         clusters = [...clusters, row];
         return row;
+      }
+      if (cmd === "docker_pool_remove_older_runner") {
+        version = {
+          ...version,
+          draining: 0,
+          older: version.older.filter((one) => one.runner !== a.runner),
+        };
+        return { state: "removed", left: null };
       }
       if (cmd === "set_remote_pool_owned") {
         pools = pools.map((one) =>
@@ -248,6 +324,8 @@ beforeEach(() => {
       }
       if (cmd === "pool_setup_move_runner" && moving !== undefined) return moving;
       if (cmd === "docker_pool_link") return link;
+      if (cmd === "pool_limits" && poolLimits !== undefined) return structuredClone(poolLimits);
+      if (cmd === "pool_limit_check") return Number(a.typed);
       if (cmd === "docker_pool_make_again") {
         madeAgain.push(a.name as string);
         link = { state: "linked" };
@@ -600,7 +678,7 @@ describe("You › This machine › Pools", () => {
     expect(within(group).queryByRole("button", { name: "Show devices" })).toBeNull();
     expect(
       await within(group).findByText(/purlis can't bring 2 items back on its own/),
-    ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
+    ).toHaveTextContent(/Remove… above removes only that runner, and deletes the work/);
     const fold = within(group).getByRole("button", { name: "What it holds: 2 items" });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(fold);
@@ -1263,6 +1341,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1279,14 +1358,10 @@ describe("You › This machine › Pools", () => {
     );
     expect(
       within(group).getByText(
-        /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
+        /1 older runner keeps its chats until they end, then purlis removes it once their work and conversations are brought back\./,
       ),
     ).toBeInTheDocument();
-    expect(
-      within(group).getByText(
-        /2 chats still run there: end them to let purlis remove the older runners\./,
-      ),
-    ).toBeInTheDocument();
+    expect(within(group).getByText("2 chats still run there.")).toBeInTheDocument();
   });
 
   it("says how many runners on its engine belong to another desktop, and says nothing where none do (#7192)", async () => {
@@ -1305,6 +1380,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
       other_desktops: "2 runners belong to another desktop",
     };
     render(<App />);
@@ -1333,6 +1409,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
       other_desktops: null,
     };
     render(<App />);
@@ -1361,7 +1438,7 @@ describe("You › This machine › Pools", () => {
 
     const stopped = await within(group).findByText(/^Older runner builds-0a1b2c3d stays/);
     expect(stopped).toHaveTextContent(
-      "Its stopped container is still in Docker. Start it there and purlis checks it, or let it go in Devices, which deletes whatever it holds.",
+      "Its stopped container is still in Docker. Start it there and purlis checks it, or remove it here, which deletes whatever it holds.",
     );
     const homeOnly = within(group).getByText(/^Older runner builds-4e5f6a7b stays/);
     expect(homeOnly).toHaveTextContent("only its saved home is left");
@@ -1369,6 +1446,31 @@ describe("You › This machine › Pools", () => {
     // Neither says it holds work, which nobody knows, nor sends the person to a container that is gone.
     expect(group).not.toHaveTextContent(/holds work purlis can't bring back/);
     expect(homeOnly).not.toHaveTextContent(/container with Docker/);
+  });
+
+  it("lists its older runners one by one, and is read again once one is removed by hand (#10184)", async () => {
+    pools = [a_pool("builds")];
+    version = {
+      ...version,
+      draining: 1,
+      older: [{ runner: "builds-0a1b2c3d", standing: { state: "draining", chats: 0 }, left: [] }],
+    };
+    const group = await poolsPage();
+    await openTab(group, "Older runners");
+    await userEvent.click(
+      await within(group).findByRole("button", { name: "Remove runner builds-0a1b2c3d" }),
+    );
+    const asked = await screen.findByRole("alertdialog", {
+      name: "Remove runner builds-0a1b2c3d?",
+    });
+    await userEvent.click(within(asked).getByRole("button", { name: "Remove runner" }));
+
+    // Its tab goes with the last one, and the keyboard is on the pool's tab.
+    await waitFor(() =>
+      expect(within(group).queryByRole("tab", { name: "Older runners" })).toBeNull(),
+    );
+    await waitFor(() => expect(within(group).getByRole("tab", { name: "Overview" })).toHaveFocus());
+    expect(calls.filter((one) => one.cmd === "docker_pool_remove_older_runner")).toHaveLength(1);
   });
 
   it("names the closed project an older runner waits on, and what lets the runner go", async () => {
@@ -1447,7 +1549,7 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
   });
 
-  it("says an older runner held after it stopped stays until you remove it", async () => {
+  it("says an older runner held for its conversations stays until you bring them back or discard them", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.17",
@@ -1463,6 +1565,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1470,8 +1573,8 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await openTab(group, "Older runners");
     expect(
-      await within(group).findByText(/1 older runner stopped with what its chats left/),
-    ).toHaveTextContent(/until you bring their conversations back or discard them in Devices\./);
+      await within(group).findByText(/1 older runner holds its chats' conversations/),
+    ).toHaveTextContent(/until you bring them back in Devices, or remove it here\./);
     expect(within(group).queryByText(/then purlis removes it/)).toBeNull();
   });
 
@@ -1491,6 +1594,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1551,6 +1655,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1579,6 +1684,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1609,6 +1715,7 @@ describe("You › This machine › Pools", () => {
       owed_why: null,
       left: [],
       not_checked: [],
+      older: [],
     };
     render(<App />);
     const nav = await yourSettings();
@@ -1665,6 +1772,33 @@ describe("The guide to setting a pool up on a cluster (#4537)", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await within(group).findByRole("button", { name: "Add a cluster pool…" });
     expect(within(group).queryByRole("button", { name: "Here's how" })).toBeNull();
+  });
+});
+
+describe("The limits an error sends the person to a pool's page for (#10847)", () => {
+  it.each([
+    ["Docker", () => (pools = [a_pool("box")])],
+    ["cluster", () => (clusters = [a_cluster_pool("box")])],
+    [
+      "native SSH",
+      () => (natives = [{ name: "box", route: "ssh://ada@build-box", fingerprint: "SHA256:abc" }]),
+    ],
+  ])("are in a %s pool's Settings, and one set there is saved", async (_kind, kept) => {
+    kept();
+    poolLimits = CODE_LIMITS;
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    await userEvent.click(within(detail).getByRole("tab", { name: "Settings" }));
+    await userEvent.click(within(detail).getByRole("button", { name: /^Limits of pool box/ }));
+    const code = await within(detail).findByRole("region", { name: "Code" });
+    const size = within(code).getByRole("textbox", { name: "Largest code sent to a runner MiB" });
+    await userEvent.type(size, "2944{Enter}");
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "pool_limit_set",
+        args: { pool: "box", key: "codeSize", value: 2944 },
+      }),
+    );
   });
 });
 
@@ -1778,6 +1912,27 @@ describe("A cluster pool (#3292)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Add pool" }));
     return dialog;
   };
+
+  it("asks about the program its context signs in with before its key is checked", async () => {
+    signsInUnasked = true;
+    render(<App />);
+    await palette("Add a pool…");
+    const first = await screen.findByRole("dialog", { name: "Add a pool" });
+    await userEvent.click(within(first).getByRole("radio", { name: /Cluster/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a pool" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Pool" }), "default");
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "Key from your admin" }),
+      OPERATOR_KEY,
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Check its key" }));
+    const yes = await within(dialog).findByRole("button", { name: "Run this program" });
+    expect(calls.some((one) => one.cmd === "cluster_pool_key")).toBe(false);
+    await questionSettles();
+    await userEvent.click(yes);
+    expect(await within(dialog).findByText(OPERATOR_KEY)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Run this program" })).toBeNull();
+  });
 
   it("offers what its refusal came with, beside its words (spec #4275)", async () => {
     addRefused = {
@@ -2420,6 +2575,7 @@ describe("owedSaid", () => {
     owed_why: null,
     left: [],
     not_checked: [],
+    older: [],
   });
 
   it("says how many whole days ago a closed project was last opened", () => {

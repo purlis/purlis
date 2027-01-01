@@ -65,7 +65,9 @@ In the Actions list a release run on `main` is titled `dev build of <sha>`, the 
 builds.
 
 A machine switches with `purlis update --channel dev` (or `stable`). The app checks a minute
-after launch and every six hours after that. The week's first check reads the channel's weekly
+after launch and every six hours after that. A system notification tells of each version it finds
+once, and never while you are Quiet or already at purlis: the next check after that tells you. The
+title bar offers the update either way. The week's first check reads the channel's weekly
 manifest instead, which is how purlis counts weekly users without an identifier (below). It **installs only when asked**, because
 installing restarts purlis and purlis owns every running session.
 
@@ -145,6 +147,34 @@ still succeeds and sends no report at all.
 ```sh
 gh secret set PURLIS_REPORT_INTAKE_DSN --repo purlis/purlis --env release
 ```
+
+**The key Usage data is sent with** is a fifth secret in the same environment,
+`PURLIS_USAGE_DATA_KEY` (#10712, ADR 0083): the PostHog project's token, which starts with `phc_`.
+It can send and cannot read, and is in the clear in every app that carries it. Only the `build`
+job's compile is given it, for a publish, stable and dev alike, and each event says which of the
+two it came from. It is set by #10717 and not before.
+
+- **Without it** a build is made as ever: it has nobody to send to, so it does not ask and cannot
+  send.
+- **With it, the build stops** while `PRIVACY.md` has a "To be completed" left, or
+  `DELETION_ADDRESS` in `app/src/settings/UsageDataRows.tsx` is the placeholder, and for any other
+  kind of PostHog key. `crates/purlis-core/build/usage_data_key.rs` holds that rule.
+- **A test's build never sends**, whatever it was given: one with the fence or `test-support`, and
+  any made in a profile other than `release` and `dev-release`.
+- **Nothing at run time changes it.** The service and its address are in
+  `crates/usage-data/src/posthog.rs`. No setting, file or variable names another.
+
+**Marking one of the team's own devices.** Its events then say `"internal":true`, so they can be
+left out of what is counted. There is no control for it in the window. Quit purlis, make an empty
+file, and start purlis again:
+
+```sh
+mkdir -p -m 700 ~/.config/purlis/usage-data
+touch ~/.config/purlis/usage-data/internal-device
+```
+
+The mark is for what is recorded from then on. It gives no yes: the device sends only after one,
+as any other does. Saying no leaves it, and deleting the file ends it.
 
 Until all three upload secrets are set, the `symbols` job skips with a note on the run and stays green. A failed upload
 leaves the release published and the run green with a warning. Rerun the `symbols` job to try
@@ -234,7 +264,7 @@ missing. A dev build with the notarization group set does not notarize and says 
 |---|---|---|
 | `APPLE_CERTIFICATE` | the Developer ID Application certificate and its private key, as a `.p12`, base64 on one line | signing, every build |
 | `APPLE_CERTIFICATE_PASSWORD` | the password the `.p12` was exported with | signing, every build |
-| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: Purlis, Inc (TEAMID)` | signing, every build |
+| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: EasyDMARC, Inc. (TEAMID)` | signing, every build |
 | `APPLE_API_ISSUER` | the App Store Connect issuer ID (a UUID) | notarizing, stable only |
 | `APPLE_API_KEY` | the API key's **key ID** (ten characters, not the file name) | notarizing, stable only |
 | `APPLE_API_KEY_P8` | the text of the `AuthKey_<KEYID>.p8` file | notarizing, stable only |
@@ -250,7 +280,7 @@ as a base64 `.p12`.** Only the account holder can create a Developer ID certific
 2. On developer.apple.com: **Certificates, Identifiers & Profiles → Certificates → +**, choose
    **Developer ID Application**, upload the request and download the `.cer`. Double-click it to
    add it to the login keychain, the same one that holds the request's private key.
-3. In Keychain Access, under **My Certificates**, find **Developer ID Application: Purlis, Inc
+3. In Keychain Access, under **My Certificates**, find **Developer ID Application: EasyDMARC, Inc.
    (TEAMID)** with the key nested under it. Right-click it and **Export**, as `purlis-devid.p12`,
    with a password you will keep. Exporting the certificate without its key gives a `.p12` that
    cannot sign.
@@ -269,10 +299,10 @@ your keychain:
 
 ```sh
 security find-identity -v -p codesigning
-#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Purlis, Inc (ABCDE12345)"
+#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 
 gh secret set APPLE_SIGNING_IDENTITY --repo purlis/purlis --env release \
-  --body "Developer ID Application: Purlis, Inc (ABCDE12345)"
+  --body "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 ```
 
 Copy what is between the quotes, whole. The signing job refuses to start if the string matches no
@@ -672,13 +702,14 @@ offers **Update runner**. The pool moves after an update past that contract, or 
 presses Update runner or Replace the runner…. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
-chats ran for has brought back what they did there. Only a project open in a window does, so the
+chats ran for has brought back what they did there and its home holds none of their conversations. Only a project open in a window does, so the
 pool's row in Settings names each project the old runner waits on, says when a closed one was last
-opened, and says that opening it, or removing the pool, lets the runner go. If it stops during that, it is
-kept with its home. If it had stopped already, for a suspend, or its container was removed outside
-purlis, it is kept only where its home holds a chat's conversation. Devices then offers to bring
-those conversations back to the new runner, where their chats pick up again, or to discard them,
-which asks twice. A pool of a team's
+opened, and says that opening it, or removing the pool, lets the runner go. purlis carries its chats' conversations
+to the new runner by itself, where those chats pick up again, whether the old one runs, stopped or
+had its container removed outside purlis (#10753). Where some can't be carried, it is kept: Devices
+names their chats and why, and offers to bring them back, which tries again, or to discard them,
+which asks twice. The pool's **Older runners** tab in Settings lists each old runner with how it
+stands, and **Remove…** there removes any of them by hand, asking first (#10184). A pool of a team's
 own image is never moved: its row in the window says its runner is behind. A manifest of another
 version, or one from before the image was named, moves nothing.
 
@@ -737,11 +768,15 @@ install id would still send something that a log could join on. Here there is on
 GitHub can still connect one IP address's weekly fetch to that address's usual fetches. When the
 weekly file is missing, the fallback also makes two requests back to back.
 
-**Opting out.** Set `DO_NOT_TRACK=1` in the environment purlis starts with, and it never reads
-the weekly file. The ordinary update check goes on. On macOS an app opened from the Dock or
-Finder does not see variables set in a shell profile. Run `launchctl setenv DO_NOT_TRACK 1`
-before opening purlis, or start purlis from a shell where the variable is set. A switch in
-purlis's settings is tracked in #1185. Test builds and development builds make no
+**Turning it off.** Turn off **Weekly count** in Settings › You › Usage data, and purlis never reads
+the weekly file on that machine. The ordinary update check goes on, and updates still arrive. The
+switch is kept in the machine store (`machine.json`, `weeklyOff`), is on until you turn it off, and
+is separate from your answer about usage data: changing one never changes the other. Only the
+window changes it.
+
+`DO_NOT_TRACK=1` in the environment purlis starts with turns it off too, whatever the switch says,
+and Settings says so while it does. On macOS an app opened from the Dock or Finder does not see
+variables set in a shell profile, so use the switch there. Test builds and development builds make no
 checks at all. A machine that cannot keep the note is never counted, because otherwise it would
 be counted at every check: that means no config home, or a platform with no machine store.
 
@@ -769,7 +804,8 @@ estimate; the raw count is public, as every asset's is.
 **Its biases:**
 
 - **Undercount:** a machine that does not check during a week (switched off, offline all
-  week, or on a build that makes no checks), or that has `DO_NOT_TRACK` set.
+  week, or on a build that makes no checks), or where the count is turned off, in Settings or by
+  `DO_NOT_TRACK`.
 - **Overcount:** one machine with several OS users, or with a reset machine store, is counted
   once per store. A machine that changes channel in a week is counted on the first only. A
   clock that jumps between weeks can count a machine twice.

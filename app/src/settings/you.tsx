@@ -31,6 +31,7 @@ import { readinessGroup } from "./readiness";
 import { notificationsGroup } from "./notifications";
 import { diagnosticsGroup } from "./diagnostics";
 import { reportsGroup } from "./reports";
+import { usageDataGroup } from "./usageData";
 import { profilesGroup } from "./profiles";
 import { THEME_GROUP, themeRows } from "./themeGallery";
 import { minimumContrast, reduceMotion, yourColours } from "./youLook";
@@ -94,6 +95,7 @@ export function youGroups(plane?: string, workspace?: string): SettingsGroup[] {
     },
     notificationsGroup(plane),
     reportsGroup(plane),
+    usageDataGroup(),
     diagnosticsGroup(),
     thisMachineGroup(),
     browserLimitsGroup(),
@@ -137,7 +139,7 @@ function textSize(which: Which): Setting {
         ),
         reset: {
           label: `Reset to ${DEFAULT_TEXT[which]}px`,
-          disabled: size === DEFAULT_TEXT[which],
+          nothing: size === DEFAULT_TEXT[which],
           onReset: () => resetText(which),
         },
       };
@@ -204,7 +206,7 @@ function fontOverride(slot: FontSlot): Setting {
         ),
         reset: {
           label: "Use the theme's",
-          disabled: set === "",
+          nothing: set === "",
           onReset: () => setFontOverride(slot, ""),
         },
       };

@@ -639,3 +639,52 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
         );
     }
 }
+
+/// #10664: a merge nobody was asked about is one sentence of its own.
+#[test]
+fn a_merge_the_queue_let_go_is_told_in_one_sentence() {
+    let told = |vouched, again| {
+        Outcome {
+            about: About::CarriedMerge {
+                repo: "acme/app".to_owned(),
+                number: 7,
+            },
+            answer: Answer::LetGoByTheQueue {
+                head: "1234567890abcdef".to_owned(),
+                vouched,
+                again,
+            },
+        }
+        .line()
+    };
+    let left = "\u{2b22} purlis: Request 7 of `acme/app` left the merge queue at `1234567890ab` without \
+                merging.";
+    assert_eq!(
+        told(true, true),
+        format!("{left} Its ready vouch still stands; enqueue it again, pinned.")
+    );
+    assert_eq!(
+        told(false, true),
+        format!("{left} Enqueue it again, pinned.")
+    );
+    assert_eq!(told(true, false), left);
+}
+
+/// R-056: the chat that queued a request is told it was said not ready since.
+#[test]
+fn a_queued_merge_said_not_ready_is_told_in_one_line() {
+    let told = Outcome {
+        about: About::CarriedMerge {
+            repo: "acme/app".to_owned(),
+            number: 7,
+        },
+        answer: Answer::SaidNotReady {
+            head: "1234567890abcdef".to_owned(),
+        },
+    };
+    assert_eq!(
+        told.line(),
+        "\u{2b22} purlis: Request 7 of `acme/app` was said not ready at `1234567890ab` after it was \
+         queued, and it can still merge. Take it out of the merge queue, or tell the person."
+    );
+}

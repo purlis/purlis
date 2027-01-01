@@ -206,6 +206,10 @@ impl Docker {
     /// **`docker image inspect` of `image`**, pulled by its digest where this machine lacks it.
     /// An engine that didn't answer is said to be so, and nothing is pulled from it.
     pub(super) fn inspected_image(&self, image: &Image) -> Result<serde_json::Value, Refused> {
+        // Before a runner of it is kept, so the record takes in only what was there before it.
+        if let Some(config_root) = &self.pulls_recorded_in {
+            crate::pulledimages::begin(config_root);
+        }
         let inspect = || {
             self.json_or_late(
                 &["image", "inspect", image.as_str()],

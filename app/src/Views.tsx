@@ -165,6 +165,7 @@ import {
   type About,
 } from "./planeChanged";
 import { Button } from "./ui/button/Button";
+import { GettingStuck } from "./ui/gettingStuck";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import {
   Table as DataTable,
@@ -529,6 +530,7 @@ export function ViewPane({
   // redraws this pane and not everything around it — and only what it shows, where the tab
   // says (`followed`, #1160 L3), so a todo closed does not read every memory tab again.
   const onDisk = useViewChanged([plane], followed(view));
+  const body = useRef<HTMLDivElement>(null);
   // **What charter can do to the thing this tab is about, on its first row** (SI-3): a persona's
   // `persona.md` handed to the operator's editor and the persona deleted, a vault deleted. The
   // catalogue's rows, so the first row, the palette and a row's menu cannot disagree, and each
@@ -678,6 +680,8 @@ export function ViewPane({
   const outside = outsideFileOf(view);
   const pieceDiff = pieceDiffOf(view);
   const taskChanges = taskChangesOf(view);
+  /** Usage data's list of screens (#10805) has the two that show changes, and no other view. */
+  const screen = pieceDiff !== undefined || taskChanges !== undefined ? "change_review" : undefined;
   /** Whether the view draws its own first row, with nothing above it (#3147). */
   const ownFirstRow =
     !holding &&
@@ -732,7 +736,8 @@ export function ViewPane({
       {view.from === null && view.view === "persona" && view.key !== "" && (
         <PersonaMarkPicker key={`${plane}\u0000${view.key}`} plane={plane} persona={view.key} />
       )}
-      <div className="view-body">
+      <GettingStuck key={viewKey(view)} screen={screen} root={body} />
+      <div className="view-body" ref={body}>
         {holding ? (
           <EmptyState
             mark={Puzzle}
@@ -1362,9 +1367,10 @@ function Answer({
             : (row, action) => {
                 if (action.asks_first) {
                   setAsking({ row, action });
-                  return;
+                  return undefined;
                 }
-                void act(row, action, false).then((refused) => {
+                // Handed back, so its button holds until the program has answered (#10930).
+                return act(row, action, false).then((refused) => {
                   if (refused !== undefined) setActed({ said: refused });
                 });
               }
@@ -1505,7 +1511,7 @@ export function AnsweredBlocks({
   /** A refusal to say beside a row, in the core's words: a Land's (#474). */
   besideRow?: (row: PanelRow) => string | undefined;
   /** Run one of the extension's actions a row offers; `undefined` for charter's own views. */
-  onAct?: (row: PanelRow, action: RowAction) => void;
+  onAct?: (row: PanelRow, action: RowAction) => void | Promise<void>;
   /** Why an extension's row actions are off: a read-only project's sentence (#826). */
   actsOff?: string;
   /** The catalogue, for charter's own views only: an extension's rows run no charter verb. */

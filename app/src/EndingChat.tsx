@@ -76,6 +76,8 @@ export function EndingChat({
   smart,
   running = [],
   closing = [],
+  waiting = 0,
+  waitingIfStopped = waiting,
   ownTabs = 0,
   drafts = [],
   fromALink = false,
@@ -99,6 +101,10 @@ export function EndingChat({
   running?: readonly string[];
   /** Its persona chats that have reported and close with it, by name. */
   closing?: readonly string[];
+  /** How many tasks that wait on their requests end with it (#10654), and how many do where the
+   *  chats at work below it are stopped too. */
+  waiting?: number;
+  waitingIfStopped?: number;
   /** How many tasks below the closing session have a tab of their own (#1489): the dialog
    *  says so, since those tabs go with the answer about the tasks. */
   ownTabs?: number;
@@ -112,17 +118,39 @@ export function EndingChat({
    *  no record to write and no chats it asked for, and the dialog asks only Cancel or End. */
   shell?: boolean;
   /** `stop` is the answer about the running persona chats: stop them, or keep them running.
-   *  `keepDrafts` is the answer about its theme drafts, where it has any. */
-  onEnd: (stop: boolean, keepDrafts?: boolean) => void;
+   *  `keepDrafts` is the answer about its theme drafts, where it has any. Resolves to why the
+   *  core refused, which is said here (#10931); once it ended, the caller takes the dialog away. */
+  onEnd: (stop: boolean, keepDrafts?: boolean) => Promise<string | undefined> | undefined;
   onSmartClose: (stop: boolean, keepDrafts?: boolean) => void;
   onCancel: () => void;
 }) {
   // Keep is where it starts: the answer that ends nothing more than was asked for.
   const [stop, setStop] = useState(false);
+  const waitingEnds = stop ? waitingIfStopped : waiting;
   // No answer about the drafts until the person gives one.
   const [drafted, setDrafted] = useState<"" | typeof KEEP_DRAFTS | typeof REVERT_DRAFTS>("");
   const unanswered = drafts.length > 0 && drafted === "";
   const keepDrafts = drafts.length > 0 ? drafted === KEEP_DRAFTS : undefined;
+  /** Whether the end pressed here is still out, and why the last one was refused. */
+  const [ending, setEnding] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const end = () => {
+    if (ending) return undefined;
+    setEnding(true);
+    setRefused(undefined);
+    return Promise.resolve(keepDrafts === undefined ? onEnd(stop) : onEnd(stop, keepDrafts))
+      .then(setRefused)
+      .finally(() => setEnding(false));
+  };
+  // Not while the core is ending it: a refusal would land on a dialog nobody sees.
+  const leave = () => {
+    if (!ending) onCancel();
+  };
+  const said = refused !== undefined && (
+    <p className="trouble" role="alert">
+      {refused}
+    </p>
+  );
   const cancel = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const smartClose = useRef<HTMLButtonElement>(null);
@@ -132,24 +160,30 @@ export function EndingChat({
   if (shell)
     return (
       <AlertDialog
-        onClose={onCancel}
+        onClose={leave}
         title={`${offer.title}?`}
         description={<p className="honest mid-turn">{ENDS_IT}</p>}
+        alsoDescribedBy={[fromALink && FROM_A_LINK_ID]}
         initialFocus="cancel"
-        cancel={{ ref: cancel }}
+        cancel={{ ref: cancel, unavailable: ending }}
         main={{
           children: "End",
           variant: "danger",
           ref: close,
-          onPress: () => onEnd(false),
+          onPress: end,
         }}
       >
-        {fromALink && <p className="honest">{FROM_A_LINK_SAYS}</p>}
+        {fromALink && (
+          <p className="honest" id={FROM_A_LINK_ID}>
+            {FROM_A_LINK_SAYS}
+          </p>
+        )}
+        {said}
       </AlertDialog>
     );
   return (
     <AlertDialog
-      onClose={onCancel}
+      onClose={leave}
       title={`${offer.title}?`}
       // The catalogue's own sentence, not a second one written here. It is the same string the
       // `×`'s tooltip has carried since charter-app#130.
@@ -158,20 +192,27 @@ export function EndingChat({
           {ENDS_IT} {smart?.available ? SMART_CLOSE_SAYS : null}
         </p>
       }
+      // What else goes with it, which a screen reader says as the question opens (#11105).
+      alsoDescribedBy={[
+        fromALink && FROM_A_LINK_ID,
+        ownTabs > 0 && "ending-own-tabs",
+        closing.length > 0 && "ending-closes",
+        waitingEnds > 0 && "ending-waiting",
+      ]}
       // **The focus is put on the default answer** (`firstAnswer`): Smart close for a chat with
       // turns behind it, Close for one with at most one (the operator's ruling, ADR 0064), and
       // Cancel wherever charter cannot say — so a stray Return never ends a chat charter knows
       // nothing about.
       initialFocus={{ cancel, close, smart: smartClose }[first]}
       // Cancel first and Smart close last, at the edge where the main answer sits.
-      cancel={{ ref: cancel }}
+      cancel={{ ref: cancel, unavailable: ending }}
       alternative={{
         children: "Close",
         variant: "danger",
         ref: close,
         isDisabled: unanswered,
         tooltip: unanswered ? CHOOSE_DRAFTS : undefined,
-        onPress: () => (keepDrafts === undefined ? onEnd(stop) : onEnd(stop, keepDrafts)),
+        onPress: end,
       }}
       main={{
         children: "Smart close",
@@ -179,21 +220,43 @@ export function EndingChat({
         isDisabled: !smart?.available || unanswered,
         tooltip: unanswered ? CHOOSE_DRAFTS : undefined,
         "aria-describedby": smart?.why ? "smart-close-why" : undefined,
-        onPress: () =>
-          keepDrafts === undefined ? onSmartClose(stop) : onSmartClose(stop, keepDrafts),
+        unavailable: ending,
+        onPress: () => {
+          // Return in the dialog's form reaches this past the button.
+          if (ending) return;
+          if (keepDrafts === undefined) onSmartClose(stop);
+          else onSmartClose(stop, keepDrafts);
+        },
         className: "smart-close",
       }}
     >
-      {fromALink && <p className="honest">{FROM_A_LINK_SAYS}</p>}
+      {fromALink && (
+        <p className="honest" id={FROM_A_LINK_ID}>
+          {FROM_A_LINK_SAYS}
+        </p>
+      )}
       {smart?.why && (
         <p className="honest" id="smart-close-why">
           {smart.why}
         </p>
       )}
       {/* Its tasks in tabs of their own: no tab of theirs outlives the session's (#1489). */}
-      {ownTabs > 0 && <p className="honest">{OWN_TABS_SAYS(ownTabs)}</p>}
+      {ownTabs > 0 && (
+        <p className="honest" id="ending-own-tabs">
+          {OWN_TABS_SAYS(ownTabs)}
+        </p>
+      )}
       {/* What else this close closes, said before it is answered. */}
-      {closing.length > 0 && <p className="honest">{CLOSING_SAYS(closing)}</p>}
+      {closing.length > 0 && (
+        <p className="honest" id="ending-closes">
+          {CLOSING_SAYS(closing)}
+        </p>
+      )}
+      {waitingEnds > 0 && (
+        <p className="honest" id="ending-waiting">
+          {WAITING_SAYS(waitingEnds)}
+        </p>
+      )}
       {/* **Asked once, here, with both answers** (`RUNNING_SAYS`): the chats this one asked for
           are not ended by its close unless the person says so. */}
       {running.length > 0 && (
@@ -236,9 +299,13 @@ export function EndingChat({
           )}
         />
       )}
+      {said}
     </AlertDialog>
   );
 }
+
+/** The id of what the dialog says of a close a link asked for. */
+const FROM_A_LINK_ID = "ending-from-a-link";
 
 /** What the dialog says of a close a link asked for (#2761). */
 export const FROM_A_LINK_SAYS =
@@ -312,6 +379,13 @@ export function CLOSING_SAYS(closing: readonly string[]): string {
   const count =
     closing.length === 1 ? "1 reported task closes" : `${closing.length} reported tasks close`;
   return `${count} with it, each once its session record is written: ${closing.join(", ")}.`;
+}
+
+/** What a close says of the tasks waiting on their requests that end with it (#10654). */
+export function WAITING_SAYS(waiting: number): string {
+  return waiting === 1
+    ? "1 task waiting on its request closes."
+    : `${waiting} tasks waiting on their requests close.`;
 }
 
 /** What **Smart close** does, said beside Close's cost when it is offered. */

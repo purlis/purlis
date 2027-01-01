@@ -9,6 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64;
 use serde::{Deserialize, Serialize};
 
+use crate::Unlock;
+
 /// What the text of a QR code opens with. It is no link, so a phone's camera app hands it to no
 /// other app.
 pub const OPENS_WITH: &str = "PURLIS-PAIR-1:";
@@ -90,6 +92,32 @@ pub struct Introduction {
     pub name: String,
     /// The app's version.
     pub app: String,
+    /// What the signing key is (1.10). None from an app before approval keys, which a home that
+    /// knows the kinds refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<BringsKey>,
+    /// The phone this one was, where it pairs again (1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaces>,
+}
+
+/// **What a phone that pairs brings to approve with** (1.10, ADR 0136 as amended 2026-12-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BringsKey {
+    /// [`Introduction::signing_key`] is an approval key, which takes this unlock.
+    ApprovalKey { unlock: Unlock },
+    /// None: the phone is reading only. Its signing key and that key's signature are empty.
+    Nothing {},
+}
+
+/// **The device id a phone had before it pairs again**, signed by the device key it had then, so
+/// its new record takes the old one's place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaces {
+    pub device: String,
+    /// The old device key's signature over [`crate::signed::replaces_bytes`].
+    pub signature: String,
 }
 
 /// What the home answers a phone that pairs.

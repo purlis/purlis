@@ -7,6 +7,7 @@ import { cleanup, render as renderBare, screen, waitFor, within } from "@testing
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
+import { questionSettles } from "./approvePlane.testkit";
 import { closeFromTheRail } from "./test-strips";
 import type { PlaneContribution } from "./bindings";
 import { aTabForEachChat } from "./laidOut.testkit";
@@ -190,7 +191,9 @@ describe("the welcome's way in by path and recents", () => {
 
     render(<App />);
     await openByPath("/home/dev/stranger");
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Open project" }));
+    const yes = await screen.findByRole("button", { name: "Open project" });
+    await questionSettles();
+    await userEvent.setup().click(yes);
 
     expect(asked.find((one) => one.cmd === "approve_plane")?.args).toEqual({
       path: "/home/dev/stranger",

@@ -48,8 +48,8 @@ impl NodeRepos for Answers {
         Ok(None)
     }
 
-    /// A pull request this test places is from `topic`, at [`HEAD`], in a repo that keeps its
-    /// heads once merged; `PR_deleting`'s repo deletes them (#7848).
+    /// A pull request this test places is from `topic`, the chat's own, at [`HEAD`], in a repo
+    /// that keeps its heads once merged; `PR_deleting` is from another's, which its repo deletes.
     fn pull_head(
         &self,
         _: &CredentialRequest,
@@ -61,9 +61,16 @@ impl NodeRepos for Answers {
         Ok(match self.by_id.get(id) {
             Some(Ok(Some(repo))) => Some(PullHead {
                 repo: (*repo).to_owned(),
-                branch: "topic".to_owned(),
+                branch: if id == "PR_deleting" {
+                    "theirs"
+                } else {
+                    "topic"
+                }
+                .to_owned(),
                 oid: HEAD.to_owned(),
                 deletes_on_merge: Some(id == "PR_deleting"),
+                number: Some(1),
+                base_ref: Some("main".to_owned()),
             }),
             _ => None,
         })
@@ -263,8 +270,11 @@ fn the_forges_answer_is_read_as_the_node_it_names_and_nothing_else_names_one() {
 // ---- through the proxy: what `gh pr merge` sends, with this resolver where the forge is ----
 
 use crate::enforcement::Mode;
+use crate::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use crate::forge::mergestance::PolicyMergeStance;
-use crate::forge::proxy::{ForgeProxy, Inbound, Outcome, Refusal, RequestHead, TokenKind};
+use crate::forge::proxy::{
+    ForgeProxy, ForgeRepoId, Inbound, Outcome, Refusal, RequestHead, TokenKind,
+};
 use crate::secrets::keyring::Secret;
 
 struct Person;
@@ -296,11 +306,27 @@ fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outco
         ("PR_down", Err("timed out")),
     ]);
     let objects = run(lookup.clone());
-    let proxy = ForgeProxy::new(Box::new(Person), Box::new(objects)).with_merge_stance(Arc::new(
-        PolicyMergeStance::reading(move || mode, |_, _| {}),
-    ));
+    let proxy = ForgeProxy::new(Box::new(Person), Box::new(objects))
+        .with_standing(Arc::new(|head| {
+            let standing = if head.branch == "topic" {
+                Standing::Own(OwnedTip {
+                    tip: HEAD.to_owned(),
+                    fast_forward_only: false,
+                })
+            } else {
+                Standing::Not(None)
+            };
+            AtMerge::vouched_by(standing, "01JB0000000000000000000009")
+        }))
+        .with_merge_stance(Arc::new(PolicyMergeStance::reading(
+            move || mode,
+            |_, _| {},
+        )));
     let chat = ChatId::new("run-1");
-    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main").unwrap();
+    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/widgets", "main")
+        .unwrap()
+        .with_own_branches(&[("topic", HEAD)])
+        .with_forge_id(ForgeRepoId::for_a_test(7));
     let sentinel = proxy.enrol(&chat, vec![repo]);
     let body =
         serde_json::to_vec(&serde_json::json!({ "query": mutation, "variables": variables }))
@@ -498,6 +524,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
             branch: "fix".to_owned(),
             oid: "ab12".to_owned(),
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         }))
     );
     let mr = serde_json::json!({
@@ -510,6 +538,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
             branch: "work".to_owned(),
             oid: "cd34".to_owned(),
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         }))
     );
     // A head with no tip is no head: nothing to compare the record with.
@@ -609,6 +639,8 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
                 branch: "fix".to_owned(),
                 oid: "1".repeat(40),
                 deletes_on_merge: None,
+                number: Some(3),
+                base_ref: Some("main".to_owned()),
             }))
         }
     }
@@ -668,6 +700,8 @@ fn a_lookup_that_cannot_read_a_head_makes_the_head_unknown() {
     );
 }
 
+mod what_a_merge_reads;
+
 /// The production [`RunObjects`] under a [`ChatPolicy`], end to end (#7526): update-branch is
 /// decided by what the forge says the head is and by the record the push rule reads, with no
 /// test double for either.
@@ -708,6 +742,8 @@ mod through_the_policy {
                     branch: (*branch).to_owned(),
                     oid: (*oid).to_owned(),
                     deletes_on_merge: None,
+                    number: Some(number),
+                    base_ref: Some("main".to_owned()),
                 }))
         }
     }
@@ -1079,6 +1115,8 @@ impl NodeRepos for ByPort {
             branch: "fix".to_owned(),
             oid: HEAD.to_owned(),
             deletes_on_merge: Some(false),
+            number: Some(5),
+            base_ref: Some("main".to_owned()),
         }))
     }
 
@@ -1163,4 +1201,27 @@ fn a_forge_on_another_port_of_the_same_host_never_answers_for_this_one() {
         None
     );
     assert_eq!(lookup.0.load(Ordering::SeqCst), 2);
+}
+
+/// #10670: a request from a fork's branch of the same name is not the branch's own, and a page full
+/// of those does not say that it has none.
+#[test]
+fn only_a_request_from_the_repos_own_branch_is_an_open_request_of_it() {
+    let github =
+        |repo: &str| serde_json::json!({"head": {"ref": "topic", "repo": {"full_name": repo}}});
+    let gitlab = |from: u64| {
+        serde_json::json!({"source_branch": "topic", "source_project_id": from,
+            "target_project_id": 42})
+    };
+    let read = |listed: Vec<serde_json::Value>| {
+        let listed = serde_json::Value::from(listed).to_string();
+        open_request_in(&listed, "acme/app", "topic")
+    };
+    assert_eq!(read(vec![]), Ok(false));
+    assert_eq!(read(vec![github("fork/app")]), Ok(false));
+    assert_eq!(read(vec![github("fork/app"), github("Acme/App")]), Ok(true));
+    assert_eq!(read(vec![gitlab(7)]), Ok(false));
+    assert_eq!(read(vec![gitlab(7), gitlab(42)]), Ok(true));
+    assert!(read(vec![github("fork/app"); A_PAGE]).is_err());
+    assert!(open_request_in(r#"{"message":"no"}"#, "acme/app", "topic").is_err());
 }

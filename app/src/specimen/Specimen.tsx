@@ -130,7 +130,7 @@ function SpecimenSettings() {
         <SettingRow
           label="Name"
           help="What the window calls you."
-          reset={{ label: "Reset name", disabled: false, onReset: still }}
+          reset={{ label: "Reset name", nothing: false, onReset: still }}
           origin="Set in your settings file"
           badge={{ label: "This machine", says: "From your settings file, over the project's." }}
           modified

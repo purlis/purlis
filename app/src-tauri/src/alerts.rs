@@ -225,6 +225,9 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
 /// it by.
 pub(crate) const SAVE_REQUEST_RED: &str = "save-request-red";
 
+/// The word a red request's standing says.
+const RED: &str = "red";
+
 /// **The Inbox's alert for a save's request that is red** (the operator's ruling P1): there
 /// from the look that found a failed check until the request merges or its checks pass,
 /// because it is what the standing says and nothing kept beside it. A request that waits, is
@@ -237,7 +240,7 @@ fn request_red(
     autosave: bool,
     merge: Option<&crate::saving::SaveMerge>,
 ) -> Option<AlertRow> {
-    let (merge, pr) = (merge.filter(|merge| merge.state == "red")?, pr?);
+    let (merge, pr) = (merge.filter(|merge| merge.state == RED)?, pr?);
     let (workspace, repo) = whose;
     let name = repo.unwrap_or("this project").to_owned();
     let numbered = match &merge.number {
@@ -266,14 +269,24 @@ fn request_red(
     })
 }
 
+/// Whether a request that stands so with merging is red.
+fn is_red(merge: Option<&purlis_core::planegit::Merging>) -> bool {
+    merge.is_some_and(|merge| merge.state.word() == RED)
+}
+
 /// Every red request of the project at `root`: its own, then each workspace repo's. Read from
 /// the shared standings, never the network; a project no table of which says `pr-merge` asks
 /// about no repo at all.
 fn requests_red(root: &Path) -> Vec<AlertRow> {
     use purlis_core::planesave::{Mode, Settings};
+    use purlis_core::{planegit, reposave};
     let settings = Settings::read(root);
     let mut rows = Vec::new();
-    if settings.plane.mode.value == Some(Mode::PrMerge) {
+    // Asked of the kept standing first: the rest of what the Saving view shows, and the git it
+    // takes, is read only for a request that is red (#11020).
+    if settings.plane.mode.value == Some(Mode::PrMerge)
+        && is_red(planegit::kept_standing(root).merge.as_ref())
+    {
         let saving = crate::saving::saving_kept(root);
         rows.extend(request_red(
             (None, None),
@@ -295,14 +308,31 @@ fn requests_red(root: &Path) -> Vec<AlertRow> {
         return rows;
     };
     for workspace in workspaces {
-        for repo in crate::saving::repos_saving(root, &workspace).unwrap_or_default() {
+        let Ok(found) = purlis_core::repos::clones(root, &workspace) else {
+            continue;
+        };
+        for repo in found.repos {
+            let table = settings.repo(&repo.name);
+            if table.mode.value != Mode::PrMerge {
+                continue;
+            }
+            let standing = reposave::kept_standing(root, &workspace, &repo);
+            let Some(merge) = standing.merge.filter(|merge| is_red(Some(merge))) else {
+                continue;
+            };
+            let request = purlis_core::forge::request_words_of(root, &repo.path).request_noun();
+            let target = table
+                .branch
+                .value
+                .or_else(|| reposave::default_branch(root, &repo.name, &repo.path));
+            let merge = crate::saving::SaveMerge::of(merge, standing.pr.as_deref(), request);
             rows.extend(request_red(
                 (Some(&workspace), Some(&repo.name)),
-                &repo.request,
-                repo.pr.as_deref(),
-                repo.target.as_deref(),
-                repo.autosave,
-                repo.merge.as_ref(),
+                request,
+                standing.pr.as_deref(),
+                target.as_deref(),
+                standing.autosave,
+                Some(&merge),
             ));
         }
     }

@@ -684,6 +684,8 @@ export const Inbox = memo(function Inbox({
    */
   const listAt = useRef<HTMLDivElement>(null);
   const lastOn = useRef<Element | null>(null);
+  /** Whether the list was last pressed by the pointer, and by no key since (#11224). */
+  const byPointer = useRef(false);
   /** Where among the rows triage can land on the keyboard last was (#6016). */
   const lastRow = useRef(-1);
   /** **In triage, on to the next ask's lead** (ADR 0121 decision 9, #6016): the row that stood
@@ -714,7 +716,12 @@ export const Inbox = memo(function Inbox({
       onToNext(list);
       return;
     }
-    list.querySelector<HTMLElement>('[role="row"][data-key]')?.focus();
+    // **The list never scrolls under the hand** (#11224): after an answer by the pointer, a scroll
+    // to the first row would bring another ask's answer under it. After a key, the row with the
+    // keyboard is brought into sight.
+    list
+      .querySelector<HTMLElement>('[role="row"][data-key]')
+      ?.focus({ preventScroll: byPointer.current });
   };
   /** The latest {@link afterGone}, for the watch below, which outlives a render. */
   const goneLater = useRef(afterGone);
@@ -882,6 +889,13 @@ export const Inbox = memo(function Inbox({
       <div
         className="inbox-list"
         ref={listAt}
+        // As each begins, before a button in the list takes it for its own.
+        onPointerDownCapture={() => {
+          byPointer.current = true;
+        }}
+        onKeyDownCapture={() => {
+          byPointer.current = false;
+        }}
         onKeyDown={leave}
         onFocus={(event) => {
           // The list family gives a row the keyboard a commit after the row it was in went:

@@ -7,8 +7,11 @@
 //! One row per store: the row names the store, builds it on a temp data or state folder, runs
 //! its retention rule, and asserts what is kept and what goes. [`STORES`] names every store, and
 //! the table fails when a store has no row, or a row's case is not its own store's, so a store
-//! cannot be listed without its case. Later tickets add a row each and change nothing else: R1.2
-//! the removal path's stores, M5 `folder-readings/`, C3.2 the merge watch's watermark.
+//! cannot be listed without its case. R1.2 (#8161) added the rows of what the removal path keeps,
+//! each bounded by the one daily pass ([`purlis_core::sweep::expiry`]) under the clock rule.
+//! Other tickets' rows: D1's `folder-sizes/`, M5's `folder-readings/`, A4.2's
+//! `removing/<mark>.restore.jsonl`; the trash's own retention is A4.1's
+//! (`the_trash_keeps_only_what_retention_allows`), and the merge watch's watermark C3.2's.
 
 #[cfg(unix)]
 use std::collections::BTreeSet;
@@ -20,10 +23,19 @@ use purlis_core::sweep::Folder;
 
 /// Every store the effort adds that grows, by its path under its home.
 #[cfg(unix)]
-const STORES: [&str; 3] = [
+const STORES: [&str; 12] = [
     "folder-sizes/",
     "folder-readings/",
     "removing/<mark>.restore.jsonl",
+    "removed-folders/",
+    "removing/<mark>.jsonl",
+    "removing/<mark>.lock",
+    "trash/<mark>.manifest",
+    "removing/open/",
+    "reserve",
+    "clock.json",
+    "sweep-consent.json",
+    "folders-seen.json",
 ];
 
 /// Each store's case: builds it, runs its retention rule, and asserts what stays and what goes.
@@ -32,10 +44,19 @@ const STORES: [&str; 3] = [
 type Case = fn() -> &'static str;
 
 #[cfg(unix)]
-const ROWS: [(&str, Case); 3] = [
+const ROWS: [(&str, Case); 12] = [
     ("folder-sizes/", folder_sizes),
     ("folder-readings/", folder_readings),
     ("removing/<mark>.restore.jsonl", restore_records),
+    ("removed-folders/", removed_folders),
+    ("removing/<mark>.jsonl", ended_marks),
+    ("removing/<mark>.lock", locks_with_no_mark),
+    ("trash/<mark>.manifest", set_aside_manifests),
+    ("removing/open/", open_markers),
+    ("reserve", reserve),
+    ("clock.json", clock),
+    ("sweep-consent.json", sweep_consent),
+    ("folders-seen.json", folders_seen),
 ];
 
 /// The sizes file is kept on Unix only before G1.
@@ -171,79 +192,400 @@ fn folder_readings() -> &'static str {
 }
 
 #[cfg(unix)]
-/// `removing/<mark>.restore.jsonl` (R-169's later part, A4.2b; design §3.6's retention table):
-/// the restore record and Restore's own lock are kept while their mark is, and go with it, under
-/// [`purlis_core::sweep::intent::mark_expires`]: a mark ended over `keep_for` ago takes them
-/// with its own file; a mark still under way, and one that ended lately, keep theirs.
-fn restore_records() -> &'static str {
-    use purlis_core::sweep::intent::StateRecords;
-    use purlis_core::sweep::{Limits, Mark, Records, Step};
+const HOUR: u64 = 60 * 60 * 1000;
+#[cfg(unix)]
+const DAY: u64 = 24 * HOUR;
+/// 2025-11-24T16:00:00Z.
+#[cfg(unix)]
+const NOW: u64 = 1_764_000_000_000;
 
-    use crate::sweep::intent::marked;
+/// A project's `<state>`, and its root, with no workspace.
+#[cfg(unix)]
+struct Kept {
+    _dir: tempfile::TempDir,
+    state: std::path::PathBuf,
+    plane: std::path::PathBuf,
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let state = dir.path().canonicalize().unwrap().join("state");
-    let records = StateRecords::at(&state);
-    let keep_for = Limits::default().keep_for;
-    let day: u64 = 24 * 60 * 60 * 1000;
-    let now_ms: u64 = 1_764_000_000_000;
-    let now = jiff::Timestamp::from_millisecond(i64::try_from(now_ms).unwrap()).unwrap();
-    let mark = |piece: &str, age_days: u64, n: u128| Mark {
-        id: ulid::Ulid::from_parts(now_ms - age_days * day, n),
-        folder: Folder {
-            ws: "alpha".to_owned(),
-            repo: "api".to_owned(),
-            piece: piece.to_owned(),
-        },
-    };
-    let deleted = Step::Deleted {
-        ts: "2026-10-01T00:00:00Z".to_owned(),
-        bytes: 0,
-    };
-    let restoring = serde_json::json!({"v": 1, "step": "restoring"});
-    let (ended, live, lately) = (
-        mark("ended", 31, 1),
-        mark("live", 31, 2),
-        mark("lately", 1, 3),
-    );
-    for (one, ends) in [(&ended, true), (&live, false), (&lately, true)] {
-        records.step(one, marked(one, 1)).unwrap();
-        if ends {
-            records.step(one, deleted.clone()).unwrap();
+#[cfg(unix)]
+impl Kept {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (state, plane) = (base.join("state"), base.join("plane"));
+        purlis_same_user::PrivateDirectory::open(&state).unwrap();
+        std::fs::create_dir_all(plane.join("workspaces")).unwrap();
+        Self {
+            _dir: dir,
+            state,
+            plane,
         }
-        records.restore_step(one.id, &restoring).unwrap();
-        drop(
-            records
-                .lock_restore(one.id)
-                .unwrap()
-                .expect("Restore's lock"),
-        );
     }
 
-    let going = records.expired_files(now, keep_for).unwrap();
-    let of = |mark: &Mark| -> BTreeSet<String> {
-        going
-            .iter()
-            .filter(|name| name.starts_with(&mark.id.to_string()))
-            .cloned()
+    fn records(&self) -> purlis_core::sweep::intent::StateRecords {
+        purlis_core::sweep::intent::StateRecords::reading(&self.state, &self.plane)
+    }
+
+    /// The daily pass at `now`, under the clock rule: three runs a day apart, of which the last
+    /// expires.
+    fn pass_at(&self, now: u64) {
+        pass_at(&self.state, &self.plane, now);
+    }
+
+    /// The names in `<state>/removing` that begin with `mark`'s id.
+    fn files_of(&self, id: ulid::Ulid) -> BTreeSet<String> {
+        std::fs::read_dir(self.state.join("removing"))
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter_map(|name| name.strip_prefix(&id.to_string()).map(str::to_owned))
+            .collect()
+    }
+
+    /// A mark of `piece` minted at `born`, with `steps` after its `marked`.
+    fn marked(
+        &self,
+        piece: &str,
+        born: u64,
+        n: u128,
+        steps: Vec<purlis_core::sweep::Step>,
+    ) -> purlis_core::sweep::Mark {
+        use crate::sweep::expiry::{mark, marked};
+        use purlis_core::sweep::Records as _;
+        let one = mark("alpha", piece, born, n);
+        let records = self.records();
+        records.step(&one, marked(&one)).unwrap();
+        for step in steps {
+            records.step(&one, step).unwrap();
+        }
+        one
+    }
+}
+
+/// [`Kept::pass_at`], of the project at `plane` with its state at `state`.
+#[cfg(unix)]
+fn pass_at(state: &std::path::Path, plane: &std::path::Path, now: u64) {
+    use purlis_core::forge::budget::VirtualClock;
+    use purlis_core::sweep::{Expiring, Limits, Steady, expiry, intent::StateRecords};
+    let limits = Limits::default();
+    let clock = VirtualClock::new(now - 2 * DAY, 0);
+    let mut steady = Steady::begun(&clock, &limits);
+    let mut expiring = Expiring::default();
+    let _ = std::fs::remove_file(state.join("clock.json"));
+    for _ in 0..2 {
+        assert_eq!(expiring.ran(state, &mut steady, &clock, &limits), None);
+        clock.advance(DAY);
+    }
+    let at = expiring.ran(state, &mut steady, &clock, &limits);
+    assert_eq!(at, Some(crate::sweep::expiry::time(now)), "a pass is due");
+    expiry::run(
+        &expiry::Expires {
+            plane,
+            records: &StateRecords::reading(state, plane),
+            limits: &limits,
+            isolation: &Default::default(),
+            stopped: &|| false,
+        },
+        at.unwrap(),
+    );
+}
+
+#[cfg(unix)]
+fn deleted_at(ms: u64) -> purlis_core::sweep::Step {
+    purlis_core::sweep::Step::Deleted {
+        ts: crate::sweep::expiry::time(ms).to_string(),
+        bytes: 1,
+    }
+}
+
+#[cfg(unix)]
+fn names<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
+    names.into_iter().map(str::to_owned).collect()
+}
+
+/// `removing/<mark>.restore.jsonl` (R-169's later part, A4.2b; design §3.6's retention table):
+/// the restore record and Restore's own lock are kept while their mark is, and go with it.
+#[cfg(unix)]
+fn restore_records() -> &'static str {
+    let kept = Kept::new();
+    let records = kept.records();
+    let restoring = serde_json::json!({"v": 1, "step": "restoring"});
+    let old = NOW - 31 * DAY;
+    let ended = kept.marked("ended", old, 1, vec![deleted_at(old)]);
+    let live = kept.marked("live", old, 2, vec![]);
+    let lately = kept.marked("lately", NOW - DAY, 3, vec![deleted_at(NOW - DAY)]);
+    for one in [&ended, &live, &lately] {
+        records.restore_step(one.id, &restoring).unwrap();
+        drop(records.lock_restore(one.id).unwrap().expect("its lock"));
+    }
+
+    kept.pass_at(NOW);
+
+    assert_eq!(
+        kept.files_of(ended.id),
+        names([]),
+        "an expired mark takes its restore record and Restore's lock with it"
+    );
+    for (one, why) in [(&live, "under way"), (&lately, "ended lately")] {
+        assert!(
+            kept.files_of(one.id).is_superset(&names([
+                ".jsonl",
+                ".restore.jsonl",
+                ".restore.lock"
+            ])),
+            "a mark {why} keeps its record: {:?}",
+            kept.files_of(one.id)
+        );
+    }
+    "removing/<mark>.restore.jsonl"
+}
+
+/// `removed-folders/`: a month's file goes whole once the month ended over 30 days ago.
+#[cfg(unix)]
+fn removed_folders() -> &'static str {
+    use crate::sweep::expiry::{judged, mark};
+    use purlis_core::sweep::BranchFate;
+    use purlis_core::sweep::removed::Removed;
+    let kept = Kept::new();
+    let removed = Removed::at(&kept.state);
+    // September ended at 2025-10-01T00:00:00Z.
+    let ended = u64::try_from(
+        "2025-10-01T00:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond(),
+    )
+    .unwrap();
+    let line = |ms: u64, n: u128| {
+        let one = mark("alpha", "done", ms, n);
+        let line = judged(&one).removed_line(one.id, BranchFate::Deleted);
+        removed.append("alpha", &line).unwrap();
+        removed.file_of("alpha", &line.ts).unwrap()
+    };
+    let (september, october) = (line(ended - DAY, 1), line(ended + DAY, 2));
+    kept.pass_at(ended + 30 * DAY - HOUR);
+    assert!(september.is_file(), "its month ended under 30 days ago");
+    kept.pass_at(ended + 30 * DAY + HOUR);
+    assert!(!september.exists(), "its month ended over 30 days ago");
+    assert!(october.is_file(), "a later month stays");
+    "removed-folders/"
+}
+
+/// `removing/<mark>.jsonl`: a mark's file and its lock go 30 days after it ended, and not before.
+/// One under way, and one that cannot be read, never go.
+#[cfg(unix)]
+fn ended_marks() -> &'static str {
+    use purlis_core::sweep::Step;
+    let kept = Kept::new();
+    let records = kept.records();
+    let month = 30 * DAY;
+    let released = |ms: u64| Step::Released {
+        ts: crate::sweep::expiry::time(ms).to_string(),
+        why: "a chat opened in it".to_owned(),
+    };
+    let over = NOW - month - HOUR;
+    let under = NOW - month + HOUR;
+    let deleted = kept.marked("deleted", over, 1, vec![deleted_at(over)]);
+    let back = kept.marked("back", over, 2, vec![released(over)]);
+    let young = kept.marked("young", under, 3, vec![deleted_at(under)]);
+    let late = kept.marked("late", NOW - 90 * DAY, 4, vec![deleted_at(under)]);
+    let live = kept.marked("live", NOW - 90 * DAY, 5, vec![]);
+    let torn = kept.marked("torn", NOW - 90 * DAY, 6, vec![deleted_at(NOW - 90 * DAY)]);
+    std::fs::write(records.file_of(torn.id), "{\"v\":1,\"step\":\n").unwrap();
+    for one in [&deleted, &back, &young, &late, &live, &torn] {
+        drop(records.lock_id(one.id).unwrap().expect("its lock"));
+    }
+
+    kept.pass_at(NOW);
+
+    assert_eq!(kept.files_of(deleted.id), names([]), "deleted long ago");
+    assert_eq!(kept.files_of(back.id), names([]), "released long ago");
+    for (one, why) in [
+        (&young, "ended under 30 days ago"),
+        (&late, "old, and ended under 30 days ago"),
+        (&live, "under way"),
+        (&torn, "one that cannot be read"),
+    ] {
+        assert!(
+            kept.files_of(one.id)
+                .is_superset(&names([".jsonl", ".lock"])),
+            "{why} stays: {:?}",
+            kept.files_of(one.id)
+        );
+    }
+    "removing/<mark>.jsonl"
+}
+
+/// `removing/<mark>.lock` with no mark file: 30 days by its ULID, and never while it is held.
+#[cfg(unix)]
+fn locks_with_no_mark() -> &'static str {
+    let kept = Kept::new();
+    let records = kept.records();
+    let id = |ms: u64, n: u128| ulid::Ulid::from_parts(ms, n);
+    let (over, under) = (id(NOW - 30 * DAY - HOUR, 1), id(NOW - 30 * DAY + HOUR, 2));
+    let held = id(NOW - 90 * DAY, 3);
+    drop(records.lock_id(over).unwrap().expect("free"));
+    drop(records.lock_id(under).unwrap().expect("free"));
+    let holding = records.lock_id(held).unwrap().expect("free");
+
+    kept.pass_at(NOW);
+
+    assert_eq!(kept.files_of(over), names([]), "over 30 days old");
+    assert_eq!(kept.files_of(under), names([".lock"]), "under 30 days old");
+    assert_eq!(kept.files_of(held), names([".lock"]), "held by another");
+    drop(holding);
+    "removing/<mark>.lock"
+}
+
+/// `trash/<mark>.manifest`: a set-aside mark and its manifest are kept while the entry exists, at
+/// any age, and go once it is gone.
+#[cfg(unix)]
+fn set_aside_manifests() -> &'static str {
+    use purlis_core::sweep::{Place, PlaceRoot, SetAsideWhy, Step, trash};
+    let kept = Kept::new();
+    let born = NOW - 90 * DAY;
+    let id = ulid::Ulid::from_parts(born, 1);
+    let place = format!("trash/{id}/aside");
+    let aside = kept.marked(
+        "aside",
+        born,
+        1,
+        vec![Step::SetAside {
+            ts: crate::sweep::expiry::time(born).to_string(),
+            at: Place {
+                at: PlaceRoot::State,
+                path: place.clone(),
+            },
+            why: SetAsideWhy::ChangedAfterRemoval,
+        }],
+    );
+    trash::keep_manifest(&kept.state, id, b"a manifest").unwrap();
+    let entry = kept.state.join(place);
+    purlis_same_user::PrivateDirectory::open(&entry).unwrap();
+    let manifest = kept.state.join("trash").join(format!("{id}.manifest"));
+
+    kept.pass_at(NOW);
+    assert!(manifest.is_file(), "kept while the entry is there");
+    assert!(kept.files_of(aside.id).contains(".jsonl"), "and its mark");
+
+    std::fs::remove_dir_all(entry).unwrap();
+    kept.pass_at(NOW);
+    assert!(!manifest.exists(), "gone once the entry is");
+    assert_eq!(kept.files_of(aside.id), names([]), "and its mark");
+    "trash/<mark>.manifest"
+}
+
+/// `removing/open/`: rebuilt from the marks. One of a mark that is open is made again, and one whose
+/// mark was read whole and ended is removed. One whose mark cannot be read or has no file stays, and
+/// no mark is ended by it.
+#[cfg(unix)]
+fn open_markers() -> &'static str {
+    use purlis_core::sweep::intent::MarkFile;
+    let kept = Kept::new();
+    let open = kept.marked("open", NOW - DAY, 1, vec![]);
+    let ended = kept.marked("ended", NOW - DAY, 2, vec![deleted_at(NOW - DAY)]);
+    let at = kept.state.join("removing/open/alpha/api");
+    std::fs::remove_file(at.join("open")).expect("the mark's marker");
+    std::fs::write(at.join("ended"), ended.id.to_string()).unwrap();
+    let torn = kept.marked("torn", NOW - 90 * DAY, 4, vec![]);
+    std::fs::write(kept.records().file_of(torn.id), "{\"v\":1,\n").unwrap();
+    let gone = ulid::Ulid::from_parts(NOW - DAY, 3);
+    std::fs::write(at.join("gone"), gone.to_string()).unwrap();
+
+    kept.pass_at(NOW);
+
+    assert_eq!(
+        std::fs::read_to_string(at.join("open")).unwrap(),
+        open.id.to_string(),
+        "an open mark's marker is made again"
+    );
+    assert!(!at.join("ended").exists(), "an ended mark's goes");
+    assert!(
+        at.join("torn").is_file(),
+        "one that cannot be read keeps its"
+    );
+    assert!(
+        at.join("gone").is_file(),
+        "and one with no file, for recovery"
+    );
+    let Some(MarkFile::Lines(lines)) = kept.records().read(open.id).unwrap() else {
+        panic!("the open mark reads");
+    };
+    assert_eq!(lines.len(), 1, "the open mark is as it was");
+    "removing/open/"
+}
+
+/// A file of `<state>` the pass never expires, whatever its age, and never writes.
+#[cfg(unix)]
+fn never_expired(name: &str) {
+    let kept = Kept::new();
+    let file = kept.state.join(name);
+    std::fs::write(&file, "kept").unwrap();
+    let old = NOW - 400 * DAY;
+    kept.marked("ended", old, 1, vec![deleted_at(old)]);
+    let was = std::fs::read(&file).unwrap();
+    kept.pass_at(NOW);
+    assert_eq!(std::fs::read(&file).unwrap(), was, "{name} is as it was");
+}
+
+/// `reserve`: one file, kept.
+#[cfg(unix)]
+fn reserve() -> &'static str {
+    never_expired("reserve");
+    "reserve"
+}
+
+/// `clock.json`: one small file, written by each run and never expired.
+#[cfg(unix)]
+fn clock() -> &'static str {
+    let kept = Kept::new();
+    kept.pass_at(NOW);
+    let written = std::fs::read(kept.state.join("clock.json")).expect("kept");
+    assert!(written.len() < 200, "one record, never a log");
+    "clock.json"
+}
+
+/// `sweep-consent.json`: the person's answer, never expired.
+#[cfg(unix)]
+fn sweep_consent() -> &'static str {
+    never_expired("sweep-consent.json");
+    "sweep-consent.json"
+}
+
+/// `folders-seen.json`: bounded to the folders git lists. A folder git no longer lists, and one
+/// of a workspace or a repo that is gone, loses its entry; what cannot be asked about keeps its.
+#[cfg(unix)]
+fn folders_seen() -> &'static str {
+    use purlis_core::sweep::small::{self, Small};
+    use std::collections::BTreeMap;
+    let f = crate::support::plane_with_clone("api");
+    crate::sweep::cut(&f.plane, &f.ws, &f.repo, "there");
+    let broken = f.workspace().join("broken");
+    std::fs::create_dir_all(broken.join(".git")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().canonicalize().unwrap().join("state");
+    let seen = |keys: &[&str]| -> BTreeMap<String, serde_json::Value> {
+        keys.iter()
+            .map(|key| {
+                (
+                    (*key).to_owned(),
+                    serde_json::json!({"stood": "2025-11-01T00:00:00Z"}),
+                )
+            })
             .collect()
     };
-    let id = ended.id;
-    assert!(
-        of(&ended).is_superset(&BTreeSet::from([
-            format!("{id}.jsonl"),
-            format!("{id}.restore.jsonl"),
-            format!("{id}.restore.lock"),
-        ])),
-        "an expired mark takes its restore record and Restore's lock with it: {going:?}"
-    );
-    assert!(
-        of(&live).is_empty(),
-        "a mark under way keeps its record: {going:?}"
-    );
-    assert!(
-        of(&lately).is_empty(),
-        "a mark ended lately keeps it: {going:?}"
-    );
-    "removing/<mark>.restore.jsonl"
+    let stays = ["alpha/api/there", "alpha/broken/one", "not a folder"];
+    let goes = ["alpha/api/gone", "alpha/never/one", "beta/api/one"];
+    small::write(
+        &state,
+        Small::FoldersSeen,
+        &seen(&[&stays[..], &goes[..]].concat()),
+    )
+    .unwrap();
+
+    pass_at(&state, &f.plane, NOW);
+
+    let after: BTreeMap<String, serde_json::Value> = small::read(&state, Small::FoldersSeen);
+    assert_eq!(after, seen(&stays), "only what git no longer lists goes");
+    "folders-seen.json"
 }

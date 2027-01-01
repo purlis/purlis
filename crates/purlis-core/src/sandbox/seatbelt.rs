@@ -418,7 +418,8 @@ fn lifted_at<'a>(planted: &super::Planted, lifted: &'a [PathBuf]) -> Option<&'a 
         .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"))
 }
 
-/// `planted`'s path as a regular expression, `**` as any number of directories.
+/// `planted`'s path as a regular expression, `**` as any number of directories and `*` as any part
+/// of a name.
 fn planted_body(planted: &super::Planted) -> String {
     let mut body = String::new();
     let parts: Vec<&str> = planted.path.split('/').collect();
@@ -427,7 +428,8 @@ fn planted_body(planted: &super::Planted) -> String {
             body.push_str("(.*/)?");
             continue;
         }
-        body.push_str(&escaped(part));
+        let around: Vec<String> = part.split('*').map(escaped).collect();
+        body.push_str(&around.join("[^/]*"));
         if at + 1 < parts.len() {
             body.push('/');
         }
@@ -648,12 +650,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
         // and no other run's.
         if let Some(root) = &widened.forge_root {
             for name in super::kernel_names_itself(root) {
-                let regex: String = name
-                    .display()
-                    .to_string()
-                    .chars()
-                    .map(regex_escaped)
-                    .collect();
+                let regex = escaped(&name.display().to_string());
                 own.after.push(format!(
                     "(deny network-outbound (remote unix-socket (path-regex #\"^{regex}/\")))"
                 ));
@@ -805,25 +802,7 @@ pub fn held_socket_globs() -> (Vec<String>, Vec<String>) {
 /// `word` as a regex that matches it in any case: macOS's volumes fold names, so the kernel may
 /// name a socket by any case it was reached by.
 fn folded(word: &str) -> String {
-    word.chars()
-        .map(|one| {
-            let (lower, upper) = (one.to_ascii_lowercase(), one.to_ascii_uppercase());
-            if lower == upper {
-                regex_escaped(one)
-            } else {
-                format!("[{lower}{upper}]")
-            }
-        })
-        .collect()
-}
-
-/// `one` escaped for a regex.
-fn regex_escaped(one: char) -> String {
-    if "\\.^$*+?()[]{}|".contains(one) {
-        format!("\\{one}")
-    } else {
-        one.to_string()
-    }
+    either_case(&escaped(word))
 }
 
 /// **The chat's own hook socket, given back after what `own` holds** ([`every_local_held`] holds
@@ -1325,12 +1304,13 @@ pub fn vaults_start_nothing_rules() -> Result<Vec<String>, &'static str> {
     vault_rules("process-exec")
 }
 
-/// **Whether `path` is a project's vault folder or fingerprint key**, in any case: what
+/// **Whether `path` is a project's vault folder or fingerprint key**, under any
+/// spelling a disk that folds case takes for it: what
 /// [`vaults_everywhere_rules`] names, for a rule that can only name what is beneath a folder.
 pub fn is_a_vault(path: &Path) -> bool {
     let named = |part: Option<&std::ffi::OsStr>, name: &str| {
         part.and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|part| part.eq_ignore_ascii_case(name))
+            .is_some_and(|part| crate::casefold::folded(part) == crate::casefold::folded(name))
     };
     let folder = path.parent().and_then(Path::file_name);
     VAULT_TAILS
@@ -1417,7 +1397,8 @@ pub fn floor_planted_rules_but(
         String::new()
     };
     let (mut rules, mut shipped) = (Vec::new(), Vec::new());
-    for planted in &PLANTED {
+    for planted in PLANTED.map(super::Planted::at_the_floor) {
+        let planted = &planted;
         let name = planted_name(planted);
         let modules = if planted.is_shipped() { &*modules } else { "" };
         match lifted_at(planted, lifted) {
@@ -1437,30 +1418,26 @@ pub fn floor_planted_rules_but(
     Ok(rules)
 }
 
-/// `pattern` with each ASCII letter as a class of both its cases (`a` as `[aA]`), so a name
-/// matches however it is spelled on a disk that compares names case-folded.
+/// `pattern`, matching each run of letters in it however a disk that compares names case-folded
+/// takes it ([`crate::casefold::as_regex`], #10736): an ASCII letter as a class of both its cases
+/// (`a` as `[aA]`), and each character past ASCII the disk takes for it beside it (`s` as
+/// `([sS]|ſ)`).
 pub fn either_case(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len() * 4);
-    let mut escaped = false;
-    for c in pattern.chars() {
-        if escaped {
-            out.push(c);
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => {
-                out.push(c);
-                escaped = true;
-            }
-            c if c.is_ascii_alphabetic() => {
-                out.push('[');
-                out.push(c.to_ascii_lowercase());
-                out.push(c.to_ascii_uppercase());
-                out.push(']');
-            }
-            c => out.push(c),
-        }
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        let run = rest
+            .find(|c: char| c.is_ascii() && !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        // What is no letter stands as it is, an escape with the character it escapes.
+        let as_is = match c {
+            _ if run > 0 => 0,
+            '\\' => rest.chars().take(2).map(char::len_utf8).sum(),
+            c => c.len_utf8(),
+        };
+        out.push_str(&crate::casefold::as_regex(&rest[..run]));
+        out.push_str(&rest[run..run + as_is]);
+        rest = &rest[run + as_is..];
     }
     out
 }

@@ -66,10 +66,12 @@ fn an_old_local_project() -> Old {
             chats_on_pools: Default::default(),
             branches_to_fetch: Default::default(),
             pool_chats_recorded: false,
+            rest: Default::default(),
         });
         store.windows.push(crate::machine::Window {
             planes: vec![old.clone()],
             active: 0,
+            rest: Default::default(),
         });
     })
     .expect("remembered");
@@ -624,6 +626,7 @@ fn a_task_record(project: &Path, folder: &str) -> String {
                 workspace: Some("shop".to_owned()),
                 folder: Some(folder.to_owned()),
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look.".to_owned(),
             report_owed: true,
@@ -705,6 +708,7 @@ fn granted_everywhere(project: &Path, folder: &Path) {
             level: "you".to_owned(),
             at: 1,
             chat: Some("first task 1".to_owned()),
+            rest: Default::default(),
         },
     )
     .expect("its record");

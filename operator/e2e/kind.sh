@@ -143,6 +143,8 @@ for n in $(kind get nodes --name "$cluster"); do
     docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
 done
 docker network connect kind "$registry"
+# As a cloud labels its nodes (#11092): from 1.35 on, Kubernetes copies these two onto each pod.
+kubectl --context "$context" label node --all topology.kubernetes.io/region=eu-e2e-1 topology.kubernetes.io/zone=eu-e2e-1-AD-1
 
 # Pushed, then named by the digest the registry holds.
 by_digest() {

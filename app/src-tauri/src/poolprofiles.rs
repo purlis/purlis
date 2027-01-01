@@ -138,6 +138,40 @@ impl Linked {
     }
 }
 
+/// **Has pool `pool`'s runner keep each of `profiles` the pool has** (#10753), so an older runner's
+/// conversations of them have a place there: a runner an update made keeps none until a chat
+/// starts on it. Whether it keeps any of them now. Nothing waits in the Inbox for one signed out
+/// there: its sign-in follows as the older runner drains. One the person took off the pool, or
+/// this machine no longer has, is not put back.
+#[cfg(unix)]
+pub(crate) fn kept_for_a_carry(config: &Path, pool: &str, profiles: &[String]) -> bool {
+    let Ok(on_the_pool) = purlis_core::runners::profiles_of(config, pool) else {
+        return false;
+    };
+    let kept_any = std::cell::Cell::new(false);
+    for profile in profiles {
+        if on_the_pool
+            .as_ref()
+            .is_some_and(|names| !names.contains(profile))
+        {
+            continue;
+        }
+        let _readying = Readying::of(pool, profile);
+        let kept = onrunner::ready_to_move_on(config, pool, profile, &|kept| {
+            let standing = keep_on_as(yours(config, pool), config, pool, kept, Waking::Yes)?;
+            kept_any.set(kept_any.get() || standing.is_some());
+            Ok(standing)
+        });
+        if let Err(onrunner::NotYet::Refused(why)) = kept {
+            tracing::warn!(
+                "purlis: pool {pool}'s runner does not keep a profile whose conversations are on \
+                 its older one: {why}"
+            );
+        }
+    }
+    kept_any.get()
+}
+
 /// **What a start on pool `pool` on `profile` names of its settings**: `digest`, and, where its
 /// runner refuses it as not holding them, the profile readied again by `ready`, after which that
 /// runner is kept on at every start until the app restarts (#7863).
@@ -1568,7 +1602,7 @@ fn pool_limits_on(config: &std::path::Path, pool: &str) -> Result<PoolLimitsPage
     Ok(limits_shown(
         &held.chosen,
         &held.refused,
-        held.docker,
+        held.kind == purlis_core::poollimits::PoolKind::Docker,
         &waiting,
         code_file_said(&codes.file).as_ref(),
         &code_settings_shown(&codes, pool, local),
@@ -2081,8 +2115,22 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
     };
     let record = record_named(&config, name)?;
     onrunner::Kept::of(&record)?;
-    let runner = this_desktops_runner(&config, pool)?;
-    let line = pool_docker(&config, pool)?.sign_out_line(&runner.made, &engine, name)?;
+    let runner = purlis_core::runners::runner_for(&config, pool).map_err(|why| why.to_string())?;
+    sign_out_line_on(&Machine::here(&config)?, &engine, runner, name)
+}
+
+/// [`sign_out_line`] on `machine`, for its pool's `runner`, on `engine`.
+pub(crate) fn sign_out_line_on(
+    machine: &Machine,
+    engine: &Path,
+    runner: purlis_core::runners::Kept,
+    name: &str,
+) -> Result<String, String> {
+    let config = &machine.config;
+    let runner = as_this_desktops(machine, runner)?;
+    let pool = runner.pool();
+    let docker = machine.for_pool(pool)?.docker;
+    let line = docker.sign_out_line(&runner.made, engine, name)?;
     // A sign-in open on it would say signed in over this sign-out, so it ends first, and so does
     // every watcher of a sign-in in a shell, none of which lifts this hold (ruled 2026-11-08).
     crate::signinwatch::signing_out(pool, name, || {
@@ -2091,7 +2139,7 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
             "the sign-in was stopped, as a sign-out of this profile started.",
         );
         // The running runner too: a follow while the line waits makes it one that drains.
-        purlis_core::runners::hold_every_runner_from_carrying(&config, pool, name)
+        purlis_core::runners::hold_every_runner_from_carrying(config, pool, name)
             .map_err(|why| why.to_string())
     })?;
     // Nor is it one to sign in again (#10438).
@@ -2567,7 +2615,7 @@ pub const RESTARTS_OWED: &str = "restarts-owed";
 
 /// **The chats stopped at `name`'s refused sign-in on pool `pool` carry on** (#10472), in every
 /// open project: each is owed a restart ([`crate::chats::Chats::signed_in_again`]), and its
-/// windows are told to make it.
+/// windows are told to make it. One left on an older runner of the pool says so on its tab.
 fn chats_carry_on(pool: &str, name: &str) {
     let Some(planes) = APP
         .get()
@@ -2576,27 +2624,47 @@ fn chats_carry_on(pool: &str, name: &str) {
         return;
     };
     for held in planes.every_held() {
-        if !held.chats().ending() && !held.chats().signed_in_again(pool, name).is_empty() {
+        if held.chats().ending() {
+            continue;
+        }
+        let carrying_on = held.chats().signed_in_again(pool, name);
+        if !carrying_on.owed.is_empty() {
             tell_restarts_owed(&held);
+        }
+        for left in carrying_on.left {
+            tell_left_on_an_older_runner(&held, left, pool, name);
         }
     }
 }
 
 /// **Chat `session` of `held`'s project says it was refused for its sign-in, at its first turn
 /// since one was made** (#10472): its pool's runner is asked whether its profile is signed in
-/// there, off this thread, and only then is it owed a restart.
-pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session: u32) {
+/// there, off this thread, and only then is it owed a restart. Its `refusal` is named in the
+/// window where it is not, or could not be asked ([`crate::signinsended::look`]).
+pub(crate) fn carry_on_where_signed_in(
+    held: &Arc<crate::planes::Held>,
+    session: u32,
+    refusal: Option<crate::signinsended::Refusal>,
+) {
     let held = Arc::clone(held);
+    let unasked = refusal.clone();
     tauri::async_runtime::spawn(async move {
         let looked = crate::off_the_window_background(
             "a_refused_sign_in_checked",
             "asking a pool whether a refused chat's profile is signed in",
             move || {
-                if held
-                    .chats()
-                    .carry_on_where_signed_in(session, is_signed_in_on)
-                {
-                    tell_restarts_owed(&held);
+                use crate::chats::Looked;
+                let chats = held.chats();
+                match crate::signinsended::look(chats, session, refusal.as_ref(), is_signed_in_on) {
+                    Looked::Owed => tell_restarts_owed(&held),
+                    Looked::Left => {
+                        if let (Some(pool), Some(name)) =
+                            (chats.pool_of(session), chats.profile_of(session))
+                        {
+                            tell_left_on_an_older_runner(&held, session, &pool, &name);
+                        }
+                    }
+                    Looked::Moved | Looked::NotSignedIn => {}
                 }
                 Ok(())
             },
@@ -2604,6 +2672,9 @@ pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session:
         .await;
         if let Err(why) = looked {
             tracing::warn!("purlis: a chat refused at its sign-in was not looked at: {why}");
+            if let Some(refusal) = unasked {
+                refusal.name();
+            }
         }
     });
 }
@@ -2613,6 +2684,20 @@ pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session:
 fn is_signed_in_on(pool: &str, name: &str) -> bool {
     watched_sign_in(pool.to_owned(), name.to_owned())
         .is_some_and(|mut watched| (watched.signed_in)())
+}
+
+/// Says on the tab of chat `session` of `held`'s project that `name`'s sign-in on pool `pool` left
+/// it where it is (#10687), on the event that puts a note on an open chat's tab.
+fn tell_left_on_an_older_runner(held: &crate::planes::Held, session: u32, pool: &str, name: &str) {
+    if let Some(app) = APP.get() {
+        let plane = held.plane_id().clone();
+        let told = crate::chatbrowsers::BrowsersEnded {
+            plane: plane.clone(),
+            session,
+            note: crate::chats::left_on_an_older_runner(pool, name),
+        };
+        crate::windows::emit_for_plane(app, &plane, crate::chatbrowsers::ENDED, told);
+    }
 }
 
 /// Tells the windows of `held`'s project that chats of it are owed a restart ([`RESTARTS_OWED`]).
@@ -2650,7 +2735,7 @@ fn held_again_after_a_sign_out(pool: &str, name: &str) {
 /// on a pool of either kind.
 fn may_sign_in_on(config: &Path, pool: &str) -> Result<(), String> {
     if purlis_core::runnertaint::pool_ran_unsandboxed(config, pool) {
-        return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
+        return Err(purlis_core::runnertaint::signs_nothing_in_on(config, pool));
     }
     Ok(())
 }
@@ -2808,60 +2893,67 @@ pub async fn pool_sign_in_type(flow: u32, text: String) -> Result<(), String> {
 pub async fn pool_sign_out(pool: String, name: String) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let config = config_root()?;
-        let yours = yours(&config, &pool)?;
-        let record = record_named(&config, &name)?;
-        let kept = onrunner::Kept::of(&record)?;
-        // A watcher of a sign-in in a shell ends: the profile is being signed out.
-        crate::signinwatch::signing_out(&pool, &name, || ());
-        crate::signinsended::signed_out(&pool, &name);
-        // Its next start there asks the runner again how it stands (#7863).
-        kept_until_restart::forget(&pool, &name);
-        let mut draining = Vec::new();
-        match &yours {
-            Yours::Docker(_) => {
-                let docker = pool_docker(&config, &pool)?;
-                // First, so that no drain carries it even if the rest stops short.
-                draining =
-                    purlis_core::pools::sign_out_draining(&config, &docker, &pool, &name, &[])
-                        .map_err(|why| why.to_string())?;
-                let runner = this_desktops_runner(&config, &pool)
-                    .map_err(|why| with_draining_said(why, &name, &draining))?;
-                docker
-                    .sign_out(&runner.made, &name)
-                    .map_err(|why| with_draining_said(why, &name, &draining))?;
-                // A follow since the first look leaves a runner draining that was not reached.
-                let late = purlis_core::pools::sign_out_draining(
-                    &config, &docker, &pool, &name, &draining,
-                )
-                .map_err(|why| with_draining_said(why.to_string(), &name, &draining))?;
-                draining.extend(late);
-            }
-            Yours::Native(judged) => {
-                still_that_host(&config, &pool, judged)?;
-                crate::nativehosts::sign_out(&config, &pool, &name)?;
-            }
-            // Over this machine's kubectl, to the runner the gate judged, still so (#3819). A
-            // cluster pool's one runner never drains.
-            Yours::Cluster(judged) => {
-                still_yours(&config, &pool, judged)?;
-                this_desktops_cluster_runner(&config, &pool, judged)?;
-                purlis_core::pools::cluster_sign_out(
-                    &config,
-                    &crate::clusterpools::kubectl(&config)?,
-                    &pool,
-                    judged,
-                    &name,
-                )?;
-            }
-        }
-        // Its harness says whether it is signed out, not the sign-out's exit status alone.
-        profilestore::sign_in::forget_of(&record);
-        signed_out_by_its_harness(&name, &pool, keep_on(&config, &pool, &kept))
-            .map_err(|why| with_draining_said(why, &name, &draining))?;
-        Ok(draining_said(&name, &draining))
+        signed_out_on(&config, &yours(&config, &pool)?, &pool, &name)
     })
     .await
     .map_err(|why| format!("the sign-out did not run: {why}"))?
+}
+
+/// [`pool_sign_out`] on `config`, whose pool `pool` was just judged `yours`.
+fn signed_out_on(
+    config: &Path,
+    yours: &Yours,
+    pool: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let record = record_named(config, name)?;
+    let kept = onrunner::Kept::of(&record)?;
+    // A watcher of a sign-in in a shell ends: the profile is being signed out.
+    crate::signinwatch::signing_out(pool, name, || ());
+    crate::signinsended::signed_out(pool, name);
+    // Its next start there asks the runner again how it stands (#7863).
+    kept_until_restart::forget(pool, name);
+    let mut draining = Vec::new();
+    match yours {
+        Yours::Docker(_) => {
+            let docker = pool_docker(config, pool)?;
+            // First, so that no drain carries it even if the rest stops short.
+            draining = purlis_core::pools::sign_out_draining(config, &docker, pool, name, &[])
+                .map_err(|why| why.to_string())?;
+            let runner = this_desktops_runner(config, pool)
+                .map_err(|why| with_draining_said(why, name, &draining))?;
+            docker
+                .sign_out(&runner.made, name)
+                .map_err(|why| with_draining_said(why, name, &draining))?;
+            // A follow since the first look leaves a runner draining that was not reached.
+            let late =
+                purlis_core::pools::sign_out_draining(config, &docker, pool, name, &draining)
+                    .map_err(|why| with_draining_said(why.to_string(), name, &draining))?;
+            draining.extend(late);
+        }
+        Yours::Native(judged) => {
+            still_that_host(config, pool, judged)?;
+            crate::nativehosts::sign_out(config, pool, name)?;
+        }
+        // Over this machine's kubectl, to the runner the gate judged, still so (#3819). A
+        // cluster pool's one runner never drains.
+        Yours::Cluster(judged) => {
+            still_yours(config, pool, judged)?;
+            this_desktops_cluster_runner(config, pool, judged)?;
+            purlis_core::pools::cluster_sign_out(
+                config,
+                &crate::clusterpools::kubectl(config)?,
+                pool,
+                judged,
+                name,
+            )?;
+        }
+    }
+    // Its harness says whether it is signed out, not the sign-out's exit status alone.
+    profilestore::sign_in::forget_of(&record);
+    signed_out_by_its_harness(name, pool, keep_on(config, pool, &kept))
+        .map_err(|why| with_draining_said(why, name, &draining))?;
+    Ok(draining_said(name, &draining))
 }
 
 /// `why`, followed by what the sign-out did on the draining runners.
@@ -2983,13 +3075,20 @@ fn another_cluster_version(pool: &str, why: &str, theirs: &str, ours: &str) -> S
 /// this build's runner contract, is driven as this desktop's own (#10066).
 fn this_desktops_runner(config: &Path, pool: &str) -> Result<purlis_core::runners::Kept, String> {
     let runner = purlis_core::runners::runner_for(config, pool).map_err(|why| why.to_string())?;
-    let machine = Machine::here(config)?;
-    let Some(why) = crate::runnerlinks::behind(&machine, &runner) else {
+    as_this_desktops(&Machine::here(config)?, runner)
+}
+
+/// `runner`, of `machine`, where it runs this desktop's purlis ([`this_desktops_runner`]).
+fn as_this_desktops(
+    machine: &Machine,
+    runner: purlis_core::runners::Kept,
+) -> Result<purlis_core::runners::Kept, String> {
+    let Some(why) = crate::runnerlinks::behind(machine, &runner) else {
         return Ok(runner);
     };
-    let theirs = crate::runnerlinks::version_of(&machine, &runner).ok();
+    let theirs = crate::runnerlinks::version_of(machine, &runner).ok();
     Err(another_version(
-        pool,
+        runner.pool(),
         &why,
         theirs.as_deref(),
         crate::runnerlinks::desktop_version(),

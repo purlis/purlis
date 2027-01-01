@@ -260,7 +260,13 @@ impl PassOn {
     /// `seen` waiting on it, by their numbers. Refused, changing nothing, where it is no root now
     /// or the tasks waiting are not those they read.
     #[cfg(test)]
-    fn answered(&self, root: u32, answer: Answer, seen: &[u32], now: i64) -> Result<(), String> {
+    pub(crate) fn answered(
+        &self,
+        root: u32,
+        answer: Answer,
+        seen: &[u32],
+        now: i64,
+    ) -> Result<(), String> {
         self.answered_audited(root, answer, seen, now, |_, _| Ok(()))
     }
 

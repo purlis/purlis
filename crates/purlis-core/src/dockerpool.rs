@@ -59,11 +59,13 @@ pub const PREFIX: &str = "purlis-runner-";
 pub const DEVICE_LABEL: &str = "purlis.device";
 
 /// Whether the container `name` is one that serves the runner named `runner` by its label
-/// (the carry's `-copy`, the read's `-read` or the seed's `-seed`, [`Made::copy_container`],
-/// [`Made::read_container`], [`Made::seed_container`]), not a runner's own.
+/// (the sign-in carry's `-copy`, the read's `-read`, the conversations' `-carry`, the seed's
+/// `-seed` or the clearing's `-clear`, [`Made::copy_container`], [`Made::read_container`],
+/// [`Made::carry_container`], [`Made::seed_container`], [`Made::clear_container`]), not a
+/// runner's own.
 /// Where its runner label is unknown, a name that ends so is taken for one.
 fn serves_a_runner(name: &str, runner: Option<&str>) -> bool {
-    let Some(base) = ["-copy", "-read", "-seed"]
+    let Some(base) = ["-copy", "-read", "-seed", "-carry", "-clear"]
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
     else {
@@ -262,12 +264,15 @@ pub const CARRIED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1
 /// transcripts and tool results, Codex's archived rollouts), never a link or what a folder linked
 /// out of the home holds. It ends by printing `conversations <found> <left> <seen>`: how many
 /// files it found, how many of those it did not bring back, and how many of those it only sees.
+/// Before that it prints `left <why> <profile> <id>` of each conversation it left (#10753), once
+/// for the files that follow each other and two thousand lines at most, `-` for a profile or an id
+/// that is not one: a name made of anything but letters, digits, `-` and `_` is never printed.
 ///
-/// **It brings back only where the runner has a place for it**: the folder that holds a place,
-/// a profile's `config` or a harness's own folder, must be in the new home already. A profile not
-/// made there yet, or a harness that never ran there, leaves its conversations where they are, so
-/// no folder a bring back made stands in the way of the profile purlis makes there later; the
-/// runner stays held until they can come.
+/// **It brings back a profile's only where the runner keeps that profile**: its `config` must be in
+/// the new home already. A profile not made there yet leaves its conversations where they are, so no
+/// folder a bring back made stands in the way of the profile purlis makes there later; a look has
+/// the runner keep it first ([`crate::pools::carry_conversations`]). A harness's default folder is
+/// made where there is none (#10753): purlis makes no profile there.
 ///
 /// **It fails closed.** A program it needs that the image lacks, a folder it cannot read, or a
 /// file whose real path it cannot read ends it with no answer, which says nothing of the home
@@ -275,7 +280,7 @@ pub const CARRIED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1
 /// on a read that did not finish.
 pub const CONVERSATIONS: &str = r#"set -u
 umask 077
-for needed in cat cmp find ln mkdir mktemp realpath rm; do
+for needed in cat cksum cmp find head ln mkdir mktemp realpath rm wc; do
   command -v "$needed" >/dev/null 2>&1 || exit 1
 done
 one=$1 mode=$2 from=$3 to=$4
@@ -284,7 +289,7 @@ from=$(cd -P "$from" && pwd -P) || exit 1
 if [ "$mode" = bring ]; then
   to=$(cd -P "$to" && pwd -P) || exit 1
 fi
-found=0 left=0 seen=0
+found=0 left=0 seen=0 named=0 last=
 for place in "$@"; do
   only_seen=
   case $place in '!'*) only_seen=1 place=${place#?} ;; esac
@@ -294,40 +299,58 @@ for place in "$@"; do
     real=$(realpath -- "$at") || exit 1
     [ "$real" = "$at" ] || continue
     how=$mode
-    if [ "$mode" = bring ] && [ -z "$only_seen" ]; then
-      rel=${at#"$from/"}
-      up=${rel%/*}
-      if [ ! -d "$to/$up" ] || [ -L "$to/$up" ]; then
-        how=look
-        echo "not brought back: $rel, as the runner has no $up yet" >&2
-      fi
-    fi
-    said=$(find "$at" -type f -exec sh -c "$one" sh "$how" "$from" "$to" "$only_seen" {} +)       || exit 1
+    rel=${at#"$from/"}
+    profile=-
+    case $rel in
+      .local/share/*/profiles/*)
+        profile=${rel#.local/share/*/profiles/}
+        profile=${profile%%/*}
+        case $profile in ''|*[!A-Za-z0-9_-]*) profile=- ;; esac
+        up=${rel%/*}
+        if [ "$mode" = bring ] && { [ ! -d "$to/$up" ] || [ -L "$to/$up" ]; }; then
+          how=noplace
+          [ -n "$only_seen" ] || echo "not brought back: $rel, as the runner has no $up yet" >&2
+        fi
+        ;;
+    esac
+    said=$(find "$at" -type f -exec sh -c "$one" sh "$how" "$from" "$to" "$only_seen" {} +) \
+      || exit 1
     for word in $said; do
       found=$((found + 1))
       case $word in
-        brought) ;;
-        seen) seen=$((seen + 1)) ;;
-        *) left=$((left + 1)) ;;
+        brought) continue ;;
+        seen:*) seen=$((seen + 1)) why=opencode ;;
+        noplace:*) why=profile ;;
+        differs:*) why=differs ;;
+        failed:*) why=failed ;;
+        *) why=read ;;
       esac
-      [ "$word" != seen ] || [ "$mode" != bring ] || left=$((left + 1))
+      left=$((left + 1))
+      line="left $why $profile ${word#*:}"
+      if [ "$line" != "$last" ] && [ "$named" -lt 2000 ]; then
+        named=$((named + 1)) last=$line
+        echo "$line"
+      fi
     done
   done
 done
-[ "$mode" = bring ] || left=$found
 echo "conversations $found $left $seen"
 "#;
 
 /// **What [`CONVERSATIONS`] does with each file it finds**, run by `find` over a batch of them:
 /// handed the mode, the old home, the new home, whether its place is only seen, and the files. It
-/// prints one word a file, `brought`, `left` or `seen`, and a file's name only on its error stream,
-/// so no name can be read as an answer. Bringing one back puts it at the same place under the new
+/// prints one word a file: `brought`, or why not and the id of the conversation it is of, `-` where
+/// its place says none (`seen:`, `found:` where it only reads, `noplace:`, `differs:`, `failed:`). A
+/// file's name goes only to its error stream, so no name can be read as an answer. Bringing one back puts it at the same place under the new
 /// home, where the harness resumes it by its id. The new runner serves chats as it runs, so its
 /// folders are walked to one at a time, never through a link, and held by their real path; a file
 /// goes only where nothing is, whole, by a link from a file `mktemp` made under a name no one knew
-/// before, and one
-/// already there counts as brought back only where it is the same. What it makes is the runner's
-/// user's alone.
+/// before and held to the old one, byte for byte. One already there counts as brought back only
+/// where it is the same, or, for a transcript, which is only ever added to, where it begins with the
+/// whole of the old one: its chat was resumed there and went on (#10753). Claude Code's memory of a
+/// folder, which chats on both runners write, is no conversation: where the two differ, the old
+/// one is put beside the new under a name of its own, so neither is lost and no runner waits for it. What it makes is the
+/// runner's user's alone.
 pub const CONVERSATION_FILES: &str = r#"set -u
 umask 077
 mode=$1 from=$2 to=$3 only_seen=$4
@@ -349,29 +372,63 @@ bring() (
   done
   unset IFS
   if [ -e "./$name" ] || [ -L "./$name" ]; then
-    [ ! -L "./$name" ] && [ -f "./$name" ] && cmp -s -- "$from/$rel" "./$name"
-    exit
+    [ ! -L "./$name" ] && [ -f "./$name" ] || exit 1
+    cmp -s -- "$from/$rel" "./$name" && exit 0
+    case $rel in
+      */projects/*/memory/*)
+        sum=$(cksum < "$from/$rel") || exit 1
+        name=older-runner-${sum%% *}-$name
+        if [ -e "./$name" ] || [ -L "./$name" ]; then
+          [ ! -L "./$name" ] && [ -f "./$name" ] || exit 1
+          cmp -s -- "$from/$rel" "./$name" && exit 0
+          exit 2
+        fi
+        ;;
+      *.jsonl)
+        size=$(wc -c < "$from/$rel") || exit 1
+        head -c "$((size))" < "./$name" | cmp -s -- "$from/$rel" - && exit 0
+        exit 2
+        ;;
+      *) exit 2 ;;
+    esac
   fi
   part=$(mktemp ./.purlis-brought-XXXXXXXX) || exit 1
-  cat -- "$from/$rel" > "$part" && ln "$part" "./$name"
+  cat -- "$from/$rel" > "$part" && cmp -s -- "$from/$rel" "$part" && ln "$part" "./$name"
   ok=$?
   rm -f "$part"
-  exit $ok
+  [ "$ok" -eq 0 ] || exit 1
+  exit 0
 )
+id_of() {
+  id=-
+  case $1 in
+    */storage/*/ses_*) id=${1#*/storage/*/ses_} id=ses_${id%%/*} id=${id%.json} ;;
+    */projects/*) id=${1#*/projects/} id=${id#*/} id=${id%%/*} id=${id%.jsonl} ;;
+    */rollout-*) id=${1##*/rollout-} id=${id#????-??-??T??-??-??-} id=${id%.jsonl} ;;
+  esac
+  # Claude Code's own memory of a folder is beside its conversations, and is none.
+  case $id in ''|memory|*[!A-Za-z0-9_-]*) id=- ;; esac
+  [ "${#id}" -le 64 ] || id=-
+}
 for at in "$@"; do
   [ -f "$at" ] && [ ! -L "$at" ] || continue
   rel=${at#"$from/"}
   real=$(realpath -- "$at") || exit 1
   [ "$real" = "$from/$rel" ] || continue
+  id_of "$rel"
   if [ -n "$only_seen" ]; then
-    echo seen
+    echo "seen:$id"
+  elif [ "$mode" = noplace ]; then
+    echo "noplace:$id"
   elif [ "$mode" != bring ]; then
-    echo found
-  elif bring "$rel"; then
-    echo brought
+    echo "found:$id"
   else
-    echo left
-    echo "not brought back: $rel" >&2
+    bring "$rel"
+    case $? in
+      0) echo brought ;;
+      2) echo "differs:$id" ;;
+      *) echo "failed:$id" ;;
+    esac
   fi
 done
 "#;
@@ -398,11 +455,53 @@ pub const CONVERSATIONS_IN_A_RUNNER_HOME: [&str; 10] = [
 /// **What [`CONVERSATIONS`] found in a runner's home** (#4633): how many files of its chats'
 /// conversations, how many of them it did not bring back (all of them, where it only looked), and
 /// how many of those are opencode's, which it only ever sees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `which` names the conversations left, each once and with why (#10753), as far as
+/// [`CONVERSATIONS`] says them: a home with very many left names the first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Conversations {
     pub found: u32,
     pub left: u32,
     pub seen: u32,
+    pub which: Vec<LeftConversation>,
+}
+
+/// **A conversation [`CONVERSATIONS`] left where it was** (#10753): its harness's id for it, where
+/// its place says one, and the made profile it is of, where it is of one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LeftConversation {
+    pub id: Option<String>,
+    pub profile: Option<String>,
+    pub why: NotCopied,
+}
+
+/// **Why a conversation is not in the pool's runner's home** (#10753).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NotCopied {
+    /// The home was only read, so nothing was copied.
+    OnlyRead,
+    /// opencode keeps it over files that only its own import reads.
+    Opencode,
+    /// The runner does not keep its profile, so it has no place for it.
+    NoProfile,
+    /// The runner has another file at its place, which is not written over.
+    Differs,
+    /// It could not be written there: no room, or a link in its way.
+    NotWritten,
+}
+
+impl NotCopied {
+    /// Its word in what [`CONVERSATIONS`] prints.
+    fn said(word: &str) -> Option<Self> {
+        Some(match word {
+            "read" => Self::OnlyRead,
+            "opencode" => Self::Opencode,
+            "profile" => Self::NoProfile,
+            "differs" => Self::Differs,
+            "failed" => Self::NotWritten,
+            _ => return None,
+        })
+    }
 }
 
 /// [`Conversations`], from what [`CONVERSATIONS`] printed: its last line, or `None` where it did
@@ -418,11 +517,28 @@ pub fn conversations_said(printed: &str) -> Option<Conversations> {
         *number = words.next()?.parse().ok()?;
     }
     let [found, left, seen] = numbers;
-    (words.next().is_none() && left <= found && seen <= left).then_some(Conversations {
+    let which: std::collections::BTreeSet<LeftConversation> =
+        printed.lines().filter_map(left_said).collect();
+    (words.next().is_none() && left <= found && seen <= left).then(|| Conversations {
         found,
         left,
         seen,
+        which: which.into_iter().collect(),
     })
+}
+
+/// One line [`CONVERSATIONS`] printed of a conversation it left: `left <why> <profile> <id>`, each
+/// `-` where it is not known.
+fn left_said(line: &str) -> Option<LeftConversation> {
+    let known = |word: &str| (word != "-").then(|| word.to_owned());
+    match line.split_whitespace().collect::<Vec<_>>()[..] {
+        ["left", why, profile, id] => Some(LeftConversation {
+            id: known(id),
+            profile: known(profile),
+            why: NotCopied::said(why)?,
+        }),
+        _ => None,
+    }
 }
 
 /// How long reading or bringing back a home's conversations may take before it is ended (#4633).
@@ -549,6 +665,13 @@ impl Image {
             Some((name, tag)) if !tag.contains('/') => name,
             _ => named,
         }
+    }
+
+    /// It by its name and digest alone, with no tag: what an engine keeps it under once it is
+    /// pulled by its digest.
+    #[must_use]
+    pub fn untagged(&self) -> Image {
+        Image(format!("{}@sha256:{}", self.name(), self.digest()))
     }
 
     /// Its digest's 64 hex digits.
@@ -1213,6 +1336,13 @@ impl Made {
         format!("{}-read", self.runner.container())
     }
 
+    /// **The name of the container a look copies this runner's chats' conversations out in**
+    /// (#10753): its own, as [`Made::read_container`] is and for the same reason. It runs outside
+    /// the runners lock, so it is never the `-copy` a sign-in carry clears.
+    pub fn carry_container(&self) -> String {
+        format!("{}-carry", self.runner.container())
+    }
+
     /// **`docker`'s arguments that carry `from`'s sign-ins into this runner's home** (#4011,
     /// ruled 2026-10-30): a container of this runner's image, named for it, labelled as made by
     /// `desktop` and removed once it ends, that mounts `from`'s home volume read-only and this
@@ -1280,6 +1410,36 @@ impl Made {
     /// ([`crate::pools::bring_back`]). It reaches no network, holds no capability and writes
     /// nothing but this runner's home.
     pub fn conversations_args(&self, home: &Made, desktop: &str, bring_back: bool) -> Vec<String> {
+        // A read is named and labelled for the home it reads, so a sweep of that runner's leftovers
+        // takes it; a bring back for the runner it writes, as a carry of sign-ins is.
+        let (container, label) = if bring_back {
+            (self.copy_container(), self.runner.name())
+        } else {
+            (home.read_container(), home.runner.name())
+        };
+        self.conversations_args_in(home, desktop, bring_back, &container, label)
+    }
+
+    /// **[`Made::conversations_args`] that bring back, for a look** (#10753): in a container named
+    /// and labelled for `home`, since a look's copy runs outside the runners lock.
+    pub fn carry_conversations_args(&self, home: &Made, desktop: &str) -> Vec<String> {
+        self.conversations_args_in(
+            home,
+            desktop,
+            true,
+            &home.carry_container(),
+            home.runner.name(),
+        )
+    }
+
+    fn conversations_args_in(
+        &self,
+        home: &Made,
+        desktop: &str,
+        bring_back: bool,
+        container: &str,
+        label: &str,
+    ) -> Vec<String> {
         let user = if bring_back {
             &self.runner
         } else {
@@ -1287,20 +1447,13 @@ impl Made {
         }
         .user
         .spelled();
-        // A read is named and labelled for the home it reads, so a sweep of that runner's leftovers
-        // takes it; a bring back for the runner it writes, as a carry is.
-        let (container, label) = if bring_back {
-            (self.copy_container(), self.runner.name())
-        } else {
-            (home.read_container(), home.runner.name())
-        };
         let mut args: Vec<String> = [
             "run",
             "--rm",
             "--network",
             "none",
             "--name",
-            &container,
+            container,
             "--label",
             &format!("{LABEL}={label}"),
             "--label",
@@ -1640,11 +1793,12 @@ pub fn stopped(inspected: &serde_json::Value) -> Option<Stopped> {
 /// in the app's log.
 const MOST_OF_A_LINE: usize = 300;
 
-/// **`text`'s last line with something on it**, without what a terminal reads as a control,
-/// and cut to [`MOST_OF_A_LINE`] characters.
+/// **`text`'s last line with something on it**, without what a terminal reads as a control or an
+/// address's user and password, and then cut to [`MOST_OF_A_LINE`] characters.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     let plain: String = line.chars().filter(|c| !c.is_control()).collect();
+    let plain = crate::shown::without_userinfo(&plain);
     Some(match plain.char_indices().nth(MOST_OF_A_LINE) {
         Some((at, _)) => format!("{}…", &plain[..at]),
         None => plain,
@@ -1711,7 +1865,7 @@ const MAKE_ROOM: &str = "Docker keeps its images, containers and volumes on a di
 const LEAST_FREE: u64 = 1_000_000_000;
 
 /// `bytes`, as `docker system df` writes a size: decimal, `MB` below a gigabyte.
-fn size_said(bytes: u64) -> String {
+pub(crate) fn size_said(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
         // One decimal place, rounded down: never more than there is.
         let tenths = bytes / 100_000_000;
@@ -1826,34 +1980,41 @@ fn full_disk_or(why: Refused) -> Refused {
 /// **The disk each volume holds, by its name** (#3493), from what `docker system df -v` printed
 /// (`printed`): its `Local Volumes space usage` table, as Docker and Podman both write it, a
 /// volume's name first on its line and its size last. A size is read as both write one (Go's
-/// `units.HumanSize`, decimal: `0B`, `512kB`, `1.234GB`), in bytes; a line whose size is not
-/// written so is left out, so nothing is guessed. Podman will not print this verbose table in
-/// another format, so the table is read rather than `--format`.
-pub fn homes_held(printed: &str) -> std::collections::BTreeMap<String, u64> {
-    let mut held = std::collections::BTreeMap::new();
+/// `units.HumanSize`, decimal: `0B`, `512kB`, `1.234GB`), in bytes; a volume whose size is not
+/// written so (`N/A`, where Docker did not work it out) is listed with none, so nothing is guessed.
+/// Podman will not print this verbose table in another format, so the table is read rather than
+/// `--format`. **Refused where there is no such table**, or its header is not the one purlis knows
+/// (#3856): that says nothing of any volume, and an empty answer would say none is there. Why is
+/// worded to follow "Docker said:", as Devices shows it.
+pub fn homes_held(
+    printed: &str,
+) -> Result<std::collections::BTreeMap<String, Option<u64>>, Refused> {
     let mut lines = printed
         .lines()
-        .skip_while(|line| !line.trim_start().starts_with("Local Volumes space usage"))
-        .skip(1)
-        .skip_while(|line| line.trim().is_empty());
-    // Its header.
-    if !lines
-        .next()
-        .is_some_and(|line| line.trim_start().starts_with("VOLUME NAME"))
-    {
-        return held;
+        .skip_while(|line| !line.trim_start().starts_with("Local Volumes space usage"));
+    if lines.next().is_none() {
+        return Err(refused("no list of its volumes and what each holds"));
     }
-    for line in lines.take_while(|line| !line.trim().is_empty()) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        // Its name, its links, its size.
-        let [name, _, .., size] = words.as_slice() else {
-            continue;
-        };
-        if let Some(bytes) = bytes_of(size) {
-            held.insert((*name).to_owned(), bytes);
-        }
+    let header = lines.find(|line| !line.trim().is_empty());
+    if !header.is_some_and(|line| {
+        line.split_whitespace()
+            .eq(["VOLUME", "NAME", "LINKS", "SIZE"])
+    }) {
+        return Err(refused("a list of its volumes that purlis can't read"));
     }
-    held
+    Ok(lines
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| {
+            // Its name, its links, its size.
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let (name, rest) = words.split_first()?;
+            let size = match rest {
+                [_, .., size] => bytes_of(size),
+                _ => None,
+            };
+            Some(((*name).to_owned(), size))
+        })
+        .collect())
 }
 
 /// `size` as Go's `units.HumanSize` writes it (`1.234GB`), in bytes; `None` where it is not.
@@ -2871,7 +3032,7 @@ pub fn engine_id_in(printed: &str) -> Result<String, Refused> {
             errors
                 .iter()
                 .filter_map(serde_json::Value::as_str)
-                .map(crate::shown::short)
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said)))
                 .collect()
         })
         .unwrap_or_default();
@@ -2916,6 +3077,9 @@ pub struct Docker {
     /// **What the pin's own `docker info` said of the engine**, kept for the container check
     /// that comes after it on the same link (#7862, T6 Q2).
     pin_said: PinSaid,
+    /// The config home whose record each download is written in ([`Docker::recording_pulls_in`],
+    /// #10755), where there is one.
+    pulls_recorded_in: Option<std::path::PathBuf>,
 }
 
 /// **What a pool's pin check read of its engine, handed on once** (#7862, T6 Q2): the engine's
@@ -3140,9 +3304,12 @@ pub const PULL_WITHIN: std::time::Duration = std::time::Duration::from_secs(60 *
 pub const READS_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
 
 mod asked;
+pub mod clearing;
 pub mod kernel;
 pub use asked::Confinement;
 pub mod contract;
+mod images;
+pub use images::ImageRemoval;
 pub mod settings;
 
 /// Why a `docker` run gave no answer: it did not answer in its time ([`READS_WITHIN`]), or it
@@ -3151,6 +3318,16 @@ pub mod settings;
 enum Failed {
     Late(Refused),
     Refused(Refused),
+}
+
+/// **Why this `docker` doesn't answer** ([`Docker::answers_or_why`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswering {
+    /// purlis ran no `docker`: what a run is given couldn't be made, as where the engine's socket
+    /// isn't one purlis uses ([`settings::trusted`]).
+    NotRun(Refused),
+    /// It ran, and failed or did not answer in its time.
+    Ran(Refused),
 }
 
 /// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
@@ -3329,6 +3506,7 @@ impl Docker {
             reach: None,
             tls: None,
             pin_said: PinSaid::default(),
+            pulls_recorded_in: None,
         }
     }
 
@@ -3496,11 +3674,22 @@ impl Docker {
     /// machine** (#2050, [`settings::engine_on_this_machine`]): read as a run reads it, from
     /// this process's `DOCKER_HOST`, else the system's or an installer's socket.
     pub fn engine_on_this_machine() -> Result<std::path::PathBuf, String> {
+        Docker::looking_here(settings::engine_on_this_machine)
+    }
+
+    /// **The Docker socket of this machine passed over for the one at `used`**
+    /// ([`settings::passed_over`]), where one was.
+    pub fn passed_over_for(used: &std::path::Path) -> Option<std::path::PathBuf> {
+        Docker::looking_here(|window, places| settings::passed_over(window, places, used))
+    }
+
+    /// What `look` finds with this process's `DOCKER_HOST` and the places its sockets are.
+    fn looking_here<T>(look: impl FnOnce(Option<&str>, &settings::Places<'_>) -> T) -> T {
         let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
         let docker_host = crate::envvar::var("DOCKER_HOST");
         let tmp = crate::envvar::var_os("TMPDIR").map(std::path::PathBuf::from);
         let runtime = crate::envvar::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
-        settings::engine_on_this_machine(
+        look(
             docker_host.as_deref(),
             &settings::Places {
                 home: home.as_deref(),
@@ -3768,6 +3957,9 @@ impl Docker {
         match ran {
             Ok(_) => {
                 step.done();
+                if let Some(config_root) = &self.pulls_recorded_in {
+                    crate::pulledimages::note_pulled(config_root, self, image);
+                }
                 Ok(())
             }
             Err(Failed::Late(_)) => {
@@ -3872,9 +4064,9 @@ impl Docker {
         self.make_for(runner, None)
     }
 
-    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
-    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
-        self.check_daemon()?;
+    /// **Why no runner can be made under `runner`'s name**: a volume of its home's name, or a
+    /// container of its own, is there. `None` where neither is.
+    pub fn name_taken(&self, runner: &Runner) -> Result<Option<String>, Refused> {
         let volume = runner.volume();
         let listed = self.read(
             &[
@@ -3887,13 +4079,11 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if listed.lines().any(|line| line.trim() == volume) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a volume named {volume} is already there, and a runner's home is a volume made \
                  for it alone; remove that volume, or name the runner otherwise"
             )));
         }
-        // Nor where a container of its name is: one a run that failed can leave is then
-        // this runner's alone, and removed with its volume.
         let container = runner.container();
         let named = self.read(
             &[
@@ -3908,11 +4098,23 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if named.lines().any(|line| line.trim() == container) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a container named {container} is already there; remove it, or name the runner \
                  otherwise"
             )));
         }
+        Ok(None)
+    }
+
+    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
+    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
+        self.check_daemon()?;
+        // What a run that fails leaves under this name is then this runner's alone, and is
+        // removed with the refusal.
+        if let Some(why) = self.name_taken(runner)? {
+            return Err(refused(why));
+        }
+        let (volume, container) = (runner.volume(), runner.container());
         // Docker makes the container and its volume before it starts it, so a run that fails
         // can leave both: they are removed with the refusal.
         // The runner's seccomp profile, in the run's own folder, read by `docker` as it runs.
@@ -4635,12 +4837,12 @@ impl Docker {
     /// **The disk each volume on this engine holds, by its name** (#3493, [`homes_held`]): read
     /// by `docker system df -v`, which only reads, so no container is started by it, a
     /// suspended runner's included; held to its time as every read is ([`READS_WITHIN`]).
-    pub fn homes_held(&self) -> Result<std::collections::BTreeMap<String, u64>, Refused> {
+    pub fn homes_held(&self) -> Result<std::collections::BTreeMap<String, Option<u64>>, Refused> {
         let printed = self.read(
             &["system".into(), "df".into(), "--verbose".into()],
             MOST_INSPECTED,
         )?;
-        Ok(homes_held(&printed))
+        homes_held(&printed)
     }
 
     /// **Whether `made`'s container was removed outside purlis** (#4149): Docker lists no
@@ -4851,7 +5053,16 @@ impl Docker {
     /// **Whether an engine answers this `docker` at all** (#4478): a listing Docker and Podman
     /// both answer, and fail where nothing is behind them. It changes nothing.
     pub fn answers(&self) -> Result<(), Refused> {
-        self.read(
+        self.answers_or_why().map_err(|why| match why {
+            Unanswering::NotRun(why) | Unanswering::Ran(why) => why,
+        })
+    }
+
+    /// [`Docker::answers`], saying apart a `docker` purlis did not run.
+    pub fn answers_or_why(&self) -> Result<(), Unanswering> {
+        let prepared = self.prepared().map_err(Unanswering::NotRun)?;
+        self.ran_prepared(
+            &prepared,
             &[
                 "container".into(),
                 "ls".into(),
@@ -4860,9 +5071,12 @@ impl Docker {
                 "--filter".into(),
                 "id=0".into(),
             ],
+            None,
             MOST_INSPECTED,
+            Some(&self.reads_within),
         )
         .map(|_| ())
+        .map_err(|why| Unanswering::Ran(why.into()))
     }
 
     /// **Which engine this `docker` reaches** (#4166), by the id `docker info` prints for it.
@@ -5025,6 +5239,9 @@ impl Docker {
         }
         let engine = read.engine?;
         checked_on(inspected, made, engine, false)?;
+        let image = inspected.pointer("/0/Image");
+        // No clearing of its home runs from here until the runner does (#10754).
+        let held = self.held_for_a_start(made, image.and_then(serde_json::Value::as_str))?;
         let volume = read.volume;
         let id = made.container.as_str().to_owned();
         {
@@ -5032,7 +5249,9 @@ impl Docker {
                 purlis_session_protocol::steps::Name::RunnerStart,
             )
             .under(purlis_session_protocol::steps::Name::ContainerCheck);
-            started.ended(self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED))?;
+            let ran = self.run(&["start".to_owned(), id.clone()], None, MOST_INSPECTED);
+            self.runs_now(made, held, ran.is_ok());
+            started.ended(ran)?;
         }
         // Started here and not as it was made once it runs: it is stopped again, and not linked.
         let after = self.read_for_check(made, Some(engine), Some(volume));
@@ -5161,6 +5380,8 @@ impl Docker {
                 format!("{container}-copy"),
                 format!("{container}-read"),
                 format!("{container}-seed"),
+                format!("{container}-carry"),
+                clearing::clear_container_of(&volume),
             ],
         )?;
         self.remove_home_volume_if_free(&container, &volume, &mut removed)?;
@@ -5188,6 +5409,7 @@ impl Docker {
                 format!("{container}-copy"),
                 format!("{container}-read"),
                 format!("{container}-seed"),
+                format!("{container}-carry"),
             ],
             Some(owned),
         )?;
@@ -5414,6 +5636,21 @@ impl Docker {
         )
     }
 
+    /// **[`Docker::bring_back`], for a look** (#10753), which runs it outside the runners lock.
+    pub fn carry_conversations(
+        &self,
+        from: &Made,
+        to: &Made,
+        desktop: &str,
+    ) -> Result<Conversations, Refused> {
+        self.ran_conversations(
+            &to.carry_conversations_args(from, desktop),
+            from.runner.name(),
+            &from.carry_container(),
+            desktop,
+        )
+    }
+
     /// Runs `args`, the container `container` labelled for runner `name`
     /// ([`Made::conversations_args`]), for at most [`CONVERSATIONS_WITHIN`], one a run before left
     /// going first, as [`Docker::copy_profiles`] does.
@@ -5494,6 +5731,8 @@ impl Docker {
             &format!("runner {}'s container {id}", made.runner.name()),
             &format!("docker container rm --force {id}"),
         );
+        // A clearing of its home still mounts it (#10754).
+        self.clearing_stopped(made);
         let volume = made.runner.volume();
         let volume_gone = self.removed_or_gone(
             &["volume", "rm", "--force", &volume],

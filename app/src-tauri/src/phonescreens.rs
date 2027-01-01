@@ -83,7 +83,8 @@ const PAGE: usize = 50;
 
 /// The terminal of a chat a phone watches, or reads the history of.
 pub(crate) trait Terminal {
-    /// Why nothing of it is shown now: none where it may be.
+    /// Why nothing of it is shown now: none where it may be. Final, but for a chat from before what the
+    /// masks know, which the person may let phones be shown while one watches.
     fn why_not(&self) -> Option<PhoneScreen>;
     /// The size it was last given.
     fn size(&self) -> Size;
@@ -110,10 +111,23 @@ impl Terminal for OfAChat<'_> {
         if !held.is_the_chat_a_phone_saw(self.chat, self.program) {
             return Some(PhoneScreen::Gone {});
         }
-        crate::phonereads::not_read(held.chats(), self.chat, self.run).map(|read| match read {
-            PhoneRead::Gone {} => PhoneScreen::Gone {},
-            _ => PhoneScreen::OpenOnYourComputer {},
-        })
+        match crate::phonereads::not_read(held.chats(), self.chat, self.run) {
+            Some(PhoneRead::Gone {}) => Some(PhoneScreen::Gone {}),
+            Some(PhoneRead::OpenOnYourComputer { from_before, waits }) => {
+                Some(PhoneScreen::OpenOnYourComputer { from_before, waits })
+            }
+            Some(_) => Some(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            }),
+            // A screen holds what was drawn before purlis started too.
+            None => crate::phonereads::held_back(held.chats(), self.chat).map(|from_before| {
+                PhoneScreen::OpenOnYourComputer {
+                    from_before,
+                    waits: false,
+                }
+            }),
+        }
     }
 
     fn size(&self) -> Size {
@@ -316,6 +330,15 @@ impl Following {
         }
     }
 
+    /// Waits until the chat is looked at again, and says whether the watch was stopped meanwhile.
+    fn rests(&self) -> bool {
+        self.woken
+            .wait_timeout_while(self.drawn(), LOOKS_AGAIN, |drawn| !drawn.stopped)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .stopped
+    }
+
     fn is_whole(&self) -> bool {
         self.drawn().whole
     }
@@ -368,7 +391,10 @@ pub(crate) fn shows(
         });
     }));
     if failed || ended.is_err() {
-        send(PhoneScreen::OpenOnYourComputer {});
+        send(PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        });
     }
 }
 
@@ -413,15 +439,41 @@ fn follow_masked_by(
     let mut not_before: Option<Instant> = None;
     let mut asked = Instant::now();
     loop {
-        if let Some(why) = terminal.why_not() {
-            send(why);
-            break;
+        let why_not = terminal.why_not();
+        let may_come = matches!(
+            why_not,
+            Some(
+                PhoneScreen::OpenOnYourComputer {
+                    from_before: true,
+                    ..
+                } | PhoneScreen::OpenOnYourComputer { waits: true, .. }
+            )
+        );
+        if let Some(why) = why_not {
+            if shown.as_ref() != Some(&why) {
+                if !send(why.clone()) {
+                    break;
+                }
+                asked = Instant::now();
+                shown = Some(why);
+            }
+            if !may_come {
+                break;
+            }
         }
         if asked.elapsed() >= ASKS_AGAIN {
             if !send(PhoneScreen::Unchanged {}) {
                 break;
             }
             asked = Instant::now();
+        }
+        // The home may be heard, or the person let phones be shown the chat, at any moment: the watch goes on.
+        if may_come {
+            drop(view.take());
+            if following.rests() {
+                break;
+            }
+            continue;
         }
         // A view is told of no resize: another is opened, drawn for the size it has now.
         if view
@@ -434,7 +486,10 @@ fn follow_masked_by(
                 .map(|view| Open { terminal, view });
         }
         let Some(Open { view: open, .. }) = &view else {
-            send(PhoneScreen::OpenOnYourComputer {});
+            send(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            });
             break;
         };
         let screen = match following.waits(not_before, ROWS_ABOVE) {
@@ -445,13 +500,20 @@ fn follow_masked_by(
             }
             Woke::Grid(grid, learned) => {
                 let began = Instant::now();
-                let screen = settled(|| mask(grid.clone(), learned))
-                    .unwrap_or(PhoneScreen::OpenOnYourComputer {});
+                let screen = settled(|| mask(grid.clone(), learned)).unwrap_or(
+                    PhoneScreen::OpenOnYourComputer {
+                        from_before: false,
+                        waits: false,
+                    },
+                );
                 not_before = Some(Instant::now() + began.elapsed() * RESTS_FOR);
                 screen
             }
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
-                PhoneScreen::OpenOnYourComputer {}
+                PhoneScreen::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false,
+                }
             }
             Woke::Nothing => continue,
         };
@@ -492,7 +554,10 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
                 .map(|(row, column)| PhoneCursor { row, column }),
             learned,
         },
-        Screen::Withheld => PhoneScreen::OpenOnYourComputer {},
+        Screen::Withheld => PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits: false,
+        },
         Screen::TooLarge => PhoneScreen::TooLarge {},
     }
 }
@@ -1001,7 +1066,13 @@ mod tests {
                 masked(grid, learned)
             },
         );
-        assert_eq!(sent, Some(PhoneScreen::OpenOnYourComputer {}));
+        assert_eq!(
+            sent,
+            Some(PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            })
+        );
         assert_eq!(looked, MASKED_AT_MOST);
     }
 
@@ -1029,7 +1100,13 @@ mod tests {
         let sent = sent_by(Took::Failed, |send| follow(&terminal, &following, send));
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert!(matches!(sent[0], PhoneScreen::Shown { .. }));
-        assert_eq!(sent[1], PhoneScreen::OpenOnYourComputer {});
+        assert_eq!(
+            sent[1],
+            PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        );
 
         let sent = sent_by(Took::Watched, |send| {
             follow_masked_by(
@@ -1039,7 +1116,13 @@ mod tests {
                 &mut |_, _| panic!("made up by a test"),
             );
         });
-        assert_eq!(sent, [PhoneScreen::OpenOnYourComputer {}]);
+        assert_eq!(
+            sent,
+            [PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }]
+        );
         assert!(terminal.wrote().views.is_empty(), "no view is left open");
     }
 
@@ -1196,6 +1279,59 @@ mod tests {
     }
 
     #[test]
+    fn the_screen_of_a_chat_from_before_comes_once_the_person_lets_phones_be_shown_it() {
+        let from_before = PhoneScreen::OpenOnYourComputer {
+            from_before: true,
+            waits: false,
+        };
+        let terminal = Fake::default();
+        terminal.writes("a line");
+        terminal.wrote().why_not = Some(from_before.clone());
+        let mut phone = Phone::watches(terminal);
+        assert_eq!(phone.next(), from_before);
+        std::thread::sleep(LOOKS_AGAIN * 3);
+        assert!(phone.sent.try_recv().is_err(), "it is said once");
+        assert_eq!(phone.terminal.wrote().opened, 0, "nothing of it is read");
+
+        phone.terminal.wrote().why_not = None;
+
+        assert_eq!(phone.rows(), ["a line"]);
+        // And it is taken away again where more becomes unknown.
+        phone.terminal.wrote().why_not = Some(from_before.clone());
+        assert_eq!(phone.next(), from_before);
+        phone.following.stop();
+        phone.ended();
+        assert!(phone.terminal.wrote().views.is_empty());
+    }
+
+    /// #10619: the watch goes on while the chat waits for the home, and ends as the wait becomes a refusal.
+    #[test]
+    fn the_screen_of_a_chat_that_waits_comes_by_itself_and_a_refusal_after_it_is_said() {
+        let kept = |waits| PhoneScreen::OpenOnYourComputer {
+            from_before: false,
+            waits,
+        };
+        let terminal = Fake::default();
+        terminal.writes("a line");
+        terminal.wrote().why_not = Some(kept(true));
+        let mut phone = Phone::watches(terminal);
+        assert_eq!(phone.next(), kept(true));
+        std::thread::sleep(LOOKS_AGAIN * 3);
+        assert!(phone.sent.try_recv().is_err(), "it is said once");
+        assert_eq!(phone.terminal.wrote().opened, 0, "nothing of it is read");
+
+        phone.terminal.wrote().why_not = None;
+
+        assert_eq!(phone.rows(), ["a line"]);
+        phone.terminal.wrote().why_not = Some(kept(true));
+        assert_eq!(phone.next(), kept(true));
+        phone.terminal.wrote().why_not = Some(kept(false));
+        assert_eq!(phone.next(), kept(false));
+        phone.ended();
+        assert!(phone.terminal.wrote().views.is_empty());
+    }
+
+    #[test]
     fn a_watch_that_is_stopped_closes_its_view() {
         let mut phone = Phone::watches(Fake::default());
         phone.next();
@@ -1215,7 +1351,13 @@ mod tests {
 
         let phone = Phone::watches(terminal);
 
-        assert_eq!(phone.next(), PhoneScreen::OpenOnYourComputer {});
+        assert_eq!(
+            phone.next(),
+            PhoneScreen::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
+        );
     }
 
     /// `count` rows of history over a screen of four, the last of them `last`.

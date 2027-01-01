@@ -7,10 +7,10 @@
  * browser (`Button.stories.tsx`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { drawnWith } from "../../cascade.testkit";
 import { Menu, MenuItem, MenuTrigger, MenuWords } from "../menu/Menu";
 import { PopoverDialog, PopoverTrigger } from "../popover/Popover";
@@ -22,6 +22,8 @@ import {
   ButtonRow,
   IconButton,
   ToggleButton,
+  SHOWN_AFTER_MS,
+  WORKING,
   type ButtonVariant,
 } from "./Button";
 
@@ -794,5 +796,297 @@ describe("a button drawn inline", () => {
       </Button>
     );
     expect([plain, primary, ghost]).toHaveLength(3);
+  });
+});
+
+/**
+ * **A button at work** (#10789): a press is seen at once, on the button pressed, which keeps its
+ * size and the focus and takes no second press.
+ */
+describe("a button at work", () => {
+  /** A press that ends when it is told to. */
+  function slow() {
+    let end: () => void = () => undefined;
+    const press = vi.fn(
+      () =>
+        new Promise<void>((done) => {
+          end = done;
+        }),
+    );
+    return { press, end: () => end() };
+  }
+
+  it("is pending while the promise its press returned is out, and takes no second press", async () => {
+    const user = userEvent.setup();
+    const { press, end } = slow();
+    render(<Button onPress={press}>Save</Button>);
+    const button = screen.getByRole("button");
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("aria-busy", "true");
+    await waitFor(() => expect(button.querySelector(".spinning")).not.toBeNull());
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveFocus();
+    await user.click(button);
+    await user.keyboard("{Enter} ");
+    expect(press).toHaveBeenCalledTimes(1);
+    await act(async () => end());
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(button.querySelector(".spinning")).toBeNull();
+    await user.click(button);
+    expect(press).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds a press at once, and shows and says it only once it has lasted (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const pressed = vi.fn();
+      const save = (pending: boolean) => (
+        <Button onPress={pressed} pending={pending} pendingSays="Saving…">
+          Save
+        </Button>
+      );
+      const { rerender } = render(save(false));
+      const button = screen.getByRole("button");
+      rerender(save(true));
+      // Held, and drawn as it was: neither faded nor turning.
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAttribute("aria-busy", "true");
+      expect(button).not.toHaveAttribute("data-disabled");
+      expect(button.querySelector(".spinning")).toBeNull();
+      expect(button).toHaveAccessibleName("Save");
+      fireEvent.click(button);
+      expect(pressed).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS - 1));
+      expect(button).toHaveAccessibleName("Save");
+      act(() => void vi.advanceTimersByTime(1));
+      expect(button).toHaveAccessibleName("Saving…");
+      expect(button.querySelector(".spinning")).not.toBeNull();
+      // Over, it is itself again, and the next press waits anew.
+      rerender(save(false));
+      expect(button).toHaveAccessibleName("Save");
+      rerender(save(true));
+      expect(button).toHaveAccessibleName("Save");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows nothing of a press over before it has lasted, however long after (#10789)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { press, end } = slow();
+      render(
+        <Button onPress={press} pendingSays="Saving…">
+          Save
+        </Button>,
+      );
+      const button = screen.getByRole("button");
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-busy", "true");
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS - 1));
+      await act(async () => end());
+      const shown: boolean[] = [];
+      const seen = () => shown.push(button.querySelector(".spinning") !== null);
+      const watch = new MutationObserver(seen);
+      watch.observe(button, { childList: true, subtree: true, attributes: true });
+      await act(async () => void vi.advanceTimersByTime(SHOWN_AFTER_MS * 10));
+      watch.disconnect();
+      seen();
+      expect(shown).not.toContain(true);
+      expect(button).toHaveAccessibleName("Save");
+      expect(button).not.toHaveAttribute("aria-busy");
+      expect(button).not.toHaveAttribute("aria-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays drawn under the pointer while its press is held, so a fast one never flashes (#10789)", async () => {
+    const { press, end } = slow();
+    render(<Button onPress={press}>Save</Button>);
+    const button = screen.getByRole("button");
+    await userEvent.hover(button);
+    expect(button).toHaveAttribute("data-hovered");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("data-held");
+    expect(button).toHaveAttribute("data-hovered");
+    // Once it turns, it is no longer drawn as one to press.
+    await waitFor(() => expect(button.querySelector(".spinning")).not.toBeNull());
+    expect(button).not.toHaveAttribute("data-hovered");
+    await act(async () => end());
+  });
+
+  it("fades the buttons beside it no sooner than it turns, though they are off at once (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const pressed = vi.fn();
+      const beside = (busy: boolean) => (
+        <Button unavailable={busy} onPress={pressed}>
+          Cancel
+        </Button>
+      );
+      const { rerender } = render(beside(false));
+      const button = screen.getByRole("button");
+      rerender(beside(true));
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).not.toHaveAttribute("data-disabled");
+      fireEvent.click(button);
+      expect(pressed).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS));
+      expect(button).toHaveAttribute("data-disabled", "true");
+      rerender(beside(false));
+      expect(button).not.toHaveAttribute("data-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says its work after a name of its own, once it is shown (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const remove = (pending: boolean) => (
+        <Button aria-label="Remove pool builds" pending={pending} pendingSays="Removing pool…">
+          Remove pool…
+        </Button>
+      );
+      const { rerender } = render(remove(false));
+      const button = screen.getByRole("button");
+      rerender(remove(true));
+      expect(button).toHaveAccessibleName("Remove pool builds");
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS));
+      expect(button).toHaveAccessibleName("Remove pool builds Removing pool…");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends its form once, though Enter is pressed again in a field before it turns (#10789)", async () => {
+    const sent = vi.fn();
+    function Add() {
+      const [sending, setSending] = useState(false);
+      return (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            sent();
+            setSending(true);
+          }}
+        >
+          <input aria-label="Name" />
+          <Button type="submit" pending={sending}>
+            Add
+          </Button>
+        </form>
+      );
+    }
+    render(<Add />);
+    await userEvent.type(screen.getByRole("textbox"), "x{Enter}{Enter}");
+    expect(screen.getByRole("button")).toHaveAttribute("data-held");
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
+  it("is drawn in its own colours, not faded as an unavailable one is", async () => {
+    render(
+      <>
+        <Button variant="primary" pending pendingSays="Pushing…">
+          Push the branch
+        </Button>
+        <Button unavailable>Cancel</Button>
+      </>,
+    );
+    const work = screen.getByRole("button", { name: "Pushing…" });
+    await userEvent.hover(work);
+    expect(work).toHaveAttribute("aria-disabled", "true");
+    expect(work).not.toHaveAttribute("data-disabled");
+    expect(work).not.toHaveAttribute("data-hovered");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("data-disabled", "true");
+  });
+
+  it("is not pending after a press that returns nothing", async () => {
+    render(<Button onPress={() => undefined}>Save</Button>);
+    await userEvent.click(screen.getByRole("button"));
+    expect(screen.getByRole("button")).not.toHaveAttribute("aria-busy");
+  });
+
+  it("is pending while its owner says so, and says that it works", async () => {
+    const pressed = vi.fn();
+    const { rerender } = render(<Button onPress={pressed}>Save</Button>);
+    rerender(
+      <Button onPress={pressed} pending>
+        Save
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: /^Save/ });
+    expect(button).toHaveTextContent(/^Save$/);
+    expect(await within(button).findByRole("progressbar", { name: WORKING })).toBeTruthy();
+    fireEvent.click(button);
+    expect(pressed).not.toHaveBeenCalled();
+  });
+
+  it("says what is under way in its own words, and is never named by the words it keeps room for", async () => {
+    const { rerender } = render(<Button pendingSays="Pushing…">Push the branch</Button>);
+    const button = screen.getByRole("button", { name: "Push the branch" });
+    expect(button).toHaveTextContent(/^Push the branch$/);
+    // The room of the other words is there both ways, so its size is one.
+    expect(button.querySelector('[data-text="Pushing…"]')).not.toBeNull();
+    rerender(
+      <Button pendingSays="Pushing…" pending>
+        Push the branch
+      </Button>,
+    );
+    await waitFor(() => expect(button).toHaveAccessibleName("Pushing…"));
+    expect(button).toHaveTextContent(/^Pushing…$/);
+    expect(button.querySelector('[data-text="Push the branch"]')).not.toBeNull();
+  });
+
+  it("draws the mark in its icon's place, a grant's lock and an icon button's icon included", () => {
+    render(
+      <>
+        <Button icon={<svg data-testid="own" />} pending>
+          Save
+        </Button>
+        <Button variant="grants" pending>
+          Allow
+        </Button>
+        <IconButton icon={<svg data-testid="own" />} aria-label="Send" pending />
+      </>,
+    );
+    expect(screen.queryByTestId("own")).toBeNull();
+    for (const button of screen.getAllByRole("button")) {
+      expect(button.querySelectorAll('[data-part="icon"]')).toHaveLength(1);
+      expect(button.querySelector(".spinning")).not.toBeNull();
+    }
+    expect(screen.getByRole("button", { name: `Send ${WORKING}` })).toBeTruthy();
+  });
+
+  it("stays its form's submit button, and sends nothing", async () => {
+    const sent = vi.fn((event: FormEvent) => event.preventDefault());
+    render(
+      <form onSubmit={sent}>
+        <input aria-label="Name" />
+        <Button type="submit" pending>
+          Add
+        </Button>
+      </form>,
+    );
+    expect(screen.getByRole("button")).toHaveAttribute("type", "submit");
+    await userEvent.type(screen.getByRole("textbox"), "x{Enter}");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("beside it, an unavailable button keeps the focus, takes no press and does not say it works", async () => {
+    const pressed = vi.fn();
+    render(
+      <Button unavailable onPress={pressed}>
+        Don&apos;t
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Don't" });
+    await userEvent.click(button);
+    expect(pressed).not.toHaveBeenCalled();
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).not.toHaveAttribute("aria-busy");
   });
 });

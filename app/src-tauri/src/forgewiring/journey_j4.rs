@@ -146,6 +146,15 @@ impl Recorded for OneRepo {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
+    fn standing(
+        &self,
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        open: &[purlis_core::reopen::Chat],
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        self.record.standing(project, chat, head, open)
+    }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
         self.record.own_branches(project, chat, host, repo_id)
     }
@@ -261,6 +270,11 @@ impl HeldSinks for GateOverFake {
             parent: self.parent.clone(),
             cache_parent: Some(self.cache_parent.clone()),
         }))
+    }
+
+    /// The journey's window holds no chats, so no vouch counts in it.
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        None
     }
 }
 

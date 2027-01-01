@@ -16,14 +16,17 @@
 //!   follows the same kind of image ([`follows`], #9610): a pool that builds code follows the
 //!   dev-lane image, and where the release names none it stays on its own, its row saying so;
 //! - **each draining runner with no chat left is removed** ([`purlis_core::pools::drain`]),
-//!   unpaired first over a link of its own. **One found stopped has its home read first**, without
-//!   starting it ([`purlis_core::pools::held_for_its_conversations`], #4633): one whose home holds
-//!   a chat's conversation is held for the person, and one whose home holds none is woken, checked
+//!   unpaired first over a link of its own. **Its home is read first**, by a container that mounts
+//!   it read-only, and the conversations it holds are copied to the pool's runner
+//!   ([`purlis_core::pools::carry_conversations`], #10753): one whose home holds a conversation
+//!   that could not be carried is held for the person, and tried again at a later look. One found stopped with none left is woken, checked
 //!   as a running one is and drained, its sign-ins carried and its home removed (#10093, ruled
 //!   2026-12-21). One that stopped during its drain and was started again since is held
 //!   ([`purlis_core::pools::DrainLook::Held`]). One woken that does not answer, or one removed
 //!   outside purlis whose home holds no conversation, stays unchecked until it runs again or the
 //!   person lets it go ([`NotChecked`]);
+//! - **each runner image this desktop pulled that nothing uses any more is removed**
+//!   ([`unused_images_removed`], #10755);
 //! - **a pool of a team's own image is never moved**: its row says its runner is behind
 //!   (`crate::dockerpools::docker_pool_version`).
 //!
@@ -33,7 +36,7 @@
 #[cfg(unix)]
 use purlis_core::dockerpool::Image;
 #[cfg(unix)]
-use purlis_core::pools::DrainLook;
+use purlis_core::pools::{Carry, DrainLook};
 #[cfg(unix)]
 use purlis_core::runnerimage::Kind;
 #[cfg(unix)]
@@ -86,7 +89,7 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
         return;
     }
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window_background(
+    let drains = crate::off_the_window_background(
         "drained_runners_removed",
         "removing runners that have drained",
         move || {
@@ -99,9 +102,10 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
                 &crate::runnerlinks::repos_held_on,
             ))
         },
-    )
-    .await;
-    links_to_gone_runners_end(app, config);
+    );
+    let links_end = || links_to_gone_runners_end(app, config);
+    let (done, _clearing) =
+        homes_cleared_after(drains, links_end, config, Stopped::Draining, Machine::here).await;
     match done {
         Ok(said) => {
             for line in said {
@@ -117,15 +121,21 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
 async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
     // Machines without Docker first (#10269): they follow the release's own binary, not its image.
     crate::nativefollow::look(app, config).await;
-    // Nothing to do on a machine that keeps no pool, and nothing is asked of the network.
-    if purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
-        && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty())
+    // Nothing to do on a machine that keeps no pool, but for an image its last one left (#10755),
+    // and nothing is asked of the network.
+    let keeps_none = purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
+        && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty());
+    if keeps_none && purlis_core::pulledimages::unused_engines(config).is_ok_and(|on| on.is_empty())
     {
         return;
     }
-    let named = release_images(app).await;
+    let named = if keeps_none {
+        None
+    } else {
+        release_images(app).await
+    };
     let looked_in = config.to_path_buf();
-    let done = crate::off_the_window_background(
+    let moves = crate::off_the_window_background(
         "pools_moved_to_this_version",
         "moving pools to this version",
         move || {
@@ -144,8 +154,10 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
             ));
             Ok::<_, String>(said)
         },
-    )
-    .await;
+    );
+    let links_end = || links_to_gone_runners_end(app, config);
+    let (done, _clearing) =
+        homes_cleared_after(moves, links_end, config, Stopped::Every, Machine::here).await;
     match done {
         Ok(said) => {
             for line in said {
@@ -154,7 +166,68 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
         }
         Err(why) => tracing::warn!("purlis: the pools could not be moved to this version: {why}"),
     }
-    links_to_gone_runners_end(app, config);
+}
+
+/// What the clearing of stopped runners' homes is called where it fails.
+#[cfg(unix)]
+const CLEARING_HOMES: &str = "clearing stopped runners' build outputs";
+
+/// **Awaits a look's own work, ends the links it left to runners gone, and only then starts
+/// clearing the stopped runners' homes** ([`stopped_homes_cleared`], #10754), which no look waits
+/// for: one home may take ten minutes. At most one clearing goes at a time, so a look that finds
+/// one going starts none. Answers what the work said, and the clearing it started.
+#[cfg(unix)]
+async fn homes_cleared_after<T>(
+    work: impl Future<Output = T>,
+    links_end: impl FnOnce(),
+    config: &std::path::Path,
+    which: Stopped,
+    here: impl FnOnce(&std::path::Path) -> Result<Machine, String> + Send + 'static,
+) -> (T, Option<tauri::async_runtime::JoinHandle<()>>) {
+    let done = work.await;
+    links_end();
+    let Some(going) = Going::claimed() else {
+        return (done, None);
+    };
+    let config = config.to_path_buf();
+    let clearing = tauri::async_runtime::spawn(async move {
+        let cleared =
+            crate::off_the_window_background("stopped_homes_cleared", CLEARING_HOMES, move || {
+                let _going = going;
+                Ok(stopped_homes_cleared(&here(&config)?, which))
+            })
+            .await;
+        match cleared {
+            Ok(said) => {
+                for line in said {
+                    tracing::warn!("purlis: {line}");
+                }
+            }
+            Err(why) => tracing::warn!("purlis: no stopped runner's home was cleared: {why}"),
+        }
+    });
+    (done, Some(clearing))
+}
+
+/// The one clearing of homes that may go at a time, let go of as it is dropped.
+#[cfg(unix)]
+struct Going;
+
+#[cfg(unix)]
+static GOING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+impl Going {
+    fn claimed() -> Option<Going> {
+        (!GOING.swap(true, std::sync::atomic::Ordering::SeqCst)).then_some(Going)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Going {
+    fn drop(&mut self) {
+        GOING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// The window's links to a runner kept no more end, so its chats say they ended (#4168).
@@ -428,6 +501,7 @@ pub fn forget_waiting_on(config: &std::path::Path, pool: &str, runner: &str) {
     let at = (config.to_path_buf(), pool.to_owned(), runner.to_owned());
     lock_waiting().remove(&at);
     lock_left().remove(&at);
+    lock_not_carried().remove(&at);
 }
 
 /// **What pool `pool`'s draining runners waited on is let go of** (#2865): the pool is removed,
@@ -437,6 +511,7 @@ pub fn forget_waiting(config: &std::path::Path, pool: &str) {
     crate::poolchange::forget(config, pool);
     lock_waiting().retain(|(home, of, _), _| !(home == config && of == pool));
     lock_left().retain(|(home, of, _), _| !(home == config && of == pool));
+    lock_not_carried().retain(|(home, of, _), _| !(home == config && of == pool));
 }
 
 /// **What pool `pool`'s draining runners hold that no fetch brings here, as the last look found
@@ -500,10 +575,18 @@ pub fn let_go(
     chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
     left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
-    let kept = purlis_core::runners::named(&machine.config, runner)
-        .map_err(|why| why.to_string())?
-        .filter(|kept| kept.draining)
-        .ok_or_else(|| format!("Runner {runner} is not draining on this machine, so it stays."))?;
+    let draining = || {
+        purlis_core::runners::named(&machine.config, runner)
+            .map_err(|why| why.to_string())?
+            .filter(|kept| kept.draining)
+            .ok_or_else(|| format!("Runner {runner} is not draining on this machine, so it stays."))
+    };
+    // In its turn, as a look takes it: a look may be copying from the home this removes.
+    let turn = turn_with(&machine.config, draining()?.pool(), runner);
+    let _turn = turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kept = draining()?;
     if kept.held {
         return Err(format!(
             "Runner {runner} is kept with its chats' conversations: bring them back or discard \
@@ -527,57 +610,321 @@ pub fn let_go(
         return let_go_unasked(machine, &kept, unasked, shown);
     }
     let to = ToARunner::of_kept(machine, &kept)?;
-    // What runs there now would go with it.
-    match chats_on(&to) {
-        Ok(0) => {}
-        Ok(chats) => {
-            return Err(format!(
-                "{} still {} on runner {runner}, so it stays until {} end.",
-                purlis_core::counts::counted(chats, "chat", "chats"),
-                if chats == 1 { "runs" } else { "run" },
-                if chats == 1 { "it" } else { "they" },
-            ));
-        }
-        Err(why) => {
-            return Err(format!(
-                "Runner {runner} did not say whether a chat runs on it, so it stays: {why}"
-            ));
-        }
-    }
-    // **What a fetch would still bring is not let go** (#5393): the ask named none of it.
-    let owed = purlis_core::pools::work_owed_from(&machine.config, kept.pool(), kept.name())?;
-    if !owed.is_empty() {
-        let into: Vec<String> = owed
-            .iter()
-            .map(|owing| owing.plane.display().to_string())
-            .collect();
-        return Err(format!(
-            "Runner {runner} still has work to bring back into {}, so it stays until that is \
-             fetched.",
-            into.join(", ")
-        ));
-    }
-    // **Only what the person was shown goes**: what it holds now is asked again, and anything
-    // more than the ask named keeps it, said in Devices at its next read.
-    let now = left_on(&to).map_err(|why| {
-        format!("Runner {runner} did not say what it holds now, so it stays: {why}")
-    })?;
-    let more = now
-        .iter()
-        .any(|one| !shown.contains(&crate::devices::shown_safely(one)));
-    lock_left().insert(at, Left::Found(now));
-    if more {
-        return Err(format!(
-            "Runner {runner} now holds work you were not shown, so it stays. Look at what it \
-             holds in Devices and let it go again."
-        ));
-    }
+    runs_no_chat(&to, runner, chats_on)?;
+    owes_no_fetch(machine, &kept)?;
+    holds_only_what_was_shown(&to, at, shown, left_on)?;
     let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
     let docker = machine.for_pool(kept.pool())?.docker;
+    // **Nor do its chats' conversations go with that work** (#10737): the ask named none, so it is
+    // held for them, and bringing them back or discarding them is asked on its own.
+    // Those that can be carried are, first (#10753).
+    match carry(machine, &kept, By::Person { hold: true }, chats_on) {
+        Ok(Carry::All { .. }) => {}
+        Ok(Carry::Kept(_)) => {
+            lock_left().remove(&at_of(machine, &kept));
+            return Err(format!(
+                "Runner {runner} also holds its chats' conversations, so it stays: bring them \
+                 back or discard them, and it goes with the work you let go."
+            ));
+        }
+        Ok(Carry::Waits(why)) => return Err(format!("Runner {runner} stays: {why}")),
+        Err(why) => {
+            return Err(format!(
+                "purlis could not read or carry runner {runner}'s chats' conversations, so it \
+                 stays: {why}"
+            ));
+        }
+    }
     let removed = purlis_core::pools::drain(&machine.config, &docker, kept.name(), Some(&unpair))
         .map_err(|why| why.to_string())?;
     forget_waiting_on(&machine.config, kept.pool(), kept.name());
+    unused_images_go(&machine.config, &docker);
     removed.left().map_or(Ok(()), Err)
+}
+
+/// Refuses where a chat runs on `runner` now, which would go with it, or it did not say.
+#[cfg(unix)]
+fn runs_no_chat(
+    to: &ToARunner,
+    runner: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+) -> Result<(), String> {
+    match chats_on(to) {
+        Ok(0) => Ok(()),
+        Ok(chats) => Err(format!(
+            "{} still {} on runner {runner}, so it stays until {} end.",
+            purlis_core::counts::counted(chats, "chat", "chats"),
+            if chats == 1 { "runs" } else { "run" },
+            if chats == 1 { "it" } else { "they" },
+        )),
+        Err(why) => Err(format!(
+            "Runner {runner} did not say whether a chat runs on it, so it stays: {why}"
+        )),
+    }
+}
+
+/// **What a fetch would still bring from `kept` is not let go** (#5393): the ask names none of it.
+#[cfg(unix)]
+fn owes_no_fetch(machine: &Machine, kept: &purlis_core::runners::Kept) -> Result<(), String> {
+    let owed = purlis_core::pools::work_owed_from(&machine.config, kept.pool(), kept.name())?;
+    if owed.is_empty() {
+        return Ok(());
+    }
+    let into: Vec<String> = owed
+        .iter()
+        .map(|owing| owing.plane.display().to_string())
+        .collect();
+    Err(format!(
+        "Runner {} still has work to bring back into {}, so it stays until that is fetched.",
+        kept.name(),
+        into.join(", ")
+    ))
+}
+
+/// **Only what the person was `shown` goes**: what the runner `at` holds now is asked again, and
+/// anything more than the ask named keeps it, said in the window at its next read.
+#[cfg(unix)]
+fn holds_only_what_was_shown(
+    to: &ToARunner,
+    at: Waiting,
+    shown: &[String],
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+) -> Result<(), String> {
+    let runner = at.2.clone();
+    let now = left_on(to).map_err(|why| {
+        format!("Runner {runner} did not say what it holds now, so it stays: {why}")
+    })?;
+    let more = not_all_shown(&now, shown);
+    lock_left().insert(at, Left::Found(now));
+    if more {
+        return Err(holds_more_said(&runner));
+    }
+    Ok(())
+}
+
+/// Whether `left` names anything the person was not `shown`.
+#[cfg(unix)]
+fn not_all_shown(left: &[String], shown: &[String]) -> bool {
+    left.iter()
+        .any(|one| !shown.contains(&crate::devices::shown_safely(one)))
+}
+
+#[cfg(unix)]
+fn holds_more_said(runner: &str) -> String {
+    format!(
+        "Runner {runner} now holds work you were not shown, so it stays. Look at what it holds \
+         now, then try again."
+    )
+}
+
+/// **How an older runner of a pool stands**, as Settings › Pools lists it (#10184).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OlderStanding {
+    /// It runs and drains: `chats` still run there, as the last look found, or none was counted.
+    Draining { chats: Option<u32> },
+    /// Its container is stopped, and no look has checked it yet.
+    Stopped,
+    /// It is kept for its chats' conversations.
+    Held,
+    /// It could not be checked for work only it holds, and what is left of it.
+    NotChecked { left: NotChecked },
+    /// Docker did not say whether it runs.
+    NotRead,
+}
+
+/// **How the older runner `kept` stands now** (#10184): as its row, the last look and Docker say.
+#[cfg(unix)]
+pub fn older_standing(machine: &Machine, kept: &purlis_core::runners::Kept) -> OlderStanding {
+    if kept.held {
+        return OlderStanding::Held;
+    }
+    let ran = machine.ran(kept);
+    match ran {
+        Ok(ran) if ran.running => {
+            if purlis_core::pools::drain_look(kept, ran) == DrainLook::Held {
+                return OlderStanding::Held;
+            }
+            let at = (
+                machine.config.clone(),
+                kept.pool().to_owned(),
+                kept.name().to_owned(),
+            );
+            OlderStanding::Draining {
+                chats: lock_waiting().get(&at).copied(),
+            }
+        }
+        // Found unchecked by a look, and not started since.
+        ran => match (
+            not_checked_by(&machine.config, kept.pool(), kept.name()),
+            ran,
+        ) {
+            (Some(left @ NotChecked::HomeOnly), _) | (Some(left), Ok(_)) => {
+                OlderStanding::NotChecked { left }
+            }
+            (None, Ok(_)) => OlderStanding::Stopped,
+            // One found stopped before may run by now.
+            (_, Err(_)) => OlderStanding::NotRead,
+        },
+    }
+}
+
+/// **What removing an older runner by hand came to** (#10184).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OlderRemoval {
+    /// It is gone, or what of it stays is said in `left`.
+    Removed { left: Option<String> },
+    /// **Nothing was removed**: its home holds its chats' conversations, or, where `unread` says
+    /// why, purlis could not read whether it does. They go only once the person is asked again.
+    HoldsConversations { unread: Option<String> },
+}
+
+/// What the person was asked before an older runner is removed by hand ([`remove_older`]).
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    /// The work no fetch brings that the ask named, a sentence each.
+    pub shown: &'a [String],
+    /// The ask said that purlis could not check the runner, so what it holds is lost unseen.
+    pub unchecked: bool,
+    /// They were asked a second time, of the conversations it holds, and discard them.
+    pub discarding: bool,
+}
+
+/// **Removes the older runner `runner` by hand** (#10184), as the person pressed Remove… in
+/// Settings › Pools and answered what they were `asked`: whatever its state, with its container
+/// and its home volume. Its sign-ins are carried to the pool's runner first, as a drain carries
+/// them (ADR 0095). It stays, with why, while a chat or a sign-in runs on it, while a fetch still
+/// has work to bring from it, and where it holds anything the ask did not name. Its chats'
+/// conversations are carried there first too (#10753). **One that could not be is discarded only
+/// once asked of twice** (ruled 2026-11-02): until then nothing is removed, and the runner is held
+/// for it.
+#[cfg(unix)]
+pub fn remove_older(
+    machine: &Machine,
+    runner: &str,
+    asked: &Asked<'_>,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    unpair: &dyn Fn(&ToARunner) -> Result<(), String>,
+) -> Result<OlderRemoval, String> {
+    let draining = || {
+        purlis_core::runners::named(&machine.config, runner)
+            .map_err(|why| why.to_string())?
+            .filter(|kept| kept.draining)
+            .ok_or_else(|| format!("Runner {runner} is not an older runner on this machine."))
+    };
+    let listed = draining()?;
+    let at = (
+        machine.config.clone(),
+        listed.pool().to_owned(),
+        listed.name().to_owned(),
+    );
+    // In its turn, as a look takes it: a look may be reading the home this removes.
+    let turn = lock_turns().entry(at.clone()).or_default().clone();
+    let _turn = turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kept = draining()?;
+    let docker = machine.for_pool(kept.pool())?.docker;
+    let to = ToARunner::of_kept(machine, &kept)?;
+    let unpair = |_: &purlis_core::runners::Kept| unpair(&to);
+    let standing = older_standing(machine, &kept);
+    let removed = if standing == OlderStanding::Held {
+        if !asked.discarding {
+            return Ok(OlderRemoval::HoldsConversations { unread: None });
+        }
+        purlis_core::pools::remove_held(&machine.config, &docker, runner, Some(&unpair))
+    } else {
+        if crate::poolprofiles::signing_in_on(kept.pool())
+            || purlis_core::terminalsignins::running_on(&machine.config, kept.pool())
+        {
+            return Err(format!(
+                "Runner {runner} stays while a sign-in runs on pool {}.",
+                kept.pool()
+            ));
+        }
+        // Only its home is left, on the word of the engine that made it: a fetch can't reach it.
+        let home_only = kept.engine.is_some()
+            && matches!(
+                docker.missing(&kept.made, kept.engine.as_deref()),
+                Ok(Some(purlis_core::dockerpool::Missing::Removed(_)))
+            );
+        if !home_only {
+            owes_no_fetch(machine, &kept)?;
+        }
+        // **What Docker does not say is not taken for stopped**: a chat may run there.
+        let runs_none = || {
+            if home_only || machine.ran(&kept).is_ok_and(|ran| !ran.running) {
+                return Ok(());
+            }
+            Err(format!(
+                "Docker did not say that runner {runner} is stopped, so it stays. Try again to \
+                 see how it stands now."
+            ))
+        };
+        let runs = matches!(standing, OlderStanding::Draining { .. });
+        if runs {
+            runs_no_chat(&to, runner, chats_on)?;
+            holds_only_what_was_shown(&to, at, asked.shown, left_on)?;
+        } else {
+            // Nothing runs there to ask, so all that is known of it is what a look found before.
+            if !asked.unchecked {
+                return Err(format!(
+                    "Runner {runner} does not run now, so purlis can't check it for work only it \
+                     holds, and it stays. Try again to see what is lost with it."
+                ));
+            }
+            runs_none()?;
+            if not_all_shown(&left_by(&machine.config, kept.pool(), runner), asked.shown) {
+                return Err(holds_more_said(runner));
+            }
+            crate::codeseed::could_not_ask(&machine.config, kept.pool(), runner);
+        }
+        if !asked.discarding {
+            // **One with work the ask named is not held**: put away, the second ask would leave it
+            // to Bring back, which removes the runner and names no such work.
+            let hold = asked.shown.is_empty();
+            match carry(machine, &kept, By::Person { hold }, chats_on) {
+                Ok(Carry::All { .. }) => {}
+                Ok(Carry::Kept(_)) => {
+                    if hold {
+                        lock_waiting().remove(&at_of(machine, &kept));
+                        lock_left().remove(&at_of(machine, &kept));
+                    }
+                    return Ok(OlderRemoval::HoldsConversations { unread: None });
+                }
+                Ok(Carry::Waits(why)) => {
+                    return Ok(OlderRemoval::HoldsConversations {
+                        unread: Some(crate::devices::shown_safely(&why)),
+                    });
+                }
+                Err(why) => {
+                    return Ok(OlderRemoval::HoldsConversations {
+                        unread: Some(crate::devices::shown_safely(&why.to_string())),
+                    });
+                }
+            }
+        }
+        // Its home may have taken minutes to read.
+        if !runs {
+            runs_none()?;
+        }
+        if home_only {
+            purlis_core::pools::drain_removed(&machine.config, &docker, runner)
+        } else {
+            purlis_core::pools::drain(&machine.config, &docker, runner, Some(&unpair))
+        }
+    }
+    .map_err(|why| crate::devices::shown_safely(&why.to_string()))?;
+    if removed.forgotten {
+        forget_waiting_on(&machine.config, kept.pool(), runner);
+    }
+    unused_images_go(&machine.config, &docker);
+    Ok(OlderRemoval::Removed {
+        left: crate::dockerpools::left_said(removed.left()),
+    })
 }
 
 /// **How a draining runner that cannot be asked came to be so**, as Docker says now, and so what
@@ -631,32 +978,11 @@ fn let_go_unasked(
     let runner = kept.name();
     // A fetch can still reach a stopped one, never one whose container is gone, which went
     // whatever it owed before it was kept unchecked (#4168).
-    let owed = match how {
-        NotChecked::Stopped => {
-            purlis_core::pools::work_owed_from(&machine.config, kept.pool(), runner)?
-        }
-        NotChecked::HomeOnly => Vec::new(),
-    };
-    if !owed.is_empty() {
-        let into: Vec<String> = owed
-            .iter()
-            .map(|owing| owing.plane.display().to_string())
-            .collect();
-        return Err(format!(
-            "Runner {runner} still has work to bring back into {}, so it stays until that is \
-             fetched.",
-            into.join(", ")
-        ));
+    if how == NotChecked::Stopped {
+        owes_no_fetch(machine, kept)?;
     }
-    let said = left_by(&machine.config, kept.pool(), runner);
-    if said
-        .iter()
-        .any(|one| !shown.contains(&crate::devices::shown_safely(one)))
-    {
-        return Err(format!(
-            "Runner {runner} now holds work you were not shown, so it stays. Look at what it \
-             holds in Devices and let it go again."
-        ));
+    if not_all_shown(&left_by(&machine.config, kept.pool(), runner), shown) {
+        return Err(holds_more_said(runner));
     }
     // Started again since, it is asked as any running one is.
     if unasked(machine, kept) != Some(how) {
@@ -664,22 +990,20 @@ fn let_go_unasked(
             "Runner {runner} runs again, so it stays until a look checks what it holds."
         ));
     }
+    let docker = machine.for_pool(kept.pool())?.docker;
     let removed = match how {
         // Unpaired if it answers, as a drain tries; stopped, it goes all the same.
         NotChecked::Stopped => {
             let to = ToARunner::of_kept(machine, kept)?;
             let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
             purlis_core::pools::drain(&machine.config, &docker, runner, Some(&unpair))
         }
-        NotChecked::HomeOnly => {
-            let docker = machine.for_pool(kept.pool())?.docker;
-            purlis_core::pools::drain_removed(&machine.config, &docker, runner)
-        }
+        NotChecked::HomeOnly => purlis_core::pools::drain_removed(&machine.config, &docker, runner),
     }
     .map_err(|why| why.to_string())?;
     crate::codeseed::could_not_ask(&machine.config, kept.pool(), kept.name());
     forget_waiting_on(&machine.config, kept.pool(), runner);
+    unused_images_go(&machine.config, &docker);
     removed.left().map_or(Ok(()), Err)
 }
 
@@ -855,9 +1179,114 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
     said
 }
 
+/// **Removes each runner image this desktop pulled that nothing uses any more**
+/// ([`purlis_core::pulledimages`], #10755), on this machine's engine and on each a pool here
+/// reaches: a line for each removed, and each that was not, which the next look tries again. No
+/// engine is asked anything where the records name no such image.
+#[cfg(unix)]
+pub fn unused_images_removed(machine: &Machine) -> Vec<String> {
+    use purlis_core::pulledimages;
+
+    let engines = match pulledimages::unused_engines(&machine.config) {
+        Ok(engines) => engines,
+        Err(why) => return vec![format!("no unused runner image was looked for: {why}")],
+    };
+    if engines.is_empty() {
+        return Vec::new();
+    }
+    let here = machine.docker.image_engine().ok();
+    let mut said = Vec::new();
+    for engine in engines {
+        let docker = if here.as_ref() == Some(&engine) {
+            machine.docker.clone()
+        } else {
+            // One no pool here reaches any more keeps its images: nothing says where it is.
+            let Ok(Some(pool)) = pulledimages::pool_on(&machine.config, &engine) else {
+                continue;
+            };
+            match machine.for_pool(&pool) {
+                Ok(on) => on.docker,
+                Err(why) => {
+                    said.push(format!(
+                        "pool {pool}'s unused runner images stay until its engine answers: {why}"
+                    ));
+                    continue;
+                }
+            }
+        };
+        said.extend(images_swept(&machine.config, &docker));
+    }
+    said
+}
+
+/// Which runners [`stopped_homes_cleared`] looks at.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The draining ones, which every look asks after.
+    Draining,
+    /// The pools' own too, which suspend themselves.
+    Every,
+}
+
+/// **Clears the build outputs in the home of each stopped runner of a Docker pool on `machine`**
+/// ([`purlis_core::pools::clearing`], #10754), after a look's drains, so none that goes is cleared
+/// first ([`homes_cleared_after`]): a line for each cleared, and for each that could not be, which
+/// stays as it is.
+#[cfg(unix)]
+pub fn stopped_homes_cleared(machine: &Machine, which: Stopped) -> Vec<String> {
+    use purlis_core::pools::clearing::{HomeLook, clear_stopped_home};
+
+    let kept = match purlis_core::runners::read(&machine.config) {
+        Ok(kept) => kept,
+        Err(why) => return vec![format!("no stopped runner's home was looked at: {why}")],
+    };
+    let mut said = Vec::new();
+    for one in kept
+        .iter()
+        .filter(|one| one.draining || which == Stopped::Every)
+    {
+        let looked = machine.for_pool(one.pool()).and_then(|on| {
+            clear_stopped_home(&machine.config, &on.docker, one.name())
+                .map_err(|why| why.to_string())
+        });
+        match looked {
+            Ok(HomeLook::Cleared(home)) if home.bytes > 0 => said.push(format!(
+                "stopped runner {}'s build outputs are cleared: {} bytes",
+                one.name(),
+                home.bytes
+            )),
+            Ok(_) => {}
+            Err(why) => said.push(format!(
+                "stopped runner {}'s build outputs stay as they are: {why}",
+                one.name()
+            )),
+        }
+    }
+    said
+}
+
+/// [`unused_images_removed`] on the one engine `docker` reaches, as a press that removed a runner
+/// or a pool there ends: what it says goes to the log, and changes nothing the press answers.
+#[cfg(unix)]
+pub(crate) fn unused_images_go(config: &std::path::Path, docker: &purlis_core::dockerpool::Docker) {
+    for line in images_swept(config, docker) {
+        tracing::warn!("purlis: {line}");
+    }
+}
+
+#[cfg(unix)]
+fn images_swept(config: &std::path::Path, docker: &purlis_core::dockerpool::Docker) -> Vec<String> {
+    match purlis_core::pulledimages::remove_unused(config, docker) {
+        Ok(swept) => swept.said(),
+        Err(why) => vec![format!("no unused runner image was removed: {why}")],
+    }
+}
+
 /// **Moves each pool of purlis's own image on `machine` whose runner needs it to `image`
 /// ([`follow_pools`]), and removes each draining
-/// runner `chats_on` says no chat is left on**: what was done, and what failed, a line each.
+/// runner `chats_on` says no chat is left on**, and then each image nothing uses any more
+/// ([`unused_images_removed`]): what was done, and what failed, a line each.
 /// With no `image`, only the draining runners. How many chats each one still keeps is noted for
 /// the Pools group ([`waiting_on`]). A pool that builds code is not moved to `image`, which is the
 /// runner image: a look moves it with [`follow_pools`] (#9610).
@@ -878,6 +1307,7 @@ pub fn follow_and_drain(
         said.extend(follow_pools(machine, &named));
     }
     said.extend(drain_looked(machine, None, chats_on, left_on, held_on));
+    said.extend(unused_images_removed(machine));
     said
 }
 
@@ -911,6 +1341,9 @@ pub(crate) fn drain_as_the_change_ends(
     for line in drain_pool(machine, pool, chats_on, left_on, held_on) {
         tracing::warn!("purlis: {line}");
     }
+    for line in unused_images_removed(machine) {
+        tracing::warn!("purlis: {line}");
+    }
 }
 
 #[cfg(unix)]
@@ -929,7 +1362,21 @@ fn lock_turns() -> std::sync::MutexGuard<'static, Turns> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The draining runners' part of a look: every pool's, or `pool`'s alone.
+/// **Whose turn it is with the draining runner `runner` of pool `pool`** (#10753), for a press that
+/// brings its conversations back or discards them: a look may be copying them, with its home
+/// mounted.
+#[cfg(unix)]
+pub(crate) fn turn_with(
+    config: &std::path::Path,
+    pool: &str,
+    runner: &str,
+) -> std::sync::Arc<std::sync::Mutex<()>> {
+    let at = (config.to_path_buf(), pool.to_owned(), runner.to_owned());
+    lock_turns().entry(at).or_default().clone()
+}
+
+/// The draining runners' part of a look: every pool's, or `pool`'s alone. One a look before held,
+/// and whose conversations this one carried, is looked at once more, as any other is (#10753).
 #[cfg(unix)]
 fn drain_looked(
     machine: &Machine,
@@ -938,7 +1385,24 @@ fn drain_looked(
     left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
     held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) -> Vec<String> {
+    let (mut said, released) = drain_looked_once(machine, pool, chats_on, left_on, held_on);
+    if released {
+        said.extend(drain_looked_once(machine, pool, chats_on, left_on, held_on).0);
+    }
+    said
+}
+
+/// [`drain_looked`], once: and whether a held runner is held no more.
+#[cfg(unix)]
+fn drain_looked_once(
+    machine: &Machine,
+    pool: Option<&str>,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> (Vec<String>, bool) {
     let mut said = Vec::new();
+    let mut released = false;
     for listed in purlis_core::runners::draining(&machine.config).unwrap_or_default() {
         if pool.is_some_and(|pool| pool != listed.pool()) {
             continue;
@@ -966,13 +1430,22 @@ fn drain_looked(
             continue;
         };
         let machine = &on;
-        // A held runner is the person's now, what a Docker prune left of it too. Told once.
+        // **What keeps a held runner may have gone since** (#10753): a profile kept on the pool's
+        // runner, or an update of purlis, which carries what an earlier one left to the person.
+        // Still held, it is the person's, what a Docker prune left of it too. Told once.
         if kept.held {
-            lock_waiting().remove(&(
-                machine.config.clone(),
-                kept.pool().to_owned(),
-                kept.name().to_owned(),
-            ));
+            lock_waiting().remove(&at_of(machine, &kept));
+            match carry(machine, &kept, By::Look, chats_on) {
+                Ok(Carry::All { .. }) => {
+                    said.push(carried_said(kept.name()));
+                    released = true;
+                }
+                Ok(Carry::Kept(_) | Carry::Waits(_)) => {}
+                Err(why) => tracing::debug!(
+                    "purlis: held runner {}'s conversations were not carried: {why}",
+                    kept.name()
+                ),
+            }
             continue;
         }
         // Its drain began and only its home is left, so nothing is left to ask: only its removal
@@ -1013,7 +1486,7 @@ fn drain_looked(
             lock_waiting().remove(&at);
             // What its chats left in its home is kept as after an update (#4633).
             if let Some(line) =
-                kept_for_its_conversations(machine, &kept, "was removed outside purlis")
+                kept_for_its_conversations(machine, &kept, "was removed outside purlis", chats_on)
             {
                 lock_left().remove(&at);
                 said.push(line);
@@ -1093,7 +1566,7 @@ fn drain_looked(
                 } else {
                     "stopped during its drain"
                 };
-                if let Some(line) = kept_for_its_conversations(machine, &kept, how) {
+                if let Some(line) = kept_for_its_conversations(machine, &kept, how, chats_on) {
                     lock_waiting().remove(&at);
                     lock_left().remove(&at);
                     said.push(line);
@@ -1133,9 +1606,17 @@ fn drain_looked(
                 }
             }
             // Stopped during its drain and started again since: what it lists says nothing of
-            // what the stop ended.
+            // what the stop ended, unless that is all carried (#10753).
             Ok(DrainLook::Held | DrainLook::StoppedBefore) => {
                 lock_waiting().remove(&at);
+                if matches!(
+                    carry(machine, &kept, By::Look, chats_on),
+                    Ok(Carry::All { found: 1.. })
+                ) {
+                    said.push(carried_said(kept.name()));
+                    released = true;
+                    continue;
+                }
                 said.push(match purlis_core::pools::hold(&machine.config, kept.name()) {
                     Ok(()) => format!(
                         "draining runner {} stopped during its drain, so it stays with its home \
@@ -1214,6 +1695,23 @@ fn drain_looked(
                 continue;
             }
             lock_left().remove(&at);
+            // **Nor with a chat's conversation only in its home** (#10737): its chats ended, but a
+            // closed one can still be opened again. They are carried to the pool's runner here
+            // (#10753). Done after the work above: a held runner goes by Bring back, which names
+            // no such work. One woken had its home read before its wake.
+            if !wakes
+                && let Some(line) =
+                    kept_for_its_conversations(machine, &kept, "runs no chat now", chats_on)
+            {
+                // Held, no later look seeds from it.
+                if purlis_core::runners::named(&machine.config, kept.name())
+                    .is_ok_and(|now| now.is_some_and(|now| now.held))
+                {
+                    seed_from(machine, &kept, held_on(&to));
+                }
+                said.push(line);
+                continue;
+            }
         }
         // **Its successor is seeded with its code first** (#9359): asked while it still takes
         // this desktop's link, and before its home goes.
@@ -1246,10 +1744,119 @@ fn drain_looked(
         })
         .collect();
     lock_left().retain(|at, _| at.0 != machine.config || draining.contains(at));
+    // What a held one could not have carried is said for as long as it is held.
+    let held: Vec<Waiting> = purlis_core::runners::draining(&machine.config)
+        .unwrap_or_default()
+        .iter()
+        .filter(|kept| kept.held)
+        .map(|kept| at_of(machine, kept))
+        .collect();
+    lock_not_carried().retain(|at, _| at.0 != machine.config || held.contains(at));
     // One a look holds, or waits for, stays.
     lock_turns().retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
     lock_said_owed().retain(|at, _| at.0 != machine.config || draining.contains(at));
-    said
+    (said, released)
+}
+
+/// The draining runner `kept`, as what a look noted of it is kept by.
+#[cfg(unix)]
+fn at_of(machine: &Machine, kept: &purlis_core::runners::Kept) -> Waiting {
+    (
+        machine.config.clone(),
+        kept.pool().to_owned(),
+        kept.name().to_owned(),
+    )
+}
+
+/// Who a carry is for ([`carry`]).
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// A look: a runner that keeps some is held, and is not tried again at once.
+    Look,
+    /// The person's press, held where `hold` says so, and tried at each.
+    Person { hold: bool },
+}
+
+/// **Carries the draining runner `kept`'s conversations to its pool's runner** (#10753, D-DISK-10;
+/// [`purlis_core::pools::carry_conversations`]), having it keep the pool's profiles they are of
+/// first. What could not be carried is noted for the Notice in Devices ([`not_carried_by`]).
+#[cfg(unix)]
+fn carry(
+    machine: &Machine,
+    kept: &purlis_core::runners::Kept,
+    by: By,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+) -> Result<Carry, String> {
+    let docker = machine.for_pool(kept.pool())?.docker;
+    let runs_none = || {
+        let stopped = matches!(docker.gone(&kept.made), Ok(Some(_)))
+            || docker.ran(&kept.made).is_ok_and(|ran| !ran.running);
+        if stopped {
+            return Ok(());
+        }
+        runs_no_chat(&ToARunner::of_kept(machine, kept)?, kept.name(), chats_on)
+    };
+    let hold = by != By::Person { hold: false };
+    let came = purlis_core::pools::carry_conversations(
+        &machine.config,
+        &docker,
+        kept.name(),
+        &purlis_core::pools::Carrying {
+            hold,
+            paced: by == By::Look,
+            runs_none: &runs_none,
+            keeps: &|profiles| {
+                crate::poolprofiles::kept_for_a_carry(&machine.config, kept.pool(), profiles)
+            },
+        },
+    )
+    .map_err(|why| why.to_string())?;
+    match &came {
+        Carry::All { .. } => {
+            lock_not_carried().remove(&at_of(machine, kept));
+        }
+        Carry::Kept(left) if hold => {
+            lock_not_carried().insert(at_of(machine, kept), left.clone());
+        }
+        Carry::Kept(_) | Carry::Waits(_) => {}
+    }
+    Ok(came)
+}
+
+/// What a look says of the held runner `name` once its conversations are all carried.
+#[cfg(unix)]
+fn carried_said(name: &str) -> String {
+    format!(
+        "draining runner {name}'s chats' conversations are all on its pool's runner now, so it is \
+         held no more"
+    )
+}
+
+/// **Which conversations of the held runner `runner` of pool `pool` could not be carried, and
+/// why, as the last try found it** (#10753): what its Notice in Devices names. `None` where none
+/// was tried since the app started.
+#[cfg(unix)]
+pub fn not_carried_by(
+    config: &std::path::Path,
+    pool: &str,
+    runner: &str,
+) -> Option<purlis_core::pools::NotCarried> {
+    lock_not_carried()
+        .get(&(config.to_path_buf(), pool.to_owned(), runner.to_owned()))
+        .cloned()
+}
+
+#[cfg(unix)]
+type NotCarriedOn = std::collections::BTreeMap<Waiting, purlis_core::pools::NotCarried>;
+
+#[cfg(unix)]
+fn lock_not_carried() -> std::sync::MutexGuard<'static, NotCarriedOn> {
+    static NOT_CARRIED: std::sync::Mutex<NotCarriedOn> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    NOT_CARRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Seeds the pool's runner from the draining `kept`, which `listed` what it holds, leaving out
@@ -1329,33 +1936,29 @@ fn lock_said_owed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// **What a look says of a stopped draining runner it would remove, where it is kept instead**
-/// (#4633, ruled 2026-11-02): held, as its home holds a chat's conversation, or left as it is,
-/// as its home could not be read. `None` where its home holds none, and it goes. `how` says how
-/// it came to have no chat running.
+/// **What a look says of a draining runner it would remove, where it is kept instead** (#4633,
+/// ruled 2026-11-02, and #10753): held, as its home holds a chat's conversation that could not be
+/// carried to the pool's runner, or left as it is, as its home could not be read or the copy did
+/// not finish. `None` where none is only there, and it goes. `how` says how it came to have no chat
+/// running.
 #[cfg(unix)]
 fn kept_for_its_conversations(
     machine: &Machine,
     kept: &purlis_core::runners::Kept,
     how: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
 ) -> Option<String> {
     let name = kept.name();
-    let docker = match machine.for_pool(kept.pool()) {
-        Ok(on) => on.docker,
-        Err(why) => {
-            return Some(format!(
-                "draining runner {name} {how}, and stays until its home is read: {why}"
-            ));
-        }
-    };
-    match purlis_core::pools::held_for_its_conversations(&machine.config, &docker, name) {
-        Ok(false) => None,
-        Ok(true) => Some(format!(
-            "draining runner {name} {how}, and its home holds its chats' conversations, so it \
-             stays until they are brought back or discarded in Devices"
+    match carry(machine, kept, By::Look, chats_on) {
+        Ok(Carry::All { .. }) => None,
+        Ok(Carry::Kept(_)) => Some(format!(
+            "draining runner {name} {how}, and its home holds its chats' conversations, which \
+             purlis could not all carry to the pool's runner, so it stays until they are brought \
+             back or discarded in Devices"
         )),
-        Err(why) => Some(format!(
-            "draining runner {name} {how}, and stays until its home is read: {why}"
+        Ok(Carry::Waits(why)) | Err(why) => Some(format!(
+            "draining runner {name} {how}, and stays until its home is read and its chats' \
+             conversations are carried: {why}"
         )),
     }
 }

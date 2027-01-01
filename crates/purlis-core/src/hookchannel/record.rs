@@ -25,7 +25,7 @@ use purlis_session_protocol::session;
 use crate::eventlog::{Entry, Recorder};
 use crate::state::run::{Cause, Exit, RunState, StopBy};
 
-use super::{EventLog, drain_while_running, socket_for};
+use super::{EventLog, drain_telling_of_each, socket_for};
 
 /// What a read of the log says where this machine has none open.
 const NO_LOG_TO_READ: &str = "this machine's event log could not be opened, so none of it is read";
@@ -170,6 +170,18 @@ impl purlis_host::Record for EventLog {
                     "unwritten": unwritten,
                 }),
             ),
+            PhoneEvent::KeySettled { device, used } => (
+                "phone.key_settled",
+                serde_json::json!({"by": "person", "device": device, "used": used}),
+            ),
+            PhoneEvent::KeyPastItsDay { device } => (
+                "phone.key_past_its_day",
+                serde_json::json!({"by": "purlis", "device": device}),
+            ),
+            PhoneEvent::KeyWaitOver { device } => (
+                "phone.key_wait_over",
+                serde_json::json!({"by": "purlis", "device": device}),
+            ),
             PhoneEvent::NotPaired { why, tried } => (
                 "phone.not_paired",
                 serde_json::json!({"why": why.word(), "tried": tried}),
@@ -185,7 +197,7 @@ impl purlis_host::Record for EventLog {
     fn ended(&self, ended: &purlis_host::Ended<'_>) {
         let Some(log) = self.recorder() else { return };
         let (root, number) = (ended.project_path, ended.number);
-        what_it_spooled_is_recorded(&log, root, number);
+        what_it_spooled_is_recorded(&log, root, number, &|_| {});
         // **A hibernation writes no `run.ended`** (#7630): the run moves to `hibernated` for
         // `operator`, and ends `completed | superseded` when the chat is woken or ended. Nor is
         // the dispatch it worked ended: it is not an end.
@@ -205,7 +217,8 @@ impl purlis_host::Record for EventLog {
         let by = ended.stopped.and_then(stop_by);
         let (state, cause) = how_its_run_ended_after(by, &exit, session_ended);
         its_run_ends(&log, root, number, state, cause);
-        if ended.watched || ended.stopped.is_some() {
+        let told = !matches!(ended.stopped, None | Some(purlis_host::Stopped::Untold));
+        if ended.watched || told {
             return;
         }
         let chat = log
@@ -237,16 +250,22 @@ impl purlis_host::Record for EventLog {
     fn left_by_its_last_host(&self, left: &purlis_host::Started) {
         let Some(log) = self.recorder() else { return };
         let root = left.project_path.as_path();
-        what_it_spooled_is_recorded(&log, root, left.number);
+        what_it_spooled_is_recorded(&log, root, left.number, &|_| {});
         its_run_ends(&log, root, left.number, RunState::Failed, Cause::HostCrash);
     }
 }
 
 /// What chat `number` of the project at `root` spooled, beside its project's hook socket, is
-/// recorded in `log`.
-pub(super) fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
+/// recorded in `log`. `missed` is told its number for each thing found, before its file goes.
+pub(super) fn what_it_spooled_is_recorded(
+    log: &Mutex<Recorder>,
+    root: &Path,
+    number: u32,
+    missed: &dyn Fn(u32),
+) {
     let socket = socket_for(Some(root)).socket;
-    drain_while_running(&crate::hookwire::spool::dir_for(&socket), root, log, number);
+    let dir = crate::hookwire::spool::dir_for(&socket);
+    drain_telling_of_each(&dir, root, log, number, missed, &|_| {});
 }
 
 /// The host's own act that ended a program, as a run's end names it (ADR 0076 §2).
@@ -255,7 +274,7 @@ fn stop_by(stopped: purlis_host::Stopped) -> Option<StopBy> {
         // Not a stop of the run: a hibernation's end is handled before it gets here.
         purlis_host::Stopped::Hibernated => return None,
         purlis_host::Stopped::Closed => StopBy::Closed,
-        purlis_host::Stopped::Operator => StopBy::Operator,
+        purlis_host::Stopped::Operator | purlis_host::Stopped::Untold => StopBy::Operator,
         purlis_host::Stopped::Quit => StopBy::Quit,
         purlis_host::Stopped::Killed => StopBy::Killed,
     })

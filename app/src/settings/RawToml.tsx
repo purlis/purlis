@@ -218,12 +218,17 @@ export function RawEditor({
         )}
       </Suspense>
       <div className="ui-raw-actions">
-        <Button isDisabled={!dirty || moved || saving} onPress={() => void save()}>
-          {saving ? "Saving…" : `Save ${name}`}
+        <Button
+          isDisabled={!dirty || moved}
+          pending={saving}
+          pendingSays="Saving…"
+          onPress={() => void save()}
+        >
+          {`Save ${name}`}
         </Button>
         {moved && (
           <Button
-            isDisabled={saving}
+            unavailable={saving}
             onPress={() => {
               // The edit, as one of the file as it now is: Save writes it over the file.
               onDraft((now) => now && { base, text: now.text });
@@ -234,7 +239,8 @@ export function RawEditor({
           </Button>
         )}
         <Button
-          isDisabled={!(dirty || moved) || saving}
+          isDisabled={!(dirty || moved)}
+          unavailable={saving}
           onPress={() => {
             onDraft(undefined);
             focus();

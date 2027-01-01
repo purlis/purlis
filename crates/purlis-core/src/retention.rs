@@ -55,6 +55,7 @@
 //! markers in `sessions/` by the same live rule, and the per-terminal pointers in
 //! `terminals/`, which no reopen record names, by their age alone.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -311,7 +312,70 @@ fn ephemeral_of(session: &held::Dir, now: SystemTime) -> Option<Vec<Held>> {
 /// resumes after that starts without its pointers. So does a chat brought back later from a
 /// record (Resume) rather than reopened at this launch. And a `.charter/` copied or synced
 /// from another device carries that device's ages and that device's chats.
+///
+/// **What is kept of a chat by its id goes with its last record** ([`crate::secrets::seen::have_no_record`]),
+/// where the record of open chats says that it does not come back.
 pub fn on_open(plane: &Path, now: SystemTime) -> Swept {
+    if !crate::secrets::seen::names_any() {
+        return sweeps(plane, now);
+    }
+    let before = chats_with_a_record(plane);
+    let swept = sweeps(plane, now);
+    // Where a store is not read whole, no chat is known to have no record.
+    if let (Some(before), Some(record), Some(after)) =
+        (before, returning(plane), chats_with_a_record(plane))
+    {
+        let returns = |id: &String| {
+            let mut every = record.chats.iter();
+            every.any(|chat| chat.identity.id.as_ref() == Some(id))
+        };
+        let gone: BTreeSet<String> = before
+            .ids
+            .into_iter()
+            .filter(|id| !after.names(id) && !returns(id))
+            .collect();
+        crate::secrets::seen::have_no_record(&gone);
+    }
+    swept
+}
+
+/// The chats that some records name.
+pub(crate) struct Recorded {
+    /// By their ids.
+    ids: BTreeSet<String>,
+    /// The text of each record that did not read as one, which may name any chat it holds the id of.
+    unread: Vec<String>,
+}
+
+impl Recorded {
+    /// Whether a record names chat `id`, or may.
+    pub(crate) fn names(&self, id: &str) -> bool {
+        self.ids.contains(id) || self.unread.iter().any(|text| text.contains(id))
+    }
+}
+
+/// The chats of `plane` that worked a task, as the records of the dispatches say: none where those are not all
+/// there to be read.
+pub(crate) fn chats_that_worked(plane: &Path) -> Option<Recorded> {
+    let (records, unread) = crate::dispatchrecord::all_or_none(plane)?;
+    let ids = records.into_iter().filter_map(|one| one.worker.chat.id);
+    Some(Recorded {
+        ids: ids.collect(),
+        unread,
+    })
+}
+
+/// The chats of `plane` that a record names: the closed ones, and those that worked a task. None where one of
+/// the two stores is not read.
+fn chats_with_a_record(plane: &Path) -> Option<Recorded> {
+    let closed = crate::chatrecords::every_strictly(plane)?;
+    let mut recorded = chats_that_worked(plane)?;
+    recorded.ids.extend(closed.into_iter().map(|one| one.id));
+    Some(recorded)
+}
+
+/// [`on_open`], of the plane's own files.
+fn sweeps(plane: &Path, now: SystemTime) -> Swept {
     // A task's kept screen goes with its record and at the record's age (#6214), whatever the
     // record of open chats says: no screen outlives what it was kept for.
     crate::chatscreens::on_open(plane, now);
@@ -368,12 +432,27 @@ pub fn on_select(plane: &Path, now: SystemTime) -> usize {
 /// The reopen record that says which chats come back, or `None` when it cannot: one that does
 /// not parse, is of another version, cannot be read, or was written before a chat kept its
 /// number. No record at all is a project no app has quit in, where no chat comes back.
+///
+/// **The chats the project's home started are in it too** (#10618), by their numbers and ids: they
+/// may run on, and the record names none of them. Where they cannot be read, it is `None`.
 fn returning(plane: &Path) -> Option<crate::reopen::Record> {
-    match crate::reopen::read_strictly(plane) {
-        Ok(None) => Some(crate::reopen::Record::default()),
-        Ok(Some(record)) if record.chats.iter().all(|chat| chat.number.is_some()) => Some(record),
-        _ => None,
-    }
+    let mut record = match crate::reopen::read_strictly(plane) {
+        Ok(None) => crate::reopen::Record::default(),
+        Ok(Some(record)) if record.chats.iter().all(|chat| chat.number.is_some()) => record,
+        _ => return None,
+    };
+    let homes = crate::homechats::every(plane).ok()?;
+    record
+        .chats
+        .extend(homes.into_iter().map(|chat| crate::reopen::Chat {
+            number: Some(chat.number),
+            identity: crate::reopen::Identity {
+                id: Some(chat.id),
+                ..crate::reopen::Identity::default()
+            },
+            ..crate::reopen::Chat::default()
+        }));
+    Some(record)
 }
 
 /// The keys a returning chat's session files are under: its number, which

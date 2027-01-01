@@ -305,8 +305,7 @@ pub fn rerun_if_steered() -> bool {
 /// Whether the calling test has this process to itself. Where it has not, it was run again in a
 /// child that is its own ([`rerun`]), and the caller returns: for a test of what the whole process
 /// shares, which one beside it would move. Called first, as [`rerun_if_steered`] is.
-#[cfg(test)]
-pub(crate) fn has_the_process_to_itself() -> bool {
+pub fn has_the_process_to_itself() -> bool {
     const ALONE: &str = "TESTRUN_ALONE_IN_ITS_PROCESS";
     if std::env::var_os(ALONE).is_some() {
         return true;

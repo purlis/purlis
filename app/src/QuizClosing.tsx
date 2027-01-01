@@ -119,7 +119,7 @@ export function QuizClosing({
             setRefused(undefined);
           }}
         />
-        <Button size="sm" variant="primary" type="submit" isDisabled={sending}>
+        <Button size="sm" variant="primary" type="submit" pending={sending}>
           {kept ? SEND_AS_YOUR_WORD : "Send"}
         </Button>
         {!kept && (

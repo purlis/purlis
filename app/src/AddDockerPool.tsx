@@ -8,11 +8,13 @@ import {
   type PoolAdding,
   type PoolLimitOffer,
   type PoolLimitsShown,
+  type SignInProgram as SignInAsked,
 } from "./bindings";
 import { Choice, Field, SettingRow } from "./settings/components";
 import {
   addClusterPool,
   addPool,
+  askedSignIn,
   checkClusterPoolKey,
   keyNotConfirmed,
   choosePoolKind,
@@ -20,13 +22,16 @@ import {
   readClusterContexts,
   readReleaseImage,
   setUpANewPool,
+  signInOf,
   stopAddingAPool,
   usePools,
   type PoolKind,
   type ReleaseImage,
+  type SignInOf,
 } from "./pools";
 import { ClusterSetupGuide } from "./settings/ClusterSetupGuide";
 import { ChooseProfiles } from "./settings/PoolChooseProfiles";
+import { SignInProgram } from "./poolsetup/SignInProgram";
 import { RaiseLimit } from "./RaiseLimit";
 import { Dialog } from "./ui/dialog/Dialog";
 
@@ -299,7 +304,7 @@ function AddDockerPool({
       }}
       title="Add a pool"
       subtitle="on this machine; its runner is a container of the image, run on your Docker"
-      cancel={{ isDisabled: adding, onPress: stopAddingAPool }}
+      cancel={{ unavailable: adding, onPress: stopAddingAPool }}
       main={{
         children: adding ? "Making its runner…" : "Add pool",
         reserve: ["Add pool", "Making its runner…"],
@@ -426,6 +431,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
   const [pool, setPool] = useDrafted("cluster", "pool");
   const [pasted, setPasted] = useState("");
   const [checked, setChecked] = useState<ClusterPoolKey | undefined>();
+  const [asked, setAsked] = useState<{ of: SignInOf; asks: SignInAsked } | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();
   const [busy, setBusy] = useState<"checking" | "adding" | undefined>();
   // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
@@ -465,6 +471,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     <T,>(to: (value: T) => void) =>
     (value: T) => {
       setChecked(undefined);
+      setAsked(undefined);
       to(value);
     };
 
@@ -481,6 +488,21 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     setTrouble(undefined);
     keyboard.hold();
     setBusy("checking");
+    // The program the context signs in with is asked about before anything runs on it.
+    const of = signInOf(kubeconfig, context);
+    const signsIn = await askedSignIn(of);
+    if ("trouble" in signsIn) {
+      setBusy(undefined);
+      setTrouble(signsIn.trouble);
+      keyboard.give();
+      return;
+    }
+    setAsked(signsIn.asks === undefined ? undefined : { of, asks: signsIn.asks });
+    if (signsIn.asks !== undefined) {
+      setBusy(undefined);
+      keyboard.give();
+      return;
+    }
     const read = await checkClusterPoolKey(kubeconfig, context, pool, pasted);
     setBusy(undefined);
     if ("trouble" in read) {
@@ -534,7 +556,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       }}
       title="Add a pool"
       subtitle="in your team's cluster; its runner is claimed from a pool of purlis's cluster operator, through your kubectl"
-      cancel={{ isDisabled: busy !== undefined, onPress: stopAddingAPool }}
+      cancel={{ unavailable: busy !== undefined, onPress: stopAddingAPool }}
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],
@@ -620,6 +642,19 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
           />
         )}
       />
+      {asked !== undefined && (
+        <SignInProgram
+          inline
+          asks={asked.asks}
+          of={asked.of}
+          // Kept or changed since, the key is checked next, which asks again where it has to.
+          onAnswered={() => check()}
+          onAnother={() => {
+            setAsked(undefined);
+            setContext(undefined);
+          }}
+        />
+      )}
       {checked?.key && (
         <SettingRow
           label="Cluster operator key"

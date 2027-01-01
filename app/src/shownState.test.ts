@@ -17,14 +17,22 @@ import { TOKENS } from "./theme/theme";
  * is its dispatch record's word.
  */
 
-const OWED: TaskFacts = { report: "owed", outcome: null, asking: null };
-const sent = (outcome: string | null): TaskFacts => ({ report: "sent", outcome, asking: null });
+const OWED: TaskFacts = { report: "owed", outcome: null, asking: null, request: null };
+const sent = (outcome: string | null): TaskFacts => ({
+  report: "sent",
+  outcome,
+  asking: null,
+  request: null,
+});
 /** Purlis wrote the report in the task's place: it died (`failed`), or was stopped. */
 const inItsPlace = (outcome: string | null): TaskFacts => ({
   report: "failed",
   outcome,
   asking: null,
+  request: null,
 });
+/** It reported while its request was open, and waits on that request. */
+const waitsOn = (request: number): TaskFacts => ({ ...sent(null), request });
 
 /** A chat on Claude Code the person started, unless `more` says otherwise. */
 function of(more: Partial<Facts>): Facts {
@@ -187,6 +195,53 @@ describe("a task", () => {
       expect(finished?.word).not.toBe(waiting?.word);
       expect(finished?.shape).not.toBe(waiting?.shape);
     }
+  });
+});
+
+describe("a task that waits on its request (#10654)", () => {
+  it("says which request, with Waiting's mark, and never done or idle", () => {
+    const shown = shownState(of({ board: "waiting", task: waitsOn(12) }));
+    expect(shown).toMatchObject({
+      kind: "waiting-on-request",
+      word: "waiting on request 12",
+      shape: "hourglass",
+      token: "state.waiting",
+      mark: "waiting",
+    });
+  });
+
+  it("says so asleep too, and whatever its program was last heard doing", () => {
+    for (const board of ["waiting", "done", "failed", "unknown", undefined] as const)
+      expect(said({ board, hibernated: true, task: waitsOn(12) }), String(board)).toBe(
+        "hourglass waiting on request 12",
+      );
+  });
+
+  it("says that it asks its asker first, since the answer is what it needs next (#10659)", () => {
+    const asks = { ...waitsOn(12), asking: "steward 4" };
+    expect(said({ board: "waiting", task: asks })).toBe("question asking steward 4");
+  });
+
+  it("is working while a fix it was sent runs, and needs you where it asks the person", () => {
+    expect(said({ board: "running", task: waitsOn(12) })).toBe("ring working");
+    expect(said({ board: "waiting", needsYou: true, task: waitsOn(12) })).toBe("hand needs you");
+  });
+
+  it("is read from its record, and a task that waits on none reads as it did", () => {
+    const from = {
+      chat: 4,
+      name: "steward 4",
+      workspace: "alpha",
+      task: true,
+      tab: false,
+      reported: true,
+      unreported: false,
+    };
+    const facts = (more: object) =>
+      rowFactsOf({ from: { ...from, ...more }, harness: null, card: null });
+    expect(facts({ request: 12 }).request).toBe(12);
+    expect(facts({}).request).toBeNull();
+    expect(said({ board: "waiting", task: sent("done") })).toBe("tick done");
   });
 });
 

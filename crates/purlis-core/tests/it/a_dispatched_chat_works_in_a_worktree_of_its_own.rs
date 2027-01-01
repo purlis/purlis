@@ -31,6 +31,7 @@ fn repo(f: &support::Fixture) -> Repo {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     }
 }
 
@@ -139,6 +140,7 @@ fn a_worktree_is_cut_from_the_repo_the_asking_chat_works_in_wherever_in_it_that_
         Ok(Ground::Worktree(Repo {
             from_default: true,
             on: None,
+            branch: None,
             ..repo(&f)
         }))
     );
@@ -1165,6 +1167,7 @@ fn recorded_as(
                 workspace: Some(cut.workspace.clone()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("steward".to_owned()),
             worker: Worker {
@@ -1172,6 +1175,7 @@ fn recorded_as(
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("check the queue".to_owned()),
             place: Place {
@@ -1184,7 +1188,9 @@ fn recorded_as(
                     there_before: cut.was.there_before(),
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
+                rest: Default::default(),
             },
             brief: "b".to_owned(),
             report_owed: true,
@@ -2843,4 +2849,35 @@ fn a_named_branch_the_remote_lacks_is_told_from_a_remote_that_does_not_answer() 
 
     assert!(gone.contains("has no branch no-such"), "{gone}");
     assert!(!gone.contains("network"), "{gone}");
+}
+
+#[test]
+fn a_task_that_waited_is_cut_from_its_asker_s_branch_though_that_worktree_has_gone() {
+    purlis_core::unsteered!();
+    // #8208: the branch is read as the task begins to wait.
+    let f = support::plane_with_clone("api");
+    let asker = cut(&f, "the asking chat's work");
+    let mut from = Repo {
+        piece: Some(asker.piece.clone()),
+        ..repo(&f)
+    };
+    let stands = dispatchplace::stands_on(&f.plane, &from, &Isolated::default());
+    assert_eq!(stands.as_deref(), Some(asker.branch.as_str()));
+    from.branch = stands;
+    support::git(
+        &f.clone,
+        &["worktree", "remove", &asker.path.to_string_lossy()],
+    );
+    assert!(!asker.path.exists());
+
+    let cut = dispatchplace::cut(
+        &f.plane,
+        &from,
+        "tidy up",
+        &dispatchrecord::mint(),
+        &Isolated::default(),
+    )
+    .expect("cut");
+
+    assert_eq!(cut.base, worktree::Base::Branch(asker.branch));
 }

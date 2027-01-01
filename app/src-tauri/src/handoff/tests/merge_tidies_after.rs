@@ -156,6 +156,7 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
         piece: None,
         from_default: false,
         on: None,
+        branch: None,
     };
     let cut = purlis_core::dispatchplace::cut(
         held.root(),
@@ -182,6 +183,7 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
                 workspace: Some(cut.workspace.clone()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: None,
             worker: Worker {
@@ -189,6 +191,7 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("check the queue".to_owned()),
             place: Place {
@@ -201,7 +204,9 @@ fn an_ended_task_with_no_chat(planes: &Planes) -> Merging {
                     there_before: false,
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
+                rest: Default::default(),
             },
             brief: "b".to_owned(),
             report_owed: true,

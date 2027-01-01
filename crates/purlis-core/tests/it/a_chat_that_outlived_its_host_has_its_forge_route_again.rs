@@ -167,6 +167,32 @@ impl Machine {
         )
     }
 
+    /// Notes `process` as the program of the chat whose route `kept` opens again.
+    fn notes_who_uses(&self, kept: &serde_json::Value, process: u32) -> std::io::Result<()> {
+        reopened::note_used(&self.routes, &self.project, kept, process)
+    }
+
+    /// The host that took `chat` back is killed too: what it held is let go of by nobody, and the
+    /// chat is the next one's as that host kept it.
+    fn it_is_killed_as_well(chat: &mut Chat, held: Held) {
+        chat.kept = held.to_keep().expect("it keeps the chat's route").clone();
+        std::mem::forget(held);
+    }
+
+    /// `chat`'s folders, as a host that is no process any more made them.
+    fn made_by_a_host_that_is_gone(&self, chat: &mut Chat) {
+        let pid = a_process_that_ended();
+        let dir = self.routes.join(format!("{pid}-0a0b0c0d"));
+        std::fs::rename(chat.socket.parent().unwrap(), &dir).unwrap();
+        let wire = forgewire::wire_folder(&self.project).join(format!("chat-{pid}-0a0b0c0d"));
+        std::fs::rename(chat.ca.parent().unwrap(), &wire).unwrap();
+        chat.socket = dir.join(chat.socket.file_name().unwrap());
+        chat.ca = wire.join(chat.ca.file_name().unwrap());
+        chat.kept["dir"] = serde_json::json!(dir);
+        chat.kept["socket"] = serde_json::json!(chat.socket);
+        chat.kept["wire"] = serde_json::json!(wire);
+    }
+
     /// How many folders of routes are left, the runs' and the chats' wiring.
     fn folders(&self) -> usize {
         [&self.routes, &forgewire::wire_folder(&self.project)]
@@ -174,6 +200,21 @@ impl Machine {
             .map(|at| std::fs::read_dir(at).map_or(0, Iterator::count))
             .sum()
     }
+}
+
+/// The pid of a process that ran and has ended.
+fn a_process_that_ended() -> u32 {
+    let mut gone = purlis_core::forklock::spawn(&mut std::process::Command::new("true")).unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    pid
+}
+
+/// A program that runs until its input is closed, as it is once this test ends however it does.
+fn a_program_that_runs() -> std::process::Child {
+    let mut program = std::process::Command::new("cat");
+    program.stdin(std::process::Stdio::piped());
+    purlis_core::forklock::spawn(&mut program).unwrap()
 }
 
 fn private(dir: &Path) {
@@ -338,6 +379,105 @@ fn on_the_hosts_own_token_it_has_no_other_repo_at_the_path_of_its_own() {
     assert!(UnixStream::connect(&chat.socket).is_err());
 }
 
+/// #10603: each host has it for what the one just before had, not what the first did.
+#[test]
+fn on_the_hosts_own_token_a_repo_lost_at_one_restart_is_not_back_at_the_next() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app", "acme/other"]);
+    let mut chat = machine.a_chat_on_its_own_route();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let (held, opened) = machine.takes_back(&chat, None);
+    assert!(opened.is_ok());
+    Machine::it_is_killed_as_well(&mut chat, held);
+    machine.holds_a_credential_for(&["acme/app", "acme/other"]);
+    machine.forge.answer(Answer::ok("[]"));
+
+    let (_held, opened) = machine.takes_back(&chat, None);
+    assert!(opened.is_ok());
+
+    let lost = asked(&chat, "/repos/acme/other/pulls");
+    assert!(lost.starts_with("HTTP/1.1 403"), "{lost}");
+    assert!(machine.forge.requests().is_empty());
+    let kept = asked(&chat, "/repos/acme/app/pulls");
+    assert!(kept.starts_with("HTTP/1.1 200"), "{kept}");
+}
+
+/// #10603: the same for a branch protected at one restart and no more at the next.
+#[test]
+fn on_the_hosts_own_token_a_branch_protected_at_one_restart_is_at_the_next() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let protects = |branch: &str| {
+        let settings = format!("schema = 1\n[risk]\nprotected_branches = [\"{branch}\"]\n");
+        std::fs::write(machine.project.join("charter.toml"), settings).unwrap();
+    };
+    protects("release");
+    let mut chat = machine.a_chat_on_its_own_route();
+    for branch in ["hotfix", "next"] {
+        protects(branch);
+        let (held, opened) = machine.takes_back(&chat, None);
+        assert!(opened.is_ok());
+        Machine::it_is_killed_as_well(&mut chat, held);
+    }
+
+    let protected = &chat.kept["route"]["Host"]["repos"][0]["protected"];
+    let mut protected: Vec<String> = serde_json::from_value(protected.clone()).unwrap();
+    protected.sort_unstable();
+    protected.dedup();
+    assert_eq!(protected, ["hotfix", "main", "next", "release"]);
+}
+
+/// #10603: with its credential back it would have what it did not have just before.
+#[test]
+fn on_the_hosts_own_token_one_that_stayed_closed_is_not_opened_at_the_next_restart() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let mut chat = machine.a_chat_on_its_own_route();
+    credential::revoke_all(&machine.config).unwrap();
+    let (held, opened) = machine.takes_back(&chat, None);
+    assert!(opened.is_err());
+    Machine::it_is_killed_as_well(&mut chat, held);
+    machine.holds_a_credential_for(&["acme/app"]);
+
+    let (held, opened) = machine.takes_back(&chat, None);
+
+    let why = opened.err().expect("it stays closed");
+    assert!(why.contains("stayed closed"), "{why}");
+    drop(held);
+    assert_eq!(machine.folders(), 0, "its folders are held all the same");
+}
+
+/// #10603: another purlis sweeps after its host crashed and before the next one starts.
+#[test]
+fn a_sweep_between_its_hosts_crash_and_the_next_start_leaves_its_route() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let mut chat = machine.a_chat_on_its_own_route();
+    machine.made_by_a_host_that_is_gone(&mut chat);
+    let mut program = a_program_that_runs();
+    machine.notes_who_uses(&chat.kept, program.id()).unwrap();
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
+
+    let (held, opened) = machine.takes_back(&chat, None);
+    let opened = opened.map(|opened| opened.door);
+    assert!(opened.is_ok(), "{opened:?}");
+    drop(program.stdin.take());
+    program.wait().unwrap();
+    std::mem::forget(held);
+
+    // That host is gone for good, and so is the chat: this process is the one it noted.
+    for folder in [chat.socket.parent().unwrap(), chat.ca.parent().unwrap()] {
+        std::fs::remove_file(folder.join("held-by")).unwrap();
+    }
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
+    assert_eq!(machine.folders(), 0, "a route whose chat has ended goes");
+}
+
 /// Its host's log says why a route stays closed, and the sentinel is in what is kept of it.
 #[test]
 fn why_it_stays_closed_never_says_what_the_chat_proves_itself_with() {
@@ -425,26 +565,176 @@ fn what_an_ended_chats_route_left_is_swept_and_a_held_ones_is_not() {
     let machine = Machine::new();
     let wires = forgewire::wire_folder(&machine.project);
     // A process that has ended made each of them, as a host before this one did.
-    let mut gone = purlis_core::forklock::spawn(&mut std::process::Command::new("true")).unwrap();
-    let pid = gone.id();
-    gone.wait().unwrap();
-    let [left, held] = ["0a0b0c0d", "0e0f0a0b"].map(|id| {
+    let pid = a_process_that_ended();
+    let [left, held, used] = ["0a0b0c0d", "0e0f0a0b", "0c0d0e0f"].map(|id| {
         [
             machine.routes.join(format!("{pid}-{id}")),
             wires.join(format!("chat-{pid}-{id}")),
         ]
     });
-    for at in left.iter().chain(&held) {
+    for at in left.iter().chain(&held).chain(&used) {
         std::fs::create_dir_all(at).unwrap();
     }
     for at in &held {
         forgewire::note_held(at).unwrap();
     }
+    // A host's crash leaves its chat's program running (#10603).
+    let mut program = a_program_that_runs();
+    for at in &used {
+        forgewire::note_used(at, program.id()).unwrap();
+    }
+    let sweep = |ended: &[u32]| {
+        reopened::sweep(Some(&machine.routes), &[&machine.project], ended);
+    };
 
-    reopened::sweep(Some(&machine.routes), &[&machine.project]);
+    sweep(&[]);
 
     assert!(left.iter().all(|at| !at.exists()), "{left:?}");
     assert!(held.iter().all(|at| at.exists()), "{held:?}");
+    assert!(used.iter().all(|at| at.exists()), "{used:?}");
+
+    // One its host has just ended may take a moment to go, and uses nothing.
+    sweep(&[program.id()]);
+
+    assert!(used.iter().all(|at| !at.exists()), "{used:?}");
+    assert!(held.iter().all(|at| at.exists()), "{held:?}");
+    drop(program.stdin.take());
+    program.wait().unwrap();
+}
+
+/// A program a host ended is told by its pid, and a folder's maker and its holder are other
+/// processes: one of them that runs under that number keeps its folder (#10603).
+#[test]
+fn a_folder_made_or_held_by_a_process_that_runs_stays_though_its_pid_is_said_to_have_ended() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let wires = forgewire::wire_folder(&machine.project);
+    let gone = a_process_that_ended();
+    let mut runs = a_program_that_runs();
+    let [made, held] = [(runs.id(), "0a0b0c0d"), (gone, "0e0f0a0b")].map(|(maker, id)| {
+        [
+            machine.routes.join(format!("{maker}-{id}")),
+            wires.join(format!("chat-{maker}-{id}")),
+        ]
+    });
+    for at in made.iter().chain(&held) {
+        std::fs::create_dir_all(at).unwrap();
+    }
+    for at in &held {
+        std::fs::write(at.join("held-by"), runs.id().to_string()).unwrap();
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[runs.id()]);
+
+    let left = |folders: &[PathBuf]| folders.iter().filter(|at| at.exists()).count();
+    let stayed = (left(&made), left(&held));
+    drop(runs.stdin.take());
+    runs.wait().unwrap();
+    assert_eq!(stayed, (2, 2), "of those it made, and those it holds");
+}
+
+/// #10781: after a reboot, or once the chat's program has ended, its number may be anyone's.
+#[test]
+fn a_folder_whose_users_pid_is_another_process_now_is_swept() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let wires = forgewire::wire_folder(&machine.project);
+    let gone = a_process_that_ended();
+    let mut runs = a_program_that_runs();
+    let made = ["0a0b0c0d", "0e0f0a0b", "0c0d0e0f"].map(|id| {
+        [
+            machine.routes.join(format!("{gone}-{id}")),
+            wires.join(format!("chat-{gone}-{id}")),
+        ]
+    });
+    for at in made.iter().flatten() {
+        std::fs::create_dir_all(at).unwrap();
+        forgewire::note_used(at, runs.id()).unwrap();
+    }
+    let [the_same, another_boot, another_start] = &made;
+    for (folders, field) in [(another_boot, "boot"), (another_start, "process_started")] {
+        for at in folders {
+            let note = at.join("used-by");
+            let said = std::fs::read(&note).unwrap();
+            let mut said: serde_json::Value = serde_json::from_slice(&said).unwrap();
+            assert!(said.is_object(), "it names no more than a pid: {said}");
+            said[field] = serde_json::json!("another");
+            std::fs::write(&note, said.to_string()).unwrap();
+        }
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
+
+    let left = [the_same, another_boot, another_start]
+        .map(|folders| folders.iter().filter(|at| at.exists()).count());
+    drop(runs.stdin.take());
+    runs.wait().unwrap();
+    assert_eq!(left, [2, 0, 0], "the same, another boot, another start");
+}
+
+/// #10781: as the host that takes the chat back writes through none ([`reopened::open`]).
+#[test]
+fn who_uses_a_route_is_noted_through_no_link() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let elsewhere = machine.project.join("elsewhere");
+    let its_own = elsewhere.join("chat-1234-0a0b0c0d");
+    std::fs::create_dir_all(&its_own).unwrap();
+    let run = machine.routes.join("1234-0a0b0c0d");
+    std::fs::create_dir_all(&run).unwrap();
+    let linked_run = machine.routes.join("1234-0e0f0a0b");
+    std::os::unix::fs::symlink(&elsewhere, &linked_run).unwrap();
+    // The folder of every chat's wiring is the link, and the chat's own in it is a real one.
+    let wires = forgewire::wire_folder(&machine.project);
+    std::fs::create_dir_all(wires.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &wires).unwrap();
+    let wire = wires.join("chat-1234-0a0b0c0d");
+
+    for (dir, wire) in [(&run, Some(&wire)), (&linked_run, None)] {
+        let kept = serde_json::json!({
+            "by": env!("CARGO_PKG_VERSION"),
+            "dir": dir,
+            "socket": dir.join("gh.sock"),
+            "wire": wire,
+            "route": {"Desktop": a_desktops_route()},
+        });
+        let noted = machine.notes_who_uses(&kept, std::process::id());
+        assert!(noted.is_err(), "{}", dir.display());
+    }
+
+    for at in [&elsewhere, &its_own, &run] {
+        assert!(!at.join("used-by").exists(), "{}", at.display());
+    }
+}
+
+/// #10603: a route one host could not even hold the folder of is the next one's for no repo.
+#[test]
+fn a_route_whose_folder_could_not_be_held_is_given_on_with_no_repo() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let dir = machine.routes.join("1234-0a0b0c0d");
+    let had = serde_json::json!({
+        "host": "github.com", "port": 443, "path": "acme/app", "id": 7, "github": true,
+        "protected": ["main"],
+    });
+    let chat = Chat {
+        socket: dir.join("gh.sock"),
+        sentinel: String::new(),
+        ca: PathBuf::new(),
+        kept: serde_json::json!({
+            "by": env!("CARGO_PKG_VERSION"),
+            "dir": dir,
+            "socket": dir.join("gh.sock"),
+            "wire": null,
+            "route": {"Host": {"sentinel": "its own", "repos": [had], "desktop": null}},
+        }),
+    };
+
+    let (held, opened) = machine.takes_back(&chat, None);
+
+    assert!(opened.is_err(), "its folder is not there");
+    let given_on = held.to_keep().expect("it reads back");
+    assert_eq!(given_on["route"]["Host"]["repos"], serde_json::json!([]));
 }
 
 /// A project's own files are read as it is opened, so a note there is never followed elsewhere.
@@ -452,9 +742,7 @@ fn what_an_ended_chats_route_left_is_swept_and_a_held_ones_is_not() {
 fn a_note_that_is_a_link_holds_no_folder() {
     purlis_core::unsteered!();
     let machine = Machine::new();
-    let mut gone = purlis_core::forklock::spawn(&mut std::process::Command::new("true")).unwrap();
-    let pid = gone.id();
-    gone.wait().unwrap();
+    let pid = a_process_that_ended();
     let note = machine.project.join("note");
     std::fs::write(&note, std::process::id().to_string()).unwrap();
     let left = [
@@ -466,7 +754,7 @@ fn a_note_that_is_a_link_holds_no_folder() {
         std::os::unix::fs::symlink(&note, at.join("held-by")).unwrap();
     }
 
-    reopened::sweep(Some(&machine.routes), &[&machine.project]);
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[]);
 
     assert!(left.iter().all(|at| !at.exists()), "{left:?}");
     assert!(note.exists());

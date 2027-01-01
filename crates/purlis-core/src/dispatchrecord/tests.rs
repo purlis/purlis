@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod above;
+mod lineage;
+
 fn project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -40,6 +43,7 @@ fn a_handoff() -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -47,12 +51,14 @@ fn a_handoff() -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place {
             workspace: Some("beta".to_owned()),
             folder: Some("workspaces/beta".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "# Check prod\nIs the rollout healthy?".to_owned(),
         report_owed: true,
@@ -68,7 +74,9 @@ fn done(text: &str) -> Report {
             files: vec!["deploy/values.yaml".to_owned()],
             commits: vec!["3a823aab".to_owned()],
             branch: Some("fix/rollout".to_owned()),
+            rest: Default::default(),
         },
+        rest: Default::default(),
     }
 }
 
@@ -82,6 +90,7 @@ fn a_cancelled_task_is_recorded_as_cancelled_and_not_as_failed() {
         outcome: Outcome::Cancelled,
         text: "Stopped half way: two of five hosts checked.".to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     };
     close(
         &root,
@@ -290,6 +299,7 @@ fn the_files_a_task_changed_are_written_beside_its_report_and_only_there() {
                 said: Some("the fix".to_owned()),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -338,6 +348,7 @@ fn a_dispatch_ends_once_and_its_first_ending_is_kept() {
             outcome: Outcome::Failed,
             text: "second".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: Some(Usage {
             cost_usd: Some(9.0),
@@ -373,6 +384,7 @@ fn a_task_s_later_report_ends_its_record_and_keeps_the_one_before() {
         outcome: Outcome::Blocked,
         text: "Waiting on the VPN.".to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     };
     let first = Ending {
         report: Some(blocked.clone()),
@@ -394,6 +406,7 @@ fn a_task_s_later_report_ends_its_record_and_keeps_the_one_before() {
         [Earlier {
             at: "2026-10-07T12:01:00+00:00".to_owned(),
             report: blocked,
+            rest: Default::default(),
         }]
     );
     assert!(sound(&record));
@@ -461,6 +474,7 @@ fn a_task_purlis_or_the_person_ended_is_not_reported_again() {
                 outcome: Outcome::Failed,
                 text: crate::handback::UNREPORTED.to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         };
@@ -626,6 +640,7 @@ fn a_chat_that_went_without_reporting_is_settled_as_failed_where_it_owed_a_repor
             outcome: Outcome::Failed,
             text: "ended without a report".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         })
     );
     assert_eq!(owed.ended.as_deref(), Some("2026-10-08T09:00:00+00:00"));
@@ -656,6 +671,40 @@ fn a_reopen_record_that_cannot_be_read_settles_nothing() {
     assert_eq!(settle_on_open(&root, at("2026-10-08T09:00:00Z")), 0);
 
     assert!(read(&root, &opened.id).unwrap().running());
+}
+
+/// #10618: the project's home started the dispatch's chat, and no reopen record names it.
+#[test]
+fn a_dispatch_of_a_chat_the_projects_home_started_is_not_settled_as_the_project_opens() {
+    let its = |chat: &ChatRef| {
+        let id = chat.id.as_deref().expect("it has an id");
+        let number = chat.chat;
+        format!(r#"{{"v":1,"chats":[{{"id":"{id}","number":{number}}}]}}"#)
+    };
+    let another = r#"{"v":1,"chats":[{"id":"01K6AN0THER000000000000000","number":70}]}"#;
+    for (home, settled) in [
+        (its(&devops()), 0),
+        (another.to_owned(), 1),
+        ("not json".to_owned(), 0),
+    ] {
+        let (_d, root) = project();
+        let opened = open(&root, a_handoff(), at("2026-10-07T12:00:00Z")).unwrap();
+        let file = crate::homechats::path(&root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &home).unwrap();
+
+        assert_eq!(
+            settle_on_open(&root, at("2026-10-08T09:00:00Z")),
+            settled,
+            "{home}"
+        );
+
+        assert_eq!(
+            read(&root, &opened.id).unwrap().running(),
+            settled == 0,
+            "{home}"
+        );
+    }
 }
 
 #[test]
@@ -806,6 +855,7 @@ fn opened_before_the_cut() -> Opening {
             harness: None,
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         place: Place {
             worktree: Some(Worktree {
@@ -815,6 +865,7 @@ fn opened_before_the_cut() -> Opening {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             ..a_handoff().place
         },
@@ -1183,6 +1234,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                 outcome: Outcome::Done,
                 text: "fine\u{feff}".to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             });
         }),
         planted(&root, |record| {
@@ -1203,6 +1255,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                     files: vec!["f".to_owned(); MOST_LISTED + 1],
                     ..Changed::default()
                 },
+                rest: Default::default(),
             });
         }),
         // What a report says changed is a chat's words too, and held to the same rule.
@@ -1214,6 +1267,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                     said: Some("svc: 2 files\u{202e}".to_owned()),
                     ..Changed::default()
                 },
+                rest: Default::default(),
             });
         }),
     ];
@@ -1264,7 +1318,9 @@ fn a_brief_or_a_report_longer_than_the_store_keeps_is_cut_and_says_so() {
                     files: vec!["f".repeat(MOST_PATH_BYTES * 3); MOST_LISTED * 5],
                     commits: vec!["c".repeat(64); MOST_LISTED * 5],
                     branch: None,
+                    rest: Default::default(),
                 },
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -1401,7 +1457,9 @@ fn a_worktree_task(piece: &str) -> Opening {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
+            rest: Default::default(),
         },
         ..a_handoff()
     }
@@ -1542,6 +1600,7 @@ fn what_a_report_says_changed_is_kept_as_said_and_is_absent_where_it_said_nothin
             outcome: Outcome::Done,
             text: "Drained.".to_owned(),
             changed,
+            rest: Default::default(),
         };
         let ending = Ending {
             report: Some(report),
@@ -1751,6 +1810,7 @@ fn ended(outcome: Outcome, text: &str) -> Report {
         outcome,
         text: text.to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     }
 }
 
@@ -2373,6 +2433,7 @@ fn a_record_whose_times_do_not_read_as_times_is_counted_and_never_shown() {
         by: None,
         unread: false,
         left_out: false,
+        rest: Default::default(),
     };
     let bad = [
         planted(&root, |record| record.started = "yesterday".to_owned()),
@@ -2435,6 +2496,7 @@ fn what_a_record_kept_is_taken_out_where_its_end_does_not_read_as_a_time() {
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }];
     });
 
@@ -2640,6 +2702,7 @@ fn a_removed_workspace_s_tasks_forget_what_they_said_and_their_records_are_count
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }];
         record.ended = Some("2026-10-07T12:02:00+00:00".to_owned());
     });
@@ -3004,6 +3067,7 @@ fn before_the_cut(piece: &str) -> Opening {
         harness: None,
         profile: Some("work".to_owned()),
         session_record: None,
+        rest: Default::default(),
     };
     opening.place.folder = None;
     opening
@@ -3165,7 +3229,13 @@ fn a_task_whose_chat_ended_with_no_window_there_ends_unreported_and_is_owed_to_i
         ended.report.map(|report| (report.outcome, report.text)),
         Some((Outcome::Failed, ENDED_WITHOUT_A_REPORT.to_owned()))
     );
-    assert_eq!(ended.undelivered, Some(Undelivered { kept: None }));
+    assert_eq!(
+        ended.undelivered,
+        Some(Undelivered {
+            kept: None,
+            rest: Default::default(),
+        })
+    );
     assert!(
         read(&root, &another.id).unwrap().running(),
         "another chat's is not touched"
@@ -3216,6 +3286,86 @@ fn a_task_ended_unreported_is_owed_to_its_asker_in_the_same_write_that_ends_it()
             "ended, it is owed to the chat that asked in the same write"
         );
     }
+}
+
+/// A task of [`devops`]'s that waits on its request, having reported "Built it." (#10649).
+fn a_task_that_reported_and_waits(root: &Path) -> Record {
+    let task = open(
+        root,
+        Opening {
+            mode: Mode::Task,
+            ..a_handoff()
+        },
+        at("2026-10-07T12:00:00Z"),
+    )
+    .unwrap();
+    let ending = Ending {
+        report: Some(Report {
+            outcome: Outcome::Done,
+            text: "Built it.".to_owned(),
+            changed: Changed::default(),
+            rest: Default::default(),
+        }),
+        usage: None,
+    };
+    assert!(starts_waiting(root, &task.id, 12).unwrap());
+    assert!(reported_while_waiting(root, &task.id, ending, at("2026-10-07T13:00:00Z")).unwrap());
+    task
+}
+
+#[test]
+fn a_waiting_task_whose_program_ended_with_no_window_there_waits_on_and_is_owed_to_nobody() {
+    let (_d, root) = project();
+    let task = a_task_that_reported_and_waits(&root);
+
+    let settled = ended_unwatched(
+        &root,
+        devops().id.as_deref().unwrap(),
+        devops().chat,
+        at("2026-10-08T09:00:00Z"),
+    );
+
+    assert_eq!(settled, 0);
+    let kept = read(&root, &task.id).unwrap();
+    assert!(kept.running());
+    assert_eq!(kept.undelivered, None);
+}
+
+#[test]
+fn a_waiting_task_whose_chat_is_gone_ends_with_the_report_it_sent_and_is_owed_to_nobody() {
+    let (_d, root) = project();
+    let task = a_task_that_reported_and_waits(&root);
+
+    assert_eq!(settle(&root, |_| false, at("2026-10-08T09:00:00Z")), 1);
+
+    let ended = read(&root, &task.id).unwrap();
+    assert!(!ended.running());
+    assert_eq!(
+        ended.report.map(|report| (report.outcome, report.text)),
+        Some((Outcome::Done, "Built it.".to_owned()))
+    );
+    assert_eq!((ended.ended_by, ended.undelivered), (None, None));
+    assert!(ended.earlier.is_empty(), "moved, not copied");
+}
+
+/// What it waits on could not be written on its record, or an older build wrote it: the report it
+/// sent as it began to wait says that it does.
+#[test]
+fn a_task_whose_record_keeps_only_the_report_it_waits_with_is_a_waiting_one() {
+    let (_d, root) = project();
+    let task = a_task_that_reported_and_waits(&root);
+    change(&root, &task.id, |record| record.waits.take().is_some()).unwrap();
+    let (id, chat) = (devops().id.unwrap(), devops().chat);
+    let now = at("2026-10-08T09:00:00Z");
+
+    assert_eq!(ended_unwatched(&root, &id, chat, now), 0);
+    assert!(read(&root, &task.id).unwrap().running());
+
+    assert_eq!(settle(&root, |_| false, now), 1);
+    let ended = read(&root, &task.id).unwrap();
+    let said = ended.report.map(|report| report.text);
+    assert_eq!(said.as_deref(), Some("Built it."));
+    assert_eq!((ended.ended_by, ended.undelivered), (None, None));
 }
 
 #[test]
@@ -3813,7 +3963,9 @@ fn a_task_as_lineage_wants_it() -> Opening {
             there_before: false,
             removed: None,
             kept: Vec::new(),
+            rest: Default::default(),
         }),
+        rest: Default::default(),
     };
     opening
 }
@@ -3986,7 +4138,8 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(!running_child_branch(&records, PARENT, CHILD, "task/other"));
     // Only while lineage is allowed, and where no torn record names the child.
     let torn = [("01K6TORN".to_owned(), format!("{{\"id\":\"{CHILD}"))];
-    let other = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
+    let other = [("01K6TORN".to_owned(), WORKED_BY_ANOTHER.to_owned())];
+    let nameless = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
     let under = |allowed, unread: &[(String, String)]| {
         lineage_merges_under(allowed, &records, unread, PARENT, CHILD, CUT)
     };
@@ -3994,6 +4147,7 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(under(true, &other));
     assert!(!under(false, &[]));
     assert!(!under(true, &torn));
+    assert!(!under(true, &nameless), "it may name the child");
     let changed = |change: &dyn Fn(&mut Record)| {
         let mut record = records[0].clone();
         change(&mut record);
@@ -4062,12 +4216,20 @@ fn a_torn_record_that_names_the_child_is_no_lineage() {
     // One that names someone else leaves the child's lineage as it was.
     let other = vec![(
         "01K6TORN000000000000000001".to_owned(),
-        "{\"v\":".to_owned(),
+        WORKED_BY_ANOTHER.to_owned(),
     )];
     assert!(lineage_allows_under(
         true, &records, &other, PARENT, CHILD, CUT
     ));
+    // One cut short before it says whom it names may name the child.
+    let nameless = vec![("01K6TORN2".to_owned(), "{\"v\":".to_owned())];
+    assert!(!lineage_allows_under(
+        true, &records, &nameless, PARENT, CHILD, CUT
+    ));
 }
+
+/// A record cut short after it says it was worked by a chat no test here names.
+const WORKED_BY_ANOTHER: &str = r#"{"v":1,"worker":{"id":"01K6AB0VE00000000000000077"},"task":"#;
 
 #[test]
 fn a_task_with_no_workspace_on_either_side_is_no_lineage() {
@@ -4104,4 +4266,419 @@ fn where_a_task_runs_is_kept_from_its_start() {
     assert!(!now_runs_on(root, &opened.id, &pool("builds")).unwrap());
     assert!(ended_in(root, &opened.id, "conv-1", None).unwrap());
     assert_eq!(ran(), Some(pool("tests")));
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+#[test]
+fn a_waiting_tasks_record_has_not_ended_so_its_head_is_a_running_tasks() {
+    use waiting_fixture::{ASKER, BRANCH, TASK, waiting_task_fixture};
+    let (_d, root) = project();
+    let task = waiting_task_fixture(&root);
+    assert!(task.record.running());
+    assert!(task.from.report.reported());
+    let records = list(&root);
+    // Its asking chat may merge its head, and never takes it up.
+    assert!(running_child_branch(&records, ASKER, TASK, BRANCH));
+    assert!(!ended_child_branch(&records, ASKER, TASK, BRANCH));
+}
+
+#[test]
+fn a_task_whose_record_has_not_ended_has_not_finished_whatever_report_it_keeps() {
+    let (_d, root) = project();
+    let mut record = waiting_fixture::waiting_task_fixture(&root).record;
+    record.report = Some(done("The request is open."));
+    assert_eq!(Finished::of(&record), None);
+    record.ended = Some("2026-12-26T10:00:00+00:00".to_owned());
+    assert_eq!(Finished::of(&record), Some(Finished::Done));
+}
+
+#[test]
+fn a_waiting_tasks_later_reports_are_kept_on_its_open_record_where_they_were_sent() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let tell = |text: &str, when: &str| {
+        said_by(
+            &root,
+            &id,
+            crate::dispatchtalk::Kind::FollowUp,
+            None,
+            text,
+            at(when),
+        )
+        .unwrap();
+    };
+    let report = |text: &str, when: &str| {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        reported_while_waiting(&root, &id, ending, at(when)).unwrap()
+    };
+    tell("The build is red.", "2026-12-27T12:00:00Z");
+    assert!(report("Fixed.", "2026-12-27T12:30:00Z"), "it is kept");
+    tell("One more.", "2026-12-27T13:00:00Z");
+
+    let record = read(&root, &id).unwrap();
+    assert!(record.running(), "a report ends no wait");
+    assert_eq!(record.report, None);
+    assert_eq!(
+        record.earlier,
+        [Earlier {
+            at: "2026-12-27T12:30:00+00:00".to_owned(),
+            report: done("Fixed."),
+            rest: Default::default(),
+        }]
+    );
+    assert!(sound(&record));
+    let lines = crate::activity::lines_of(&record, 1);
+    assert_eq!(
+        lines[1..]
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["The build is red.", "Fixed.", "One more."]
+    );
+    // The newest eight are kept.
+    for n in 0..9 {
+        assert!(report(&format!("Fix {n}."), "2026-12-27T14:00:00Z"));
+    }
+    let earlier = read(&root, &id).unwrap().earlier;
+    assert_eq!(earlier.len(), 8);
+    assert_eq!(earlier[0].report.text, "Fix 1.");
+}
+
+#[test]
+fn a_record_that_has_ended_keeps_no_report_of_a_wait() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let ending = |text: &str| Ending {
+        report: Some(done(text)),
+        usage: None,
+    };
+    let kept = |text: &str, when: &str| {
+        reported_while_waiting(&root, &id, ending(text), at(when)).unwrap()
+    };
+    assert!(kept("One.", "2026-12-27T12:00:00Z"));
+    assert!(close(&root, &id, ending("Two."), at("2026-12-27T12:01:00Z")).unwrap());
+    assert!(!kept("Three.", "2026-12-27T12:02:00Z"));
+    assert_eq!(read(&root, &id).unwrap().earlier.len(), 1);
+}
+
+/// #10650: the end of its wait ends a task's record with the last report it kept, once, and
+/// says nothing there of how its request ended.
+#[test]
+fn a_waiting_tasks_record_ends_with_its_last_report_once_its_wait_is_over() {
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    for (text, when) in [
+        ("Built.", "2026-12-27T12:00:00Z"),
+        ("Fixed.", "2026-12-27T13:00:00Z"),
+    ] {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        assert!(reported_while_waiting(&root, &id, ending, at(when)).unwrap());
+    }
+
+    let over = || wait_over(&root, &id, "It merged.", None, at("2026-12-27T14:00:00Z")).unwrap();
+    assert!(over());
+    assert!(!over(), "it ends once");
+
+    let record = read(&root, &id).unwrap();
+    assert_eq!(record.ended.as_deref(), Some("2026-12-27T14:00:00+00:00"));
+    assert_eq!(record.report, Some(done("Fixed.")));
+    assert_eq!(record.ended_by, None);
+    assert_eq!(record.earlier.len(), 1, "the last one is not kept twice");
+    assert_eq!(record.earlier[0].report, done("Built."));
+    assert!(sound(&record));
+}
+
+#[test]
+fn a_waiting_tasks_record_with_no_report_kept_ends_with_purliss_words() {
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let now = at("2026-12-27T14:00:00Z");
+    assert!(wait_over(&root, &id, "It merged.", None, now).unwrap());
+    let report = read(&root, &id).unwrap().report.unwrap();
+    assert_eq!(
+        (report.outcome, &*report.text),
+        (Outcome::Done, "It merged.")
+    );
+}
+
+#[test]
+fn a_record_keeps_every_field_a_newer_build_put_in_it_through_this_builds_write() {
+    let (_dir, root) = project();
+    let mut opening = a_handoff();
+    opening.mode = Mode::Task;
+    opening.place.worktree = Some(Worktree {
+        repo: "app".to_owned(),
+        piece: "fix".to_owned(),
+        branch: Some("fix/rollout".to_owned()),
+        there_before: false,
+        removed: None,
+        kept: Vec::new(),
+        rest: Default::default(),
+    });
+    let opened = open(&root, opening, at("2026-12-26T12:00:00Z")).unwrap();
+    let ending = Ending {
+        report: Some(done("It is healthy.")),
+        usage: None,
+    };
+    assert!(close(&root, &opened.id, ending, at("2026-12-26T12:01:00Z")).unwrap());
+    let file = path_of(&root, &opened.id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let mut whole = stored();
+    whole["usage"] = serde_json::json!({"input_tokens": 1});
+    whole["limit"] = serde_json::json!({"kind": "above", "limit": 30});
+    whole["undelivered"] = serde_json::json!({});
+    whole["earlier"] =
+        serde_json::json!([{"at": "2026-12-26T12:00:30Z", "report": whole["report"]}]);
+    whole["talk"] =
+        serde_json::json!([{"at": "2026-12-26T12:00:20Z", "kind": "note", "text": "half"}]);
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&whole, &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    let cost = serde_json::from_value(serde_json::json!({"input_tokens": 12})).unwrap();
+    assert!(usage_settled(&root, &opened.id, cost).unwrap());
+
+    newer["usage"]["input_tokens"] = 12.into();
+    assert_eq!(stored(), newer);
+
+    let kept = format!("workspace-qa/{}-{}.json", "1".repeat(24), "a".repeat(32));
+    assert!(kept_undelivered_again(&root, &opened.id, Some(&kept)).unwrap());
+
+    newer["undelivered"]["kept"] = kept.into();
+    assert_eq!(stored(), newer);
+}
+
+/// #10641's own rewrite of a record that is still open.
+#[test]
+fn a_waiting_tasks_report_keeps_every_field_a_newer_build_put_in_its_record() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let report = |text: &str, when: &str| {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        assert!(reported_while_waiting(&root, &id, ending, at(when)).unwrap());
+    };
+    report("Fixed.", "2026-12-27T12:00:00Z");
+    let file = path_of(&root, &id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    report("Fixed again.", "2026-12-27T13:00:00Z");
+
+    let mut now = stored();
+    let added = now["earlier"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(added["report"]["text"], "Fixed again.");
+    assert_eq!(now, newer);
+}
+
+#[test]
+fn a_report_ends_a_record_naming_the_branch_purlis_cut_and_never_one_the_report_names() {
+    let (_dir, root) = project();
+    let mut opening = a_handoff();
+    opening.place.worktree = Some(Worktree {
+        repo: "app".to_owned(),
+        piece: "check-prod".to_owned(),
+        branch: Some("check-prod".to_owned()),
+        there_before: false,
+        removed: None,
+        kept: Vec::new(),
+        rest: Default::default(),
+    });
+    let record = open(&root, opening, at("2026-10-01T10:00:00Z")).unwrap();
+
+    let cost = Usage {
+        input_tokens: Some(1_200),
+        ..Usage::default()
+    };
+
+    let ending = ended_reporting(
+        &record,
+        Outcome::Blocked,
+        "no access",
+        Some("pushed to branch main"),
+        Some(cost),
+    );
+
+    let report = ending.report.unwrap();
+    assert_eq!(report.outcome, Outcome::Blocked);
+    assert_eq!(report.text, "no access");
+    assert_eq!(
+        report.changed.said.as_deref(),
+        Some("pushed to branch main")
+    );
+    assert_eq!(report.changed.branch.as_deref(), Some("check-prod"));
+    assert_eq!(ending.usage, Some(cost));
+}
+
+/// #10983's review: a report settled in the project's home answers the fix, so a launch does not
+/// tell the task to carry on with it.
+#[test]
+fn a_fix_reported_with_no_window_there_is_owed_no_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = waiting_fixture::waiting_task_fixture(root).record.id;
+    let follow_up = crate::dispatchtalk::Kind::FollowUp;
+    let sent = at("2026-12-27T12:00:00Z");
+    said_by(root, &id, follow_up, None, "The build is red.", sent).unwrap();
+    let owes_the_fix = || read(root, &id).unwrap().waits.unwrap().fix_owed;
+    assert!(owes_the_fix(), "precondition");
+
+    let settling = AtHome {
+        lands: crate::taskreport::Lands::WhileItWaits,
+        ending: Ending {
+            report: Some(done("Fixed.")),
+            usage: None,
+        },
+        owes: waiting_fixture::WAITING,
+        undelivered: None,
+        unread: false,
+        by: None,
+        way: None,
+    };
+    assert!(settled_at_home(root, &id, settling, at("2026-12-27T12:30:00Z")).unwrap());
+
+    assert!(!owes_the_fix());
+    assert!(read(root, &id).unwrap().running());
+}
+
+#[test]
+fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
+    // #8208: cancelled while it waited for disk, so its asking chat never waits on it.
+    let (_d, root) = project();
+    let id = mint();
+
+    cancelled_before_its_start(
+        &root,
+        id.clone(),
+        opened_before_the_cut(),
+        "The chat that dispatched it cancelled it.",
+        jiff::Timestamp::now(),
+    )
+    .expect("written");
+
+    let record = read(&root, &id).expect("its record");
+    assert!(!record.running() && record.did_not_start);
+    assert_eq!(Finished::of(&record), Some(Finished::Cancelled));
+    assert_eq!(
+        record.report.map(|report| (report.outcome, report.text)),
+        Some((
+            Outcome::Cancelled,
+            "The chat that dispatched it cancelled it.".to_owned()
+        ))
+    );
+    assert!(running(&root).is_empty(), "nothing is left to settle");
+}
+
+/// A task's record that ended with a report that came out as `outcome`.
+fn a_task_that_reported(root: &Path, outcome: Outcome, by: Option<EndedBy>) -> String {
+    let task = open(
+        root,
+        Opening {
+            mode: Mode::Task,
+            ..a_handoff()
+        },
+        at("2026-12-27T11:00:00Z"),
+    )
+    .unwrap();
+    let ending = Ending {
+        report: Some(Report {
+            outcome,
+            ..done("Which form?")
+        }),
+        usage: None,
+    };
+    let now = at("2026-12-27T12:00:00Z");
+    assert!(close_as(root, &task.id, ending, by, None, now).unwrap());
+    task.id
+}
+
+/// #11059: its dispatch goes on, with the blocked report among its earlier ones.
+#[test]
+fn a_record_that_ended_blocked_is_open_again_as_its_task_starts_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+
+    assert!(starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(record.running());
+    assert_eq!(record.report, None);
+    assert_eq!(record.waits.as_ref().map(|waits| waits.request), Some(12));
+    assert_eq!(record.earlier.len(), 1);
+    assert_eq!(record.earlier[0].at, "2026-12-27T12:00:00+00:00");
+    assert_eq!(record.earlier[0].report.outcome, Outcome::Blocked);
+    assert!(sound(&record));
+
+    // Its wait over, it is not open again.
+    assert!(wait_over(&root, &id, "It merged.", None, at("2026-12-27T13:00:00Z")).unwrap());
+    assert!(!starts_waiting(&root, &id, 13).unwrap());
+    assert!(!read(&root, &id).unwrap().running());
+}
+
+#[test]
+fn a_record_that_ended_any_other_way_is_not_open_again_for_a_wait() {
+    let (_dir, root) = project();
+    for (outcome, by) in [
+        (Outcome::Done, None),
+        (Outcome::Failed, None),
+        (Outcome::LastMessage, None),
+        (Outcome::Blocked, Some(EndedBy::Person)),
+        (Outcome::Blocked, Some(EndedBy::Unreported)),
+    ] {
+        let id = a_task_that_reported(&root, outcome, by);
+        assert!(
+            !starts_waiting(&root, &id, 12).unwrap(),
+            "{outcome:?} {by:?}"
+        );
+        assert!(!read(&root, &id).unwrap().running(), "{outcome:?} {by:?}");
+    }
+}
+
+/// #11132: the person is driving it, so its later `done` report ends it.
+#[test]
+fn a_blocked_task_the_person_took_over_does_not_start_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+    assert!(read(&root, &id).unwrap().ended_blocked(), "precondition");
+    assert!(kept_open(&root, &id).unwrap());
+
+    assert!(!read(&root, &id).unwrap().ended_blocked());
+    assert!(!starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(!record.running());
+    assert_eq!(record.waits, None);
+}
+
+/// #11132.
+#[test]
+fn how_a_request_ended_keeps_every_field_a_newer_build_put_there() {
+    use crate::requestended::How;
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    assert!(request_ended_as(&root, &id, "acme/app", How::Closed).unwrap());
+    let file = path_of(&root, &id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    assert!(request_ended_as(&root, &id, "acme/app", How::Merged).unwrap());
+
+    newer["waits"]["ended_as"]["how"] = "merged".into();
+    assert_eq!(stored(), newer);
 }

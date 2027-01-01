@@ -6,6 +6,7 @@ import type { Offered, PlaneId, Shown } from "./bindings";
 import { answerTaken, asksMoved, secretAskEntries } from "./asks";
 import { Notice } from "./Notice";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
+import { refusedSaid, typedIn } from "./secretAskSaid";
 
 /** The label each kind's Notice is named, by the path it is answered on. */
 const DRAWN: Readonly<Partial<Record<Shown["answer"]["via"], string>>> = {
@@ -54,7 +55,8 @@ function OneSecret({
     )
       .then(({ refused }) => {
         if (refused === undefined) onWay?.(option.label, ask);
-        else setSaid(refused);
+        // The ask waits on, its box emptied as it was read: say to type the value again.
+        else setSaid(refusedSaid(refused, typedIn(got), option));
       })
       .finally(() => {
         setBusy(false);
@@ -92,7 +94,7 @@ function OneSecret({
       }
     >
       {ask.says}
-      {said !== undefined && ` ${said}`}
+      {said !== undefined && <span className="secret-ask-refused"> {said}</span>}
     </Notice>
   );
 }

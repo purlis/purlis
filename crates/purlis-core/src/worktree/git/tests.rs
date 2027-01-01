@@ -2231,11 +2231,32 @@ fn the_ask_the_parent_set_up_goes_through_the_proxy() {
     let at = Path::new("/");
     let routed = run_network_in_no_repository(at, None, &args).expect("git runs");
     assert!(!routed.ok());
-    assert!(routed.err.contains("port 1 "), "{}", routed.err);
+    assert!(went_to_the_proxy(&routed.err), "{}", routed.err);
     let trusting =
         run_network_in_no_repository_trusting_the_system(at, None, &args).expect("git runs");
     assert!(!trusting.ok());
-    assert!(trusting.err.contains("port 1 "), "{}", trusting.err);
+    assert!(went_to_the_proxy(&trusting.err), "{}", trusting.err);
+}
+
+/// Whether curl's `err` says the connection that failed was to the proxy at `127.0.0.1:1`, not
+/// to the address asked, port 9 (#10598). An older curl names the proxy in the address's place;
+/// a newer one, as Fedora 44's, names the address and then the proxy, after a `via` it writes
+/// only where there is one.
+fn went_to_the_proxy(err: &str) -> bool {
+    err.contains("127.0.0.1 port 1 ") || err.contains("127.0.0.1 port 9 via 127.0.0.1 ")
+}
+
+#[test]
+fn a_failed_connection_is_read_as_the_proxys_in_an_older_and_a_newer_curls_words() {
+    assert!(went_to_the_proxy(
+        "Failed to connect to 127.0.0.1 port 1 after 0 ms: Couldn't connect to server"
+    ));
+    assert!(went_to_the_proxy(
+        "Failed to connect to 127.0.0.1 port 9 via 127.0.0.1 after 0 ms: Could not connect to server"
+    ));
+    assert!(!went_to_the_proxy(
+        "Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server"
+    ));
 }
 
 /// A call that trusts only the system is given every proxy and every other variable the

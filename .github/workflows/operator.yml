@@ -172,15 +172,24 @@ jobs:
     name: does the change need this
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The token stays: `change-base` fetches the group's base by its SHA.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - id: scope
         uses: ./.github/actions/workflow-scope
@@ -198,6 +207,15 @@ jobs:
         working-directory: operator
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
@@ -230,8 +248,19 @@ jobs:
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `kind.sh` compiles the app's tests, and the runner shut down in that compile without it.
+      - uses: ./.github/actions/build-swap
       # The desktop's side of a short task's runner is the app's own (#4569).
       - name: Tauri's Linux build dependencies
         timeout-minutes: 9
@@ -292,10 +321,13 @@ jobs:
   # its OIDC token, and so its build provenance, names. The nightly run and a pull request
   # publish nothing. The permissions are the most the called workflow's jobs ask for; each of
   # its jobs holds only its own. It needs no secret: the registry takes the run's own token.
+  #
+  # `scope` is skipped on a push, and a job whose `if` calls no status function is skipped with
+  # it, however far up it is: so this one asks for both results by name.
   image:
     name: operator image
     needs: [checks, kind]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.kind.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       attestations: write
       contents: read

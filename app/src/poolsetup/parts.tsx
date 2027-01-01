@@ -51,8 +51,10 @@ export function Action({
   does,
   main,
   onMain,
-  busy,
+  lacks,
   pressing,
+  pressingSays,
+  unavailable,
   icon,
   reserve,
   children,
@@ -62,13 +64,15 @@ export function Action({
   /** Every word the main button can say, so changing them moves nothing beside it. */
   reserve?: readonly string[];
   onMain?: () => void;
-  /** Unavailable: natively disabled, out of the tab sequence. */
-  busy?: boolean;
-  /**
-   * Its own press is running: unavailable by hand (`aria-disabled`), so the button keeps the
-   * focus it was pressed with (#3522). WebKit takes the focus from a natively disabled one.
-   */
+  /** Something it needs is not given yet: natively disabled, out of the tab sequence. */
+  lacks?: boolean;
+  /** Its own press is running, which it says, keeping the focus it was pressed with (#10789). */
   pressing?: boolean;
+  /** What it says meanwhile, its room kept at rest. */
+  pressingSays?: string;
+  /** Something is running, its own press or another's beside it: off, keeping the focus. An
+   *  `onMain` that answers with a promise says by itself that it is the one. */
+  unavailable?: boolean;
   icon?: ReactNode;
   /** What stands beside it: Skip for now. */
   children?: ReactNode;
@@ -82,9 +86,10 @@ export function Action({
             <Button
               variant="primary"
               onPress={onMain}
-              isDisabled={busy}
-              aria-disabled={pressing || undefined}
-              aria-busy={busy || pressing}
+              isDisabled={lacks}
+              pending={pressing}
+              pendingSays={pressingSays}
+              unavailable={unavailable}
               icon={icon}
             >
               {reserve ? <Reserved texts={reserve}>{main}</Reserved> : main}
@@ -106,6 +111,10 @@ export function Busy({ children }: { children: ReactNode }) {
     </p>
   );
 }
+
+/** Said while purlis signs in over SSH: each sign-in may wait on the person, and nothing else says so. */
+export const APPROVE_SIGN_IN =
+  "If your SSH agent or security key asks you to approve a sign-in, approve it there. It may ask more than once.";
 
 /** The mark of the value purlis recommends (Q30). */
 export const Recommended = () => <Badge variant="accent">Recommended</Badge>;

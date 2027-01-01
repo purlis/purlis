@@ -308,16 +308,22 @@ impl Hosting {
         let handed = self.while_paired(device, || {
             let mut state = self.state();
             let state = &mut *state;
-            let (link, chat) = state.asks.marked(project, ask, digest)?;
+            let (gave_it, chat) = state.asks.marked(project, ask, digest)?;
             let no_window = || AskOutcome::Refused {
                 why: NO_WINDOW_TO_MARK.to_owned(),
             };
-            let told = state
+            // The marks are the windows' to keep: one its home raised is marked by any that holds
+            // the project.
+            let marks_it = |link| match gave_it {
+                Some(gave_it) => link == gave_it,
+                None => state.windows.contains(&link) && held_by(state, project, link).is_some(),
+            };
+            let (link, told) = state
                 .subscribers
                 .iter()
                 .rev()
-                .find(|one| one.link == link && one.marks && !one.told.is_closed())
-                .map(|one| one.told.clone())
+                .find(|one| marks_it(one.link) && one.marks && !one.told.is_closed())
+                .map(|one| (one.link, one.told.clone()))
                 .ok_or_else(no_window)?;
             let (question, kept) = state.phone_reads.ask_to_mark(link);
             let pushed = Pushed::MarkForAPhone(MarkForAPhone {
@@ -424,6 +430,7 @@ impl Hosting {
             at_a_phone: true,
             marks: false,
             starts: false,
+            home_moved: false,
         });
     }
 
@@ -613,7 +620,10 @@ impl Hosting {
                     windows.retain(|(_, knows, _)| *knows);
                     // The window is there and too old to be asked: it is read in it.
                     if windows.is_empty() {
-                        return Err(Reading::OpenOnYourComputer {});
+                        return Err(Reading::OpenOnYourComputer {
+                            from_before: false,
+                            waits: false,
+                        });
                     }
                 }
                 for (link, _, told) in windows {
@@ -681,12 +691,18 @@ impl Hosting {
                 return Reading::TooLarge {};
             }
             if super::of_phone_screens::holds_a_control(rows) {
-                return Reading::OpenOnYourComputer {};
+                return Reading::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false,
+                };
             }
         }
         // An answer of another kind than was asked shows nothing.
         if read_what(&read).is_some_and(|answered| answered != what) {
-            return Reading::OpenOnYourComputer {};
+            return Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            };
         }
         // Still paired as it is sent: a phone removed while the window read has nothing.
         self.while_paired(device, || for_a_phone(read))
@@ -703,7 +719,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
         PhoneRead::Changes { .. } => Some(PhoneReads::Changes),
         PhoneRead::Conversation { .. } => Some(PhoneReads::Conversation),
         PhoneRead::History { .. } => Some(PhoneReads::History),
-        PhoneRead::OpenOnYourComputer {} | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
+        PhoneRead::OpenOnYourComputer { .. } | PhoneRead::TooLarge {} | PhoneRead::Gone {} => None,
     }
 }
 
@@ -812,7 +828,9 @@ fn for_a_phone(read: PhoneRead) -> Reading {
         PhoneRead::History { rows, earlier } => {
             Reading::Shown(ReadShown::History { rows, earlier })
         }
-        PhoneRead::OpenOnYourComputer {} => Reading::OpenOnYourComputer {},
+        PhoneRead::OpenOnYourComputer { from_before, waits } => {
+            Reading::OpenOnYourComputer { from_before, waits }
+        }
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},
     }

@@ -55,10 +55,12 @@ fn start(program: PathBuf, data: &std::path::Path) -> Engine {
 
 /// Every process in `group`, and every descendant of `root`, from `ps`.
 fn processes_of(group: i32, root: u32) -> Vec<u32> {
-    let out = Command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,pgid="])
-        .output()
-        .unwrap();
+    let out = purlis_terminal::forklock::output(Command::new("ps").args([
+        "-A",
+        "-o",
+        "pid=,ppid=,pgid=",
+    ]))
+    .unwrap();
     assert!(out.status.success(), "ps failed");
     let rows: Vec<(u32, u32, i32)> = String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -91,10 +93,15 @@ fn processes_of(group: i32, root: u32) -> Vec<u32> {
 /// The TCP sockets `pids` listen on, as `lsof` lists them.
 fn listening(pids: &[u32]) -> Vec<String> {
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
-    let out = Command::new("lsof")
-        .args(["-nP", "-a", "-iTCP", "-sTCP:LISTEN", "-p", &list.join(",")])
-        .output()
-        .expect("lsof, to list listening sockets");
+    let out = purlis_terminal::forklock::output(Command::new("lsof").args([
+        "-nP",
+        "-a",
+        "-iTCP",
+        "-sTCP:LISTEN",
+        "-p",
+        &list.join(","),
+    ]))
+    .expect("lsof, to list listening sockets");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .skip(1)

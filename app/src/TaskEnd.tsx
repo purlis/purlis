@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 import type { TaskEndWay } from "./actions";
 import type { TaskEnding } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
+import { askedAndNotAnswered } from "./stopping";
 import { Button } from "./ui/button/Button";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { AlertDialog } from "./ui/dialog/Dialog";
@@ -72,15 +73,32 @@ export function asksInAModal(ending: TaskEnding): boolean {
 }
 
 /**
+ * What ending a task that waits on its request leaves of that request (#10654): the chat that can
+ * still merge it, where one can, or only the person. Nothing for a task that waits on none.
+ */
+export function waitingSaid(ending: TaskEnding): string | undefined {
+  if (ending.request == null) return undefined;
+  const waits = `\`${ending.name}\` waits on request ${ending.request}.`;
+  return ending.can_merge === null
+    ? `${waits} If you close it, only you can merge the request.`
+    : `${waits} If you close it, \`${ending.can_merge}\` can still merge the request, but no chat can push fixes to it until its branch is given to another task.`;
+}
+
+/**
  * The second step for a task that is not mid-turn and has nothing at work below it: what is
  * asked and what the answer does. Stop where it can be given its turn to report; otherwise
- * Close, with why it cannot be asked where that is what was pressed.
+ * Close, with why it cannot be asked where that is what was pressed. One whose stop the session
+ * host has not answered for is closed now, whichever was pressed (#2226).
  */
 export function inPlace(
   ending: TaskEnding,
   way: TaskEndWay,
 ): Pick<TaskEndInline, "way" | "says" | "answer"> {
   const { name } = ending;
+  if (ending.unanswered)
+    return { way: "now", says: `${askedAndNotAnswered(name)} Close it now?`, answer: "Close it" };
+  const waits = waitingSaid(ending);
+  if (waits !== undefined) return { way: "now", says: `${waits} Close it?`, answer: "Close it" };
   if (way === "report" && ending.no_report === null)
     return { way: "report", says: `Stop ${name} and get its report?`, answer: "Stop it" };
   // It has reported: there is no report to ask for, and ending it tells nobody anything more.
@@ -132,6 +150,7 @@ export function TaskEndAsk({
   onCancel: () => void;
 }) {
   const reports = asked.no_report === null && !asked.stopping;
+  const waits = waitingSaid(asked);
   // The answer last pressed: only it says it is at work (#9906); both stay unavailable.
   const [pressed, setPressed] = useState<TaskEndWay>();
   const answer = (way: TaskEndWay) => {
@@ -158,7 +177,7 @@ export function TaskEndAsk({
       className="task-end"
       // Stop and get its report takes the keyboard where it is offered; Cancel where it is not.
       initialFocus={reports ? "main" : "cancel"}
-      cancel={{ isDisabled: asked.busy }}
+      cancel={{ unavailable: asked.busy }}
       {...(reports
         ? {
             alternative: closeNow,
@@ -175,7 +194,12 @@ export function TaskEndAsk({
       description={
         <>
           {asked.working && <p className="honest">It is working.</p>}
-          {asked.stopping ? (
+          {waits !== undefined && <p className="honest">{waits}</p>}
+          {asked.unanswered ? (
+            <p className="honest no-report">
+              {askedAndNotAnswered(asked.name)} Close now ends its program without a report.
+            </p>
+          ) : asked.stopping ? (
             <p className="honest no-report">
               It is being stopped already. It has one short turn to say what it did. Close now ends
               it without waiting for that turn.
@@ -286,19 +310,10 @@ export function TaskEndConfirm({
       </Tooltip>
       {/* The way out first, then the answer at the edge: the answer bar's order, which every
           question keeps, inline ones too (#1719). */}
-      <Button ref={keep} isDisabled={busy} onPress={onKeep}>
+      <Button ref={keep} unavailable={busy} onPress={onKeep}>
         Keep
       </Button>
-      {/* Unavailable while it is answered, never disabled: the keyboard stays on it, for a
-          refusal (#9850). */}
-      <Button
-        variant="danger"
-        aria-disabled={busy || undefined}
-        aria-busy={busy}
-        onPress={() => {
-          if (!busy) onAnswer();
-        }}
-      >
+      <Button variant="danger" pending={busy} onPress={onAnswer}>
         {answer}
       </Button>
       {trouble && (

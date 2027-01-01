@@ -198,11 +198,11 @@ export function GitIdentityForm({
         <Button
           type="submit"
           variant="primary"
-          isDisabled={anotherAtWork}
-          aria-disabled={sending || undefined}
-          aria-busy={sending}
+          pending={sending}
+          pendingSays="Setting…"
+          unavailable={anotherAtWork}
         >
-          {sending ? "Setting…" : "Set identity"}
+          Set identity
         </Button>
       </SettingActions>
     </Form>

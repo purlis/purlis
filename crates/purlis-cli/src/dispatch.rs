@@ -583,6 +583,24 @@ pub fn send(
         // Held, not refused: every check let it through, and it waits on this machine's memory
         // (#1467). Not a failure either.
         Ok(Answer::WaitingOnMemory { to }) => Ok(waiting_on_memory(to.as_deref(), &name)),
+        // Held, not refused: it starts by itself once its disk has room (#8208).
+        Ok(Answer::WaitingForDisk {
+            chat,
+            name,
+            persona,
+        }) => {
+            let said = waiting_for_disk(chat, persona.as_deref(), &name);
+            let Some(within) = waits else {
+                return Ok(said);
+            };
+            // It waits on whatever the wait says, as one still starting does.
+            let waited = wait(chat, Some(within)).unwrap_or_else(|failed| {
+                failed
+                    .refused()
+                    .unwrap_or_else(|internal| internal.to_string())
+            });
+            Ok(format!("{said}\n{waited}"))
+        }
         Ok(Answer::No { why }) => Err(refused_on_try(&why, tries)),
         Ok(
             Answer::Ticket { .. }
@@ -778,6 +796,21 @@ fn waiting_on_memory(to: Option<&str>, task: &str) -> String {
     )
 }
 
+/// What a chat is told where its task waits for disk (#8208): its number, that nothing has started
+/// yet, and that it starts by itself.
+fn waiting_for_disk(chat: u32, persona: Option<&str>, task: &str) -> String {
+    let one = purlis_core::personas::one_line;
+    let who = persona.map_or_else(String::new, |persona| format!(" as {}", one(persona)));
+    format!(
+        "{SAYS} '{}'{who} is {} (chat {chat}), and has not started yet. It starts by itself once \
+         the disk its folder goes on has room. `purlis dispatch wait {chat}` and `purlis dispatch \
+         list` say what it needs, and its report reaches this chat as any task's does. Carry on \
+         with other work, and do not dispatch it again.",
+        one(task),
+        purlis_core::diskwait::WAITING_FOR_DISK
+    )
+}
+
 /// What a chat is told where the person is already being asked about this pair for the task
 /// `first`: this ask was not held beside it, because the person was shown one brief.
 fn not_held(from: Option<&str>, to: &str, task: &str, first: &str) -> String {
@@ -962,6 +995,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::HeldToMove { .. }
             | Answer::HeldForTheSandbox { .. }
             | Answer::WaitingOnMemory { .. }
+            | Answer::WaitingForDisk { .. }
             | Answer::Task(_)
             | Answer::Browsed { .. }
             | Answer::Previewed { .. }
@@ -1263,11 +1297,34 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         text: text.clone(),
     };
     let answered = match sent(via, What::Tell { to, text }, queued)? {
+        Fate::Answered(Answered::WaitsForRoom {
+            name,
+            instruction,
+            why,
+            ..
+        }) => {
+            return Ok(waits_for_room(to, &name, instruction, &why));
+        }
         Fate::Answered(answered) => answered,
         Fate::Queued => return Ok(queued_said(&format!("follow-up to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("follow-up to chat {to}"))),
     };
     Ok(told_text(to, sent_to(answered)?))
+}
+
+/// What a tell to sleeping task `to`, called `name`, says where a task limit leaves no room to
+/// wake it (#10646), for `why`.
+fn waits_for_room(to: u32, name: &str, instruction: Option<u32>, why: &str) -> String {
+    let number = instruction
+        .map(|number| format!(" {}", acknowledged_by(number)))
+        .unwrap_or_default();
+    format!(
+        "{SAYS} follow-up queued for '{}' (chat {to}), quoted as data from this chat. The task \
+         sleeps while it waits on its request, and a task limit leaves no room to wake it: {why}. \
+         purlis sends it, in order, once there is room, and tells this chat when it goes out. Do \
+         not send it again.{number}",
+        purlis_core::personas::one_line(name)
+    )
 }
 
 /// What a tell to chat `to` says it became of it, from the app's answer.
@@ -1753,6 +1810,8 @@ fn what_the_operator_edited() -> Option<String> {
 pub struct Reports {
     /// What the turn is told.
     pub handed: Vec<purlis_core::handback::Handback>,
+    /// The app said that they are not this chat's to read, so they wait.
+    pub are_refused: bool,
     folder: String,
     names: Vec<String>,
 }
@@ -1821,39 +1880,118 @@ fn is_the_app_s(said: Option<Option<&std::io::Result<Answer>>>) -> bool {
 /// itself. Inside the chat's sandbox (a harness whose hooks run in it: Codex, opencode, a chat
 /// purlis wraps whole) that key is denied (#7178): nothing is handed, and the reports wait for
 /// a turn the app answers.
+///
+/// **So does a report kept for a workspace, for a chat of the app's**: the app notes whose words that
+/// chat is handed before it is (ADR 0138). One left for the chat itself was noted as it was left, or
+/// is as the home that left it says so.
 pub fn handbacks(root: &std::path::Path, whose: purlis_core::handback::For<'_>) -> Reports {
-    let waiting = purlis_core::handback::waiting(root, whose);
-    let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
+    handbacks_the_app_says(root, whose, |folder, names| What::OwnHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// **The reports kept for `place` that this chat's start was not handed**, as its app did not answer
+/// that in time: asked again at each later turn ([`What::LateHandbacks`]), and handed as
+/// [`handbacks`] does. None in a chat no app started, whose start reads them itself.
+pub fn late_handbacks(root: &std::path::Path, place: &purlis_core::active::Place) -> Reports {
+    let whose = purlis_core::handback::For::Place(place);
+    if !waits_for_the_app(whose) {
         return Reports::default();
-    };
-    let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
-    let what = What::OwnHandbacks {
-        folder: folder.clone(),
-        names: names.clone(),
-    };
-    let by_the_app = crate::hookwait::asked(move || {
+    }
+    handbacks_the_app_says(root, whose, |folder, names| What::LateHandbacks {
+        folder,
+        names,
+    })
+}
+
+/// **The reports waiting for `whose`, this chat or its place, as the app hands them over** (#10619): what a
+/// hook inside the chat's sandbox asks, which cannot read where they wait. The app goes by the place it
+/// recorded, and is told the one this hook takes the chat to be at only to say whether reports are kept
+/// there. None where no app answers, and where an older one does not know the word.
+fn waiting_at_the_app(whose: purlis_core::handback::For<'_>) -> Option<Reports> {
+    let of_its_place = matches!(whose, purlis_core::handback::For::Place(_));
+    let taken_to_be_at = purlis_core::handback::folder_of(whose).filter(|_| of_its_place);
+    let over = crate::hookwait::asked(move || {
         let (mut asking, chat) = the_app()?;
+        let what = What::WaitingReports {
+            of_its_place,
+            taken_to_be_at,
+        };
         let asked = Ask::Task(Box::new(Asked { chat, what }));
         match asking.ask(&asked, A_HOOK_WAITS) {
             Ok(Answer::Task(answered)) => match *answered {
-                Answered::Took { taken } => Some(taken),
+                Answered::WaitingReports { waiting } => Some(waiting),
                 _ => None,
             },
             _ => None,
         }
     })
     .answer()
-    .flatten();
+    .flatten()?;
+    Some(Reports {
+        handed: over.reports,
+        are_refused: over.kept_elsewhere,
+        folder: over.folder,
+        names: over.names,
+    })
+}
+
+/// [`handbacks`], where `asks` is what the app is asked of the files in a folder.
+fn handbacks_the_app_says(
+    root: &std::path::Path,
+    whose: purlis_core::handback::For<'_>,
+    asks: impl Fn(String, Vec<String>) -> What,
+) -> Reports {
+    if purlis_core::sandbox::writes_are_sandboxed()
+        && let Some(reports) = waiting_at_the_app(whose)
+    {
+        return reports;
+    }
+    // In a sandbox, an older app, whose chats may read the folder: asked of the files there, as it knows.
+    let waiting = purlis_core::handback::waiting(root, whose);
+    let Some(folder) = waiting.first().map(|one| one.folder.clone()) else {
+        return Reports::default();
+    };
+    let names: Vec<String> = waiting.iter().map(|one| one.name.clone()).collect();
+    let what = asks(folder.clone(), names.clone());
+    let (by_the_app, are_refused) = crate::hookwait::asked(move || {
+        let (mut asking, chat) = the_app()?;
+        let asked = Ask::Task(Box::new(Asked { chat, what }));
+        match asking.ask(&asked, A_HOOK_WAITS) {
+            Ok(Answer::Task(answered)) => match *answered {
+                Answered::Took { taken } => Some((Some(taken), false)),
+                _ => None,
+            },
+            Ok(Answer::No { why }) => Some((None, why == purlis_core::handback::NOT_ITS_PLACE)),
+            _ => None,
+        }
+    })
+    .answer()
+    .flatten()
+    .unwrap_or_default();
     let judged = match by_the_app {
         Some(judged) => judged,
-        None if purlis_core::sandbox::writes_are_sandboxed() => return Reports::default(),
+        None if purlis_core::sandbox::writes_are_sandboxed() || waits_for_the_app(whose) => {
+            return Reports {
+                are_refused,
+                ..Reports::default()
+            };
+        }
         None => purlis_core::handback::own_waiting(root, &folder, &names),
     };
     Reports {
         handed: judged.handed(&waiting),
+        are_refused: false,
         folder,
         names: judged.taken,
     }
+}
+
+/// Whether the reports waiting for `whose` are handed over only as the app says so: those kept for a
+/// place, to a chat an app started.
+fn waits_for_the_app(whose: purlis_core::handback::For<'_>) -> bool {
+    matches!(whose, purlis_core::handback::For::Place(_)) && crate::handoff::names_an_app()
 }
 
 /// The messages waiting that this turn is handed ([`messages`]), and the means of taking them
@@ -2371,6 +2509,13 @@ pub fn wait(of: u32, within: Option<u32>) -> Result<String, CliError> {
         Waited::Ended => {
             format!("{SAYS} '{name}' (chat {of}) failed: its chat ended without a report.")
         }
+        Waited::ForDisk { needs } => format!(
+            "{SAYS} '{name}' (chat {of}) is {}, and has not started yet: {} It starts by itself, \
+             and its report reaches this chat as context when it lands. Carry on with other work, \
+             and do not dispatch it again.",
+            purlis_core::diskwait::WAITING_FOR_DISK,
+            purlis_core::personas::one_line(&needs)
+        ),
         Waited::Hibernated {
             not_woken: Some(why),
         } => format!(
@@ -2403,9 +2548,10 @@ pub fn list() -> Result<String, CliError> {
 /// `purlis dispatch close <chat>`: closes finished task `of` (#1981 D-4).
 pub fn close(of: u32) -> Result<String, CliError> {
     match asked(What::Close { of }, crate::handoff::A_TICKET_TAKES_AT_MOST)? {
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, left } => Ok(format!(
             "{SAYS} closed '{name}' (chat {of}). Its report stays on its dispatch record; the \
-             Dispatches tab shows it."
+             Dispatches tab shows it.{}",
+            left.map(|left| format!(" {left}")).unwrap_or_default()
         )),
         _ => Err(not_asked_for("close")),
     }
@@ -2453,7 +2599,7 @@ pub fn cancel(of: u32) -> Result<String, CliError> {
         )),
         // **Its chat never started** (#8371): the app ended its dispatch, and there is no
         // turn to end and no report to come.
-        Answered::Closed { of, name } => Ok(format!(
+        Answered::Closed { of, name, .. } => Ok(format!(
             "{SAYS} cancelled '{}' (chat {of}): its chat never started, so purlis ended its \
              dispatch as one that did not start. No report comes from it. A branch folder cut \
              for it can be removed now.",

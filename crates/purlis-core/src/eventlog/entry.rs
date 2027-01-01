@@ -330,9 +330,10 @@ impl Recorder {
 }
 
 /// The kinds of event a paired phone has (#9758): it was paired (#9760), linked, was removed,
-/// watched a chat's screen (#9918), followed its conversation (#10351), did something, or was refused before it did; and that of a
-/// pairing that paired none.
-pub(super) const PHONE_KINDS: [&str; 8] = [
+/// watched a chat's screen (#9918), followed its conversation (#10351), did something, or was refused before it did; its
+/// new key was settled by the person or waited too long, or its old one was past its last day (ADR
+/// 0136 as amended 2026-12-26); and that of a pairing that paired none.
+pub(super) const PHONE_KINDS: [&str; 11] = [
     "phone.paired",
     "phone.linked",
     "phone.removed",
@@ -340,6 +341,9 @@ pub(super) const PHONE_KINDS: [&str; 8] = [
     "phone.followed",
     "phone.acted",
     "phone.refused",
+    "phone.key_settled",
+    "phone.key_past_its_day",
+    "phone.key_wait_over",
     "phone.not_paired",
 ];
 
@@ -362,11 +366,25 @@ fn trust_kind(kind: &str) -> io::Result<()> {
     }
 }
 
-/// What an audited entry may be written as: a [`trust_kind`], or one of the three skill changes
-/// an org's project audits (SK-11, [`crate::skills::source::policy`]), never any other.
+/// What an audited entry may be written as: a [`trust_kind`], one of the three skill changes an
+/// org's project audits (SK-11, [`crate::skills::source::policy`]), a chat's build outputs
+/// cleared while disk was low ([`crate::outputscleared`]), a runner's own clearing
+/// ([`crate::sweep::CLEARED_KIND`], #10748), an idle project's caches cleared
+/// ([`crate::sweep::CACHES_CLEARED_KIND`], #10751), or a branch folder it removed
+/// ([`crate::sweep::FOLDER_GONE_KIND`], #10328), never any other.
 fn audited_kind(kind: &str) -> io::Result<()> {
     use crate::skills::source::policy::{INSTALL_KIND, REMOVE_KIND, UPDATE_KIND};
-    if [INSTALL_KIND, UPDATE_KIND, REMOVE_KIND].contains(&kind) {
+    if [
+        INSTALL_KIND,
+        UPDATE_KIND,
+        REMOVE_KIND,
+        crate::outputscleared::KIND,
+        crate::sweep::CLEARED_KIND,
+        crate::sweep::CACHES_CLEARED_KIND,
+        crate::sweep::FOLDER_GONE_KIND,
+    ]
+    .contains(&kind)
+    {
         return Ok(());
     }
     trust_kind(kind)

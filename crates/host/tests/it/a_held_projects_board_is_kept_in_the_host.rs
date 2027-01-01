@@ -16,12 +16,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use purlis_host::standin::StandIns;
+use purlis_host::standin::{Latch, StandIns};
 use purlis_host::{Channel, Compose, HandOn, Hear, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link::{self, Acceptor};
 use purlis_session_protocol::session::{
-    self, Answer, Client, Command, Events, Exit, ProgramKind, Reporting, StartProgram,
+    self, Answer, Client, Command, Events, Exit, ProgramKind, PromptHolds, Reporting, StartProgram,
+    Whose,
 };
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
@@ -44,6 +45,8 @@ struct Kept {
     /// Each time it was told a window holds the project, whether a line handed on then was
     /// taken.
     holds: Arc<Mutex<Vec<bool>>>,
+    /// What it says a chat's prompt holds.
+    prompt: Arc<Mutex<Option<PromptHolds>>>,
 }
 
 impl Kept {
@@ -94,6 +97,23 @@ impl Channel for KeepingChannel {
 
     fn forget(&self, _number: u32) {}
 
+    fn typed(&self, number: u32, whose: Option<Whose>, bytes: &[u8]) {
+        let bytes = String::from_utf8_lossy(bytes);
+        self.0.say(format!("{number} typed {bytes} by {whose:?}"));
+    }
+
+    fn not_typed(&self, number: u32) {
+        self.0.say(format!("{number} was not typed"));
+    }
+
+    fn prompt_holds(&self, _number: u32) -> PromptHolds {
+        self.0
+            .prompt
+            .lock()
+            .unwrap()
+            .unwrap_or(PromptHolds::NotKnown)
+    }
+
     fn replied(&self, _id: u64, _reply: Value) {}
 
     fn moved(&self, number: u32, moved: Value) {
@@ -120,7 +140,7 @@ impl Channel for KeepingChannel {
         self.0.say("no window".into());
     }
 
-    fn window_holds(&self) {
+    fn window_holds(&self, _: u64) {
         let taken = self.0.hands_on(7, json!({"doing": {}}));
         self.0.holds.lock().unwrap().push(taken);
     }
@@ -271,6 +291,224 @@ async fn each_move_the_window_makes_is_made_on_the_hosts_board_in_order() {
             {"chat": 1, "moved": {"move": "ignored"}},
         ]})
     );
+}
+
+/// The host follows a chat's prompt by it (#10601): whose the bytes are, where the window said,
+/// and that they never arrived, where they did not. A terminal's own report that did not arrive
+/// changes nothing of the prompt, so nothing is said of it.
+#[tokio::test]
+async fn what_is_typed_into_a_chat_is_told_to_its_channel_with_whose_it_is() {
+    let host = a_host();
+    let window = host.holding().await;
+    let chat = window.starts().await;
+    let types = |whose, bytes: &'static [u8]| {
+        window.client.call(Command::Write {
+            chat: chat.clone(),
+            bytes: bytes.to_vec(),
+            whose,
+        })
+    };
+
+    types(Some(Whose::Person), b"one").await.expect("typed");
+    types(None, b"two").await.expect("typed");
+    host.runs.last().seen().takes_no_keys = Some("its terminal went away".to_owned());
+    types(Some(Whose::Purlis), b"three")
+        .await
+        .expect_err("it takes nothing");
+    types(Some(Whose::Terminal), b"four")
+        .await
+        .expect_err("it takes nothing");
+    types(None, b"five").await.expect_err("it takes nothing");
+
+    assert_eq!(host.runs.last().seen().typed, b"onetwo");
+    assert_eq!(
+        host.kept.said()[1..],
+        [
+            "1 typed one by Some(Person)",
+            "1 typed two by None",
+            "1 typed three by Some(Purlis)",
+            "1 was not typed",
+            "1 typed four by Some(Terminal)",
+            "1 typed five by None",
+            "1 was not typed",
+        ]
+    );
+}
+
+impl Window {
+    /// What typing purlis's line into `chat` only at an empty prompt comes to.
+    async fn types_if_empty(
+        &self,
+        chat: &str,
+        known_empty: bool,
+    ) -> Result<bool, session::CallError> {
+        let command = Command::TypeIfEmpty {
+            project: PROJECT.into(),
+            chat: chat.into(),
+            bytes: b"a line\r".to_vec(),
+            known_empty,
+        };
+        match self.client.call(command).await? {
+            Answer::TypedIfEmpty { typed } => Ok(typed),
+            other => panic!("a line was answered with {other:?}"),
+        }
+    }
+
+    async fn prompt_of(&self, chat: &str) -> Result<PromptHolds, session::CallError> {
+        let command = Command::PromptOf {
+            project: PROJECT.into(),
+            chat: chat.into(),
+        };
+        match self.client.call(command).await? {
+            Answer::Prompt { holds } => Ok(holds),
+            other => panic!("a prompt was answered with {other:?}"),
+        }
+    }
+}
+
+/// A line is typed only where the prompt is empty (#10601): as the host knows it, or, where the
+/// host can't say, as the window does.
+#[tokio::test]
+async fn a_line_for_an_empty_prompt_is_kept_out_where_the_host_knows_of_something_there() {
+    for (holds, known_empty, is_typed) in [
+        (PromptHolds::Nothing, false, true),
+        (PromptHolds::Nothing, true, true),
+        (PromptHolds::NotKnown, false, false),
+        (PromptHolds::NotKnown, true, true),
+        (PromptHolds::Something, false, false),
+        (PromptHolds::Something, true, false),
+    ] {
+        let host = a_host();
+        let window = host.holding().await;
+        let chat = window.starts().await;
+        *host.kept.prompt.lock().unwrap() = Some(holds);
+        assert_eq!(window.prompt_of(&chat).await.expect("said"), holds);
+
+        let typed = window.types_if_empty(&chat, known_empty).await;
+
+        assert_eq!(
+            typed.expect("answered"),
+            is_typed,
+            "{holds:?}, {known_empty}"
+        );
+        let (reached, said): (&[u8], &[&str]) = if is_typed {
+            (b"a line\r", &["1 typed a line\r by Some(Purlis)"])
+        } else {
+            (b"", &[])
+        };
+        assert_eq!(host.runs.last().seen().typed, reached, "{holds:?}");
+        assert_eq!(host.kept.said()[1..], *said, "{holds:?}");
+    }
+}
+
+/// A window's link that does not hold the project neither asks nor types so.
+#[tokio::test]
+async fn only_the_link_that_holds_the_project_asks_of_a_prompt_or_types_where_it_is_empty() {
+    let host = a_host();
+    let window = host.holding().await;
+    let another = host.window().await;
+    let chat = window.starts().await;
+    *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Nothing);
+
+    let asked = another.prompt_of(&chat).await.expect_err("refused");
+    let typed = another.types_if_empty(&chat, true).await;
+
+    for refused in [asked, typed.expect_err("refused")] {
+        assert_eq!(
+            refused.refusal().map(|refusal| refusal.code.as_str()),
+            Some(session::NO_SUCH_PROJECT)
+        );
+    }
+    assert_eq!(host.runs.last().seen().typed, b"");
+}
+
+/// Another link's key that is being typed is in the prompt before the host asks what it holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_for_an_empty_prompt_waits_for_the_key_another_link_is_typing() {
+    let host = a_host();
+    let window = host.holding().await;
+    let other = host.window().await;
+    let chat = window.starts().await;
+    *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Nothing);
+    let gate = Latch::default();
+    host.runs.last().seen().keys_wait = Some(gate.clone());
+    let key = Command::Write {
+        chat: chat.clone(),
+        bytes: b"x".to_vec(),
+        whose: Some(Whose::Person),
+    };
+    let key_is_told = || async {
+        let deadline = Instant::now() + PATIENCE;
+        while host.kept.said().len() < 2 {
+            assert!(Instant::now() < deadline, "nothing was told");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+
+    let (key, line, ()) = tokio::join!(
+        other.client.call(key),
+        async {
+            key_is_told().await;
+            window.types_if_empty(&chat, true).await
+        },
+        async {
+            key_is_told().await;
+            // Long enough for the line to be typed too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            *host.kept.prompt.lock().unwrap() = Some(PromptHolds::Something);
+            gate.open();
+        }
+    );
+
+    key.expect("typed");
+    assert!(!line.expect("answered"), "the key is there");
+    assert_eq!(host.runs.last().seen().typed, b"x");
+}
+
+/// Bytes over one link wait for those another link is typing, so what the channel follows is what
+/// the program reads, in its order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_two_links_type_into_a_chat_is_told_in_the_order_it_is_typed() {
+    let host = a_host();
+    let window = host.holding().await;
+    let other = host.window().await;
+    let chat = window.starts().await;
+    let types = |bytes: &[u8]| Command::Write {
+        chat: chat.clone(),
+        bytes: bytes.to_vec(),
+        whose: Some(Whose::Person),
+    };
+    let one_is_told = || async {
+        let deadline = Instant::now() + PATIENCE;
+        while host.kept.said().len() < 2 {
+            assert!(Instant::now() < deadline, "nothing was told");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let gate = Latch::default();
+    host.runs.last().seen().keys_wait = Some(gate.clone());
+
+    let (one, two, told) = tokio::join!(
+        window.client.call(types(b"one")),
+        async {
+            one_is_told().await;
+            other.client.call(types(b"two")).await
+        },
+        async {
+            one_is_told().await;
+            // Long enough for the second to be told too, if nothing held it.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let told = host.kept.said()[1..].to_vec();
+            gate.open();
+            told
+        }
+    );
+    one.expect("typed");
+    two.expect("typed");
+
+    assert_eq!(told, ["1 typed one by Some(Person)"]);
+    assert_eq!(host.runs.last().seen().typed, b"onetwo");
+    assert_eq!(host.kept.said()[2..], ["1 typed two by Some(Person)"]);
 }
 
 #[tokio::test]

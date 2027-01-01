@@ -14,6 +14,7 @@ import {
 } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
 import { SETTLE_MS } from "../noticeSettle";
+import { pressBegan } from "../pressBegan";
 import { codeSpans } from "../PanelList";
 import { SETTINGS, usePlaneChanged } from "../planeChanged";
 import { grantingAnswer, pressToAccept } from "../PrerequisiteDialog";
@@ -36,6 +37,7 @@ import { sandboxCommandReturned } from "../sandboxAsked";
 import { inertly } from "../sandboxBlocks";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
+import { carriedSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
 import { Choice, type RowIds } from "./components";
 import { useNotYet, type LiveSetting, type SettingsGroup } from "./groups";
 import { linkedControl, linkToGroup, settingsPlace } from "./links";
@@ -144,14 +146,14 @@ export function PolicyStanding({
   };
   const accept = () => {
     if (state === undefined || busy) return;
-    if (newKey && performance.now() - armedAt.current < SETTLE_MS) {
+    if (newKey && pressBegan() - armedAt.current < SETTLE_MS) {
       setSaid(NEW_KEY_TOO_SOON);
       return;
     }
     const shown = state.digest;
     setBusy(true);
     setSaid(undefined);
-    void pressToAccept(plane, shown, newKey, async () => {
+    return pressToAccept(plane, shown, newKey, async () => {
       const now = await readAgain();
       return now?.digest === shown && now.key_foreign;
     })
@@ -168,7 +170,7 @@ export function PolicyStanding({
     if (kept === null || kept === undefined || busy) return;
     setBusy(true);
     setSaid(undefined);
-    void press(plane, kept)
+    return press(plane, kept)
       .then((done) => {
         if (done.status !== "ok") {
           // Refused, as where the list changed since it was shown: read what stands now.
@@ -234,7 +236,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_keep !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown: an answer that refuses, never one that grants. */}
-                  <Button isDisabled={busy} onPress={keep}>
+                  <Button unavailable={busy} onPress={keep}>
                     Keep these nevers
                   </Button>
                 </ButtonRow>
@@ -251,7 +253,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_seal !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown and clears grants: it refuses, never grants. */}
-                  <Button isDisabled={busy} onPress={seal}>
+                  <Button unavailable={busy} onPress={seal}>
                     Seal these nevers
                   </Button>
                 </ButtonRow>
@@ -269,7 +271,7 @@ export function PolicyStanding({
               {canAccept && (
                 <ButtonRow>
                   {/* Accepting loosens what your chats run under: an answer that grants. */}
-                  <Button variant="grants" isDisabled={busy} onPress={accept} onFocus={reached}>
+                  <Button variant="grants" unavailable={busy} onPress={accept} onFocus={reached}>
                     {grantingAnswer({ needs_new_key: state.key_foreign })}
                   </Button>
                 </ButtonRow>
@@ -347,14 +349,17 @@ const droppedSaid = (dropped: number): string =>
     ? "One line of the log is not as purlis writes it, so it is left out."
     : `${dropped} lines of the log are not as purlis writes them, so they are left out.`;
 
-/** One line of the log as the window says it: the family, the rule, the chat and the host. */
+/** One line of the log as the window says it: the family, the rule, the chat and the host, or the
+ *  merge that was carried. */
 function lineSaid(line: PolicyLog["lines"][number]): string {
-  const chat = line.session === null ? "a chat purlis does not know" : chatNumberSaid(line.session);
+  if (line.carried) return carriedSaid(line.carried, line.session);
+  const chat = line.session === null ? UNKNOWN_CHAT_SAID : chatNumberSaid(line.session);
   const host = line.host === null ? "" : `, about ${line.host}`;
   return `${line.family} would have blocked it in ${chat}${host}`;
 }
 
-/** **The enforcement log** (Q308a): each block a family set to `log` let through, newest first. */
+/** **The enforcement log** (Q308a): each block a family set to `log` let through, and each merge
+ *  carried without the person, newest first. */
 export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   const { log, said } = usePolicyLog(plane);
   return (
@@ -368,7 +373,7 @@ export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
           <ul className="granted-list" aria-label="Enforcement log">
             {log.lines.map((line, at) => (
               <li key={`${at}\u0000${line.at}\u0000${line.rule}`}>
-                <code>{line.rule}</code> <span>{lineSaid(line)}</span>{" "}
+                <code>{line.rule}</code> <span>{codeSpans(lineSaid(line))}</span>{" "}
                 <span className="granted-note">{line.at}</span>
               </li>
             ))}
@@ -583,7 +588,7 @@ export function policyGroup(plane: PlaneId, file = "the project's settings file"
         id: `${POLICY}.blocked`,
         label: "Would have blocked",
         writes: "nothing",
-        help: "What a family set to log let through, in every chat here: each would have been blocked under enforce.",
+        help: "What a family set to log let through, in every chat here, and each merge carried without your press: each would have been blocked under enforce.",
         useControl: () => ({
           control: (ids) => <WouldHaveBlocked plane={plane} ids={ids} />,
         }),
@@ -597,7 +602,7 @@ export function policyLogGroup(plane: PlaneId): SettingsGroup {
   return {
     id: POLICY_LOG,
     label: "Enforcement log",
-    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value.",
+    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value. A merge carried without your press is listed whether guards.merge is log or off, with its request, repo and commit.",
     sub: true,
     settings: [
       {
