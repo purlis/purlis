@@ -3670,11 +3670,10 @@ impl Hosting {
             };
             // A window's own launch does not say, so it may.
             let resumes = start.resume.is_some() || start.launch.is_some();
-            let starting_as = numbered
-                .then(|| {
-                    let starting = at_home::Starting::of(&program, &start, asked, comes_back);
-                    at_home::StartingAs::taken(self, &mut state, &at, number, starting, resumes)
-                });
+            let starting_as = numbered.then(|| {
+                let starting = at_home::Starting::of(&program, &start, asked, comes_back);
+                at_home::StartingAs::taken(self, &mut state, &at, number, starting, resumes)
+            });
             (program, number, at, starting_as)
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
@@ -3871,11 +3870,15 @@ impl Hosting {
                 .any(|held| held.owner == Owner::Program(program.clone()));
             self.inner.compose.sandbox_of(&spec, confined)
         };
-        // A chat its home starts again runs as it ran, or not at all: nobody is there to be told.
-        let falls_short = as_it_ran.and_then(|ran| ran.falls_short(&sandbox)).or_else(|| {
-            let given_up = starting_as.as_ref().is_some_and(at_home::StartingAs::is_given_up);
-            given_up.then_some(at_home::A_WINDOW_HAS_IT)
-        });
+        // A chat its home starts again runs as it ran, or not at all.
+        let falls_short = as_it_ran
+            .and_then(|ran| ran.falls_short(&sandbox))
+            .or_else(|| {
+                let given_up = starting_as
+                    .as_ref()
+                    .is_some_and(at_home::StartingAs::is_given_up);
+                given_up.then_some(at_home::A_WINDOW_HAS_IT)
+            });
         if let Some(why) = falls_short {
             forget(&channel);
             self.end_confinements_of(&program);
