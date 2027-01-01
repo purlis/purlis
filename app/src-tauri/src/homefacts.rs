@@ -57,6 +57,25 @@ pub(crate) fn every(held: &Held) -> Vec<ChatFacts> {
 /// A chat, by its number and its id.
 type Named = (u32, Option<String>);
 
+/// **What a home said that nobody knows, and which home that was**: another one counts anew.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct HomesWord {
+    /// [`HomeHolds::since`].
+    pub(crate) since: Option<u64>,
+    /// None of a home that counts none, as one older than this app: it takes no word that the person goes on,
+    /// so what it says is so for as long as it runs.
+    pub(crate) not_known: Option<NotKnown>,
+}
+
+impl HomesWord {
+    fn of(holds: &HomeHolds) -> Option<Self> {
+        (holds.one_is_gone || holds.not_known.is_some()).then_some(Self {
+            since: holds.since,
+            not_known: holds.not_known,
+        })
+    }
+}
+
 /// **Each chat that may repeat what this window does not know**, as the home named it
 /// ([`HomeHolds::untaken`]).
 #[derive(Debug, Default)]
@@ -356,9 +375,9 @@ struct Tells {
     stops: Option<(u64, StopsHere)>,
     /// What the home of a teller last said that nobody knows ([`HomeHolds::not_known`]), and that teller's
     /// number.
-    not_known: Option<(u64, NotKnown)>,
+    not_known: Option<(u64, HomesWord)>,
     /// What of that the person went on from, until that home has it.
-    goes_on: Option<(u64, NotKnown)>,
+    goes_on: Option<(u64, HomesWord)>,
     /// The last teller whose home answered.
     heard: Option<u64>,
     /// How many tellings in a row have failed, since the last press or the last new home.
@@ -653,20 +672,20 @@ impl HomeTold {
 
     /// **What the home of now relies on no masks for, until the person goes on**, as it last said; none once
     /// they did ([`Self::goes_on`]), though it may not have heard so yet.
-    pub(crate) fn not_known(&self) -> Option<NotKnown> {
+    pub(crate) fn not_known(&self) -> Option<HomesWord> {
         let state = self.state();
-        let is_of_now = |one: &(u64, NotKnown)| one.0 == state.next;
+        let is_of_now = |one: &(u64, HomesWord)| one.0 == state.next;
         let said = state.not_known.filter(is_of_now)?;
         (state.goes_on != Some(said)).then_some(said.1)
     }
 
     /// **The person goes on from `from`**, as [`Self::not_known`] said it: the home is told so until it has it.
-    /// False, and nothing, where it says something else by now.
-    pub(crate) fn goes_on(&self, from: NotKnown) -> bool {
+    /// False, and nothing, where it says something else by now, is another home, or takes no such word.
+    pub(crate) fn goes_on(&self, from: HomesWord) -> bool {
         {
             let mut state = self.state();
             let said = (state.next, from);
-            if state.not_known != Some(said) {
+            if state.not_known != Some(said) || from.not_known.is_none() {
                 return false;
             }
             state.goes_on = Some(said);
@@ -802,8 +821,9 @@ impl HomeTold {
             let accepted = std::mem::take(&mut state.accepted);
             // Taken before it is asked: one that moves meanwhile is asked again.
             let moved = std::mem::take(&mut state.moved);
-            let is_its = |one: &(u64, NotKnown)| one.0 == home.number;
-            let goes_on = state.goes_on.filter(is_its).map(|(_, from)| from);
+            let is_its = |one: &(u64, HomesWord)| one.0 == home.number;
+            let goes_on = state.goes_on.filter(is_its);
+            let goes_on = goes_on.and_then(|(_, from)| from.not_known);
             (home, accepted, moved, knows, stops_at, goes_on)
         };
         let of = home.number;
@@ -854,7 +874,7 @@ impl HomeTold {
                     let stops = holds.stops.as_ref();
                     let mut state = self.state();
                     state.stops = stops.map(|stops| (of, stops.clone()));
-                    state.not_known = holds.not_known.map(|not_known| (of, not_known));
+                    state.not_known = HomesWord::of(holds).map(|word| (of, word));
                     if state.goes_on != state.not_known {
                         state.goes_on = None;
                     }

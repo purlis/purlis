@@ -30,7 +30,11 @@ chats from before, or a mask for a project's asks. Nothing ended that but a chat
   takes it from a window alone that gave it that window's own masks.
 - **It is for what the person was shown.** Where more became unknown since, a project's home says something else, or
   a chat would be shown that was not named, nothing changes, and the person is told so. Each value not taken counts
-  as more, also in a project that is named already.
+  as more, also in a project that is named already. A session host that took over from the one shown is another.
+- **Where a project's home says something else while the press is being written**, the press holds for the marks, and
+  not for that home. The person is told that phones are still shown less.
+- **A session host older than this takes no press.** There is none to make while one says that a host ended, and the
+  row says that this goes on until that host restarts.
 - **It is written down before anything is shown by it**: when it was, and the name of the person's account on this
   computer. The last 16 are kept. Where that can't be written, or there is no folder for it, nothing changes.
 - **A chat marked by its own id stays marked.** Purlis knows of that one.

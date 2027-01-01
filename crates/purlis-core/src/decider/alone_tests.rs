@@ -852,7 +852,7 @@ fn a_home_that_says_one_more_is_gone_says_another_loss() {
     assert_eq!(holds(0).loss(), None);
     assert_eq!(holds(1).loss(), holds(1).loss());
     assert_ne!(holds(1).loss(), holds(2).loss());
-    // Of a home before this, which counts none, each is one.
+    // A home from before this counts none: it says that one is, and a second is not told from it.
     let older = HomeHolds {
         not_known: None,
         ..holds(1)

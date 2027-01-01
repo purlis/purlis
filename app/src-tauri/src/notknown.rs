@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use purlis_core::decider::NotKnown;
 use purlis_core::secrets::seen::{self, GoneOn, InDoubt, NotGoneOn};
 
+use crate::homefacts::HomesWord;
 use crate::planes::{Held, PlaneId, Planes};
 
 /// **What paired devices are shown less for**, as Settings says it.
@@ -38,6 +38,9 @@ pub struct HeldBack {
     pub not_open: u32,
     /// It is so of every project that is not open here, however many there are.
     pub every_project: bool,
+    /// A project's session host is older than this app and takes no such press, so there is none to make until it
+    /// has restarted.
+    pub older_host: bool,
     /// Another purlis runs on this computer, so this one keeps no marks, and there is no press to make.
     pub another_app: bool,
 }
@@ -57,7 +60,7 @@ pub struct HeldBackChat {
 struct Read {
     /// [`InDoubt::number`], where the marks are in doubt.
     marks: Option<u64>,
-    homes: Vec<(PlaneId, NotKnown)>,
+    homes: Vec<(PlaneId, HomesWord)>,
     /// Each chat that was named, by its number, and whether for its asks alone.
     chats: Vec<(PlaneId, u32, bool)>,
 }
@@ -73,6 +76,11 @@ impl Read {
         self.marks == now.marks
             && self.homes.len() == now.homes.len()
             && now.homes.iter().all(|one| self.homes.contains(one))
+    }
+
+    /// Whether a home takes no press, as one older than this app.
+    fn has_an_older_home(&self) -> bool {
+        self.homes.iter().any(|(_, home)| home.not_known.is_none())
     }
 
     /// Whether every chat `now` names was named here too, and for as much.
@@ -139,7 +147,10 @@ fn looked(open: &[Arc<Held>], marks: Option<InDoubt>) -> (Read, Option<HeldBack>
     }
     let not_open = marks.projects.difference(&open_ones).count();
     // A host that ended before a window took what it knew alone had any project there is.
-    let one_is_gone = read.homes.iter().any(|(_, home)| home.gone > 0);
+    let one_is_gone = read
+        .homes
+        .iter()
+        .any(|(_, home)| home.not_known.is_none_or(|one| one.gone > 0));
     let shown = HeldBack {
         read: String::new(),
         cause: String::new(),
@@ -148,6 +159,7 @@ fn looked(open: &[Arc<Held>], marks: Option<InDoubt>) -> (Read, Option<HeldBack>
         projects,
         not_open: u32::try_from(not_open).unwrap_or(u32::MAX),
         every_project: marks.every_project || one_is_gone,
+        older_host: read.has_an_older_home(),
         another_app: marks.is_another_s,
     };
     (read, Some(shown))
@@ -172,8 +184,11 @@ fn more_of(chats: &crate::chats::Chats, is_of_asks: bool) -> Vec<(u32, String, b
 const HAS_CHANGED: &str =
     "Nothing was changed: this has changed since it was shown. Read it again, then press.";
 
-const MORE_SINCE: &str = "Phones are still shown less: purlis lost track of more as you pressed. Read it \
-                          again, then press.";
+const IS_OLDER: &str = "Nothing was changed: a session host from before purlis was updated still runs. This goes \
+                        on until that host restarts.";
+
+const MORE_SINCE: &str =
+    "Phones are still shown less: more became unknown as you pressed. Read it again, then press.";
 
 /// The person goes on from `read`, which is what they were shown, at `now`: kept before anything is shown by it.
 /// Where a chat would be shown that `read` does not name, or it is for something else by now, nothing is changed.
@@ -183,6 +198,9 @@ fn goes_on(open: &[Arc<Held>], read: &str, now: SystemTime) -> Result<(), String
     let is_now = looked(open, seen::in_doubt()).0;
     if !(read.names_all_of(&is_now) && read.is_for_what(&is_now)) {
         return Err(HAS_CHANGED.to_owned());
+    }
+    if is_now.has_an_older_home() {
+        return Err(IS_OLDER.to_owned());
     }
     let at = now
         .duration_since(SystemTime::UNIX_EPOCH)

@@ -1670,6 +1670,11 @@ export const commands = {
 	not_open: number,
 	/**  It is so of every project that is not open here, however many there are. */
 	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
 	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
 	another_app: boolean,
 } | null, string>(__TAURI_INVOKE("phones_held_back")),
@@ -13229,6 +13234,11 @@ export type HeldBack = {
 	not_open: number,
 	/**  It is so of every project that is not open here, however many there are. */
 	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
 	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
 	another_app: boolean,
 };

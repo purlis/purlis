@@ -1169,6 +1169,7 @@ const DIALOGS: Opened[] = [
             projects: [],
             not_open: 0,
             every_project: false,
+            older_host: false,
             another_app: false,
           }}
           onCancel={nothing}

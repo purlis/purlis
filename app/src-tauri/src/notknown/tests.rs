@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use purlis_core::decider::HomeHolds;
+use purlis_core::decider::{HomeHolds, NotKnown};
 
 use super::*;
 
@@ -90,6 +90,7 @@ fn what_a_projects_home_can_t_know_is_said_of_that_project_and_gone_on_from() {
                 let mut told = told.lock().unwrap();
                 *told = told.or(telling.goes_on);
                 Ok(HomeHolds {
+                    since: Some(1),
                     not_known: told.is_none().then_some(from),
                     ..HomeHolds::default()
                 })
@@ -113,7 +114,13 @@ fn what_a_projects_home_can_t_know_is_said_of_that_project_and_gone_on_from() {
     // A press for what this home said before, or for none of what it says, leaves it as it is, and says so.
     for homes in [
         Vec::new(),
-        vec![(held.plane_id().clone(), NotKnown { gone: 2, lost: 0 })],
+        vec![(
+            held.plane_id().clone(),
+            HomesWord {
+                since: Some(1),
+                not_known: Some(NotKnown { gone: 2, lost: 0 }),
+            },
+        )],
     ] {
         let mut read: Read = serde_json::from_str(&shown.read).unwrap();
         read.homes = homes;
@@ -245,4 +252,82 @@ fn the_chats_of_a_project_whose_asks_are_masked_are_named_for_what_they_ask() {
     // One more refused is another.
     seen::refused_in(held.values_told().project());
     assert_ne!(now(&open).expect("it is kept").cause, shown.cause);
+}
+
+/// The home of `held` says what `says` holds, each time it is told something.
+#[cfg(unix)]
+fn a_home_that_says(held: &Held, says: &Arc<std::sync::Mutex<HomeHolds>>) {
+    let says = Arc::clone(says);
+    held.hooks().home().tell_through(
+        Arc::new(move |_, _| Ok(says.lock().unwrap().clone())),
+        Arc::new(|_, _| Err("it has no list".to_owned())),
+    );
+}
+
+/// What is held back of `open`, once it is as `is_so` has it.
+#[cfg(unix)]
+fn shown_once(open: &[Arc<Held>], is_so: impl Fn(&HeldBack) -> bool) -> HeldBack {
+    let by = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        if let Some(shown) = now(open).filter(&is_so) {
+            return shown;
+        }
+        assert!(std::time::Instant::now() < by, "the home says so");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Each home counts from none, so two may say the same number.
+#[cfg(unix)]
+#[test]
+fn a_press_for_one_home_is_not_for_the_next_that_says_the_same() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    started(dir.path(), false);
+    let (_dir, _planes, held) = crate::planes::fixtures::a_project();
+    let holds = |since: u64| HomeHolds {
+        since: Some(since),
+        not_known: Some(NotKnown { gone: 0, lost: 1 }),
+        ..HomeHolds::default()
+    };
+    let says = Arc::new(std::sync::Mutex::new(holds(1)));
+    a_home_that_says(&held, &says);
+    let open = [Arc::clone(&held)];
+    let first = shown_once(&open, |_| true);
+    *says.lock().unwrap() = holds(2);
+    a_home_that_says(&held, &says);
+    let second = shown_once(&open, |shown| shown.read != first.read);
+
+    assert!(goes_on(&open, &first.read, SystemTime::now()).is_err());
+
+    assert_eq!(now(&open), Some(second));
+}
+
+/// A home from before these were counted takes no word of a press.
+#[cfg(unix)]
+#[test]
+fn there_is_no_press_where_an_older_home_says_one_is_gone() {
+    if !purlis_core::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    started(dir.path(), false);
+    let (_dir, _planes, held) = crate::planes::fixtures::a_project();
+    let says = Arc::new(std::sync::Mutex::new(HomeHolds {
+        since: Some(1),
+        one_is_gone: true,
+        ..HomeHolds::default()
+    }));
+    a_home_that_says(&held, &says);
+    let open = [Arc::clone(&held)];
+    // The marks are in doubt by it a moment after.
+    let shown = shown_once(&open, |shown| shown.older_host && shown.from_before);
+
+    let refused = goes_on(&open, &shown.read, SystemTime::now()).expect_err("it takes none");
+
+    assert!(refused.ends_with("until that host restarts."), "{refused}");
+    assert!(seen::is_marked("a-chat-from-before"));
+    assert!(now(&open).is_some_and(|shown| shown.older_host));
 }

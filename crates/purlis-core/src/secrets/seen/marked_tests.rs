@@ -816,7 +816,7 @@ fn a_folder() -> (tempfile::TempDir, PathBuf) {
 }
 
 #[test]
-fn a_project_whose_value_was_refused_is_known_after_a_restart_until_the_person_goes_on() {
+fn a_refused_project_stays_marked_until_the_person_goes_on() {
     let (_above, dir) = a_folder();
     let kept = started(&dir);
     assert_eq!(kept.held().what_is_in_doubt(), None);

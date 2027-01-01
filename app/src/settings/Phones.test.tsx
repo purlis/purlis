@@ -291,6 +291,7 @@ describe("what phones aren't shown", () => {
     projects: ["website"],
     not_open: 0,
     every_project: false,
+    older_host: false,
     another_app: false,
   };
   const asks = async (page: HTMLElement) => {
@@ -375,6 +376,13 @@ describe("what phones aren't shown", () => {
 
     expect(await within(page).findByText(notEnded)).toBeVisible();
     expect(within(page).getByRole("button", { name: "Show again…" })).toBeVisible();
+  });
+
+  it("offers no press where an older session host runs", async () => {
+    heldBack = { ...HELD, older_host: true };
+    const page = await phonesPage();
+    expect(await within(page).findByText(/until that host restarts\./)).toBeVisible();
+    expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
   });
 
   it("offers no press where another purlis runs", async () => {

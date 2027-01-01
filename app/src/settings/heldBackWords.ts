@@ -23,7 +23,7 @@ function notOpen({ not_open, every_project }: HeldBack): string[] {
 
 /** **What paired phones aren't shown, and why** (#10619), as the Notice and Settings both say it. */
 export function heldBackSaid(held: HeldBack): string {
-  const { from_before, chats, projects, another_app } = held;
+  const { from_before, chats, projects, older_host, another_app } = held;
   if (another_app)
     return (
       "Another purlis runs on this computer, so this one can't keep which chats were given a secret " +
@@ -45,6 +45,10 @@ export function heldBackSaid(held: HeldBack): string {
         `what those chats ask${open === "" ? "" : `: ${open}`}.`,
     );
   }
+  if (older_host)
+    said.push(
+      "A session host from before purlis was updated still runs, so this goes on until that host restarts.",
+    );
   return said.join(" ");
 }
 

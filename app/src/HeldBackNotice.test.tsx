@@ -21,6 +21,7 @@ const HELD: HeldBack = {
   projects: [],
   not_open: 0,
   every_project: false,
+  older_host: false,
   another_app: false,
 };
 
@@ -90,6 +91,12 @@ describe("phones that are shown less", () => {
     expect(heldBackSaid(held)).toContain("the chats of api and every project not open here were");
     expect(othersSaid(held)).toBe(
       "Phones can then read what the chats of every project not open here ask too.",
+    );
+  });
+
+  it("says how long it goes on where an older session host runs", () => {
+    expect(heldBackSaid({ ...HELD, older_host: true })).toMatch(
+      /from before\. .* goes on until that host restarts\.$/,
     );
   });
 

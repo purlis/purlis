@@ -78,7 +78,9 @@ export const heldBack: LiveSetting = {
           {held && (
             <>
               <p className="ui-setting-help">{heldBackSaid(held)}</p>
-              {!held.another_app && <Button onPress={() => setAsked(held)}>Show again…</Button>}
+              {!held.another_app && !held.older_host && (
+                <Button onPress={() => setAsked(held)}>Show again…</Button>
+              )}
             </>
           )}
           <p className="ui-setting-help ui-text-secondary" role="status">
