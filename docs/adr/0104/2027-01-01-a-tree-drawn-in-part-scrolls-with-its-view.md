@@ -8,17 +8,21 @@ chats were 500 rows in the page.
 **`drawnInPart="view"` draws such a tree in part too.** It is the same `Virtualizer`, with a small
 layout over React Aria's `ListLayout` (`app/src/ui/tree/inView.ts`):
 
+- **It is one tree for every length.** Up to `wholeUpTo` rows, every row is in the page; past it,
+  the rows in sight and a few beside them. A list that grows or shrinks over it only has rows come
+  into the page or leave it. Two trees, one drawn whole and one in part, were tried first: each
+  crossing drew the list anew, and its place, its focus and its open reports went with the old one.
 - **Every row has a place from the first draw**, at its measured height or, before that, at the
   least height the stylesheet gives a row. React Aria places only the rows near the sight.
 - **The rows in sight stay put** when a row above them is measured taller than it was taken to be:
   the view is scrolled by the difference in the same frame.
-- **The rows stand where a whole tree has them**, and a group's name is held under the view's head.
+- **The rows stand and are painted where a whole tree has them**, and a group's name is held under
+  the view's head. `tree.css` takes three things of React Aria's off for that: the rows' widths in
+  whole pixels, their containment, and the pointer being off while the view scrolls.
 - **→, ←, the Tab stop and a row asked for by its key** (`reach`) are answered from the tree's rows
   as data, since the row may not be in the page.
 
 A tree that is its own scroller (`drawnInPart`) is unchanged.
 
-**The Chats list uses it past 100 rows.** Up to 100 it is drawn whole, as it was: that is most
-lists, and every row is then in the page. The count is of every row in the scope, folded and
-filtered out ones included, so neither a fold nor the filter changes how the list is drawn. It
-changes only while neither the pointer nor the keyboard is in the list.
+**The Chats list uses it, with every row in the page up to 100.** That is most lists: a search of the
+page finds each chat, and a screen reader reads the list through.

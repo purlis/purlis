@@ -74,6 +74,7 @@ import {
   type ChatRow,
 } from "./chatsTree";
 import { finishedRowId, finishedRows, isFinishedLineId } from "./FinishedTasks";
+import { usePlaceKept } from "./placeKept";
 import type { TaskFacts } from "./shownState";
 import { standingOfRows } from "./sessionTasks";
 import { useTaskCount, useTaskCountSaid } from "./TasksBelow";
@@ -837,7 +838,8 @@ export function ChatsSection({
     [offers, press],
   );
   const section = useRef<HTMLElement>(null);
-  /** The way to a row that is not in the page, while the list is drawn in part (#11109). */
+  usePlaceKept(section);
+  /** The way to a row that is not in the page, in a long list (#11109). */
   const reach = useRef<TreeReach>(null);
   // **A row asked for outside the scope widens it** (#1655, #1679), once for each asking, to
   // the narrowest scope that lists it, so the row can be shown: the switch says so, and the
@@ -910,23 +912,6 @@ export function ChatsSection({
     for (const [session, open] of opens) if (open) keys.add(session);
     return keys;
   }, [opens, finishedOpen]);
-  /**
-   * **Whether the list draws only the rows in sight** (#11109): past {@link DRAWN_WHOLE} rows.
-   *
-   * Every row there is in the scope is counted, folded, filtered out or not: a fold or a letter
-   * typed in the filter then never turns one drawing into the other, which takes every row out of
-   * the page and puts it back. What does is a chat that comes or goes, or the person picking
-   * another scope; and **never under a hand**: while the pointer or the keyboard is in the list,
-   * it stays drawn as it is, so the row the keyboard is on never leaves the page.
-   */
-  const long = useMemo(() => {
-    let count = rows.length + (kept?.length ?? 0);
-    for (const { session } of rows)
-      count += (finished.get(session)?.length ?? 0) + (browsers?.get(session)?.length ?? 0);
-    return count > DRAWN_WHOLE;
-  }, [rows, finished, browsers, kept]);
-  const [inPart, setInPart] = useState(long);
-  if (inPart !== long && !resting) setInPart(long);
   /** A row was opened or folded, by its twist or the arrows, or a "Finished (n)" line by a press
    *  too: a chat's fold is set by hand (`fold`), and a line's is this window's. */
   const unfold = (keys: Set<Key>) => {
@@ -1309,7 +1294,8 @@ export function ChatsSection({
                 aria-label="Chats of this project"
                 size="sm"
                 stopAt={front}
-                drawnInPart={inPart ? "view" : false}
+                drawnInPart="view"
+                wholeUpTo={DRAWN_WHOLE}
                 reach={reach}
                 expandedKeys={expanded}
                 onExpandedChange={unfold}
@@ -1409,11 +1395,11 @@ function grouped(
 }
 
 /**
- * **The most rows the Chats list draws whole** (#11109). A list this long is drawn well inside a
- * frame, and drawn whole it is the plain document it always was: every row in the page for a
- * search of it and for a screen reader that reads the page through.
+ * **The most rows the Chats list has all in the page** (#11109). A list this long is drawn well
+ * inside a frame, and every row is then there for a search of the page and for a screen reader that
+ * reads it through. Past it, the rows in sight and a few beside them.
  */
-export const DRAWN_WHOLE = 100;
+const DRAWN_WHOLE = 100;
 
 /** The pinned browsers' row's key (#2022). */
 const PINNED = "pinned";

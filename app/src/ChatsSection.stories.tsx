@@ -25,6 +25,8 @@ import {
   untilFocusWithin,
   untilSettled,
 } from "./stories.testkit";
+import { Button } from "./ui/button/Button";
+import { Tree, TreeRow } from "./ui/tree/Tree";
 import { panelRoot } from "./ui/panel/Panel";
 
 /** A chat as the core lists it, open in a tab. */
@@ -1015,18 +1017,19 @@ const LONG_FINISHED = new Map(
   }),
 );
 
-/** The long list by workspace, and the button that goes to a chat far down it. */
+/** The long list by workspace, and buttons that go to a chat far down it, and that leave the first
+ *  90 chats of it or bring all 500 back. */
 function LongInItsPanel() {
   const [reveal, setReveal] = useState<{ asker: number; at: number }>();
+  const [few, setFew] = useState(false);
   useEffect(() => {
     setChatsListPrefs({ grouped: true });
     return () => setChatsListPrefs(DEFAULT_CHATS_LIST);
   }, []);
   return (
     <ChatsHere.Provider value={fixedChats(nothingKnown)}>
-      <button type="button" onClick={() => setReveal({ asker: 333, at: 1 })}>
-        Go to chat 333
-      </button>
+      <Button onPress={() => setReveal({ asker: 333, at: 1 })}>Go to chat 333</Button>
+      <Button onPress={() => setFew((was) => !was)}>{few ? "All 500" : "The first 90"}</Button>
       <div
         {...panelRoot("side")}
         aria-label="Navigation"
@@ -1034,7 +1037,7 @@ function LongInItsPanel() {
         style={{ display: "flex", flexDirection: "column", inlineSize: 260, blockSize: 400 }}
       >
         <ChatsSection
-          rows={LONG}
+          rows={few ? LONG.slice(0, 90) : LONG}
           front={1}
           onOpen={() => {}}
           finished={LONG_FINISHED}
@@ -1044,6 +1047,41 @@ function LongInItsPanel() {
     </ChatsHere.Provider>
   );
 }
+
+/** The view of the long list, its rows in the page, and a check that those in sight touch. */
+function theLongList(canvasElement: HTMLElement) {
+  const view = canvasElement.querySelector<HTMLElement>(".chats-section") as HTMLElement;
+  const rows = () => [
+    ...view.querySelectorAll<HTMLElement>('[data-scope="tree"][data-part="root"]'),
+  ];
+  /** The rows in sight, in order, each where the one before it ends and a hairline on. */
+  const touch = () => {
+    const seen = view.getBoundingClientRect();
+    const boxes = rows()
+      .map((row) => row.getBoundingClientRect())
+      .filter((box) => box.bottom > seen.top && box.top < seen.bottom)
+      .sort((one, other) => one.top - other.top);
+    expect(boxes.length).toBeGreaterThan(5);
+    expect(boxes[boxes.length - 1].bottom).toBeGreaterThan(seen.bottom - 40);
+    const gaps = boxes.slice(1).map((box, at) => box.top - boxes[at].bottom);
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...gaps)).toBeLessThan(4);
+  };
+  return { view, rows, touch };
+}
+
+/** What `read` answers in the next picture the browser draws: after its frame's layout and the
+ *  sizes it tells of, before it paints. */
+const inTheNextPicture = <T,>(read: () => T) =>
+  new Promise<T>((done) =>
+    requestAnimationFrame(() => {
+      const last = new ResizeObserver(() => {
+        last.disconnect();
+        done(read());
+      });
+      last.observe(document.body);
+    }),
+  );
 
 /**
  * **A list of 500 chats has only the rows in sight in the page** (#11109), and is laid out as one
@@ -1056,25 +1094,10 @@ export const FiveHundredChats: Story = {
   // What it holds to is where rows stand; its rows at rest are the other stories'.
   parameters: { screenshot: false },
   play: async ({ canvasElement }) => {
-    const view = canvasElement.querySelector<HTMLElement>(".chats-section") as HTMLElement;
+    const { view, rows, touch } = theLongList(canvasElement);
     const head = view.querySelector<HTMLElement>(':scope > [data-part="top"]') as HTMLElement;
-    const rows = () => [
-      ...view.querySelectorAll<HTMLElement>('[data-scope="tree"][data-part="root"]'),
-    ];
     const chat = (session: number) => () => rowOf(canvasElement, session);
     await waitFor(() => expect(chat(1)()).not.toBeNull());
-    /** The rows in sight, in order, each where the one before it ends and a hairline on. */
-    const touch = () => {
-      const seen = view.getBoundingClientRect();
-      const boxes = rows()
-        .map((row) => row.getBoundingClientRect())
-        .filter((box) => box.bottom > seen.top && box.top < seen.bottom)
-        .sort((one, other) => one.top - other.top);
-      expect(boxes.length).toBeGreaterThan(5);
-      const gaps = boxes.slice(1).map((box, at) => box.top - boxes[at].bottom);
-      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(0);
-      expect(Math.max(...gaps)).toBeLessThan(4);
-    };
     await expect(rows().length).toBeLessThan(60);
     await waitFor(touch);
 
@@ -1088,6 +1111,14 @@ export const FiveHundredChats: Story = {
       expect(Math.abs(under)).toBeLessThanOrEqual(1);
     });
     await expect(rows().length).toBeLessThan(60);
+
+    // Straight after a scroll the rows take the pointer.
+    view.scrollTop = 3200;
+    const middle = view.getBoundingClientRect();
+    const under = await inTheNextPicture(() =>
+      document.elementFromPoint(middle.left + 120, middle.top + 250),
+    );
+    await expect(under?.closest('[data-scope="tree"][data-part="root"]') ?? null).not.toBeNull();
 
     // To the end and back by the keyboard.
     rows()[3].focus();
@@ -1119,16 +1150,111 @@ export const FiveHundredChats: Story = {
     await waitFor(() => expect(aCardIsUp()).toBe(true));
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(aCardIsUp()).toBe(false));
+  },
+};
 
-    // Hidden and shown, as the side panel is: the same place.
+/**
+ * **Hidden and shown, the long list is where it was** (#11109), in the first picture of it, its
+ * rows there: as the side panel is put away and brought back.
+ */
+export const FiveHundredChatsShownAgain: Story = {
+  render: () => <LongInItsPanel />,
+  parameters: { screenshot: false },
+  play: async ({ canvasElement }) => {
+    const { view, touch } = theLongList(canvasElement);
+    await waitFor(touch);
+    view.scrollTop = 6000;
+    await waitFor(touch);
+    await drawn();
     const at = view.scrollTop;
+    await expect(at).toBeGreaterThan(5000);
     const panel = view.parentElement as HTMLElement;
     panel.style.display = "none";
     await drawn();
     panel.style.display = "flex";
-    await expect(view.scrollTop).toBe(at);
+    await expect(
+      await inTheNextPicture(() => {
+        touch();
+        return view.scrollTop;
+      }),
+    ).toBe(at);
     await drawn();
     await expect(view.scrollTop).toBe(at);
     touch();
+  },
+};
+
+/**
+ * **A list that comes to have more than 100 rows, or fewer, while it is scrolled** (#11109) is the
+ * same list: where it was, its rows in sight, and a report open in it still open.
+ */
+export const OverAHundredAndBack: Story = {
+  render: () => <LongInItsPanel />,
+  parameters: { screenshot: false },
+  play: async ({ canvasElement }) => {
+    const { view, rows, touch } = theLongList(canvasElement);
+    const press = (name: string) =>
+      userEvent.click(within(canvasElement).getByRole("button", { name }));
+    await waitFor(touch);
+    view.scrollTop = 1500;
+    await waitFor(touch);
+    const task = () => rows().find((row) => row.dataset.taskId === "long-50") ?? null;
+    await waitFor(() => expect(task()).not.toBeNull());
+    await userEvent.click(
+      within(task() as HTMLElement).getByText("check a long name to the end 50"),
+    );
+    const report = () => within(view).queryByText("check a long name to the end 50: all good.");
+    await waitFor(() => expect(report()).not.toBeNull());
+    await drawn();
+    const at = view.scrollTop;
+    const top = () => (task() as HTMLElement).getBoundingClientRect().top;
+    const stood = top();
+
+    for (const [name, all] of [
+      ["The first 90", true],
+      ["All 500", false],
+    ] as const) {
+      await press(name);
+      await waitFor(() => {
+        if (all) expect(rows().length).toBeGreaterThan(90);
+        else expect(rows().length).toBeLessThan(60);
+      });
+      touch();
+      await expect(view.scrollTop).toBe(at);
+      await expect(Math.abs(top() - stood)).toBeLessThanOrEqual(1);
+      await expect(report()).not.toBeNull();
+    }
+  },
+};
+
+export const TemporaryWholeListShownAgain: Story = {
+  render: () => (
+    <div
+      {...panelRoot("side")}
+      style={{ display: "flex", flexDirection: "column", blockSize: 400 }}
+    >
+      <section data-testid="whole" style={{ overflow: "auto", flex: 1, minBlockSize: 0 }}>
+        <Tree aria-label="Whole" size="sm">
+          {Array.from({ length: 500 }, (_, at) => (
+            <TreeRow key={at} id={at} textValue={`row ${at}`} content={`row ${at}`} />
+          ))}
+        </Tree>
+      </section>
+    </div>
+  ),
+  parameters: { screenshot: false },
+  play: async ({ canvasElement }) => {
+    const view = within(canvasElement).getByTestId("whole");
+    view.scrollTop = 6000;
+    await drawn();
+    const was = view.scrollTop;
+    const panel = view.parentElement as HTMLElement;
+    panel.style.display = "none";
+    await drawn();
+    panel.style.display = "flex";
+    const atOnce = view.scrollTop;
+    const first = await inTheNextPicture(() => view.scrollTop);
+    await drawn();
+    throw new Error(`WHOLE was ${was}, at once ${atOnce}, first ${first}, later ${view.scrollTop}`);
   },
 };

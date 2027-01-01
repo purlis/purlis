@@ -7,6 +7,10 @@
  * virtualizer draws it, as it does a tree that is its own scroll; what it needs beside that is
  * here.
  *
+ * - **One tree for every length.** Up to so many rows (`wholeUpTo`) each is in the
+ *   page, as in a tree drawn whole; past it, the rows in sight and a few beside them. A list that
+ *   comes to have more or fewer only has rows come into the page or leave it: no row that stays is
+ *   drawn anew, so its place, the focus in it and what is open in it stay.
  * - **Every row has a place from the first draw.** React Aria lays out the rows near the sight
  *   alone and takes the rest to be so many rows high, and forgets each measured height when the
  *   tree changes width. The place of a row far down would move as the rows over it are drawn. Here
@@ -39,7 +43,17 @@ const ROW = '[data-scope="tree"][data-part="root"]';
 
 /** **The list layout with every row placed**, which keeps the rows in sight where they are. */
 export class RowsInView extends ListLayout<object, ListLayoutOptions> {
+  /** How many rows are open in the tree, its groups' names not counted. */
+  private rows = 0;
+  /** What was last in sight, which a view that is hidden keeps drawn. */
+  private sight: Rect | undefined;
   private tree: HTMLElement | null = null;
+
+  /** `wholeUpTo`: the most rows drawn whole. */
+  constructor(private readonly wholeUpTo: number) {
+    super();
+  }
+
   private onResized: () => void = () => {};
   /** Each row's height as it was last measured. */
   private heights = new Map<Key, number>();
@@ -105,7 +119,27 @@ export class RowsInView extends ListLayout<object, ListLayoutOptions> {
     this.requestedRect = new Rect(0, 0, Infinity, Infinity);
     const nodes = super.buildCollection(offset);
     this.requestedRect = new Rect(0, 0, this.contentSize.width, this.contentSize.height);
+    this.rows = nodes.reduce((rows, { layoutInfo, children = [] }) => {
+      if (layoutInfo.type !== "section") return rows + 1;
+      return rows + children.filter((child) => child.layoutInfo.type !== "header").length;
+    }, 0);
     return nodes;
+  }
+
+  /** The rows drawn for `rect`, what is in sight: all of them in a tree of few. */
+  getVisibleLayoutInfos(rect: Rect) {
+    if (rect.area > 0) this.sight = rect.copy();
+    // Nothing is in sight before the tree is measured.
+    if (this.sight === undefined) return super.getVisibleLayoutInfos(rect);
+    if (this.rows > this.wholeUpTo) return super.getVisibleLayoutInfos(this.sight);
+    const { width, height } = this.contentSize;
+    return super.getVisibleLayoutInfos(new Rect(0, 0, width, height));
+  }
+
+  /** By its height alone: a hidden tree has no width, and keeps its rows. */
+  isVisible(node: Parameters<ListLayout<object>["isVisible"]>[0], rect: Rect): boolean {
+    const at = node.layoutInfo.rect;
+    return (at.y < rect.maxY && at.maxY > rect.y) || super.isVisible(node, rect);
   }
 
   protected buildItem(...of: Parameters<ListLayout<object>["buildItem"]>) {
@@ -182,15 +216,12 @@ export interface TreeReach {
 
 /**
  * **A tree's rows as data**, whichever of them are in the page: its state, as its drawn rows hand
- * it over, and where its Tab stop is. Its owner's `Tree` holds one for as long as it is there, so
- * the stop outlives the tree being drawn anew, in part or whole.
+ * it over, and where its Tab stop is.
  */
 export class RowsAsData {
   private state: TreeState | undefined;
   /** The row its Tab stop was last asked onto. */
   private askedOnto: Key | undefined;
-  /** The row its Tab stop was last on. */
-  private stop: Key | undefined;
   /** Each open row's place, from 1, a group's name counted as the row it is. */
   private places: { of: TreeState["collection"]; at: Map<Key, number> } | undefined;
 
@@ -220,17 +251,14 @@ export class RowsAsData {
 
   /**
    * **The tree's Tab stop**: on `asked` once for each row it is asked onto, as it is there, and
-   * never taken from where the keyboard left it; and where it was, in a tree drawn anew.
+   * never taken from where the keyboard left it.
    */
   keepTheStop(asked: Key | undefined) {
     const manager = this.state?.selectionManager;
-    if (manager === undefined) return;
-    if (asked !== undefined && asked !== this.askedOnto && this.has(asked)) {
-      this.askedOnto = asked;
-      if (!manager.isFocused) this.stop = asked;
-      if (!manager.isFocused && manager.focusedKey !== asked) manager.setFocusedKey(asked);
-    } else if (manager.focusedKey != null) this.stop = manager.focusedKey;
-    else if (this.stop !== undefined && this.has(this.stop)) manager.setFocusedKey(this.stop);
+    if (manager === undefined || asked === undefined) return;
+    if (asked === this.askedOnto || !this.has(asked)) return;
+    this.askedOnto = asked;
+    if (!manager.isFocused && manager.focusedKey !== asked) manager.setFocusedKey(asked);
   }
 
   /** The first row under the keyboard's own, or the row it is under. */

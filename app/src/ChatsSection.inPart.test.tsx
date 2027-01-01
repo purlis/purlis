@@ -291,78 +291,117 @@ describe("a chat asked for, far out of sight", () => {
   });
 });
 
-describe("a list that comes to have more than 100 chats", () => {
-  it("draws every row up to 100, as it always did", () => {
+/** A failed task, whose row opens its report. */
+const TASK = {
+  id: "01K6B",
+  name: "check the queue",
+  how: "failed",
+  report: "The queue is empty.",
+  folds: false,
+  waits: null,
+  attempts: 1,
+  reopens: false,
+  not_reopened: null,
+  did_not_start: false,
+  chat_id: null,
+  persona: "devops",
+} as unknown as FinishedTask;
+
+const theTree = () => screen.getByRole("treegrid");
+const theView = () => screen.getByTestId("chats-section");
+
+describe("a list of up to 100 rows", () => {
+  it("has every row in the page, scrolled or not", () => {
     draw({ rows: chats(100) });
     expect(drawnChats()).toHaveLength(100);
-    expect(screen.getByRole("treegrid")).not.toHaveAttribute("data-in-view");
-  });
-
-  it("is drawn in part once the keyboard has left it, and not under it", async () => {
-    const again = draw({ rows: chats(100) });
-    act(() => rowOf(1).focus());
-    await userEvent.keyboard("{ArrowDown}");
-    const row = rowOf(2);
-    again({ rows: chats(140) });
-    expect(document.activeElement).toBe(row);
-    expect(screen.getByRole("treegrid")).not.toHaveAttribute("data-in-view");
-
-    act(() => screen.getByText("elsewhere").focus());
-    await waitFor(() => expect(screen.getByRole("treegrid")).toHaveAttribute("data-in-view"));
-    expect(drawnChats().length).toBeLessThan(A_FEW);
-    // The list's Tab stop is where the keyboard left it, as it is in a list that was not drawn
-    // anew.
-    await userEvent.tab({ shift: true });
-    theFilter().focus();
-    await userEvent.tab();
-    await userEvent.tab();
-    await waitFor(() => expect(focusedChat()).toBe(2));
-  });
-
-  it("is not drawn anew by a fold, whatever the fold leaves", async () => {
-    draw({ rows: withTasks(90, 40) });
-    act(() => rowOf(1).focus());
-    await userEvent.keyboard("steward-90");
-    expect(focusedChat()).toBe(90);
-    const tree = screen.getByRole("treegrid");
-    await userEvent.keyboard("{ArrowLeft}");
-    await waitFor(() => expect(tree).toHaveAttribute("aria-rowcount", "90"));
-    expect(screen.getByRole("treegrid")).toBe(tree);
-    expect(focusedChat()).toBe(90);
+    scrollTheView(40 * ROW_HEIGHT);
+    expect(drawnChats()).toHaveLength(100);
   });
 });
 
+describe.each([
+  ["more", 90, 140],
+  ["fewer", 140, 90],
+])("a list that comes to have %s than 100 rows while it is used", (_, from, to) => {
+  const finished = new Map([[45, [TASK]]]);
+
+  it("is the same tree, scrolled where it was, its rows in sight", () => {
+    const again = draw({ rows: chats(from) });
+    const tree = theTree();
+    const row = scrolledTo(45);
+    again({ rows: chats(to) });
+    expect(theTree()).toBe(tree);
+    expect(theView().scrollTop).toBe(40 * ROW_HEIGHT);
+    expect(rowOf(45)).toBe(row);
+    expect(drawnChats()).toEqual(expect.arrayContaining([42, 45, 50, 55]));
+    if (to > 100) expect(drawnChats().length).toBeLessThan(A_FEW);
+    else expect(drawnChats()).toHaveLength(to);
+  });
+
+  it("keeps an open report open", async () => {
+    const again = draw({ rows: chats(from), finished });
+    scrolledTo(45);
+    // The stylesheet lets a press through while the view scrolls, and jsdom reads none: the story
+    // presses a row straight after the wheel.
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByText("check the queue"));
+    expect(await screen.findByText("The queue is empty.")).toBeInTheDocument();
+    act(() => screen.getByText("elsewhere").focus());
+    await user.hover(screen.getByText("elsewhere"));
+    again({ rows: chats(to), finished });
+    await waitFor(() => expect(theTree()).toHaveAttribute("aria-rowcount", String(to + 1)));
+    expect(screen.getByText("The queue is empty.")).toBeInTheDocument();
+  });
+
+  it("keeps the focus where a press put it", () => {
+    const again = draw({ rows: chats(from) });
+    const row = scrolledTo(45);
+    fireEvent.pointerDown(row);
+    act(() => row.focus());
+    again({ rows: chats(to) });
+    expect(document.activeElement).toBe(row);
+  });
+});
+
+/** The view scrolled to have chat `session` in sight, and its row. */
+function scrolledTo(session: number) {
+  scrollTheView((session - 5) * ROW_HEIGHT);
+  return rowOf(session);
+}
+
 describe("a long list under a hand", () => {
-  it("is not put in another order, and a chat that comes waits until the pointer has left", async () => {
+  /** The chats in the page from the top down, as they stand in it. */
+  const inOrder = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="row"][data-session]')]
+      .sort((one, other) => one.getBoundingClientRect().top - other.getBoundingClientRect().top)
+      .map((row) => Number(row.dataset.session));
+
+  it("is not put in another order until the pointer has left", async () => {
+    const again = draw({ rows: chats(500) });
+    const held = document.querySelector<HTMLElement>(".chats-list") as HTMLElement;
+    fireEvent.pointerEnter(rowOf(1));
+    fireEvent.pointerMove(rowOf(1));
+    expect(inOrder().slice(0, 4)).toEqual([1, 2, 3, 4]);
+    const [first, second, ...rest] = chats(500);
+    again({ rows: [second, first, ...rest] });
+    expect(inOrder().slice(0, 4)).toEqual([1, 2, 3, 4]);
+    fireEvent.pointerLeave(held);
+    await waitFor(() => expect(inOrder().slice(0, 4)).toEqual([2, 1, 3, 4]));
+  });
+
+  it("keeps a chat that comes out of it until the pointer has left", async () => {
     const again = draw({ rows: chats(500) });
     const held = document.querySelector<HTMLElement>(".chats-list") as HTMLElement;
     fireEvent.pointerEnter(rowOf(1));
     fireEvent.pointerMove(rowOf(1));
     again({ rows: chats(501) });
-    expect(screen.getByRole("treegrid")).toHaveAttribute("aria-rowcount", "500");
+    expect(theTree()).toHaveAttribute("aria-rowcount", "500");
     fireEvent.pointerLeave(held);
-    await waitFor(() =>
-      expect(screen.getByRole("treegrid")).toHaveAttribute("aria-rowcount", "501"),
-    );
+    await waitFor(() => expect(theTree()).toHaveAttribute("aria-rowcount", "501"));
   });
 });
 
 describe("a finished task's report in a long list", () => {
-  const TASK = {
-    id: "01K6B",
-    name: "check the queue",
-    how: "failed",
-    report: "The queue is empty.",
-    folds: false,
-    waits: null,
-    attempts: 1,
-    reopens: false,
-    not_reopened: null,
-    did_not_start: false,
-    chat_id: null,
-    persona: "devops",
-  } as unknown as FinishedTask;
-
   it("stays open while its row is scrolled out of sight and back", async () => {
     draw({ rows: chats(500), finished: new Map([[2, [TASK]]]) });
     await userEvent.click(

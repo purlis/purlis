@@ -115,15 +115,12 @@ interface Drawing {
   ranItsOwn: () => void;
   /** What is asked of its rows as data, where one may not be in the page (`inView.ts`). */
   asData?: RowsAsData;
-  /** Whether the tree is drawn in part in its view's scroll. */
-  inView: boolean;
 }
 
 const TreeDrawing = createContext<Drawing>({
   size: "md",
   twist: "lead",
   fixed: false,
-  inView: false,
   ranItsOwn: () => {},
 });
 
@@ -179,6 +176,9 @@ export interface TreeProps<T extends object> extends Omit<
    * over it, and its rows stand where a tree drawn whole has them (`inView.ts`).
    */
   drawnInPart?: boolean | "view";
+  /** **The most rows a tree drawn in part in its view has all in the page** (#11109). It is the
+   *  same tree past it: one that grows or shrinks over it draws no row anew. */
+  wholeUpTo?: number;
   /** **A way to a row that may not be in the page**, for a tree drawn in part in its view. */
   reach?: Ref<TreeReach>;
   /** **A key the owner takes before the tree's own**: true where it took it (Shift and the
@@ -493,6 +493,7 @@ export function Tree<T extends object>({
   stopAt,
   onRowKey,
   drawnInPart = false,
+  wholeUpTo = 0,
   reach,
   ref,
   expandedKeys,
@@ -508,13 +509,12 @@ export function Tree<T extends object>({
   const said = useSaid("aria-multiselectable", choosesMany ? "true" : undefined, ref);
   const own = useCollectionElement(keys, said);
   const inView = drawnInPart === "view";
-  // Kept while the tree goes from drawn whole to drawn in part, which draws it anew.
   const [rows] = useState(() => new RowsAsData());
-  const asData = inView || reach !== undefined ? rows : undefined;
-  const onKeyDownCapture = useTreeKeys(fixed, onRowKey, inView ? rows : undefined);
+  const asData = inView ? rows : undefined;
+  const onKeyDownCapture = useTreeKeys(fixed, onRowKey, asData);
   const drawing = useMemo(
-    () => ({ size, twist, fixed, stopAt, ranItsOwn, asData, inView }),
-    [size, twist, fixed, stopAt, ranItsOwn, asData, inView],
+    () => ({ size, twist, fixed, stopAt, ranItsOwn, asData }),
+    [size, twist, fixed, stopAt, ranItsOwn, asData],
   );
   useImperativeHandle(reach, () => ({ draw: (key) => asData?.draw(key) ?? false }), [asData]);
   const [laid, setLaid] = useState<Laid>(UNLAID);
@@ -550,7 +550,7 @@ export function Tree<T extends object>({
     <div data-scope="tree" data-part="keys" onKeyDownCapture={onKeyDownCapture}>
       <RowScope.Provider value="tree">
         <TreeDrawing.Provider value={drawing}>
-          <InPart drawnInPart={drawnInPart} laid={laid} measure={measure}>
+          <InPart drawnInPart={drawnInPart} wholeUpTo={wholeUpTo} laid={laid} measure={measure}>
             <AriaTree
               {...rest}
               // A tree that never folds keeps what its owner says is open.
@@ -618,11 +618,13 @@ function laidOf(element: HTMLElement): Laid {
  */
 function InPart({
   drawnInPart,
+  wholeUpTo,
   laid,
   measure,
   children,
 }: {
   drawnInPart: boolean | "view";
+  wholeUpTo: number;
   laid: Laid;
   /** Reads the tree's room again. */
   measure: (tree: HTMLElement | null) => void;
@@ -640,7 +642,7 @@ function InPart({
   if (!drawnInPart) return children;
   if (drawnInPart === "view")
     return (
-      <InItsView options={options} measure={measure}>
+      <InItsView wholeUpTo={wholeUpTo} options={options} measure={measure}>
         {children}
       </InItsView>
     );
@@ -654,15 +656,17 @@ function InPart({
 /** **The tree drawn in part in its view's scroll** (`inView.ts`): every row placed, and a row
  *  that changes its height while it is drawn measured again. */
 function InItsView({
+  wholeUpTo,
   options,
   measure,
   children,
 }: {
+  wholeUpTo: number;
   options: ListLayoutOptions;
   measure: (tree: HTMLElement | null) => void;
   children: ReactNode;
 }) {
-  const [layout] = useState(() => new RowsInView());
+  const [layout] = useState(() => new RowsInView(wholeUpTo));
   // Before the tree, so the layout has its element as its first rows are measured.
   const before = useCallback(
     (at: HTMLSpanElement | null) => {
@@ -737,23 +741,20 @@ function TakesTheStop({ at, state }: { at: Key; state: TreeItemContentRenderProp
  */
 function SharesTheTree({
   asData,
-  inView,
   state,
   stopAt,
 }: {
   asData: RowsAsData;
-  /** Whether the tree is drawn in part. */
-  inView: boolean;
   state: TreeItemContentRenderProps["state"];
   stopAt: Key | undefined;
 }) {
   const at = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     asData.take(state);
-    if (inView) asData.sayPlaces(at.current);
+    asData.sayPlaces(at.current);
   });
   useEffect(() => asData.keepTheStop(stopAt));
-  return inView ? <span ref={at} data-part="shares" hidden /> : null;
+  return <span ref={at} data-part="shares" hidden />;
 }
 
 /**
@@ -916,7 +917,7 @@ export function TreeRow<T extends object>({
   onAction,
   ...rest
 }: TreeRowProps) {
-  const { size, twist, fixed, stopAt, ranItsOwn, asData, inView } = useContext(TreeDrawing);
+  const { size, twist, fixed, stopAt, ranItsOwn, asData } = useContext(TreeDrawing);
   const act =
     onAction &&
     (() => {
@@ -968,14 +969,11 @@ export function TreeRow<T extends object>({
             )
           ) : null;
           return (
-            <RowHeard.Provider value={heard}>
+            // A tree drawn in part draws one row in another's element as it scrolls: what a row
+            // holds is its own, never the last one's.
+            <RowHeard.Provider key={state.id} value={heard}>
               {asData !== undefined ? (
-                <SharesTheTree
-                  asData={asData}
-                  inView={inView}
-                  state={state.state}
-                  stopAt={stopAt}
-                />
+                <SharesTheTree asData={asData} state={state.state} stopAt={stopAt} />
               ) : (
                 state.id === stopAt && <TakesTheStop at={state.id} state={state.state} />
               )}
