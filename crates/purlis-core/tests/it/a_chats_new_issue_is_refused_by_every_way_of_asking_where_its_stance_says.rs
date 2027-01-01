@@ -32,7 +32,7 @@ impl MergeStance for NoNewIssues {
 
 fn scene() -> Scene {
     let objects = Objects(
-        [("R_app", "acme/app"), ("I_7", "acme/app")]
+        [("R_acme_app", "acme/app"), ("I_7", "acme/app")]
             .into_iter()
             .map(|(id, repo)| (id.to_owned(), repo.to_owned()))
             .collect(),
@@ -84,8 +84,8 @@ fn a_new_issue_is_refused_by_rest_on_both_forges_and_by_graphql() {
     assert!(refused(&gitlab), "{gitlab:?}");
     // What `gh issue create` sends, and one hidden behind a later comment in the same document.
     for query in [
-        r#"mutation{createIssue(input:{repositoryId:"R_app",title:"t"}){issue{id}}}"#,
-        r#"mutation{a:createIssue(input:{repositoryId:"R_app",title:"t"}){issue{id}} b:addComment(input:{subjectId:"I_7",body:"x"}){clientMutationId}}"#,
+        r#"mutation{createIssue(input:{repositoryId:"R_acme_app",title:"t"}){issue{id}}}"#,
+        r#"mutation{a:createIssue(input:{repositoryId:"R_acme_app",title:"t"}){issue{id}} b:addComment(input:{subjectId:"I_7",body:"x"}){clientMutationId}}"#,
     ] {
         let out = mutation(&s, query);
         assert!(refused(&out), "{query}: {out:?}");
