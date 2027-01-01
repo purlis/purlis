@@ -26,7 +26,7 @@ use purlis_core::dispatchrecord::{ABOVE_MAX_HOPS, Dispatches};
 use purlis_core::forge::accounts;
 use purlis_core::forge::confirmed::{self, Admission, AsThePerson, ConfirmedRepo, Serving};
 use purlis_core::forge::createdbranches::{
-    AtMerge, CreatedBranch, HeadToMerge, NameHold, NotOwned, Pushes, Standing, Via,
+    AtMerge, CreatedBranch, HeadToMerge, NameHold, NotOwned, Owner, Pushes, Standing,
     merge_standing_in,
 };
 use purlis_core::forge::credential::chatroute::ChatRoute;
@@ -431,8 +431,10 @@ impl<'a> Judged<'a> {
     }
 
     /// **Whether `chat` may vouch for the head `head`**, request `request`'s: it is above the head
-    /// owner, or in another lineage. The head owner is the chat whose push through the route stands
-    /// for the branch, so a branch the person's Allow stands for has none.
+    /// owner, or in another lineage. The head owner is the chat whose push through the route, or
+    /// the give to it, stands for the branch, so a branch the person's Allow stands for has none.
+    /// A chat the branch was given to may not (R-106), nor the chat that gave it, for a head pushed
+    /// before its give (R-067).
     ///
     /// Above is by the dispatch records alone, up to [`ABOVE_MAX_HOPS`] whatever the project's
     /// policy says of how far a merge may reach. Another lineage is by [`Kept::root_of`] both
@@ -452,15 +454,28 @@ impl<'a> Judged<'a> {
             .pushes
             .pushers(head.host, head.repo_id, head.branch)
             .map_err(NotVouched::PushesUnread)?;
-        if pushed.has(chat) {
+        let branch = || head.branch.to_owned();
+        if pushed.pushed(chat) {
             return Err(NotVouched::PushedIt {
-                branch: head.branch.to_owned(),
+                branch: branch(),
+                request,
+            });
+        }
+        if pushed.has(chat) {
+            return Err(NotVouched::WasGivenIt {
+                branch: branch(),
+                request,
+            });
+        }
+        if pushed.gave_before(chat, head.sha) {
+            return Err(NotVouched::GaveItAway {
+                branch: branch(),
                 request,
             });
         }
         let owner = pushed
             .owner
-            .filter(|owner| owner.via == Some(Via::Route))
+            .filter(Owner::is_head_owner)
             .ok_or(NotVouched::NoHeadOwner { request })?;
         if owner.project != self.project_id {
             return Err(NotVouched::AnotherProjects { request });
@@ -513,7 +528,7 @@ impl<'a> Judged<'a> {
             return WhoCan::Others;
         }
         let pushed_the_head = pushed.owner.is_some_and(|owner| {
-            owner.via == Some(Via::Route) && owner.project == self.project_id && owner.chat == chat
+            owner.is_head_owner() && owner.project == self.project_id && owner.chat == chat
         });
         if pushed_the_head && self.the_person_started(chat) {
             return WhoCan::NoneAbove;
@@ -598,7 +613,7 @@ impl ConfirmedRecorded {
         let pushes = Pushes::read(&self.config_root);
         let dispatches = Dispatches::of(project);
         let standing = merge_standing_in(&pushes, project_id, chat, head, &|owner| {
-            dispatches.link_on(chat, owner, head.branch)
+            dispatches.link_to(chat, owner, head.branch)
         });
         let judged = project_id.map(|id| Judged::by(id, open, &pushes, &dispatches));
         let vouched = requestvouch::at_merge(&self.config_root, project_id, head, &|one| {
@@ -958,12 +973,15 @@ impl Recorded for ConfirmedRecorded {
             tracing::warn!("purlis: a branch a chat created was not recorded: no project id");
             return;
         };
-        if let Err(why) = purlis_core::forge::createdbranches::record_via(
+        let takes_up = |owner: &str, branch: &str| {
+            purlis_core::dispatchrecord::lineage_allows(project, chat, owner, branch)
+        };
+        if let Err(why) = purlis_core::forge::createdbranches::record_pushed(
             &self.config_root,
             &project_id,
             chat,
             created,
-            Some(purlis_core::forge::createdbranches::Via::Route),
+            &takes_up,
         ) {
             // Unrecorded, the route refuses every later update to the branch: safe, and said here.
             tracing::warn!("purlis: a branch a chat created was not recorded ({why})");
@@ -1579,6 +1597,7 @@ mod tests {
             Standing::Own(OwnedTip {
                 tip: "1".repeat(40),
                 fast_forward_only: false,
+                given: false,
             })
         };
 

@@ -220,6 +220,7 @@ impl Recorded for FakeRecorded {
             purlis_core::forge::createdbranches::OwnedTip {
                 tip,
                 fast_forward_only: false,
+                given: false,
             }
         })
     }

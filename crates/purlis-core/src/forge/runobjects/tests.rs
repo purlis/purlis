@@ -312,6 +312,7 @@ fn sent_with(mode: Mode, mutation: &str, variables: serde_json::Value) -> (Outco
                 Standing::Own(OwnedTip {
                     tip: HEAD.to_owned(),
                     fast_forward_only: false,
+                    given: false,
                 })
             } else {
                 Standing::Not(None)
@@ -772,6 +773,7 @@ mod through_the_policy {
             (branch == "fix").then(|| crate::forge::createdbranches::OwnedTip {
                 tip: TIP.to_owned(),
                 fast_forward_only: by_allow,
+                given: false,
             })
         });
         let policy = ChatPolicy::new(vec![repo]).with_tips(tips);

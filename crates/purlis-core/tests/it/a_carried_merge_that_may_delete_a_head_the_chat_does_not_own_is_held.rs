@@ -106,6 +106,7 @@ fn scene_told(
         ours.then(|| OwnedTip {
             tip: TIP.to_owned(),
             fast_forward_only,
+            given: false,
         })
     });
     // What a merge asks, of the same record.
@@ -648,6 +649,7 @@ fn a_merge_of_the_chats_branch_moved_since_its_push_falls_back_to_the_hold() {
         (branch == "mine").then(|| OwnedTip {
             tip: TIP.to_owned(),
             fast_forward_only: false,
+            given: false,
         })
     });
     let stance = PolicyMergeStance::reading(|| Mode::Off, |_, _| {});
@@ -704,6 +706,7 @@ fn vouched_head(by: Pushed, owner: Option<&str>) -> AtMerge {
     let own = Standing::Own(OwnedTip {
         tip: TIP.to_owned(),
         fast_forward_only: false,
+        given: false,
     });
     let below = Some(PushedBelow {
         owner: owner.map(str::to_owned),
@@ -1038,6 +1041,7 @@ fn a_chat_above_does_not_set_an_ended_tasks_branch_to_be_deleted() {
             (branch == "theirs").then(|| OwnedTip {
                 tip: TIP.to_owned(),
                 fast_forward_only: false,
+                given: false,
             })
         });
         let s = Scene::with_github_ids(objects, &[], false, &[], move |proxy| {
@@ -1140,7 +1144,7 @@ fn a_head_the_record_cannot_place_is_not_set_to_be_deleted() {
                         )
                     }))
                     .with_standing(Arc::new(move |head| {
-                        let link = |_: &str| link.clone();
+                        let link = |_: &createdbranches::Owner| link.clone();
                         let standing = createdbranches::merge_standing(
                             &stands,
                             Some(PROJECT),

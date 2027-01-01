@@ -83,6 +83,7 @@ fn own(tip: &str) -> Standing {
     Standing::Own(OwnedTip {
         tip: tip.to_owned(),
         fast_forward_only: false,
+        given: false,
     })
 }
 
@@ -90,6 +91,15 @@ fn by_the_persons_allow() -> Standing {
     Standing::Own(OwnedTip {
         tip: TIP.to_owned(),
         fast_forward_only: true,
+        given: false,
+    })
+}
+
+fn by_a_give() -> Standing {
+    Standing::Own(OwnedTip {
+        tip: TIP.to_owned(),
+        fast_forward_only: true,
+        given: true,
     })
 }
 
@@ -191,6 +201,7 @@ fn a_merge_is_carried_for_the_chats_own_head_or_its_own_tasks_and_for_no_other()
     let heads = [
         ("its own", own(TIP), true),
         ("its running task's", a_tasks(TIP), true),
+        ("one it was given", by_a_give(), true),
         ("one the person let it push", by_the_persons_allow(), false),
         (
             "one no chat pushed",

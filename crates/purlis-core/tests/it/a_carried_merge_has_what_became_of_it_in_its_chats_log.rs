@@ -444,6 +444,7 @@ fn a_merge_whose_vouch_no_longer_counts_after_a_401_is_not_sent_again() {
             let own = Standing::Own(OwnedTip {
                 tip: HEAD.to_owned(),
                 fast_forward_only: false,
+                given: false,
             });
             match asked.fetch_add(1, Ordering::SeqCst) {
                 0 => AtMerge::vouched_by(own, "01JB0000000000000000000009"),

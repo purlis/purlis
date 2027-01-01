@@ -36,9 +36,16 @@
 //!
 //! **A give is the one other line that makes an owner** (#10658, [`record_give`]): it names its
 //! receiver as the `chat`, says who gave the branch and whose it was ([`Given`]), and has no `via`.
-//! The receiver is the head owner from then on, and neither the giver nor the old owner is. A
-//! build from before gives reads the line as the receiver's with no `via`: one that may only add,
-//! and that no lineage counts. No name is inherited by it: it is an act of a chat, written down.
+//! The receiver is the head owner from then on, and neither the giver nor the old owner is, as
+//! if its own push through the route stood ([`Owner::is_head_owner`]), but that it may only add to
+//! the branch. A build from before gives reads the line as the receiver's with no `via`: one that
+//! may only add, and that no lineage counts. No name is inherited by it: it is an act of a chat,
+//! written down.
+//!
+//! **A push confirmed after a give says so** (#10672, [`Line::since_give`]): the receiver's own, or
+//! that of the chat that took the branch up once the receiver had ended. So the give is never read
+//! as the person's Allow one push later, nor an Allow as the give. **Any other chat's push confirmed
+//! then was checked before the give, and only moves the owner's tip** ([`Line::pushed_by`]).
 //!
 //! **One exception: the parent of an ended task, on the branch purlis cut for it** (ADR 0128,
 //! amended 2026-11-24). The parent may take up the branch of its *direct* child, in the same
@@ -70,7 +77,8 @@
 //! worst a skipped line does is leave an older tip that the forge itself no longer holds. **Not so
 //! for a give**, which leaves the tip where it was: skipped, it would leave the old owner standing
 //! at the forge's own tip. So a give that does not read whole is never skipped: the branch is
-//! nobody's and its name is held, until its next push or `gone` line ([`standing`]). **A merge
+//! nobody's and its name is held, until the person's Allow or a `gone` line ([`standing`]). A push
+//! through the route confirmed meanwhile was checked before the give, and is not recorded. **A merge
 //! skips none** ([`merge_standing`]): a line after the branch's last push that does not read may
 //! be a newer push of it, so the branch is nobody's until its next push is recorded (#10651).
 
@@ -141,6 +149,22 @@ struct Line {
     /// How the line came to be written; absent before the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     via: Option<Via>,
+    /// On a push confirmed after a give, which has no `via`: the give the branch is held by since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since_give: Option<SinceGive>,
+    /// On a push line whose `chat` did not push: the chat that did, which the give had already taken
+    /// the branch from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pushed_by: Option<String>,
+}
+
+/// The give a later push line follows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SinceGive {
+    by: String,
+    from: String,
+    /// The chat it was given to.
+    to: String,
 }
 
 /// **How a push line came to be written**: what lets a reader tell a push the forge confirmed
@@ -261,42 +285,94 @@ pub fn record_via(
     created: &[CreatedBranch],
     via: Option<Via>,
 ) -> io::Result<()> {
+    if via == Some(Via::Route) {
+        return record_pushed(config_root, project_id, chat, created, &|_, _| false);
+    }
     let lines: Vec<Line> = created
         .iter()
         .filter(|c| c.repo_id.is_some())
-        .map(|c| {
-            let via = match (via, c.repo_id) {
-                // The check read the chat's Allow: the marker it read is the one recorded.
-                (Some(Via::Route), Some(_)) if c.fast_forward_only => Some(Via::Allow),
-                (Some(Via::Route), Some(repo_id)) => {
-                    match owner_line(config_root, &c.host, repo_id, &c.branch) {
-                        Some(earlier)
-                            if earlier.project == project_id
-                                && earlier.chat == chat
-                                && earlier.via != Some(Via::Route) =>
-                        {
-                            earlier.via
-                        }
-                        _ => via,
-                    }
-                }
-                _ => via,
-            };
-            Line {
-                given: None,
-                project_id: Some(project_id.to_owned()),
-                chat: chat.to_owned(),
-                host: c.host.clone(),
-                repo: c.repo.clone(),
-                repo_id: c.repo_id,
-                branch: c.branch.clone(),
-                tip: c.tip.clone(),
-                gone: false,
-                via,
-            }
-        })
+        .map(|c| push_line(project_id, chat, c, via))
         .collect();
     append(config_root, &lines)
+}
+
+/// [`record_via`] of [`Via::Route`], where `takes_up(owner, branch)` says whether `chat` may take up
+/// `branch` from `owner` now ([`crate::dispatchrecord::lineage_allows`]). It is asked only of a
+/// branch another chat holds by a give.
+///
+/// **The push may have been checked before a give that stands now.** So where the branch was given,
+/// a push makes its chat the owner only where the chat is the one that holds it, or may take it up.
+/// Any other leaves the owner as it is, and moves its tip. Where the line that stands does not read,
+/// the push is not recorded, and that is the error, once the others are.
+pub fn record_pushed(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    created: &[CreatedBranch],
+    takes_up: &dyn Fn(&str, &str) -> bool,
+) -> io::Result<()> {
+    let mut lines = Vec::new();
+    let mut unread = None;
+    for c in created {
+        let Some(repo_id) = c.repo_id else {
+            continue;
+        };
+        let stands = match owner_line_read(config_root, &c.host, repo_id, &c.branch) {
+            Ok(stands) => stands,
+            Err(why) => {
+                unread = Some(why);
+                continue;
+            }
+        };
+        let its_own = stands
+            .as_ref()
+            .filter(|owner| owner.project == project_id && owner.chat == chat);
+        let given = stands.as_ref().and_then(|owner| {
+            let given = owner.given.as_ref()?;
+            Some((owner, given))
+        });
+        if let Some((owner, given)) = given {
+            let holds = its_own.is_some()
+                || (owner.project == project_id && takes_up(&owner.chat, &c.branch));
+            let (project, holder) = if holds {
+                (project_id, chat)
+            } else {
+                (owner.project.as_str(), owner.chat.as_str())
+            };
+            lines.push(Line {
+                since_give: Some(given.clone()),
+                pushed_by: (!holds).then(|| chat.to_owned()),
+                ..push_line(project, holder, c, None)
+            });
+            continue;
+        }
+        let via = if c.fast_forward_only {
+            // The check read the chat's Allow: the marker it read is the one recorded.
+            Some(Via::Allow)
+        } else {
+            its_own.map_or(Some(Via::Route), |earlier| earlier.via)
+        };
+        lines.push(push_line(project_id, chat, c, via));
+    }
+    append(config_root, &lines)?;
+    unread.map_or(Ok(()), Err)
+}
+
+fn push_line(project_id: &str, chat: &str, pushed: &CreatedBranch, via: Option<Via>) -> Line {
+    Line {
+        given: None,
+        project_id: Some(project_id.to_owned()),
+        chat: chat.to_owned(),
+        host: pushed.host.clone(),
+        repo: pushed.repo.clone(),
+        repo_id: pushed.repo_id,
+        branch: pushed.branch.clone(),
+        tip: pushed.tip.clone(),
+        gone: false,
+        via,
+        since_give: None,
+        pushed_by: None,
+    }
 }
 
 /// Records that `given.by` gave `branch`, at its `tip`, to the chat `to` of the project
@@ -312,15 +388,7 @@ pub fn record_give(
 ) -> io::Result<()> {
     let line = Line {
         given: Some(GivenRead::Whole(given.clone())),
-        project_id: Some(project_id.to_owned()),
-        chat: to.to_owned(),
-        host: branch.host.clone(),
-        repo: branch.repo.clone(),
-        repo_id: branch.repo_id,
-        branch: branch.branch.clone(),
-        tip: branch.tip.clone(),
-        gone: false,
-        via: None,
+        ..push_line(project_id, to, branch, None)
     };
     if !given.names_both() || is_damaged_give(&line) {
         return Err(io::Error::new(
@@ -349,16 +417,9 @@ pub fn forget(
         .iter()
         .filter(|c| c.repo_id.is_some())
         .map(|c| Line {
-            given: None,
-            project_id: Some(project_id.to_owned()),
-            chat: chat.to_owned(),
-            host: c.host.clone(),
-            repo: c.repo.clone(),
-            repo_id: c.repo_id,
-            branch: c.branch.clone(),
             tip: String::new(),
             gone: true,
-            via: None,
+            ..push_line(project_id, chat, c, None)
         })
         .collect();
     append(config_root, &lines)
@@ -616,15 +677,36 @@ pub struct Owner {
     /// Lower-case.
     pub tip: String,
     pub via: Option<Via>,
-    /// The give that made it the owner, where the line that stands is one.
-    pub given: Option<Given>,
+    /// The give it holds the branch by, where the line that stands is one or a push since.
+    given: Option<SinceGive>,
 }
 
 impl Owner {
+    /// **Whether it is the head owner**: a push through the route stands for it, or a give. The
+    /// person's Allow, and a line with no marker, make none. Every reader that asks whether a line
+    /// counts for a lineage or a vouch asks this.
+    pub fn is_head_owner(&self) -> bool {
+        self.via == Some(Via::Route) || self.given.is_some()
+    }
+
+    /// Who gave it the branch, and whose it was before, where it holds it by a give.
+    pub fn given(&self) -> Option<Given> {
+        self.given.as_ref().map(|given| Given {
+            by: given.by.clone(),
+            from: given.from.clone(),
+        })
+    }
+
+    /// Whether the branch was given to this very chat: not where it took it up from the receiver.
+    pub fn was_given_it(&self) -> bool {
+        self.given.as_ref().is_some_and(|g| g.to == self.chat)
+    }
+
     /// The tip it left, for a chat that may move the branch from it.
     fn own_tip(self) -> OwnedTip {
         OwnedTip {
             fast_forward_only: self.via != Some(Via::Route),
+            given: self.given.is_some(),
             tip: self.tip,
         }
     }
@@ -761,20 +843,40 @@ impl Pushes {
         };
         let text = self.text.as_deref().ok_or_else(|| unread(None))?;
         let mut chats = Vec::new();
+        let mut receivers = Vec::new();
+        let mut heads = Vec::new();
         for (at, line) in text.lines().enumerate() {
             let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
             if is_damaged_give(&line) {
                 return Err(unread(Some(at + 1)));
             }
             let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
-            if of_it && !line.gone && !line.chat.is_empty() {
-                chats.push(line.chat);
+            if !of_it || line.gone || line.chat.is_empty() {
+                continue;
+            }
+            heads.push(Head {
+                tip: line.tip.to_ascii_lowercase(),
+                checked_before_a_give: line.pushed_by.is_some(),
+                given_by: match &line.given {
+                    Some(GivenRead::Whole(given)) => Some(given.by.clone()),
+                    _ => None,
+                },
+            });
+            if line.given.is_some() {
+                receivers.push(line.chat);
+            } else {
+                chats.push(line.pushed_by.unwrap_or(line.chat));
             }
         }
         let owner = standing(text, host, repo_id, Some(branch))
             .pop()
             .and_then(|(_, line)| owner_in(&line?));
-        Ok(Pushers { owner, chats })
+        Ok(Pushers {
+            owner,
+            chats,
+            receivers,
+            heads,
+        })
     }
 }
 
@@ -831,8 +933,12 @@ fn hides_a_newer_push(text: &str, host: &str, repo_id: u64, branch: &str) -> boo
 fn owner_in(line: &Line) -> Option<Owner> {
     let project = line.project_id.clone().filter(|p| !p.is_empty())?;
     let given = match &line.given {
-        None => None,
-        Some(GivenRead::Whole(given)) if !line.gone => Some(given.clone()),
+        None => line.since_give.clone(),
+        Some(GivenRead::Whole(given)) if !line.gone => Some(SinceGive {
+            by: given.by.clone(),
+            from: given.from.clone(),
+            to: line.chat.clone(),
+        }),
         Some(_) => return None,
     };
     (!line.chat.is_empty() && is_commit_id(&line.tip)).then(|| Owner {
@@ -851,12 +957,52 @@ pub struct Pushers {
     /// Whose push line stands, as [`owner_line`] answers.
     pub owner: Option<Owner>,
     chats: Vec<String>,
+    /// Every chat it was given to.
+    receivers: Vec<String>,
+    /// Every head the record says it had, oldest first.
+    heads: Vec<Head>,
+}
+
+/// One head of a branch, by one line of the record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Head {
+    /// Lower-case.
+    tip: String,
+    /// The push was checked before a give that stood as it was confirmed.
+    checked_before_a_give: bool,
+    /// The chat that gave the branch at this head, where the line is a give.
+    given_by: Option<String>,
 }
 
 impl Pushers {
-    /// Whether chat `chat` has a push line on the branch, standing or not.
+    /// Whether chat `chat` pushed the branch, or was given it, whoever's it is now.
     pub fn has(&self, chat: &str) -> bool {
+        self.pushed(chat) || self.receivers.iter().any(|given| given == chat)
+    }
+
+    /// Whether chat `chat` pushed the branch.
+    pub fn pushed(&self, chat: &str) -> bool {
         self.chats.iter().any(|pushed| pushed == chat)
+    }
+
+    /// **Whether `chat` gave the branch and `sha` is no head pushed since** (D4.5): it may not vouch
+    /// for that head, and a vouch it gave for it is void. A head the branch had at the give or
+    /// before, or by a push that was in flight then, is none pushed since, though it came back later.
+    pub fn gave_before(&self, chat: &str, sha: &str) -> bool {
+        let Some(give) = self
+            .heads
+            .iter()
+            .rposition(|head| head.given_by.as_deref() == Some(chat))
+        else {
+            return false;
+        };
+        let (until, since) = self.heads.split_at(give + 1);
+        let at = |head: &&Head| head.tip.eq_ignore_ascii_case(sha);
+        let old = until.iter().any(|head| at(&head))
+            || since
+                .iter()
+                .any(|head| at(&head) && head.checked_before_a_give);
+        old || !since.iter().any(|head| at(&head))
     }
 }
 
@@ -911,10 +1057,11 @@ pub fn name_hold(
     }
 }
 
-/// [`tip_of`], or, where the branch's last line is a **route-confirmed push** ([`Via::Route`])
-/// of a chat of the same project and `lineage(owner)` says `chat` may take it up (a parent and
-/// its ended child's cut branch: [`crate::dispatchrecord::lineage_allows`], from the app's own
-/// dispatch records, asked only when the branch is another chat's), that line's tip. A line the
+/// [`tip_of`], or, where the branch's last line makes a **head owner** ([`Owner::is_head_owner`]: a
+/// route-confirmed push or a give) of a chat of the same project and `lineage(owner)` says `chat`
+/// may take it up (a parent and its ended child's cut branch:
+/// [`crate::dispatchrecord::lineage_allows`], from the app's own dispatch records, asked only when
+/// the branch is another chat's), that line's tip. A line the
 /// person's Allow wrote, or one with no `via`, is never lineage.
 pub fn tip_for(
     config_root: &Path,
@@ -946,7 +1093,7 @@ pub enum NotOwned {
     /// No line that stands makes a chat its owner.
     Nobody,
     /// A line stands, at the forge's tip, that counts for no chat here: another project's, or one
-    /// a route push did not write (the person's Allow).
+    /// that is no route push and no give (the person's Allow).
     DoesNotCount,
     /// `owner` pushed it, whom the chat did not start, nor did a task of its. `None` is a chat
     /// purlis has no name for.
@@ -1066,15 +1213,14 @@ impl AtMerge {
 /// `project_id` is `None` where it could not be read, and then no line is the chat's.
 ///
 /// `link(owner)` says whether `owner`, another chat, is a task below `chat` on this branch
-/// ([`crate::dispatchrecord::link_on`]). It is asked once, and only of the owner by a
-/// route-confirmed push ([`Via::Route`]) of the same project: a line the person's Allow wrote is
-/// never lineage.
+/// ([`crate::dispatchrecord::link_to`]). It is asked once, and only of the head owner
+/// ([`Owner::is_head_owner`]) of the same project: a line the person's Allow wrote is never lineage.
 pub fn merge_standing(
     config_root: &Path,
     project_id: Option<&str>,
     chat: &str,
     head: &HeadToMerge<'_>,
-    link: &dyn Fn(&str) -> Link,
+    link: &dyn Fn(&Owner) -> Link,
 ) -> Standing {
     merge_standing_in(&Pushes::read(config_root), project_id, chat, head, link)
 }
@@ -1085,7 +1231,7 @@ pub fn merge_standing_in(
     project_id: Option<&str>,
     chat: &str,
     head: &HeadToMerge<'_>,
-    link: &dyn Fn(&str) -> Link,
+    link: &dyn Fn(&Owner) -> Link,
 ) -> Standing {
     let owner = match pushes.newest_owner(head.host, head.repo_id, head.branch) {
         Err(_) => return Standing::Not(Some(NotOwned::RecordUnread)),
@@ -1097,8 +1243,8 @@ pub fn merge_standing_in(
         if owner.chat == chat {
             return Standing::Own(owner.own_tip());
         }
-        if owner.via == Some(Via::Route) {
-            why = match link(&owner.chat) {
+        if owner.is_head_owner() {
+            why = match link(&owner) {
                 Link::Task(TaskOn::Ended) => return Standing::Own(owner.own_tip()),
                 Link::Task(TaskOn::Running) => return Standing::RunningTask(owner.tip),
                 Link::NotCut => Some(NotOwned::NotCut {
@@ -1135,8 +1281,19 @@ pub struct OwnedTip {
     /// push keeps, or a line with no `via`, which an Allow of #7415's time to #7552's is): the
     /// branch may have been made by someone else, and floor item 6 of ADR 0125's 2026-11-27
     /// amendment holds, so its new tip must descend from the forge's (#7841). Only a
-    /// [`Via::Route`] line, a branch the chat made through the route, may be rewound.
+    /// [`Via::Route`] line, a branch the chat made through the route, may be rewound. A branch held
+    /// by a give moves only forward too, though purlis cut it ([`Self::given`]).
     pub fast_forward_only: bool,
+    /// The chat holds the branch by a give, its own or that of the ended task it takes it up from.
+    pub given: bool,
+}
+
+impl OwnedTip {
+    /// **Whether the chat is no head owner of the branch**, which somebody else may have made: it
+    /// holds it by the person's Allow, or by a line with no marker.
+    pub fn only_allowed(&self) -> bool {
+        self.fast_forward_only && !self.given
+    }
 }
 
 /// [`tip_for`], from **one read of the file**, with whether the update must be a fast-forward
@@ -1155,8 +1312,7 @@ pub fn owned_tip_for(
     if owner.project != project_id {
         return None;
     }
-    (owner.chat == chat || (owner.via == Some(Via::Route) && lineage(&owner.chat)))
-        .then(|| owner.own_tip())
+    (owner.chat == chat || (owner.is_head_owner() && lineage(&owner.chat))).then(|| owner.own_tip())
 }
 
 /// The tip `chat` of the project `project_id` last put on `branch` of the repo with forge id
@@ -1271,6 +1427,7 @@ mod tests {
         let own = Standing::Own(OwnedTip {
             tip: at.clone(),
             fast_forward_only: false,
+            given: false,
         });
         assert_eq!(stands(mine, "child", &at, unsaid()), own);
         let ended = || Link::Task(TaskOn::Ended);
@@ -2172,7 +2329,11 @@ mod tests {
                 chat: "receiver".into(),
                 tip: "a".repeat(40),
                 via: None,
-                given: Some(by_giver()),
+                given: Some(SinceGive {
+                    by: "giver".into(),
+                    from: "old-owner".into(),
+                    to: "receiver".into(),
+                }),
             })
         );
         for (chat, tip) in [
@@ -2181,6 +2342,7 @@ mod tests {
                 Some(OwnedTip {
                     tip: "a".repeat(40),
                     fast_forward_only: true,
+                    given: true,
                 }),
             ),
             ("giver", None),
@@ -2203,7 +2365,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         record_via(dir.path(), PROJECT, "a", &[made("cut")], ROUTE).unwrap();
         assert!(!last_line(dir.path()).contains("given"));
-        assert_eq!(cut_owner(dir.path()).unwrap().given, None);
+        assert_eq!(cut_owner(dir.path()).unwrap().given(), None);
     }
 
     /// **The record's line as the last build before `given` reads it**, copied from
@@ -2288,7 +2450,7 @@ mod tests {
                 request: None,
                 base_ref: None,
             };
-            let ended = |_: &str| Link::Task(TaskOn::Ended);
+            let ended = |_: &Owner| Link::Task(TaskOn::Ended);
             assert_eq!(
                 merge_standing(dir, Some(PROJECT), chat, &head, &ended),
                 Standing::Not(Some(NotOwned::RecordUnread)),
@@ -2492,24 +2654,217 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_names_a_give_and_a_route_push_is_a_give_and_never_lineage() {
+    fn a_line_that_names_a_give_and_a_route_push_is_a_give() {
         let dir = tempfile::tempdir().unwrap();
         a_given_branch(dir.path());
         let line = last_line(dir.path()).replacen('{', r#"{"via":"route","#, 1);
         append_text(dir.path(), &format!("{line}\n"));
         let owner = cut_owner(dir.path()).unwrap();
-        assert_eq!((owner.via, owner.given), (None, Some(by_giver())));
-        let yes = |_: &str| true;
-        let above = tip_for(
-            dir.path(),
-            PROJECT,
-            "giver",
-            "github.com",
-            REPO_ID,
-            "cut",
-            &yes,
-        );
-        assert_eq!(above, None);
+        assert_eq!((owner.via, owner.given()), (None, Some(by_giver())));
+    }
+
+    /// `cut` at the commit of forty `at`s.
+    fn cut_at(at: &str) -> CreatedBranch {
+        CreatedBranch {
+            tip: at.repeat(40),
+            ..made("cut")
+        }
+    }
+
+    /// The tip `chat` may move `cut` from, where the receiver is its ended task.
+    fn takes_up(dir: &Path, chat: &str) -> Option<OwnedTip> {
+        let ended = |owner: &str| owner == "receiver" && chat == "asker";
+        owned_tip_for(dir, PROJECT, chat, "github.com", REPO_ID, "cut", &ended)
+    }
+
+    /// How `chat` stands to a merge of `cut` at the commit of forty `at`s, where its link to
+    /// whoever owns it is `link`.
+    fn stands(dir: &Path, chat: &str, at: &str, link: &Link) -> Standing {
+        let head = HeadToMerge {
+            host: "github.com",
+            repo_id: REPO_ID,
+            branch: "cut",
+            sha: &at.repeat(40),
+            request: None,
+            base_ref: None,
+        };
+        merge_standing(dir, Some(PROJECT), chat, &head, &|_| link.clone())
+    }
+
+    /// R-107, R-234, R-235, R-238: at the give, and after a push of the receiver's own.
+    #[test]
+    fn a_given_branch_is_its_receivers_to_every_reader_and_its_askers_once_the_receiver_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        for at in ["a", "b"] {
+            if at == "b" {
+                record_via(dir.path(), PROJECT, "receiver", &[cut_at(at)], ROUTE).unwrap();
+            }
+            let tip = OwnedTip {
+                tip: at.repeat(40),
+                fast_forward_only: true,
+                given: true,
+            };
+            assert!(cut_owner(dir.path()).unwrap().was_given_it(), "{at}");
+            assert_eq!(owned(dir.path(), "receiver", "cut"), Some(tip.clone()));
+            assert_eq!(takes_up(dir.path(), "asker"), Some(tip.clone()), "{at}");
+            for chat in ["giver", "old-owner"] {
+                assert_eq!(takes_up(dir.path(), chat), None, "{at}: {chat}");
+            }
+            let stood = |chat, on| stands(dir.path(), chat, at, &Link::Task(on));
+            assert_eq!(
+                stood("asker", TaskOn::Running),
+                Standing::RunningTask(at.repeat(40))
+            );
+            assert_eq!(stood("asker", TaskOn::Ended), Standing::Own(tip.clone()));
+            assert_eq!(stood("receiver", TaskOn::Running), Standing::Own(tip));
+        }
+    }
+
+    /// A given branch is purlis's own, and a branch the person allowed may be anybody's.
+    #[test]
+    fn a_tip_held_by_a_give_is_not_one_held_by_the_persons_allow() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        assert!(!owned(dir.path(), "receiver", "cut").unwrap().only_allowed());
+        let allow = Some(Via::Allow);
+        record_via(dir.path(), PROJECT, "receiver", &[made("cut")], allow).unwrap();
+        let mut pushed = cut_at("b");
+        pushed.fast_forward_only = true;
+        for _ in 0..2 {
+            assert!(owned(dir.path(), "receiver", "cut").unwrap().only_allowed());
+            assert_eq!(takes_up(dir.path(), "asker"), None, "the Allow came after");
+            let of = std::slice::from_ref(&pushed);
+            record_via(dir.path(), PROJECT, "receiver", of, ROUTE).unwrap();
+        }
+    }
+
+    /// R-236: the name, as a push that would make it again asks for it.
+    #[test]
+    fn a_given_name_is_held_for_its_receiver_and_the_chat_that_may_take_it_up() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        let held = |chat: &str, lineage: bool| {
+            let ended = |_: &str| lineage;
+            name_hold(
+                dir.path(),
+                PROJECT,
+                chat,
+                "github.com",
+                REPO_ID,
+                "cut",
+                &ended,
+            )
+        };
+        assert_eq!(held("receiver", false), None);
+        assert_eq!(held("asker", true), None, "its ended task's");
+        for chat in ["giver", "old-owner", "asker"] {
+            assert_eq!(held(chat, false), Some(NameHold::AnothersRecord), "{chat}");
+        }
+    }
+
+    /// R-237.
+    #[test]
+    fn a_given_name_is_freed_once_its_receiver_ended_and_not_once_the_old_owner_did() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        assert!(sweep(dir.path(), &["old-owner", "giver"], Ok(false)).is_empty());
+        assert_eq!(cut_owner(dir.path()).unwrap().chat, "receiver");
+        assert_eq!(sweep(dir.path(), &["receiver"], Ok(false)), ["cut"]);
+        assert_eq!(cut_owner(dir.path()), None);
+    }
+
+    /// R-103: the old owner's push and the giver's, checked before the give and confirmed after it.
+    #[test]
+    fn a_push_confirmed_after_the_give_only_moves_the_receivers_tip() {
+        for (chat, fast_forward_only) in [("old-owner", false), ("giver", true)] {
+            let dir = tempfile::tempdir().unwrap();
+            a_given_branch(dir.path());
+            let pushed = CreatedBranch {
+                fast_forward_only,
+                ..cut_at("b")
+            };
+            record_via(dir.path(), PROJECT, chat, &[pushed], ROUTE).unwrap();
+            let owner = cut_owner(dir.path()).unwrap();
+            assert_eq!(
+                (owner.chat.as_str(), &owner.tip),
+                ("receiver", &"b".repeat(40))
+            );
+            assert!(owner.was_given_it());
+            assert_eq!(owned(dir.path(), chat, "cut"), None, "{chat}");
+            let pushers = Pushes::read(dir.path())
+                .pushers("github.com", REPO_ID, "cut")
+                .unwrap();
+            assert!(pushers.pushed(chat), "{chat} wrote that head");
+            assert!(!pushers.pushed("receiver"));
+        }
+    }
+
+    /// R-103, round 3: nor does that push bring the old owner back past a give that does not read.
+    #[test]
+    fn a_push_confirmed_after_a_give_that_does_not_read_is_not_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        append_text(dir.path(), "{\"given\":\n");
+        let pushed = [cut_at("b"), made("other")];
+        assert!(record_via(dir.path(), PROJECT, "old-owner", &pushed, ROUTE).is_err());
+        no_chats(dir.path(), "a push after a damaged give");
+        is_the_chats(dir.path(), "other", "old-owner");
+    }
+
+    /// R-238: as of any owner, but that the branch still moves only forward.
+    #[test]
+    fn a_chat_that_took_up_a_given_branch_is_its_head_owner_and_not_its_receiver() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        let ended = |owner: &str, branch: &str| owner == "receiver" && branch == "cut";
+        record_pushed(dir.path(), PROJECT, "asker", &[cut_at("b")], &ended).unwrap();
+        let owner = cut_owner(dir.path()).unwrap();
+        assert_eq!(owner.chat, "asker");
+        assert!(owner.is_head_owner() && !owner.was_given_it());
+        let tip = owned(dir.path(), "asker", "cut").unwrap();
+        assert!(tip.fast_forward_only && !tip.only_allowed());
+        assert_eq!(owned(dir.path(), "receiver", "cut"), None);
+    }
+
+    /// R-067: which heads the giver may speak of.
+    #[test]
+    fn a_giver_speaks_only_of_heads_pushed_since_its_give() {
+        let dir = tempfile::tempdir().unwrap();
+        record_via(dir.path(), PROJECT, "old-owner", &[cut_at("9")], ROUTE).unwrap();
+        a_given_branch(dir.path());
+        // In flight at the give, then the receiver's own, then a head from before brought back.
+        record_via(dir.path(), PROJECT, "old-owner", &[cut_at("b")], ROUTE).unwrap();
+        for at in ["c", "9"] {
+            record_via(dir.path(), PROJECT, "receiver", &[cut_at(at)], ROUTE).unwrap();
+        }
+        let pushers = Pushes::read(dir.path())
+            .pushers("github.com", REPO_ID, "cut")
+            .unwrap();
+        for (at, before) in [
+            ("9", true),
+            ("a", true),
+            ("b", true),
+            ("c", false),
+            ("d", true),
+        ] {
+            assert_eq!(pushers.gave_before("giver", &at.repeat(40)), before, "{at}");
+            assert!(!pushers.gave_before("reader", &at.repeat(40)));
+        }
+        assert!(!pushers.gave_before("giver", &"C".repeat(40)), "any case");
+    }
+
+    /// A build from before the key reads a later push as it reads the give.
+    #[test]
+    fn a_build_from_before_gives_reads_a_push_since_one_as_the_receivers_with_no_via() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        for chat in ["receiver", "old-owner"] {
+            record_via(dir.path(), PROJECT, chat, &[cut_at("b")], ROUTE).unwrap();
+            let line: before_given::Line = serde_json::from_str(&last_line(dir.path())).unwrap();
+            assert_eq!((line.chat.as_str(), line.via), ("receiver", None), "{chat}");
+            assert_eq!(line.tip, "b".repeat(40));
+        }
     }
 
     #[test]

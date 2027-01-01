@@ -188,6 +188,7 @@ fn decided(
             let own = Standing::Own(OwnedTip {
                 tip: HEAD.to_owned(),
                 fast_forward_only: false,
+                given: false,
             });
             AtMerge::vouched_by(own, "01JB0000000000000000000009")
         }))
