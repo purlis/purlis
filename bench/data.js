@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798823136971,
+  "lastUpdate": 1798824369501,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96684,6 +96684,48 @@ window.BENCHMARK_DATA = {
             "value": 101.807491,
             "unit": "ms",
             "extra": "median of 5 runs: 100.193, 101.493, 101.807, 102.354, 105.900 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1e678f2781c1066596ba9c6bdc06fb324082ad2f",
+          "message": "Usage data: the PostHog adapter, and only release builds can send (#10712) (#11261)\n\n* Report intake: its HTTPS client is one other senders can share (#10712)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8VN98AGSYPJFRV3X5JKRGC\nPurlis-Persona: steward\n\n* Usage data: PostHog is its one recipient, in release builds that were given a key (#10712)\n\nThe adapter is one file of the crate and holds the service, its address and the exact bytes.\nA build without the key, and any test's build, has nobody to send to. A build given the key\nstops while the privacy notice is unfinished. A file made by hand marks a team device.\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8VN98AGSYPJFRV3X5JKRGC\nPurlis-Persona: steward\n\n* Usage data: a gap in the notice that wraps onto the next line stops a build too (#10712)\n\nFrom the review: and the format document's other rows say what the internal mark changes. The list\nof files that name the key holds the ones there are: the release step's test comes with that step.\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8VN98AGSYPJFRV3X5JKRGC\nPurlis-Persona: steward",
+          "timestamp": "2027-01-01T16:22:06Z",
+          "tree_id": "1d09646a42de69cf9eae6c73ab0486d200d9b42f",
+          "url": "https://github.com/purlis/purlis/commit/1e678f2781c1066596ba9c6bdc06fb324082ad2f"
+        },
+        "date": 1798824350840,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5303475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.524, 0.528, 0.530, 0.533, 0.545 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3917625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.297, 16.297, 16.392, 16.452, 16.631 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.78115149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.183, 102.560, 102.781, 102.973, 103.181 ms"
           }
         ]
       }
