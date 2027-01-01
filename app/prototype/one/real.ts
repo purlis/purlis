@@ -28,7 +28,7 @@ const nothing = (one: Modal, title: string, ...lines: string[]): Modal => ({ ...
 function branchIn(name: string) {
   const s = get(), chat = people().find((one) => branchOf(one)?.name === name);
   const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
-  const files = changedIn(name, s.discarded).map((one) => one.file), sample = branchNamed(name);
+  /* What lies outside its folder is on no branch: no merge takes it. */ const files = changedIn(name, s.discarded).filter((one) => one.hard?.is !== "outside").map((one) => one.file), sample = branchNamed(name);
   const made = chat?.edited !== undefined, piece = pieceOn(name);
   if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: t.merged === "all" ? 0 : 1, pushed: s.fin[chat!.id]?.out === true }; }
   // "3 changed" in Repos is what is not committed there, by the chat that works on it or by nobody.
@@ -72,7 +72,7 @@ export function real(one: Modal, of: Of): Modal {
     if (one.row === 70 && is.commits > 0 && (why || n)) return nothing(one, `${name} can't be merged yet`, why ? `${why.says.replace(/\.$/, "")}.` : loose, ...(why?.sure && is.chat ? [`Ask ${nameOf(is.chat)} to do that first.`] : []));
     if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
       ...one, title: `Merge ${name} into main?`, answers: last(one, doubts.short ? `Merge${doubts.short}` : `Merge ${many(is.commits, "commit")}`),
-      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/files? not read/.test(says) ? "Not read" : "Tests", says]), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
+      facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/files? not read/.test(says) ? "Not read" : /secret key/.test(says) ? "A secret" : "Tests", says]), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
       lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
     };

@@ -1200,3 +1200,20 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 /* B. Gold stays gold in light: the count is the dark window's own, the small hands a deeper one. */
 :root[data-gold][data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --needs-you-base: var(--gold-small) !important; }
 :root[data-gold][data-calm="light"]:not([data-own-theme]):not([data-contrast]) .w-hand[data-lit] { background: var(--gold-count) !important; color: var(--gold-ink) !important; }
+
+/* ---- Files that are hard to read: one line each, under the name and at its edge ---- */
+.fw-hard { display: flex; align-items: center; gap: var(--d8); min-block-size: var(--h28); margin: 0 0 var(--d4) !important; padding: 0 var(--d16) 0 36px; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l20); }
+.fw-hard > span { flex: 0 1 auto; min-inline-size: 0; }
+.fw-hard > button { flex: none; }
+.fw-pics { display: flex; flex-wrap: wrap; gap: var(--d16); padding: var(--d4) var(--d16) var(--d8) 36px; }
+.fw-pics > figure { display: grid; gap: var(--d4); margin: 0; }
+.fw-pics svg { inline-size: 192px; block-size: 144px; box-sizing: border-box; padding: var(--d16); border: 1px solid var(--border-subtle); border-radius: var(--r8); fill: none; stroke: var(--text-primary); stroke-width: 3; stroke-linejoin: round; }
+.fw-pics [data-dot] { fill: var(--text-primary); }
+.fw-pics figcaption { color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); }
+.fw-table { padding: var(--d4) var(--d16) var(--d8) 36px; overflow-x: auto; }
+.fw-table table { border-collapse: collapse; font-size: var(--t13); line-height: var(--l20); font-variant-numeric: tabular-nums; }
+.fw-table :is(th, td) { padding: var(--d4) var(--d12); border: 1px solid var(--border-subtle); text-align: start; font-weight: var(--w4); }
+.fw-table th { color: var(--text-secondary); }
+.fw-table :is(tr, td)[data-is="new"] { background: color-mix(in srgb, var(--terminal-ansi-green) 22%, transparent); }
+.fw-table del { color: var(--text-secondary); } .fw-table ins { text-decoration: none; font-weight: var(--w6); }
+.w-window .fw .pg-file > h3 > button:disabled { background: none !important; color: inherit; opacity: 1; cursor: default; } .fw .pg-file > h3 > button:disabled > svg { visibility: hidden; }

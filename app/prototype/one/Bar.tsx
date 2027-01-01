@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. The page's one bar: what is decided with the
 // way to each, things to try, and which build this is. No question is open.
-import { openFinished, putFin } from "../whole/finished";
+import { hardToRead, openFinished, putFin } from "../whole/finished";
 import { pickChat } from "../whole/store";
 import { EVENTS, leftBy } from "./ways";
 import { useEffect, useRef, useState } from "react";
@@ -113,6 +113,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <h2>Finished work</h2>
       <div>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); })}>The first of the five</button>
+        <button type="button" onClick={after(hardToRead)}>Hard to read: a secret, a huge file, a picture, a table and more</button>
         <button type="button" onClick={after(() => set((s) => ({ ticks: !s.ticks })))}>Files with a tick "Viewed", on and off</button>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); add(make("slow", "0:9101")); })}>It asks to push</button>
         <button type="button" onClick={after(() => { openFinished("0:9102"); putFin("0:9102", { gone: "pushed", seen: "14:22" }); pickChat("0:9102"); })}>Its runner is gone, it had pushed</button>

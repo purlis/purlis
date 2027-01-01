@@ -11,7 +11,8 @@ import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
 import { useRead } from "../notices/sight";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { HardLine, Pictures, Table } from "./Hard";
 import { changedIn } from "./pages";
 import { get, openChat, set, toTerminal } from "./store";
 import { More, Parts, useAll } from "./ui";
@@ -20,7 +21,7 @@ const count = (all: Changed[], sign: string) => all.flatMap((one) => one.hunks).
 const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** What was in sight, what is folded and how far it was read, by chat: Undo and coming back find it so. */
 const kept = new Map<string, { top: number; shut: string[]; viewed: string[] }>();
-const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, shut: [], viewed: [] }; kept.set(id, had); return had; };
+const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, shut: shutFirst(id), viewed: [] }; kept.set(id, had); return had; };
 const changedFor = (id: string) => { const s = get(); return changesOf(s, s.chats[id], (name) => changedIn(name, s.discarded)); };
 /** The next piece is another page, and its button stands at the same place. So a press counts by when the hand made it, not by when a busy
  *  page came to it: none that was made before the next piece had stood there for half a second. A key that is held down is one press. */
@@ -139,6 +140,7 @@ export function FinishedWork({ id }: { id: string }) {
     ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
     ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unread ? `, ${unread}` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
+    ...t.secret.map((one) => ({ says: `${secretSays(one)}.`, warn: true })),
     ...(!fin.gone ? t.cut.map((one) => ({ says: `${cutSays(one)}.`, warn: true })) : []),
     ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
@@ -160,7 +162,7 @@ export function FinishedWork({ id }: { id: string }) {
             {head.warn ? <TriangleAlert aria-hidden="true" /> : well || hide ? <Check aria-hidden="true" /> : <Minus aria-hidden="true" />}
             {piece.output ? <button type="button" aria-expanded={fin.shown === true} onClick={() => putFin(id, { shown: !fin.shown })}>{head.says}<ChevronRight aria-hidden="true" /></button> : <span>{head.says}</span>}
           </h2>
-          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{/^A test lost/.test(one.says) && <TriangleAlert aria-hidden="true" />}{one.says}</li>)}
+          {facts.length > 0 && <ul className="fw-now" role="status">{facts.map((one) => <li key={one.says} data-warn={one.warn || undefined}>{/^A (test lost|line looks)/.test(one.says) && <TriangleAlert aria-hidden="true" />}{one.says}</li>)}
             {/* What comes after a merge stays on the page: your own folder has none of it before main is pushed (S3 of the first hour). */}
             {t.merged === "all" && !fin.pushed && !noRemote(s) && <li className="fw-ahead">main is ahead by {aheadOf(s)}. <Button size="sm" onPress={() => askFor({ is: "modal", row: 73, name: "main", chat: id })}>Push</Button></li>}</ul>}
           {fin.shown && piece.output && <pre className="fw-out" aria-label="What npm test wrote">{piece.output.map((line, n) => <span key={n} data-bad={/^✗|failed$|expected/.test(line.trim()) && !/ 0 failed/.test(line) || undefined}>{line}{"\n"}</span>)}</pre>}
@@ -177,7 +179,7 @@ export function FinishedWork({ id }: { id: string }) {
           <div className="fw-bar">
             {works && fin.newer && <span className="fw-newer" role="status">{some(fin.newer.length, "file")} changed since. <Button size="sm" variant="ghost" onPress={() => putFin(id, { since: fin.newer, newer: undefined, all: false })}>Show</Button></span>}
             {back && <Parts label="Which changes" parts={[["since", "Since you looked"], ["all", "Everything"]] as const} now={since ? "since" : "all"} choose={(to) => putFin(id, { all: to === "all" })} />}
-            {files.length > 0 ? <More label={`${some(hands, "file")}, go to one`} className="fw-files" icon={<><span>{some(hands, "file")}{piece.bare && !/while this chat worked/.test(t.proof.says) ? " changed while this chat worked" : ""}</span><span className="fw-n">+{count(files, "+") + (since ? 0 : piece.restLines?.[0] ?? 0)} −{count(files, "-") + (since ? 0 : piece.restLines?.[1] ?? 0)}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : null}
+            {files.length > 0 ? <More label={`${some(hands, "file")}, go to one`} className="fw-files" icon={<><span>{some(hands, "file")}{piece.bare && !/while this chat worked/.test(t.proof.says) ? " changed while this chat worked" : ""}</span><span className="fw-n">+{(count(files, "+") + undrawn(files, 0) + (since ? 0 : piece.restLines?.[0] ?? 0)).toLocaleString("en")} −{(count(files, "-") + undrawn(files, 1) + (since ? 0 : piece.restLines?.[1] ?? 0)).toLocaleString("en")}</span></>} groups={[{ rows: files.map((one) => ({ id: one.file, says: one.file, act: () => { setShut((was) => was.filter((two) => two !== one.file)); setTimeout(() => { const to = [...box.current!.querySelectorAll<HTMLElement>(".pg-file")].find((two) => two.dataset.of === one.file); to?.scrollIntoView({ block: "start" }); to?.querySelector<HTMLElement>("[data-line]")?.focus({ preventScroll: true }); }, 200); } })) }]} /> : null}
             {since && fin.since!.length === 0 && <span className="fw-n">{files.length > 0 ? `${some(files.length, "file")} you have not seen. Nothing else changed.` : "No file changed since you looked"}</span>}
           </div>
         ) : t.lost.length > 0 ? <p className="fw-none">It had changed {t.lost.slice(0, 3).join(", ")}{t.lost.length > 3 && ` and ${t.lost.length - 3} more`}. purlis has no copy of them.</p>
@@ -187,8 +189,10 @@ export function FinishedWork({ id }: { id: string }) {
           const is = !shut.includes(one.file);
           return (
             <section key={one.file} className="pg-file" data-of={one.file} aria-label={one.file}>
-              <h3><button type="button" aria-expanded={is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !(piece.proof.is !== "after" && /^Edited after/.test(one.note)) && !(since && fin.since!.includes(one)) && <em>{one.note}</em>}<small>+{count([one], "+")} −{count([one], "-")}</small></button>
+              <h3><button type="button" disabled={one.hard?.is === "none"} aria-expanded={one.hard?.is === "none" ? undefined : is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !(piece.proof.is !== "after" && /^Edited after/.test(one.note)) && !(since && fin.since!.includes(one)) && <em>{one.note}</em>}{one.hard?.is !== "none" && <small>+{(count([one], "+") + undrawn([one], 0)).toLocaleString("en")} −{(count([one], "-") + undrawn([one], 1)).toLocaleString("en")}</small>}</button>
                 {s.ticks && <label className="fw-tick"><input type="checkbox" checked={viewed.includes(one.file)} onChange={(event) => { const on = event.target.checked; setViewed(on ? [...viewed, one.file] : viewed.filter((two) => two !== one.file)); if (on === is) fold(one.file); }} />Viewed</label>}</h3>
+              {one.hard && <HardLine id={id} one={one} open={() => { seenOf(id).add(one.file); setSeen((n) => n + 1); setNote(`${one.file.split("/").at(-1)} opens in its own app.`); }} />}
+              {is && one.hard?.is === "picture" && <Pictures file={one.file} />}{is && one.hard?.rows && <Table file={one.file} rows={one.hard.rows} />}
               {is && one.hunks.map((hunk) => {
                 let line = hunk.from;
                 return (

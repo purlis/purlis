@@ -6,7 +6,9 @@ import type { State } from "../calm/Shape";
 import { foldOver, frontOf, get, heldBack, listedIn, openChat, panesOf, pickChat, replacePane, say, set, tabOf, wrote, wsOf, type S } from "./store";
 
 export type Hunk = { id: string; at: string; from: number; lines: string[] };
-export type Changed = { file: string; /** Why it stands first. */ note?: string; hunks: Hunk[] };
+/** A file that can't be read as the others are: what it is, in one line. */
+export type Hard = { is: "secret" | "huge" | "none" | "outside" | "renamed" | "spaces" | "picture" | "table"; says: string; /** How many lines came and went, where not all of them are drawn. */ lines?: [number, number]; rows?: string[][] };
+export type Changed = { file: string; /** Why it stands first. */ note?: string; hunks: Hunk[]; hard?: Hard };
 /** What purlis saw of the checks: the only thing it says about proof. */
 export type Proof = { is: "failed" | "none ran" | /** You said no to them. */ "denied" | /** Nobody answered. */ "never" | "after" | "skipped" | "passed" | "unknown" | "nothing" | "no file" | /** Main came in after them. */ "main"; n?: number };
 export type Piece = {
@@ -19,7 +21,7 @@ export type Fin = {
   on?: "changes" | "terminal"; read?: string; comments: Comment[]; sent: Comment[]; since?: Changed[]; /** What changed while the person reads and the chat works: one line says so. */ newer?: Changed[]; says?: string; /** What was sent last, in short. */ asked?: string; all?: boolean;
   /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean;
   /** What the last run says, once one came after the first. */ proof?: Proof; output?: string[]; /** Never in sight when the words were sent: they stay in the list. */ left?: string[];
-  /** When it was merged, and what changed after that. */ mergedAt?: string; later?: string[]; /** It took main in. */ upToDate?: boolean; /** When, among all merges of the project: what was merged later is newer than it. */ tick?: number; /** For scripts: no test lost lines. */ whole?: boolean; discarded?: boolean; /** It went out with the main it was merged into. */ pushed?: boolean; /** Its own branch went out, and its request is open. */ out?: boolean; seen?: string; gone?: "pushed" | "only";
+  /** When it was merged, and what changed after that. */ mergedAt?: string; later?: string[]; /** Files the person said are fine, unread. */ fine?: string[]; /** It took main in. */ upToDate?: boolean; /** When, among all merges of the project: what was merged later is newer than it. */ tick?: number; /** For scripts: no test lost lines. */ whole?: boolean; discarded?: boolean; /** It went out with the main it was merged into. */ pushed?: boolean; /** Its own branch went out, and its request is open. */ out?: boolean; seen?: string; gone?: "pushed" | "only";
 };
 const NONE: Fin = { comments: [], sent: [] };
 export const finOf = (s: S, id: string): Fin => s.fin[id] ?? NONE;
@@ -31,6 +33,7 @@ export const clock = () => new Date().toLocaleTimeString("en-GB", { hour: "2-dig
 // ---- The five that stand ready -------------------------------------------------------------------------------------
 const hunk = (id: string, at: string, from: number, ...lines: string[]): Hunk => ({ id, at, from, lines });
 const RENAMED = ["src/buyer/api.ts", "src/buyer/Buyer.tsx", "src/buyer/list.ts", "src/checkout/address.ts", "src/invoice/head.ts", "src/mail/receipt.ts", "docs/buyers.md"];
+const HARD = "0:9106";
 const FIVE: Record<string, Piece & { name: string; who: string }> = {
   "0:9101": { name: "Add a dark mode switch", who: "steward", proof: { is: "passed" }, says: "The switch follows the system. 12 tests passed. The change is on this chat's branch.",
     output: ["> npm test", "12 passed, 0 failed", "Done in 4.1 s"],
@@ -64,7 +67,24 @@ const FIVE: Record<string, Piece & { name: string; who: string }> = {
     ], restLines: [286, 241], rest: ["package-lock.json", ...Array.from({ length: 30 }, (_, at) => `src/generated/${["buyer", "order", "invoice", "address", "receipt", "basket"][at % 6]}${at < 6 ? "" : at < 12 ? ".query" : at < 18 ? ".input" : at < 24 ? ".type" : ".mock"}.ts`)] },
   "0:9105": { name: "Write down how a refund works", who: "steward", proof: { is: "nothing" }, bare: true, says: "refund.md says who may refund, how long it takes and what the buyer sees. I asked nothing, because the notes had it all.",
     files: [{ file: "refund.md", note: "New", hunks: [hunk("w1", "", 1, "+ # How a refund works", "+ ", "+ A refund goes back the way the money came. It takes 3 to 5 days.", "+ Whoever wrote the invoice may refund it, up to 14 days after it was paid.", "+ The buyer sees \"On its way back\" from the moment the refund is sent.")] }] },
+  // Under Try: every kind of file that is hard to read, each once. The secret stands first, and its value is in no line of the page.
+  [HARD]: { name: "Take cards in the new shop", who: "builder", proof: { is: "passed" }, says: "Cards work in the new shop. I moved the code that charges them, and made the tax rates and the icon anew.",
+    output: ["> npm test", "41 passed, 0 failed", "Done in 12.6 s"],
+    files: [
+      { file: "src/pay/settings.ts", hard: { is: "secret", says: "Line 4 looks like a secret key. Its value is hidden here." }, hunks: [hunk("h1", "settings", 3, "  export const settings = {", "+ key: \"••••••••••••\",", "+ currency: \"EUR\",", "  };")] },
+      { file: "src/pay/charge.ts", hard: { is: "renamed", says: "Was src/pay/take.ts. One line changed in it." }, hunks: [hunk("h2", "charge", 7, "- export async function take(order: Order) {", "+ export async function charge(order: Order) {")] },
+      { file: "../rates/eu.ts", hard: { is: "outside", says: "Outside this task's folder. It changed already, and no merge or discard takes it along." }, hunks: [hunk("h3", "eu", 12, "- export const reduced = 0.07;", "+ export const reduced = 0.09;")] },
+      { file: "data/prices.csv", hard: { is: "table", says: "A table. 2 cells changed, 1 row is new.", lines: [3, 2], rows: [["Article", "Price", "Tax"], ["Bread", "3.20", "0.07>0.09"], ["Milk", "1.10>1.15", "0.07"], ["+Honey", "6.40", "0.07"]] }, hunks: [] },
+      { file: "assets/basket.svg", hard: { is: "picture", says: "A picture, before and after.", lines: [3, 2] }, hunks: [] },
+      { file: "data/rates.json", hard: { is: "huge", says: "48,210 lines, 3.1 MB: too large to show whole. Opened, you see its first lines.", lines: [48_210, 47_902] }, hunks: [hunk("h4", "the first 4 of 48,210 lines", 1, "  {", "-   \"made\": \"2026-11-30\",", "+   \"made\": \"2026-12-31\",", "    \"rates\": [")] },
+      { file: "src/pay/lines.ts", hard: { is: "spaces", says: "Only spaces changed, in 212 lines.", lines: [212, 212] }, hunks: [hunk("h5", "lines", 1, "- export function lines(order: Order) {", "-     return order.lines;", "+ export function lines(order: Order) {", "+   return order.lines;")] },
+      { file: "assets/plex.woff2", hard: { is: "none", says: "purlis can't show a font. It was 79 KB and is 84 KB." }, hunks: [] },
+    ] },
 };
+/** Closed at first: what is too much to read, and what has nothing in it. */
+export const shutFirst = (id: string) => (FIVE[id]?.files ?? []).filter((one) => one.hard?.is === "huge" || one.hard?.is === "spaces").map((one) => one.file);
+/** The lines of files that are not drawn whole, as numbers. */
+export const undrawn = (files: Changed[], at: 0 | 1) => files.reduce((all, one) => all + (one.hard?.lines ? one.hard.lines[at] - one.hunks.flatMap((each) => each.lines).filter((line) => line.startsWith(at ? "-" : "+")).length : 0), 0);
 /** How many files a piece has, generated ones with it: every place that says a number asks here. */
 export const manyIn = (piece: Pick<Piece, "files" | "rest">) => piece.files.length + (piece.rest?.length ?? 0);
 export const pieceOn = (branch: string): Piece | undefined => (get()?.edits.length ? undefined : Object.entries(FIVE).find(([id, one]) => !one.bare && branchOf(get()?.chats?.[id])?.name === branch)?.[1]);
@@ -89,11 +109,13 @@ export const mainWent = () => set((s) => ({ fin: Object.fromEntries(Object.entri
 export const discardOf = (id: string) => putFin(id, { discarded: true, comments: [], words: "", clash: false, since: undefined, newer: undefined });
 export const isFive = (id: string) => id in FIVE;
 const REFUND = textsOf([{ name: "refund.md" }]);
-export function fiveFinished() {
+export function hardToRead() { fiveFinished(true); openFinished(HARD); pickChat(HARD); }
+export function fiveFinished(hard = false) {
   set((s) => {
-    const at = s.order.findIndex((id) => /search index/.test(s.chats[id]?.name ?? "")), ids = Object.keys(FIVE).filter((id) => !s.chats[id]);
+    const at = s.order.findIndex((id) => /search index/.test(s.chats[id]?.name ?? "")), ids = Object.keys(FIVE).filter((id) => !s.chats[id] && (id === HARD) === hard);
     if (at < 0 || ids.length === 0) return {};
     const chats = Object.fromEntries(ids.map((id, n): [string, Chat] => [id, { id, project: 0, name: FIVE[id].name, who: FIVE[id].who, ws: "checkout-flow", state: "ended", news: true, doing: `Finished ${6 + n * 4} min ago`, context: 31 + n * 6, ...(FIVE[id].bare ? { here: true } : { edited: FIVE[id].files[0].file, committed: !FIVE[id].loose }) }]));
+    if (hard) return { chats: { ...s.chats, ...chats }, order: [...s.order.slice(0, at), ...ids, ...s.order.slice(at)] };
     return { texts: REFUND, versions: [{ id: "five", at: Date.now() - 24 * 60_000, says: "Before \"Write down how a refund works\"", chat: "0:9105", files: ["refund.md"], texts: {}, left: 3 }], chats: { ...s.chats, ...chats }, order: [...s.order.slice(0, at), ...ids, ...s.order.slice(at)] };
   });
 }
@@ -138,7 +160,7 @@ export const seenOf = (id: string) => { const had = SEEN.get(id) ?? new Set<stri
 export type Truth = {
   id: string; name: string; branch?: string; repo: string; piece: Piece; plant: string | null;
   /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean };
-  works: boolean; unseen: string[]; /** Generated and lock files nobody opened: a name in sight is no file in sight. */ unopened: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[];
+  works: boolean; unseen: string[]; /** Generated and lock files nobody opened: a name in sight is no file in sight. */ unopened: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[]; /** Files with a line that looks like a secret, until the person says it is fine. */ secret: string[];
   merged: "no" | "some" | "all"; later: string[]; behind: number; read?: string; gone?: "pushed" | "only"; /** What was on a runner that is gone. */ lost: string[];
   /** The person went back to a version from before it. */ undone: boolean; discarded: boolean;
   /** Something of the work is not as one would wish: the triangle, and no blue button that leaves. */ doubt: boolean;
@@ -153,14 +175,14 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
   const loose = chat.committed || none || fin.gone || had.bare ? [] : five ? had.loose ?? [] : chat.edited && !isFolder(s) && !chat.here ? (changed?.map((one) => one.file) ?? [chat.edited]) : [];
   const later = fin.merged && PLANT !== "merged" ? fin.later ?? [] : [], merged = !fin.merged ? "no" : later.length ? "some" : "all";
   const unsaved = loose.length > 0 || (chat.loose === true && !none);
-  const seen = seenOf(id), cut = fin.whole ? [] : piece.files.filter((one) => /^A test lost/.test(one.note ?? "")).map((one) => one.file);
+  const seen = seenOf(id), fine = fin.fine ?? [], secret = merged === "all" ? [] : piece.files.filter((one) => one.hard?.is === "secret" && !fine.includes(one.file)).map((one) => one.file), cut = fin.whole ? [] : piece.files.filter((one) => /^A test lost/.test(one.note ?? "")).map((one) => one.file);
   // After every merge the others are counted again: what went into main since this one last met it.
   const branch = branchOf(chat)?.name, since = isFolder(s) || !branch ? 0 : Object.entries(s.fin).filter(([other, one]) => other !== id && one.merged && (one.tick ?? 0) > (fin.tick ?? 0) && FIVE[other] && five).length;
   return {
     id, name: chat.name, branch: branchOf(chat)?.name, repo: five ? "storefront" : worksOn(chat)?.[0] ?? chat.ws, piece, plant: PLANT, proof, works: ["working", "needs"].includes(chat.state) && !(chat.state === "needs" && s.rest[id]),
-    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
-    merged, later, cut, behind: (fin.upToDate ? 0 : had.newer ?? 0) + since, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
-    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || unsaved || cut.length > 0))),
+    unseen: piece.files.map((one) => one.file).filter((one) => !seen.has(one) && !fine.includes(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece), loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim()),
+    merged, later, cut, secret, behind: (fin.upToDate ? 0 : had.newer ?? 0) + since, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
+    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || unsaved || cut.length > 0 || secret.length > 0))),
   };
 }
 const names = (all: string[], most = 3) => { const some_ = all.slice(0, most), rest = all.length - some_.length; return rest ? `${some_.join(", ")} and ${rest} more` : some_.length < 2 ? some_.join("") : `${some_.slice(0, -1).join(", ")} and ${some_.at(-1)}`; };
@@ -174,13 +196,14 @@ export function cannotMerge(t: Truth): { says: string; sure: boolean; fix?: stri
   return undefined;
 }
 /** A test that lost lines, by the name of its file. */
+export const secretSays = (file: string) => `A line looks like a secret key: ${file.split("/").at(-1)}`;
 export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/").at(-1)}`;
 /** Every doubt a merge would take with it: said in its question, and in short on its button. */
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
   const n = t.piece.proof.n ?? 1, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in" } as Record<string, string>;
-  const short = [t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not read` : ""].filter(Boolean);
-  return { says: [t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
+  const short = [t.secret.length ? "a secret key" : "", t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not read` : ""].filter(Boolean);
+  return { says: [...t.secret.map(secretSays), t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
 }
 export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
 const notRead = (t: Truth) => t.unseen.length + t.unopened.length;
@@ -202,7 +225,7 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (t.gone === "only") return { says: "Lost with its runner", warn: true };
   if (t.merged === "all" && t.doubt) return { says: `${[t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost 4 lines"].filter(Boolean).join(", ").replace(/^./, (one) => one.toUpperCase())}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
-  const says = t.doubt ? [t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
+  const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
   return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
 }
 /** Finished, with something on its branch that is in no main. */
