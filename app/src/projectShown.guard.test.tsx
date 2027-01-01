@@ -87,7 +87,11 @@ describe("each kind drawn over the window is found as its project leaves the fro
     ["the dialog family's dialog", <Dialog onClose={() => {}} title="Doctor" />],
     [
       "the dialog family's alert dialog",
-      <AlertDialog onClose={() => {}} title="Delete persona steward?" />,
+      <AlertDialog
+        onClose={() => {}}
+        title="Delete persona steward?"
+        description="Its memory goes."
+      />,
     ],
     [
       "the menu family",

@@ -90,7 +90,7 @@ export const WhatIsSent: Story = {
     within(asked).getByRole("button", { name: "See exactly what's sent…" }).focus();
     await userEvent.keyboard("{Enter}");
     await untilFocused(
-      () => within(document.body).getByRole("group", { name: "What usage data sends" }),
+      () => document.body.querySelector(".reading-pane"),
       "what is read takes the keyboard",
     );
   },
