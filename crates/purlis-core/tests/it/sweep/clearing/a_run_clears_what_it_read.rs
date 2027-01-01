@@ -15,7 +15,7 @@ use purlis_core::measure::sizes::Sizes;
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::child::Found;
 use purlis_core::sweep::clearing::OpenNow;
-use purlis_core::sweep::clearing::run::{Clears, run, standing_in};
+use purlis_core::sweep::clearing::run::{Clears, OfCaches, caches_after, run, standing_in};
 use purlis_core::sweep::removed::Clocks;
 use purlis_core::sweep::sweeper::Again;
 use purlis_core::sweep::{ClearedBecause, Folder, Limits, Mode, Scope, Swept, Trigger};
@@ -52,6 +52,8 @@ pub struct Pass {
     pub elsewhere: Vec<Found>,
     /// Whether the sweeper is being stopped.
     pub stopped: bool,
+    /// The projects whose caches went after it, with nobody open in any.
+    pub caches_went: RefCell<Vec<PathBuf>>,
 }
 
 impl Pass {
@@ -70,6 +72,7 @@ impl Pass {
             asked: Vec::new(),
             elsewhere: Vec::new(),
             stopped: false,
+            caches_went: RefCell::default(),
         }
     }
 
@@ -99,7 +102,19 @@ impl Pass {
 
     /// [`Pass::told`], on the disks `volumes`.
     fn on(&self, volumes: &Volumes, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
-        let (ran, did, told) = self.over(volumes, bench, read, |clears| run(clears, now));
+        let (ran, did, told) = self.over(volumes, bench, read, |clears| {
+            let ran = run(clears, now);
+            caches_after(
+                clears,
+                &OfCaches {
+                    data: &bench.data,
+                    nobody: &|_| Ok(Box::new(())),
+                    heard: &|went| self.caches_went.borrow_mut().push(went.project.clone()),
+                },
+                now,
+            );
+            ran
+        });
         let again = ran
             .again
             .into_iter()

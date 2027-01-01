@@ -725,6 +725,8 @@ pub struct Clearer {
     /// Told of a folder cleared for low disk with a chat standing in it, which it tells the chat
     /// at its next turn (R-242).
     pub told: Arc<dyn Fn(&crate::outputscleared::OutputsCleared) + Send + Sync>,
+    /// Told of each idle project whose caches went (#10751), which it writes in the event log.
+    pub caches_went: Arc<dyn Fn(&super::caches::Went) + Send + Sync>,
 }
 
 /// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
@@ -917,9 +919,8 @@ impl Real {
         stopped: &(dyn Fn() -> bool + Sync),
     ) -> Vec<(Folder, Again)> {
         use super::clearing::run::{run, unread};
-        let with = (with, worker);
         self.with_clears(
-            with,
+            (with, worker),
             pending,
             swept,
             clocks_agree,
@@ -927,10 +928,45 @@ impl Real {
             |clears, now| {
                 clears.map_or_else(
                     || unread(&self.plane, asked_of(pending), &[], &Limits::default()),
-                    |clears| run(clears, now).again,
+                    |clears| {
+                        let again = run(clears, now).again;
+                        self.clear_caches_after(with, clears, now);
+                        again
+                    },
                 )
             },
         )
+    }
+
+    /// The caches of an idle project, once purlis's own clearing `clears` has run (#10751): never
+    /// after the person's, which takes only what they chose.
+    fn clear_caches_after(
+        &self,
+        with: &Clearer,
+        clears: &super::clearing::run::Clears<'_>,
+        now: jiff::Timestamp,
+    ) {
+        use super::clearing::run::{OfCaches, caches_after};
+        let Some(data) = crate::appstate::data_home(&self.plane) else {
+            return;
+        };
+        // This project's chats are the app's to say; another's sweeper judges its own.
+        let nobody = |project: &Path| -> Result<super::caches::Closed, String> {
+            if std::fs::canonicalize(&self.plane).is_ok_and(|own| own == project) {
+                super::caches::nobody_is_open(&(with.who)())?;
+            } else {
+                // Only here: most runs find no idle project, and need no config folder.
+                let config = crate::machine::config_root();
+                super::caches::nobody_has_open(&data, config.as_deref(), project)?;
+            }
+            Ok(Box::new(()))
+        };
+        let of = OfCaches {
+            data: &data,
+            nobody: &nobody,
+            heard: &*with.caches_went,
+        };
+        caches_after(clears, &of, now);
     }
 
     /// **`go` with what a clearing of the folders `swept` read is given**, through this machine's

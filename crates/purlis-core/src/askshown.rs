@@ -187,13 +187,29 @@ fn is_of(raised: &Raised, unknown: &dyn Fn(u32) -> bool) -> bool {
     raised.chat.parse::<u32>().is_ok_and(unknown)
 }
 
+/// `raised` as a client is shown it. Whether its chat is `unknown` is asked again once it is masked, as the masks
+/// may have changed since.
 fn one(
     raised: Raised,
     timed_out: bool,
     chain: &dyn Fn(u32) -> Vec<String>,
     unknown: &dyn Fn(u32) -> bool,
 ) -> Option<AskShown> {
-    let unknown = is_of(&raised, unknown);
+    if !is_of(&raised, unknown) {
+        let shown = as_shown(raised.clone(), timed_out, chain, false);
+        if !is_of(&raised, unknown) {
+            return shown;
+        }
+    }
+    as_shown(raised, timed_out, chain, true)
+}
+
+fn as_shown(
+    raised: Raised,
+    timed_out: bool,
+    chain: &dyn Fn(u32) -> Vec<String>,
+    unknown: bool,
+) -> Option<AskShown> {
     let whole = shown_whole(&raised) && !unknown;
     let ask = raised.id.to_string();
     let (action, whole_text) = (raised.ask.action.said(), raised.ask.summed_up());
@@ -367,5 +383,31 @@ mod tests {
         for said in [&shown.chain[1], &shown.choices[0].label] {
             assert!(!said.contains(['\u{202E}', '\n']), "{said}");
         }
+    }
+
+    /// #10619: its chat is known as it is asked, and no more once the line is made.
+    #[test]
+    fn an_ask_is_a_mask_where_its_chat_counts_as_unknown_as_it_is_made() {
+        let hooks = HookAsks::new(Arc::new(Asks::new()));
+        let payload = serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls the-folder"},
+        });
+        let raised = hooks
+            .raise("3", Source::ClaudeCode, &payload, Instant::now())
+            .expect("held")
+            .raised;
+        let asked = std::cell::Cell::new(0);
+        let unknown = |_| {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+
+        let shown = one(raised.clone(), false, &|_| Vec::new(), &unknown).unwrap();
+
+        assert_eq!(shown.says, forphone::MASK);
+        let known = one(raised, false, &|_| Vec::new(), &|_| false).unwrap();
+        assert!(known.says.contains("the-folder"), "{}", known.says);
     }
 }

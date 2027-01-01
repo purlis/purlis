@@ -19,7 +19,8 @@
  * **What an ask says is data**: its chain of names, its line, a host. The window draws each as
  * text; none of it is ever markup or a control.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { dequal } from "dequal";
 import {
   commands,
   type Asking,
@@ -35,6 +36,8 @@ import {
   type RunValue,
   type Shown,
 } from "./bindings";
+import type { AsksByProject, AskStore } from "./asksHeld";
+import { nowStore } from "./nowStore";
 import type { QuestionsHeld } from "./taskQuestions";
 import { listen } from "./here";
 import { ASKS_CHANGED, answerAsk } from "./permissionAsks";
@@ -176,21 +179,38 @@ export async function trustEach(
   return refused.length === 0 ? undefined : refused.join(" ");
 }
 
-/** Each project's asks, by its id: the last whole list the core derived for it. */
+/**
+ * **Each project's asks, by its id**: the last whole list the core derived for it, as state of
+ * the component that asks. What draws a whole window reads {@link useAskStore} instead.
+ */
 export function useAsks(planes: readonly string[]): {
   held: Record<string, readonly Shown[]>;
   /** **Each project's asks with its task questions still with their asking chat** (#4564):
    *  what a task question's one state is derived from (`taskQuestions.standingOf`). */
-  questions: Record<string, QuestionsHeld>;
+  questions: AsksByProject;
   /** Reads `plane`'s list again: after an answer, whatever it answered. */
   reread: (plane: string) => void;
 } {
-  const [questions, setHeld] = useState<Record<string, QuestionsHeld>>({});
+  const { store, reread } = useAskStore(planes);
+  const questions = useSyncExternalStore(store.subscribe, store.held);
   const held = useMemo(
     () => Object.fromEntries(Object.entries(questions).map(([plane, one]) => [plane, one.asks])),
     [questions],
   );
-  const [reader] = useState(() => listReader(setHeld));
+  return { held, questions, reread };
+}
+
+/**
+ * **Each project's asks, held outside React** (#11108): the same lists, read at the same moments,
+ * in a store. The component that calls this is never drawn again for an ask; only what reads a
+ * share of the store is (`asksHeld.ts`).
+ */
+export function useAskStore(planes: readonly string[]): {
+  store: AskStore;
+  reread: (plane: string) => void;
+} {
+  const [store] = useState(() => nowStore<AsksByProject>({}));
+  const [reader] = useState(() => listReader(store.change));
   const key = planes.join("\n");
   useEffect(() => {
     const wanted = new Set(key === "" ? [] : key.split("\n"));
@@ -250,13 +270,29 @@ export function useAsks(planes: readonly string[]): {
       for (const stop of stops) void stop.then((off) => off?.()).catch(() => undefined);
     };
   }, [reader]);
-  return { held, questions, reread: reader.read };
+  return { store, reread: reader.read };
+}
+
+/** `next`, with each of its lists that says what `was` said kept as `was` had it; `was` itself
+ *  where nothing in it moved. */
+function keptWhereSame(was: QuestionsHeld | undefined, next: QuestionsHeld): QuestionsHeld {
+  if (was === undefined) return next;
+  if (dequal(was, next)) return was;
+  const kept = <Name extends keyof QuestionsHeld>(name: Name): QuestionsHeld[Name] =>
+    dequal(was[name], next[name]) ? was[name] : next[name];
+  return {
+    asks: kept("asks"),
+    with_asking_chat: kept("with_asking_chat"),
+    snoozed: kept("snoozed"),
+    snoozed_until: next.snoozed_until,
+    cooling: kept("cooling"),
+    cooling_until: next.cooling_until,
+    on_finish_rows: kept("on_finish_rows"),
+  };
 }
 
 /** Reads each watched project's list, at once or once a burst has settled. */
-function listReader(
-  setHeld: (change: (was: Record<string, QuestionsHeld>) => Record<string, QuestionsHeld>) => void,
-) {
+function listReader(setHeld: (change: (was: AsksByProject) => AsksByProject) => void) {
   let watched = new Set<string>();
   let live = true;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -297,13 +333,12 @@ function listReader(
         };
         // **An answer that says what the last one said changes nothing** (#4727): every burst of
         // a busy chat's moves reads the list again, and a fresh list each time drew the whole
-        // window again for asks that had not moved. The core's answer is plain data, written
-        // the same way each time, so its text is the comparison.
-        setHeld((was) =>
-          was[plane] !== undefined && JSON.stringify(was[plane]) === JSON.stringify(next)
-            ? was
-            : { ...was, [plane]: next },
-        );
+        // window again for asks that had not moved. A list in it that did not move is kept as it
+        // was, so what reads that list alone is not drawn for another's (#11108).
+        setHeld((was) => {
+          const kept = keptWhereSame(was[plane], next);
+          return kept === was[plane] ? was : { ...was, [plane]: kept };
+        });
         lookAtHoldsEnd(plane, asks);
         // A cool-off ends with no event of its own either (#6010): read again at the first end.
         lookAtSnoozesEnd(plane, firstOf(next.snoozed_until, next.cooling_until));
@@ -398,7 +433,11 @@ function listReader(
     soon,
     watch(planes: Set<string>) {
       watched = planes;
-      setHeld((was) => Object.fromEntries(Object.entries(was).filter(([one]) => planes.has(one))));
+      setHeld((was) =>
+        Object.keys(was).every((one) => planes.has(one))
+          ? was
+          : Object.fromEntries(Object.entries(was).filter(([one]) => planes.has(one))),
+      );
     },
     stop() {
       live = false;

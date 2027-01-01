@@ -339,7 +339,7 @@ pub(super) fn committed_on(
 }
 
 /// `after` before `now`, in nanoseconds since the epoch: what changed later than this is used.
-fn before(now: Timestamp, after: Duration) -> i128 {
+pub(super) fn before(now: Timestamp, after: Duration) -> i128 {
     now.as_nanosecond()
         .saturating_sub(i128::try_from(after.as_nanos()).unwrap_or(i128::MAX))
 }

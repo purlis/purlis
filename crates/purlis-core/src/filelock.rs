@@ -35,9 +35,19 @@ const A_TRY_EVERY: Duration = Duration::from_millis(5);
 /// A caller that is refused this way has not got the lock, and goes on as one that could not
 /// read what it guards: it never reads or writes it unlocked.
 pub fn lock_within(file: File, wait: Duration, what: &str) -> io::Result<Held> {
+    within(file, wait, what, File::try_lock)
+}
+
+/// [`lock_within`], each try as `tries` makes it.
+fn within(
+    file: File,
+    wait: Duration,
+    what: &str,
+    tries: impl Fn(&File) -> Result<(), std::fs::TryLockError>,
+) -> io::Result<Held> {
     let started = Instant::now();
     loop {
-        match file.try_lock() {
+        match tries(&file) {
             Ok(()) => return Ok(Held::locked(file)),
             Err(std::fs::TryLockError::WouldBlock) if started.elapsed() >= wait => {
                 return Err(io::Error::new(
@@ -65,6 +75,11 @@ pub fn beside(path: &Path, wait: Duration, what: &str) -> io::Result<Held> {
 /// [`beside`], with the lock file named `<path><suffix>`: for a store whose `<path>.lock` is
 /// another program's, as Claude Code's state file has its own lock folder there (#7947).
 pub fn beside_as(path: &Path, suffix: &str, wait: Duration, what: &str) -> io::Result<Held> {
+    lock_within(lock_file(path, suffix)?, wait, what)
+}
+
+/// The file `<path><suffix>`, made where it is not there.
+fn lock_file(path: &Path, suffix: &str) -> io::Result<File> {
     let mut name = path
         .file_name()
         .map(|n| n.to_os_string())
@@ -81,8 +96,14 @@ pub fn beside_as(path: &Path, suffix: &str, wait: Duration, what: &str) -> io::R
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = crate::contain::nofollow(&mut options).open(&lock)?;
-    lock_within(file, wait, what)
+    crate::contain::nofollow(&mut options).open(&lock)
+}
+
+/// **The lock [`beside`] takes, shared**: any number may hold it at once, and none while another
+/// holds it alone. For those that only must not overlap the one that does.
+pub fn shared_beside(path: &Path, wait: Duration, what: &str) -> io::Result<Held> {
+    let file = lock_file(path, ".lock")?;
+    within(file, wait, what, File::try_lock_shared)
 }
 
 /// Whether `why` is a filesystem that has no `flock`, rather than a holder or a failure.

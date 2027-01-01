@@ -48,7 +48,10 @@
 //! **A home outlives nothing it was made for** (#1364): each start writes which project the
 //! home is beside its folders ([`crate::leftovers::HOME_NOTE`]), and the homes of a project
 //! that is gone, cache and Codex both, are removed once nothing has used them for a month
-//! ([`crate::leftovers::sweep_homes`]).
+//! ([`crate::leftovers::sweep_homes`]). While the disk stays low with no build output left to clear,
+//! so does the cache home of a project no chat was started in for a month, with none open
+//! (`sweep::caches`, #10751). A start makes the home under a lock of its own ([`start_lock`]), so
+//! it never makes one that is being taken away.
 
 use std::path::{Path, PathBuf};
 
@@ -254,6 +257,8 @@ impl CacheHome {
     /// it, opened without following a link, then renamed into place. Or the one sentence,
     /// naming the path, why the chat does not start.
     pub fn prepare(&self) -> Result<(), String> {
+        // Kept until the note says a chat started: from then on a clearing leaves the home.
+        let _no_clearing = start_lock(&self.root);
         self.unlink_links();
         let linked = |when: &str| -> Result<(), String> {
             match self
@@ -333,6 +338,25 @@ impl CacheHome {
                 crate::leftovers::sweep_homes(&data_home, std::time::SystemTime::now());
             });
     }
+}
+
+/// How long a start waits for a clearing of its project's caches at most: a clearing holds the lock
+/// for one last look and one rename.
+const A_START_WAITS: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// **The lock a start takes while it makes the cache home at `home`** (#10751): shared with other
+/// starts, and never held while a clearing renames the home aside. It is an `flock` of a file beside
+/// the home, which no chat writes, so one left by a crash holds nothing. A start that cannot have it
+/// goes on without: no chat is refused over it.
+fn start_lock(home: &Path) -> Option<crate::filelock::Held> {
+    crate::filelock::shared_beside(home, A_START_WAITS, "this project's caches")
+        .inspect_err(|why| {
+            tracing::warn!(
+                home = %home.display(),
+                "purlis: a chat starts without the lock of its caches: {why}"
+            );
+        })
+        .ok()
 }
 
 /// Why a chat does not start when purlis cannot make or write `path` of its project's caches.

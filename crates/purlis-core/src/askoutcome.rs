@@ -380,6 +380,9 @@ pub enum Answer {
         vouched: bool,
         again: bool,
     },
+    /// **A merge that went without the person was said not ready while it is in the merge queue**
+    /// (#10670), at `head`.
+    SaidNotReady { head: String },
     /// **A held merge purlis no longer watches in `base`'s merge queue or train** (#9920): the
     /// person pressed Stop waiting, as the forge did not say where it stood, so the chat is told
     /// nothing more of it.
@@ -615,6 +618,7 @@ impl Outcome {
                 vouched,
                 again,
             } => crate::forge::mergeending::let_go_said(head, *vouched, *again),
+            Answer::SaidNotReady { head } => crate::forge::mergeending::said_not_ready(head),
             Answer::NoLongerWatched { base } => format!(
                 "No longer watched in {}'s merge queue: the person stopped waiting for the forge \
                  to say where it stands, so purlis tells you nothing more of it — check on the \
