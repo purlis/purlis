@@ -8,6 +8,8 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   ALLOWED_LATELY,
   ASKS,
+  CLOSED_QUESTION,
+  GONE_REPLY,
   Inbox,
   MOVED_JUST_NOW,
   MOVED_ON,
@@ -2704,5 +2706,183 @@ describe("a secret ask's Remember (#5240)", () => {
         remember: null,
       }),
     );
+  });
+});
+
+describe("a half-written reply is never lost (#11265)", () => {
+  const replyBox = (who = "steward 6") => screen.getByRole("textbox", { name: `Reply to ${who}` });
+  const sent = (calls: { cmd: string; args: Record<string, unknown> }[]) =>
+    calls.filter((one) => one.cmd === "send_input").map((one) => one.args.text);
+
+  it("stays, says why and can be copied, once its ask is gone", async () => {
+    const calls = core({ asks_waiting: { asks: [QUESTION] } });
+    // Set up first, so there is a clipboard to watch however few tests ran before this one.
+    const person = userEvent.setup();
+    const { again } = draw([QUESTION]);
+    await person.type(replyBox(), "Yes, but");
+    again([]);
+
+    const box = replyBox();
+    expect(box).toHaveValue("Yes, but");
+    expect(box).toHaveAttribute("readonly");
+    expect(box).toHaveFocus();
+    expect(screen.getByText(GONE_REPLY)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send reply to / })).toBeNull();
+    await person.keyboard("{Enter}");
+    expect(sent(calls)).toEqual([]);
+
+    const copy = vi.spyOn(navigator.clipboard, "writeText");
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(copy).toHaveBeenCalledWith("Yes, but");
+  });
+
+  it("goes when it is thrown away", async () => {
+    core();
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    again([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(screen.getByText(NOTHING_WAITS)).toBeTruthy();
+  });
+
+  it("never goes to the chat's next message, which has a box of its own", async () => {
+    const first = { ...QUESTION, last_message: "Ship it?" };
+    const next = { ...QUESTION, last_message: "Delete it?" };
+    const calls = core({ asks_waiting: { asks: [next] } });
+    const { again } = draw([first]);
+    await userEvent.type(replyBox(), "Yes");
+    again([next]);
+
+    const boxes = screen.getAllByRole("textbox", { name: "Reply to steward 6" });
+    expect(boxes.map((box) => (box as HTMLTextAreaElement).value).sort()).toEqual(["", "Yes"]);
+    await userEvent.type(boxes.find((box) => !box.hasAttribute("readonly")) as HTMLElement, "No");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("No")]));
+  });
+
+  it("is not sent to a newer message the list has not drawn yet", async () => {
+    const calls = core({
+      asks_waiting: { asks: [{ ...QUESTION, last_message: "Delete it?" }] },
+    });
+    draw([{ ...QUESTION, last_message: "Ship it?" }]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+
+    expect(await screen.findByText(MOVED_ON)).toBeTruthy();
+    expect(sent(calls)).toEqual([]);
+    expect(replyBox()).toHaveValue("Yes");
+  });
+
+  it("keeps the words and the reason after a refused send", async () => {
+    core({ asks_waiting: { asks: [] } });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+    again([]);
+
+    expect(replyBox()).toHaveValue("Yes");
+    expect(screen.getByText(MOVED_ON)).toBeTruthy();
+  });
+
+  it("keeps what was typed while a reply was being sent", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("Yes")]));
+    await userEvent.type(replyBox(), " and tag it");
+    await act(async () => arrive());
+
+    expect(replyBox()).toHaveValue("and tag it");
+  });
+
+  it("keeps a half-written answer to a task's question that has closed", async () => {
+    const question: Shown = {
+      session: 9,
+      ask: "task-question:9:4",
+      says: "Which host?",
+      options: [],
+      source: "task-question",
+      chain: ["steward 6", "check prod"],
+      answer: { via: "task-question", why: "passed-on", from: "steward 6", note: "Your call." },
+    };
+    core({ task_question: { number: 4, question: "Which host?" } });
+    const { again } = draw([question]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod, but");
+    again([]);
+
+    expect(screen.getByRole("textbox")).toHaveValue("prod, but");
+    expect(screen.getByText(CLOSED_QUESTION)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send answer to / })).toBeNull();
+  });
+
+  const snoozingOf = (snoozed: readonly Shown[]) => ({
+    snoozed,
+    snooze: vi.fn(() => Promise.resolve(undefined)),
+    wake: vi.fn(() => Promise.resolve(undefined)),
+  });
+
+  it("is no ask to Snooze all", async () => {
+    core();
+    const snoozing = snoozingOf([]);
+    const other = permission(3, "a1", ["steward 3"]);
+    const { again } = draw([QUESTION, other], { snoozing });
+    await userEvent.type(replyBox(), "Yes, but");
+    again([other]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Snooze all" }));
+    expect(screen.getByText(/^Snooze 1 ask\?/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Snooze all" }));
+
+    expect(snoozing.snooze).toHaveBeenCalledWith([{ session: 3, asks: ["a1"] }], null);
+  });
+
+  it("is listed in every scope, since no count leads to it", async () => {
+    core();
+    const askedBy = () => undefined;
+    const { props, rerender } = draw([QUESTION], {
+      askedBy,
+      chat: { session: 6, name: "steward 6", tasks: 0 },
+    });
+    await userEvent.type(replyBox(), "Yes, but");
+
+    rerender(<Inbox {...props} asks={[]} chat={{ session: 3, name: "steward 3", tasks: 0 }} />);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+  });
+
+  it("comes back into its box after its ask was snoozed", async () => {
+    core();
+    const { props, rerender } = draw([QUESTION], { snoozing: snoozingOf([]) });
+    await userEvent.type(replyBox(), "Yes, but");
+
+    rerender(<Inbox {...props} asks={[]} snoozing={snoozingOf([QUESTION])} />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    rerender(<Inbox {...props} asks={[QUESTION]} />);
+    openEveryAnswer();
+
+    expect(replyBox()).toHaveValue("Yes, but");
+    expect(replyBox()).not.toHaveAttribute("readonly");
+  });
+
+  it("keeps all of a box that was written afresh while its reply was being sent", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "ok{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("ok")]));
+    await userEvent.clear(replyBox());
+    await userEvent.type(replyBox(), "okay, and tag it");
+    await act(async () => arrive());
+
+    expect(replyBox()).toHaveValue("okay, and tag it");
   });
 });

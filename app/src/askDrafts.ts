@@ -1,0 +1,128 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **What is half written in a reply box of Asks, held outside its row** (#11265), so that it
+ * outlives the ask. A row is keyed by its ask, and an ask goes when its chat moves on or it is
+ * answered elsewhere: the words stay here, and Asks draws their row as one that can no longer be
+ * sent, until the person throws them away. Kept for as long as the Inbox is.
+ */
+import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
+import type { Shown } from "./bindings";
+import { askKey, type Listed } from "./inboxRules";
+
+/** An ask whose box holds words, as it was when the first of them was typed. */
+export type Held = { ask: Listed; gone: boolean };
+
+/** One name for an ask's wait, whichever turn of it. */
+const waitOf = (ask: Shown) => askKey({ ...ask, turn: undefined } as Listed);
+
+const holdsWords = (text: string) => text.trim() !== "";
+
+/**
+ * **Whether `now` is still the wait `was` was typed for.** A chat's wait on a reply has one name
+ * for every message it says, so a new message is a new wait: words typed for one are never sent
+ * as the answer to the next.
+ */
+export const sameWait = (was: Shown, now: Shown) =>
+  was.session === now.session &&
+  was.ask === now.ask &&
+  (was.source !== "question" || was.last_message == null || was.last_message === now.last_message);
+
+export function createDrafts() {
+  const texts = new Map<string, string>();
+  /** The sends on their way, and whether each box was written afresh since. */
+  const flights = new Map<string, { sent: string; afresh: boolean }>();
+  /** How many of each wait's boxes have gone: a later wait of the same name is a row of its own. */
+  const turns = new Map<string, number>();
+  let held: readonly Held[] = [];
+  const readers = new Set<() => void>();
+  const write = (ask: Listed, text: string) => {
+    const key = askKey(ask);
+    texts.set(key, text);
+    const flight = flights.get(key);
+    if (flight !== undefined && !text.startsWith(flight.sent)) flight.afresh = true;
+    const has = held.some((one) => askKey(one.ask) === key);
+    // `held` is a new list only where a box starts or stops holding words, so typing draws the
+    // box alone and never the list.
+    if (holdsWords(text) && !has) held = [...held, { ask, gone: false }];
+    else if (!holdsWords(text) && has) held = held.filter((one) => askKey(one.ask) !== key);
+    for (const changed of readers) changed();
+  };
+  const textOf = (ask: Listed) => texts.get(askKey(ask)) ?? "";
+  return {
+    subscribe: (changed: () => void) => {
+      readers.add(changed);
+      return () => void readers.delete(changed);
+    },
+    held: () => held,
+    textOf,
+    write,
+    /** The box of `ask` is being sent, as `sent`. */
+    sending: (ask: Listed, sent: string) => void flights.set(askKey(ask), { sent, afresh: false }),
+    /**
+     * `sent` was taken: it leaves the box, and nothing typed since does. A box written afresh
+     * while it was on its way is left whole, even where the new words begin as the old did.
+     */
+    sent: (ask: Listed, sent: string) => {
+      const afresh = flights.get(askKey(ask))?.afresh === true;
+      flights.delete(askKey(ask));
+      const text = textOf(ask);
+      if (!afresh && text.startsWith(sent)) write(ask, text.slice(sent.length).trimStart());
+    },
+    /** The boxes of `keys` can no longer be sent, from now on. */
+    gone: (keys: ReadonlySet<string>) => {
+      if (!held.some((one) => !one.gone && keys.has(askKey(one.ask)))) return;
+      held = held.map((one) => {
+        if (one.gone || !keys.has(askKey(one.ask))) return one;
+        turns.set(waitOf(one.ask), (one.ask.turn ?? 0) + 1);
+        return { ...one, gone: true };
+      });
+      for (const changed of readers) changed();
+    },
+    turnOf: (ask: Shown) => turns.get(waitOf(ask)) ?? 0,
+  };
+}
+
+export type Drafts = ReturnType<typeof createDrafts>;
+
+/**
+ * **A project's asks, with the ones gone from it whose boxes hold words**: `live`, each stamped
+ * with its turn where an earlier wait of its name is kept, and `kept`, marked `gone`. An ask in
+ * `aside`, snoozed or cooling off, still waits: its words are held, unlisted, until it is back.
+ */
+export function withDrafts(
+  asks: readonly Shown[],
+  held: readonly Held[],
+  turnOf: (ask: Shown) => number,
+  aside: readonly Shown[],
+): { live: readonly Listed[]; kept: readonly Listed[] } {
+  const matched = new Set<Held>();
+  const live = asks.map((ask): Listed => {
+    const here = held.filter((one) => waitOf(one.ask) === waitOf(ask));
+    const mine = here.find((one) => !one.gone && sameWait(one.ask, ask));
+    if (mine !== undefined) matched.add(mine);
+    const turn =
+      mine === undefined
+        ? Math.max(turnOf(ask), ...here.map((one) => (one.ask.turn ?? 0) + 1))
+        : (mine.ask.turn ?? 0);
+    return turn === 0 ? ask : { ...ask, turn };
+  });
+  const kept = held
+    .filter((one) => !matched.has(one))
+    .filter((one) => one.gone || !aside.some((ask) => sameWait(one.ask, ask)))
+    .map((one): Listed => ({ ...one.ask, gone: true }));
+  // The list as read where no row differs from it, so nothing that watches it runs again.
+  const same = live.every((ask, at) => ask === asks[at]);
+  return { live: same ? asks : live, kept };
+}
+
+export const DraftsContext = createContext<Drafts>(createDrafts());
+
+/** The words in the box of `ask`, and how to change them. */
+export function useDraft(ask: Listed) {
+  const drafts = useContext(DraftsContext);
+  const text = useSyncExternalStore(drafts.subscribe, () => drafts.textOf(ask));
+  const setText = useCallback((to: string) => drafts.write(ask, to), [drafts, ask]);
+  return { drafts, text, setText };
+}

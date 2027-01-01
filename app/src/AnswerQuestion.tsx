@@ -113,8 +113,10 @@ export type AnswerProps = {
   question?: string;
   /** Why the question can no longer be answered, in one sentence, once that is so. */
   closed?: string;
-  /** The answer was taken: the surface puts the form away. */
-  onDone: () => void;
+  /** The answer was taken: the surface puts the form away. Handed what was sent. */
+  onDone: (sent: string) => void;
+  /** What is in the box, where the surface holds it so that it outlives the form (#11265). */
+  words?: { text: string; setText: (to: string) => void };
   /** Whether the box takes the keyboard once the question is read: a form the person opened
    *  does, and a quiz that arrived by itself never does (#4565). */
   takesFocus?: boolean;
@@ -138,6 +140,7 @@ export function useAnswerQuestion({
   closed,
   onDone,
   takesFocus = true,
+  words,
 }: AnswerProps) {
   const given: Asked | undefined =
     number !== undefined && question !== undefined ? { number, question } : undefined;
@@ -145,7 +148,9 @@ export function useAnswerQuestion({
   const [read, setRead] = useState<Asked | null>();
   /** The question to answer; `null` where the task asks none, nothing while it is read. */
   const asked = given ?? read;
-  const [text, setText] = useState("");
+  const own = useState("");
+  const text = words?.text ?? own[0];
+  const setText = words?.setText ?? own[1];
   const [sending, setSending] = useState(false);
   const [refused, setRefused] = useState<string>();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -225,7 +230,7 @@ export function useAnswerQuestion({
       refocus.current = true;
       return;
     }
-    onDone();
+    onDone(text);
   };
 
   return { asked, text, setText, sending, refused, setRefused, shut, send, box, ids, heardBy };

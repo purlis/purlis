@@ -29,7 +29,16 @@ import { KindIcon, kindOfAsk, RowAge } from "./InboxRow";
 import { toneOfKind } from "./messageTone";
 import { asksScopeOf, keptAsksScope, pickAsksScope, type AsksScope } from "./asksScope";
 import { NoQuestion, ReadingTheQuestion, useAnswerQuestion } from "./AnswerQuestion";
-import { askKey, heldKey, noteAnswered, replyBytes, ageOf, type Answered } from "./inboxRules";
+import {
+  askKey,
+  heldKey,
+  noteAnswered,
+  replyBytes,
+  ageOf,
+  type Answered,
+  type Listed,
+} from "./inboxRules";
+import { sameWait, useDraft } from "./askDrafts";
 import { type AllowedLately } from "./allowedLately";
 import { NoticeWayGuard } from "./noticeSettle";
 import { ChatText } from "./ChatText";
@@ -1382,20 +1391,21 @@ export const ASK_FOLD_LINES = 3;
  * chat as the person's message, one paste and Enter (`replyBytes`), through the pane's own
  * input path. Short replies only; anything longer is better written in the chat itself.
  */
-function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
-  const [text, setText] = useState("");
+function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
+  const { drafts, text, setText } = useDraft(ask);
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const who = chainSaid(ask.chain);
   const send = () => {
     const bytes = replyBytes(text);
-    if (bytes === undefined || busy) return;
+    if (bytes === undefined || busy || ask.gone) return;
     // The send is inert while it sends and once the box is empty: the keyboard goes back to the
     // box rather than stay on a button that does nothing (#1700).
     box.current?.focus();
     setBusy(true);
     setSaid(undefined);
+    drafts.sending(ask, text);
     // **Checked before it is sent** (#1700): the reply is a paste and Enter, and if the chat
     // moved on since the list was read (a delivered report started a turn that stopped on a
     // prompt in its terminal), that Enter would land on whatever is in front. So the asks are
@@ -1420,13 +1430,15 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
           says: ask.says,
           answer: text.trim(),
         });
-        setText("");
+        drafts.sent(ask, text);
         asksMoved(plane);
       })
       .catch((err: unknown) => setSaid(`purlis could not send it: ${String(err)}`))
       .finally(() => setBusy(false));
   };
   const empty = busy || replyBytes(text) === undefined;
+  // Gone while it is being sent is the send's to settle: it may well have been taken.
+  const kept = ask.gone === true && !busy;
   return (
     <Form
       className="inbox-reply"
@@ -1444,6 +1456,7 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
         strip
         inputRef={box}
         aria-label={`Reply to ${who}`}
+        isReadOnly={ask.gone}
         value={text}
         placeholder={`Reply to ${who}…`}
         hint={REPLY_HINT}
@@ -1460,22 +1473,25 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Shown }) {
         end={
           // Dim and inert while there is nothing to send, the accent's once there is. Never
           // `disabled`: a disabled button drops the keyboard to the page (#1700).
-          <IconButton
-            icon={<Send />}
-            type="submit"
-            size="sm"
-            variant={empty ? "quiet" : "primary"}
-            aria-label={`Send reply to ${who}`}
-            pending={busy}
-            unavailable={empty}
-          />
+          kept ? undefined : (
+            <IconButton
+              icon={<Send />}
+              type="submit"
+              size="sm"
+              variant={empty ? "quiet" : "primary"}
+              aria-label={`Send reply to ${who}`}
+              pending={busy}
+              unavailable={empty}
+            />
+          )
         }
       />
-      {said !== undefined && (
+      {(said !== undefined || kept) && (
         <p className="inbox-refused" role="status">
-          {said}
+          {said ?? GONE_REPLY}
         </p>
       )}
+      {kept && <KeptWords text={text} onDiscard={() => drafts.write(ask, "")} />}
     </Form>
   );
 }
@@ -1497,32 +1513,47 @@ function answeredNow(plane: PlaneId, ask: Shown, answer: string) {
  * one by its number, refuses an empty answer, and keeps what was typed through a refusal), drawn
  * as the reply strip is, since the row already shows the question. Enter sends.
  */
-function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Shown; task: string }) {
+function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: string }) {
+  const { drafts, text: held, setText: hold } = useDraft(ask);
   const answering = useAnswerQuestion({
     plane,
     session: ask.session,
     task,
-    onDone: () => {
-      answeredNow(plane, ask, text.trim());
+    words: { text: held, setText: hold },
+    // A kept box answers nothing, and never takes the keyboard to a question asked since.
+    takesFocus: ask.gone !== true,
+    onDone: (sent) => {
+      drafts.sent(ask, sent);
+      answeredNow(plane, ask, sent.trim());
       asksMoved(plane);
     },
   });
   const { asked, text, setText, sending, refused, setRefused, send, box } = answering;
-  if (asked === undefined) return <ReadingTheQuestion />;
-  if (asked === null) return <NoQuestion task={task} refused={refused} />;
+  const kept = ask.gone === true && !sending;
+  // A kept box is drawn whatever the task asks now: its words are for a question that closed.
+  if (ask.gone !== true) {
+    if (asked === undefined) return <ReadingTheQuestion />;
+    if (asked === null) return <NoQuestion task={task} refused={refused} />;
+  }
   const empty = sending || text.trim() === "";
+  const answer = () => {
+    if (ask.gone) return;
+    if (!sending) drafts.sending(ask, text);
+    void send();
+  };
   return (
     <Form
       className="inbox-reply"
       onSubmit={(event) => {
         event.preventDefault();
-        void send();
+        answer();
       }}
     >
       <TextArea
         strip
         inputRef={box}
         aria-label={`Your answer to ${task}`}
+        isReadOnly={ask.gone}
         value={text}
         placeholder={`Answer ${task}…`}
         hint={REPLY_HINT}
@@ -1534,29 +1565,58 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Shown; task: st
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            void send();
+            answer();
           }
         }}
         end={
-          <IconButton
-            icon={<Send />}
-            type="submit"
-            size="sm"
-            variant={empty ? "quiet" : "primary"}
-            aria-label={`Send answer to ${task}`}
-            pending={sending}
-            unavailable={empty}
-          />
+          kept ? undefined : (
+            <IconButton
+              icon={<Send />}
+              type="submit"
+              size="sm"
+              variant={empty ? "quiet" : "primary"}
+              aria-label={`Send answer to ${task}`}
+              pending={sending}
+              unavailable={empty}
+            />
+          )
         }
       />
       {/* A refusal, as the core says it, with what was typed still in the box: said as the
           reply strip says one. */}
-      {refused !== undefined && (
+      {(refused !== undefined || kept) && (
         <p className="inbox-refused" role="status">
-          {refused}
+          {refused ?? CLOSED_QUESTION}
         </p>
       )}
+      {kept && <KeptWords text={text} onDiscard={() => drafts.write(ask, "")} />}
     </Form>
+  );
+}
+
+/** What a kept box says, where no send was refused to say why (#11265). */
+export const GONE_REPLY =
+  "This chat no longer waits on this reply, so it can't be sent. What you typed is kept.";
+
+/** What a kept answer to a task's question says. */
+export const CLOSED_QUESTION =
+  "This question is closed, so your answer can't be sent. What you typed is kept.";
+
+/** **The ways out of a box that can no longer be sent** (#11265): copy its words, or throw them
+ *  away. */
+function KeptWords({ text, onDiscard }: { text: string; onDiscard: () => void }) {
+  return (
+    <ButtonRow size="sm">
+      <Button
+        size="sm"
+        onPress={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
+      >
+        Copy
+      </Button>
+      <Button size="sm" variant="ghost" onPress={onDiscard}>
+        Discard
+      </Button>
+    </ButtonRow>
   );
 }
 
@@ -1591,7 +1651,8 @@ export async function stillWaits(plane: PlaneId, ask: Shown): Promise<boolean | 
   const asks =
     answer?.status === "ok" ? (answer.data as { asks?: readonly Shown[] } | null)?.asks : undefined;
   if (asks === undefined) return undefined;
-  return asks.some((one) => one.session === ask.session && one.ask === ask.ask);
+  // The same wait, and for a reply the same message: the chat may have said another (#11265).
+  return asks.some((one) => sameWait(ask, one));
 }
 
 /** An empty Inbox: the sentence, and what was answered here lately, read-only (I-12). Where a
