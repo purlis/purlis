@@ -45,12 +45,14 @@ use crate::reopen::{HandedFrom, Mode, Owed};
 use crate::state::{Board, State};
 
 pub mod alone;
+mod dispatches;
 pub mod gives;
 mod home;
 mod settles;
 #[cfg(unix)]
 mod stops;
 pub mod word;
+pub use dispatches::AsAsker;
 pub use home::{Decides, Home, HomeHolds, NotKnown, StopUnderWay, StopsHere, Telling};
 use settles::ToldSettled;
 pub use settles::{Settled, WroteRecord};
@@ -135,6 +137,10 @@ pub struct ChatFacts {
     /// says so, and the chat's record waits for a window, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub records_here: bool,
+    /// **What the home needs to decide a dispatch of its while no window is there** (#2226): none
+    /// from a window that says none, whose chats' dispatches wait for a window, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_asker: Option<Box<AsAsker>>,
     /// Whether it is being smart-closed and its prompt has reached it: its tab closes on its record.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smart_closing: bool,

@@ -1560,7 +1560,8 @@ fn a_machine_whose_draining_runner_was_pruned(config: &std::path::Path) -> Machi
              'volume ls') echo purlis-runner-first-home ;;\n  \
              'volume inspect') echo '[{{\"CreatedAt\":\"{HOME_MADE}\"}}]' ;;\n  \
              'info --format') echo engine-a ;;\n  \
-             'run --rm') cat '{conversations}' ;;\n  \
+             'run --rm') case \"$*\" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; \
+             *) cat '{conversations}' ;; esac ;;\n  \
              'container inspect') echo 'no such container' >&2; exit 1 ;;\n\
              esac\nexit 0\n",
             log = config.join("log").display(),
@@ -1644,6 +1645,35 @@ fn a_pruned_draining_runner_whose_home_holds_no_conversation_stays_unchecked() {
         [("first".to_owned(), NotChecked::HomeOnly)]
     );
     let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("volume rm"), "{log}");
+}
+
+/// **One whose conversations are all carried still waits for the person** (#10831, ADR 0089): its
+/// home may hold work no fetch brought, which nothing can list with no container to ask, and what
+/// cannot be read is kept.
+#[test]
+fn a_pruned_draining_runner_whose_conversations_are_all_carried_stays_unchecked() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_whose_draining_runner_was_pruned(config.path());
+    a_pool_draining_a_pruned_runner(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let said = follow_and_drain(
+        &machine,
+        None,
+        &|_| panic!("a pruned runner is not asked"),
+        &|_| panic!("it is not asked what it holds"),
+        &lists_nothing,
+    );
+
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(log.contains("--name purlis-runner-first-carry"), "{log}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(!first_is_held(config.path()), "{said:?}");
+    assert_eq!(
+        not_checked_on(&machine.config, "first"),
+        [("first".to_owned(), NotChecked::HomeOnly)]
+    );
     assert!(!log.contains("volume rm"), "{log}");
 }
 

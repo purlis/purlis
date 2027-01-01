@@ -75,6 +75,8 @@ pub(super) struct HomeStops {
     me: OnceLock<Weak<Home>>,
     /// Each chat closed since its end was decided and before that was carried out, by number.
     pub(super) leaving: Mutex<HashMap<u32, Leaving>>,
+    /// Each chat this home started for another that no window has told it of yet, by number.
+    started: Mutex<BTreeMap<u32, StartedHere>>,
     /// No thread can be started.
     #[cfg(test)]
     pub(super) no_threads: std::sync::atomic::AtomicBool,
@@ -99,6 +101,13 @@ struct Under {
     /// The chat that started it, and whether as a task.
     asker: Option<u32>,
     task: bool,
+}
+
+/// A chat this home started for chat `asker`, and its run.
+#[derive(Debug, Clone)]
+struct StartedHere {
+    asker: u32,
+    program: String,
 }
 
 /// What the word of a stop needs of a chat that was closed before it was said.
@@ -140,6 +149,12 @@ impl HomeStops {
     /// Whether the home is stopping chat `chat`.
     pub(super) fn holds(&self, chat: u32) -> bool {
         self.machine().stopping(chat)
+    }
+
+    /// A window knows of each of `chats`, or it is gone: a stop pressed from now on names it, or leaves it
+    /// out by the person's word.
+    pub(super) fn are_known(&self, chats: &[u32]) {
+        lock(&self.started).retain(|chat, _| !chats.contains(chat));
     }
 
     /// [`Self::holds`], by what is kept of each stop: it waits for no step of the machine.
@@ -317,6 +332,7 @@ impl Home {
             (answers, begins, acts)
         };
         lock(&self.stops.due).extend(acts);
+        self.ends_what_it_started(press, &answers);
         // Kept before anything is typed, so a host started again types nothing twice.
         let keeps: Arc<[String]> = begins
             .iter()
@@ -531,29 +547,115 @@ impl Home {
     /// **Why chat `chat` may start no chat**: it, or one it is below, is being stopped here, or no
     /// window has told this home of it. None where it may.
     pub(super) fn refuses_a_start_by(&self, chat: u32) -> Option<String> {
-        // Each chat with the one that started it, read in one go: no stop is asked of while the
-        // facts are held.
-        let started: HashMap<u32, u32> = {
-            let holds = lock(&self.holds);
-            if holds.in_use(chat).is_none() {
-                return Some(purlis_host::NOT_KNOWN_TO_START.to_owned());
-            }
-            let by = holds.chats.values().filter_map(|one| {
-                let from = one.from.as_ref()?;
-                // A number dealt again is another chat's.
-                let another = holds.chats.get(&from.chat).is_some_and(|parent| {
-                    from.id.is_some() && parent.id.is_some() && parent.id != from.id
-                });
-                (!another).then_some((one.chat, from.chat))
-            });
-            by.collect()
-        };
+        if self.is_below_a_stop(chat) {
+            return Some(stops::STARTS_NOTHING.to_owned());
+        }
+        let known = lock(&self.holds).in_use(chat).is_some();
+        (!known).then(|| purlis_host::NOT_KNOWN_TO_START.to_owned())
+    }
+
+    /// Whether chat `chat`, or one it is below, is being stopped here, by what any window said of who
+    /// started it.
+    fn is_below_a_stop(&self, chat: u32) -> bool {
+        let started = self.who_started();
         stops::below_one_of(
             chat,
             |one| self.stops.is_under(one) || self.stops.holds(one),
             |one| started.get(&one).copied(),
         )
-        .then(|| stops::STARTS_NOTHING.to_owned())
+    }
+
+    /// Each chat with the one that started it, read in one go: no stop is asked of while the facts are
+    /// held.
+    fn who_started(&self) -> HashMap<u32, u32> {
+        let mut started: HashMap<u32, u32> = {
+            let here = lock(&self.stops.started);
+            here.iter().map(|(chat, one)| (*chat, one.asker)).collect()
+        };
+        let holds = lock(&self.holds);
+        started.extend(holds.chats.values().filter_map(|one| {
+            let from = one.from.as_ref()?;
+            // A number dealt again is another chat's.
+            let another = holds.chats.get(&from.chat).is_some_and(|parent| {
+                from.id.is_some() && parent.id.is_some() && parent.id != from.id
+            });
+            (!another).then_some((one.chat, from.chat))
+        }));
+        started
+    }
+
+    /// **`program`, chat `number`, was started here for chat `asker`**: why it ends at once, where that
+    /// one came under a stop meanwhile. Kept first, so a stop pressed meanwhile finds it, or is found.
+    pub(super) fn keeps_what_it_started(
+        &self,
+        asker: u32,
+        number: u32,
+        program: &str,
+    ) -> Option<String> {
+        let one = StartedHere {
+            asker,
+            program: program.to_owned(),
+        };
+        lock(&self.stops.started).insert(number, one);
+        if !self.is_below_a_stop(asker) {
+            return None;
+        }
+        self.stops.are_known(&[number]);
+        Some(stops::STARTS_NOTHING.to_owned())
+    }
+
+    /// **Ends each chat this home started for one that `press` stops**, or for one below it, where the
+    /// window that pressed had not heard of it: what a chat being stopped started does not outlive that
+    /// stop, whichever side carries it out. A cancel takes its task alone.
+    fn ends_what_it_started(&self, press: &Press, answers: &[(u32, Taken)]) {
+        if matches!(press.whose, Whose::Asker { .. }) || lock(&self.stops.started).is_empty() {
+            return;
+        }
+        let stopped: BTreeSet<u32> = answers
+            .iter()
+            .filter(|(_, taken)| !matches!(taken, Taken::Gone | Taken::Refused))
+            .map(|(chat, _)| *chat)
+            .collect();
+        let started = self.who_started();
+        let is_of_it = |number: u32, one: &StartedHere| {
+            press.chats.iter().all(|named| named.chat != number)
+                && stops::below_one_of(
+                    one.asker,
+                    |chat| stopped.contains(&chat),
+                    |chat| started.get(&chat).copied(),
+                )
+        };
+        let programs: Arc<[String]> = {
+            let mut here = lock(&self.stops.started);
+            let ends: Vec<u32> = here
+                .iter()
+                .filter(|(number, one)| is_of_it(**number, one))
+                .map(|(number, _)| *number)
+                .collect();
+            ends.iter()
+                .filter_map(|number| here.remove(number))
+                .map(|one| one.program)
+                .collect()
+        };
+        if programs.is_empty() {
+            return;
+        }
+        let ends = Arc::clone(&programs);
+        if !self.later_with(Duration::ZERO, move |home| home.ends_programs(&ends)) {
+            self.ends_programs(&programs);
+        }
+    }
+
+    /// Ends each of `programs`, whose end is told of as one nobody saw.
+    fn ends_programs(&self, programs: &[String]) {
+        let Some(hands) = self.stops.hands.get() else {
+            return;
+        };
+        for program in programs {
+            if let Err(why) = hands.ends(program, false) {
+                tracing::warn!("purlis: a chat started by one being stopped did not end ({why})");
+            }
+        }
     }
 
     /// The stop of chat `chat` takes the step its board says, by what is known of it now.

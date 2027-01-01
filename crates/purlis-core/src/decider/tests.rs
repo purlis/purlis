@@ -88,6 +88,7 @@ fn a_chat(chat: u32) -> ChatFacts {
         masks_know: false,
         settles_here: false,
         records_here: false,
+        as_asker: None,
         smart_closing: false,
         stepped_in: false,
         hibernated: false,
@@ -998,5 +999,6 @@ fn a_chat_reported_unattended_and_told_by_nobody_yet_is_answered_so_with_a_windo
     assert_eq!(told, Answer::Attended { attended: true });
 }
 
+mod dispatches;
 mod settles;
 mod stops;

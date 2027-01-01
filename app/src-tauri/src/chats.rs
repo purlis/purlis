@@ -864,8 +864,32 @@ fn facts_of_open(number: u32, one: &Running) -> purlis_core::decider::ChatFacts 
         from: one.chat.from.clone(),
         lineage: one.chat.lineage_root().map(str::to_owned),
         run_started: purlis_core::awareness::run_started(&one.chat.identity),
+        as_asker: Some(Box::new(purlis_core::decider::AsAsker {
+            cwd: one.chat.cwd.clone(),
+            profile: one.chat.profile.clone(),
+            run: one.chat.identity.run.clone(),
+            held: one.chat.held.clone(),
+            sandboxed: is_sandboxed(one),
+            unsandboxed: is_unsandboxed(one),
+            from_a_phone: one.chat.from_a_phone,
+        })),
         ..Default::default()
     }
+}
+
+/// Whether `running` is recorded as started without the sandbox ([`Chats::started_unsandboxed`]).
+fn is_unsandboxed(running: &Running) -> bool {
+    running.ran == Some(purlis_session_protocol::session::RunSandbox::Off)
+}
+
+/// Whether `running` is in the sandbox its start compiled, by both records
+/// ([`Chats::runs_sandboxed`]).
+fn is_sandboxed(running: &Running) -> bool {
+    running.confines.is_some()
+        && matches!(
+            running.ran,
+            Some(purlis_session_protocol::session::RunSandbox::By(_))
+        )
 }
 
 /// **Whether the plane's skills reach a chat starting now** (#3445, #3466): a chat
@@ -11737,9 +11761,7 @@ impl Chats {
     /// a chat reattached under a sandbox that changed while no window was there (D-2006-11),
     /// which has no compiled sandbox recorded but is still held.
     pub fn started_unsandboxed(&self, session: u32) -> bool {
-        lock(&self.open).get(&session).is_some_and(|running| {
-            running.ran == Some(purlis_session_protocol::session::RunSandbox::Off)
-        })
+        lock(&self.open).get(&session).is_some_and(is_unsandboxed)
     }
 
     /// **Whether chat `session` is open and runs in the sandbox its start compiled, by both
@@ -11751,13 +11773,7 @@ impl Chats {
     /// does not hold (a chat its host composed, or one reattached under a sandbox that changed,
     /// D-2006-11) each count as unsandboxed.
     pub fn runs_sandboxed(&self, session: u32) -> bool {
-        lock(&self.open).get(&session).is_some_and(|running| {
-            running.confines.is_some()
-                && matches!(
-                    running.ran,
-                    Some(purlis_session_protocol::session::RunSandbox::By(_))
-                )
-        })
+        lock(&self.open).get(&session).is_some_and(is_sandboxed)
     }
 
     /// Chat `session` as though its start had compiled `confines` and its run were recorded as

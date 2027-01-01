@@ -1072,6 +1072,95 @@ fn a_chat_the_home_is_stopping_starts_none_and_nor_does_one_below_it() {
     }
 }
 
+/// A chat the home started for the task, and its run.
+const NEW: u32 = 11;
+
+/// A stage whose home started [`NEW`] for the task, which no window was told of yet.
+fn one_started_for_the_task(root: &Path) -> Stage {
+    let stage = Stage::new(root, vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    let home: &dyn purlis_host::Decider = &*stage.home;
+    assert_eq!(home.started_for(TASK, NEW, &run_of(NEW)), None);
+    stage
+}
+
+#[test]
+fn a_chat_the_home_started_ends_with_a_stop_whose_window_had_not_heard_of_it() {
+    for (way, whose_stop) in [(Way::Report, Taken::Here), (Way::Report, Taken::NotHere)] {
+        let plane = plane(OPEN);
+        let stage = one_started_for_the_task(plane.path());
+        if whose_stop == Taken::NotHere {
+            // The window's to stop, as it alone can put it to sleep.
+            let hibernated = Telling {
+                chats: vec![ChatFacts {
+                    hibernated: true,
+                    ..a_task(Owed::Due)
+                }],
+                ..Telling::default()
+            };
+            tell(&*stage.home, hibernated);
+        }
+
+        let answers = stage.presses(&press_of("one", way, &[TASK]));
+
+        assert_eq!(answers, vec![(TASK, whose_stop)]);
+        until("its end", || stage.ended().contains(&run_of(NEW)));
+        assert_eq!(stage.ended(), vec![run_of(NEW)], "the task has its turn");
+        // Its end is told of as one nobody saw: no word of it was left.
+        assert_eq!(*lock(&stage.programs.untold), vec![run_of(NEW)]);
+    }
+}
+
+#[test]
+fn a_chat_the_home_started_goes_on_where_the_stop_is_none_of_its() {
+    let plane = plane(OPEN);
+    let stage = one_started_for_the_task(plane.path());
+    // The stop of another chat, and a cancel, which takes the task alone.
+    stage.presses(&press_of("one", Way::Report, &[ASKER + 100]));
+    stage.presses(&a_cancel("two"));
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+
+    // Its window knows of it, and left it out of the stop: the person stopped the task alone.
+    let mut new = a_task(Owed::Due);
+    new.chat = NEW;
+    new.id = a_chat(NEW).id;
+    let told = Telling {
+        chats: vec![new],
+        ..Telling::default()
+    };
+    tell(&*stage.home, told);
+    stage.presses(&press_of("three", Way::Report, &[TASK]));
+    until("its line", || !stage.typed().is_empty());
+    a_moment();
+    assert_eq!(stage.ended(), Vec::<String>::new());
+}
+
+#[test]
+fn a_chat_started_as_the_one_that_asked_came_under_a_stop_ends_at_once_and_no_other_does() {
+    let plane = plane(OPEN);
+    let stage = Stage::new(plane.path(), vec![a_chat(ASKER), a_task(Owed::Due)]);
+    stage.waits(TASK);
+    let home: &dyn purlis_host::Decider = &*stage.home;
+    // A window took the project and has not told its chats: that is no stop.
+    stage.home.let_go_by(WINDOW);
+    stage.home.held_by(ANOTHER);
+    let not_known = Some(purlis_host::NOT_KNOWN_TO_START.to_owned());
+    assert_eq!(home.starts_nothing(TASK), not_known);
+    assert_eq!(home.started_for(TASK, NEW, &run_of(NEW)), None);
+
+    tell_from(
+        ANOTHER,
+        home,
+        whole_of(vec![a_chat(ASKER), a_task(Owed::Due)]),
+    );
+    let press = press_of("one", Way::Report, &[TASK]);
+    stage.home.pressed(ANOTHER, &press).expect("its window's");
+
+    let stopped = Some(crate::stops::STARTS_NOTHING.to_owned());
+    assert_eq!(home.started_for(TASK, NEW + 1, &run_of(NEW + 1)), stopped);
+}
+
 #[test]
 fn a_chat_no_window_told_the_home_of_starts_none() {
     let plane = plane(OPEN);
@@ -1144,4 +1233,34 @@ fn a_task_closed_before_its_end_now_is_carried_out_is_said_to_have_been_stopped(
         !stage.home.stops.holds(TASK) && lock(&stage.home.stops.leaving).is_empty()
     });
     assert_eq!(*lock(&stage.programs.untold), Vec::<String>::new());
+}
+
+#[test]
+fn a_chat_being_stopped_at_home_dispatches_nothing_once_its_window_has_gone() {
+    use super::dispatches::{a_dispatch, told_whole};
+    let plane = plane(OPEN);
+    let root = plane.path();
+    its_record(root);
+    let told = |chat| told_whole(root, chat);
+    let stage = Stage::new(root, vec![told(a_chat(ASKER)), told(a_task(Owed::Due))]);
+    let task_asks = |name: &str| {
+        let ticket = match on(&*stage.home, 1, &Ask::Ticket { chat: TASK }) {
+            Some(Answer::Ticket { ticket }) => ticket,
+            other => panic!("{other:?}"),
+        };
+        let ask = crate::hookwire::DispatchAsk {
+            chat: TASK,
+            name: name.to_owned(),
+            ticket,
+            ..a_dispatch()
+        };
+        match on(&*stage.home, 1, &Ask::Dispatch(Box::new(ask))) {
+            Some(Answer::No { why }) => why,
+            other => panic!("{other:?}"),
+        }
+    };
+    stage.says(TASK, Event::UserPromptSubmit);
+    stage.presses(&press_of("one", Way::Report, &[TASK]));
+    stage.home.let_go_by(WINDOW);
+    assert_eq!(task_asks("another"), crate::stops::STARTS_NOTHING);
 }
