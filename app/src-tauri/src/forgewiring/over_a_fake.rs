@@ -163,8 +163,12 @@ impl HeldSinks for OverAFake {
         port: u16,
         repo: &str,
         oid: &str,
-    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
-        super::on_its_way_in(&*self.planes()?, project, host, port, repo, oid)
+    ) -> purlis_core::forge::proxy::OnItsWay {
+        match self.planes() {
+            Some(planes) => super::on_its_way_in(&planes, project, host, port, repo, oid),
+            // With no window, nothing lists an enqueue.
+            None => purlis_core::forge::proxy::OnItsWay::holding(()),
+        }
     }
 
     fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {

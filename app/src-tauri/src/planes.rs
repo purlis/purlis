@@ -728,6 +728,9 @@ pub struct Held {
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
     app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
+    /// Where its chats' turns stand, as the event log says ([`Self::turns_now`]).
+    #[cfg(unix)]
+    chats_turns: Mutex<purlis_core::eventlog::turns::Turns>,
     /// What the merge watch was last told waits on a request here (#10650).
     requests_told: crate::requestends::Told,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
@@ -4057,6 +4060,21 @@ impl Held {
             .clone()
     }
 
+    /// **Where its chats' turns stand now**, from the event log: read whole once, and after that
+    /// what was written since. What a clearing of build outputs, and the list for one, judge a
+    /// chat's last turn by.
+    #[cfg(unix)]
+    pub(crate) fn turns_now(&self) -> std::io::Result<Vec<purlis_core::eventlog::Event>> {
+        let logs = self
+            .hooks()
+            .event_log_dir()
+            .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
+        self.chats_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .now(&logs)
+    }
+
     /// What the merge watch was last told waits on a request here ([`crate::requestends`]).
     pub(crate) fn requests_told(&self) -> &crate::requestends::Told {
         &self.requests_told
@@ -4789,6 +4807,8 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// The commits writes move now in each project, kept across its holds (#11229).
+    moving_heads: Mutex<HashMap<PlaneId, crate::mergeholds::MovingHeads>>,
     /// What this process does not know of the values each project's chats read, kept across its holds
     /// (#10619).
     not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
@@ -5327,6 +5347,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            moving_heads: Mutex::default(),
             not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
@@ -5798,6 +5819,18 @@ impl Planes {
     /// Where each project's requests in a merge queue are kept.
     pub fn queued_merges(&self) -> Option<&purlis_core::mergequeued::Store> {
         self.queued_merges.as_ref()
+    }
+
+    /// **The commits writes move now in the project at `root`**, open or not (#11229): the same ones
+    /// for the app's whole life, by the spelling [`Self::open`] settles on.
+    pub(crate) fn moving_heads(&self, root: &Path) -> crate::mergeholds::MovingHeads {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        self.moving_heads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(PlaneId::of(&root))
+            .or_default()
+            .clone()
     }
 
     /// Tells `told` each plane's whole list of prerequisites, after it is kept, each time it
@@ -8584,7 +8617,11 @@ impl Planes {
                 .entry(id.clone())
                 .or_default(),
         );
-        let merge_holds = crate::mergeholds::MergeHolds::kept(self.queued_merges.clone(), &root);
+        let merge_holds = crate::mergeholds::MergeHolds::kept(
+            self.queued_merges.clone(),
+            &root,
+            self.moving_heads(&root),
+        );
         Held {
             id,
             root,
@@ -8606,6 +8643,8 @@ impl Planes {
             requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
+            #[cfg(unix)]
+            chats_turns: Mutex::default(),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             marks_told: Mutex::new(None),

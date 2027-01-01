@@ -155,6 +155,9 @@ pub enum Unlisted {
     Unkept { list: Option<std::path::PathBuf> },
     /// A write that moves the request's head is on its way to the forge (#11212).
     HeadMoving,
+    /// The project was opened again since the chat's route was made, and the list, in the file `list`
+    /// where it has one, is that opening's (#11229).
+    OpenedAgain { list: Option<std::path::PathBuf> },
 }
 
 /// A teller that can tell nobody, so no merge is carried: for a route with no Inbox behind it, and
@@ -499,6 +502,9 @@ impl MergeStance for PolicyMergeStance {
                         list: list.map(|list| list.display().to_string()),
                     },
                     Unlisted::HeadMoving => MergeHeldBy::HeadMoving,
+                    Unlisted::OpenedAgain { list } => MergeHeldBy::OpenedAgain {
+                        list: list.map(|list| list.display().to_string()),
+                    },
                 })?;
         }
         (self.records.carried)(chat, &merge).map_err(|why| {

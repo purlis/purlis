@@ -55,6 +55,7 @@ impl Layout {
             me: ADA,
             macos,
             stand_in: None,
+            to: To::Run,
         };
         judge(&[Path::new(program)], self, rules)
     }
@@ -275,6 +276,7 @@ fn a_list_that_was_not_shown_for_every_place_is_refused() {
         me: ADA,
         macos: true,
         stand_in: None,
+        to: To::Run,
     };
     assert!(judge(&[Path::new(KUBECTL)], &Short(homebrew()), rules).is_err());
 }
@@ -332,4 +334,21 @@ fn a_real_access_list_that_lets_everyone_write_is_refused() {
     let why = trusted_in_a_test(&[&program]).unwrap_err();
     assert!(why.contains("lets group:everyone write it"), "{why}");
     assert!(why.contains("chmod -N "), "{why}");
+}
+
+/// A file purlis reads is judged as a program is, in words that say it is read.
+#[test]
+fn a_file_that_everyone_can_change_is_refused_as_one_purlis_reads() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config");
+    std::fs::write(&file, "apiVersion: v1\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(trusted_to_read_in_a_test(&file), Ok(()));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o602)).unwrap();
+    let why = trusted_to_read_in_a_test(&file).unwrap_err();
+    assert!(why.starts_with("purlis reads "), "{why}");
+    assert!(why.contains("chmod o-w "), "{why}");
+    assert!(!why.contains("with your sign-in"), "{why}");
+    assert_eq!(trusted_to_read_in_a_test(&dir.path().join("gone")), Ok(()));
 }

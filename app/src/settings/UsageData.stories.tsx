@@ -40,8 +40,10 @@ function UsageData() {
 
 const meta = {
   component: UsageData,
-  // What this machine holds: a story's `parameters.core`, nothing answered by default.
-  beforeEach: ({ parameters }) => {
+  // What this machine holds: a story's `parameters.core`, nothing answered by default. In a window
+  // that holds the whole page, whose foot would else be cut from the picture.
+  beforeEach: async ({ parameters }) => {
+    await inAWindow(1200, 1200);
     core = standIn(parameters.core as Partial<Core> | undefined);
     return () => clearMocks();
   },
@@ -72,9 +74,6 @@ async function tabsTo(name: string, inside: ReturnType<typeof within>) {
   await tabInto(() => inside.getByRole("radio", { name }));
   expectFocusInSight();
 }
-
-/** A window that holds the whole page, whose foot would else be cut from the picture. */
-const tallEnough = () => inAWindow(1200, 1100);
 
 async function closedByEsc(press: (keys: string) => Promise<void>) {
   await press("{Escape}");
@@ -181,7 +180,6 @@ export const HeldByDoNotTrack: Story = {
     core: { usage: standing("do_not_track", true, { waiting: WAITING, sent: SENT }) },
   },
   play: async ({ canvas, userEvent }) => {
-    await tallEnough();
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await takesTheKeyboard(canvas.getByRole("radio", { name: "Send" }), "Send");
     await pictureNow();
@@ -195,7 +193,6 @@ export const HeldByDoNotTrack: Story = {
 export const DoNotTrackUnanswered: Story = {
   parameters: { core: { usage: standing("not_answered", true) } },
   play: async ({ canvas }) => {
-    await tallEnough();
     await expect(await canvas.findByText("Usage data is off")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
     await tabsTo("Don't send", canvas);
@@ -216,7 +213,6 @@ export const CannotSend: Story = {
 export const OtherTerms: Story = {
   parameters: { core: { usage: standing("other_terms", false, { sent: SENT }) } },
   play: async ({ canvas }) => {
-    await tallEnough();
     await expect(await canvas.findByText(/has changed since you said yes/)).toBeVisible();
     for (const radio of canvas.getAllByRole("radio")) await expect(radio).not.toBeChecked();
     await tabsTo("Send", canvas);
@@ -269,7 +265,6 @@ export const SentListLeft: Story = {
 export const NoSample: Story = {
   parameters: { core: { usage: standing("not_answered", false, { question: null }) } },
   play: async ({ canvas }) => {
-    await tallEnough();
     await expect(await canvas.findByText("Usage data cannot be turned on now")).toBeVisible();
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
     await tabsTo("Don't send", canvas);

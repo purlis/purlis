@@ -105,6 +105,12 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
   waits until this computer's clock has been steady for half an hour. A chat standing in a folder
   cleared for low disk is told at its next turn.
+- **The person can have the build outputs of chosen folders cleared** (#10750,
+  `sweep/clearing/chosen.rs`), of any kind and whatever the free space. The list says first what goes
+  and what stays, and each folder is judged again before anything goes. The rules above hold for the
+  person too: a chat or a build in the folder, a use within the hour, another folder's link into an
+  output, and the half hour after purlis starts each keep it, with a sentence. A folder on another
+  disk stays. The window does not show it yet (#8219).
 - **An idle project's caches go last** (#10751, `sweep/caches.rs`), by one function for the Mac and
   a runner. Once a run read every folder on the disk and cleared what may go, and the disk is still
   low, the cache home of a project goes if no chat of it started for 30 days and none is open: the

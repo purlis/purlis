@@ -19,7 +19,7 @@ use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
 
-use super::{MergeHolds, Project, answer_within};
+use super::{MergeHolds, MovingHeads, Project, answer_within};
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const MOVED: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -2639,7 +2639,7 @@ fn a_queued_request_is_kept_for_the_next_time_its_project_opens() {
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
     let root = project.root.clone();
-    let opened = || MergeHolds::kept(Some(store.clone()), &root);
+    let opened = || MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
     project.holds = opened();
     assert!(!project.holds.watched(), "nothing queued yet");
     project.holds.queue(&request_at(HEAD), &github(), None);
@@ -2741,7 +2741,7 @@ fn an_enqueue_on_its_way_is_listed_until_the_forge_answers() {
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
     let root = project.root.clone();
-    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds = MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
     let (on, merge) = (github(), an_enqueue(HEAD));
     let holds = &project.holds;
     let on_disk = || store.read(&root).expect("it reads");
@@ -2775,7 +2775,7 @@ fn a_refused_enqueue_leaves_what_else_is_listed_at_its_head() {
     let dir = tempfile::tempdir().expect("a folder");
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
-    project.holds = MergeHolds::kept(Some(store), &project.root);
+    project.holds = MergeHolds::kept(Some(store), &project.root, MovingHeads::default());
     let (on, merge) = (github(), an_enqueue(HEAD));
     let holds = &project.holds;
 
@@ -2803,13 +2803,17 @@ fn an_enqueue_is_refused_while_a_push_from_its_head_is_on_its_way() {
     let dir = tempfile::tempdir().expect("a folder");
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
-    project.holds = MergeHolds::kept(Some(store), &project.root);
+    project.holds = MergeHolds::kept(Some(store), &project.root, MovingHeads::default());
     let (on, merge, moved) = (github(), an_enqueue(HEAD), an_enqueue(MOVED));
     let holds = &project.holds;
 
-    let push = holds.on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
-    let again = holds.on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
-    let elsewhere = holds.on_its_way("github.com", 443, "o/other", MOVED);
+    let push = holds
+        .moving
+        .on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
+    let again = holds
+        .moving
+        .on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
+    let elsewhere = holds.moving.on_its_way("github.com", 443, "o/other", MOVED);
     assert_eq!(
         holds.will_queue(&on, STEWARD, &merge),
         Err(Unlisted::HeadMoving)
@@ -2835,7 +2839,7 @@ fn a_push_racing_an_enqueue_of_its_head_never_goes_on_with_it() {
     let dir = tempfile::tempdir().expect("a folder");
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let root = Fake::new().root;
-    let holds = MergeHolds::kept(Some(store), &root);
+    let holds = MergeHolds::kept(Some(store), &root, MovingHeads::default());
     let (on, merge) = (github(), an_enqueue(HEAD));
     for round in 0..300 {
         let start = std::sync::Barrier::new(2);
@@ -2843,7 +2847,7 @@ fn a_push_racing_an_enqueue_of_its_head_never_goes_on_with_it() {
         let (push, enqueue) = std::thread::scope(|scope| {
             let push = scope.spawn(|| {
                 start.wait();
-                let way = holds.on_its_way("github.com", 443, "o/r", HEAD);
+                let way = holds.moving.on_its_way("github.com", 443, "o/r", HEAD);
                 (holds.waits_on_head("github.com", 443, "o/r", HEAD), way)
             });
             let enqueue = scope.spawn(|| {
@@ -2883,7 +2887,7 @@ fn an_enqueue_is_not_listed_where_the_list_cannot_be_kept() {
     std::fs::create_dir_all(file.parent().expect("its folder")).expect("its folder");
     std::fs::write(&file, "not a list").expect("written");
     for store in [purlis_core::mergequeued::Store::at(&blocked), unread] {
-        project.holds = MergeHolds::kept(Some(store), &root);
+        project.holds = MergeHolds::kept(Some(store), &root, MovingHeads::default());
         assert!(project.holds.will_queue(&on, STEWARD, &merge).is_err());
         assert!(!project.holds.watched());
     }
@@ -2919,7 +2923,7 @@ fn a_list_that_does_not_read_is_left_for_the_person_and_read_again() {
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
     let root = project.root.clone();
-    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds = MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
     project.holds.queue(&request_at(HEAD), &github(), None);
     let file = store.file(&root);
     assert_eq!(project.holds.list(), Some(file.clone()));
@@ -2931,7 +2935,7 @@ fn a_list_that_does_not_read_is_left_for_the_person_and_read_again() {
     for repaired in [true, false] {
         std::fs::write(&file, "not a list").expect("written");
         assert_eq!(closed(HEAD), Some(HeadWaits::ListUnread));
-        project.holds = MergeHolds::kept(Some(store.clone()), &root);
+        project.holds = MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
         assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::ListUnread));
 
         project.holds.queue(&request_at(MOVED), &github(), None);
@@ -3012,7 +3016,7 @@ fn a_retarget_waits_while_the_list_of_queued_requests_does_not_read() {
     let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
     let mut project = Fake::new();
     let root = project.root.clone();
-    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds = MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
     project.holds.queue(&request_at(HEAD), &github(), None);
     let file = store.file(&root);
     let good = std::fs::read_to_string(&file).expect("the list");
@@ -3028,7 +3032,7 @@ fn a_retarget_waits_while_the_list_of_queued_requests_does_not_read() {
         .expect("its one request");
     let half = good.replace(line, &format!("{line},{}", line.replace(HEAD, "x")));
     std::fs::write(&file, half).expect("written");
-    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds = MergeHolds::kept(Some(store.clone()), &root, MovingHeads::default());
     assert_eq!(closed(12), Some(MergeWaits::Queued));
     assert_eq!(open(&project, 12), Some(MergeWaits::Queued));
     assert_eq!(closed(13), Some(MergeWaits::ListUnread));

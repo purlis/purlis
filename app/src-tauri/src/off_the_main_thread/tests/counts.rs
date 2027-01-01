@@ -874,6 +874,11 @@ fn the_repos_reads_start_no_process() {
     let (_, why_cold) = counting::counted(|| model::why_kept(&app, &plane, &id));
     let done = [model::id_of("api", "on-base"), id.clone()];
     let (none, list_cold) = counting::counted(|| model::folders_preview(&app, &plane, &done));
+    let clears = || {
+        let action = purlis_core::reposmodel::ConfirmAction::ClearBuildOutputs;
+        model::preview_of(&app, &plane, action, &done)
+    };
+    let (_, clears_cold) = counting::counted(clears);
     let (_, first_cold) = counting::counted(|| model::proposal_preview(&app, &plane));
     assert!(none.goes.is_empty(), "nothing not read goes: {none:#?}");
     gate.release();
@@ -882,6 +887,7 @@ fn the_repos_reads_start_no_process() {
     let (said, why_warm) = counting::counted(|| model::why_kept(&app, &plane, &id));
     assert!(!said.is_empty(), "warm, it names why: {after:#?}");
     let (list, list_warm) = counting::counted(|| model::folders_preview(&app, &plane, &done));
+    let (_, clears_warm) = counting::counted(clears);
     let (first, first_warm) = counting::counted(|| model::proposal_preview(&app, &plane));
     assert_eq!(
         (list.goes.len(), list.stays.len(), first.goes.len()),
@@ -916,6 +922,8 @@ fn the_repos_reads_start_no_process() {
     for (name, when, tally) in [
         ("folders_preview", "cold", &list_cold),
         ("folders_preview", "warm", &list_warm),
+        ("folders_preview", "cold, of build outputs", &clears_cold),
+        ("folders_preview", "warm, of build outputs", &clears_warm),
         ("proposal_preview", "cold", &first_cold),
         ("proposal_preview", "warm", &first_warm),
     ] {
