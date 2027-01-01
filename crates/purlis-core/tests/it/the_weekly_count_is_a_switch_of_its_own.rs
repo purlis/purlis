@@ -76,6 +76,7 @@ fn usage_data(root: &Path) -> UsageData {
             os: Os::Linux,
             os_version: None,
             device: Device::Computer,
+            internal: false,
         },
     };
     open(root, Some(build), false).expect("opened")

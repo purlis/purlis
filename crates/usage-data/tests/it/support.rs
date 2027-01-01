@@ -70,6 +70,7 @@ impl Rig {
                     os: Os::Macos,
                     os_version: Some(26),
                     device: Device::Computer,
+                    internal: false,
                 },
             }),
             do_not_track: false,

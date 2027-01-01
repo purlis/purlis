@@ -23,8 +23,12 @@
 //! - **What is used** (#10711) is told by the app where it happens, by [`used`] and [`agent`], and
 //!   counted by [`purlis_usage_data`] on the day it happened.
 //!
-//! **No build has a recipient yet** ([`this_build`]): #10712 adds the one there will be. Until
-//! then no yes can be given, and nothing is kept or sent.
+//! **Only a build in a release's profile that was given a key as it was made has a recipient**
+//! ([`this_build`], #10712), and the release workflow alone holds one. In any other no yes can be
+//! given, and nothing is kept or sent. Who receives it is built in: no setting, file, argument or
+//! variable read at run time names another.
+//!
+//! **A device of the purlis team's own** is marked by a file a maintainer makes ([`INTERNAL_FILE`]).
 //!
 //! **The window's alone.** The app calls this from two commands on `ui::WINDOW_ONLY` and from its
 //! own hook listener. The `purlis` binary, which is also a chat's tools, names it nowhere
@@ -49,6 +53,7 @@ pub use purlis_usage_data::{
 };
 
 use purlis_usage_data::Marks;
+use purlis_usage_data::posthog::PostHog;
 
 use crate::harness::Harness;
 use crate::hookwire::Report;
@@ -60,6 +65,11 @@ use crate::state;
 /// else. No chat reads or writes anything in it.
 pub const DIR: &str = "usage-data";
 
+/// **Marks this device as one of the purlis team's own**, by being a file of this name in [`DIR`]:
+/// its events say so, and can be left out of what is counted. Made by hand (`docs/updating.md`); it
+/// has no control in the window, and is no answer.
+pub const INTERNAL_FILE: &str = "internal-device";
+
 /// A device purlis has been on for longer than this may have had a chat in a project it has since
 /// forgotten.
 const NEW_FOR: Duration = Duration::from_secs(24 * 60 * 60);
@@ -70,14 +80,55 @@ pub struct Sending {
     pub carrier: Box<dyn Carrier + Send>,
 }
 
-/// What this build sends to and by: nothing, in every build there is. One that has a recipient is
-/// a release workflow's, stable or dev, and says so by [`about`].
+/// The key this build was given as it was compiled: `release.yml` gives one to the app it releases,
+/// and nothing else does. `build.rs` refuses one while the privacy notice is unfinished.
+const KEY: Option<&str> = option_env!("PURLIS_USAGE_DATA_KEY");
+
+/// Whether this build is a test's, which sends nothing whatever it was given. No shipped build has
+/// either feature (`no_release_build_turns_on_the_test_fence`).
+const IS_A_TESTS: bool = cfg!(any(test, feature = "fenced", feature = "test-support"));
+
+/// **What this build sends to and by**: nothing, unless it was made in a release's profile, stable or
+/// dev, and given a key.
 pub fn this_build() -> Option<Sending> {
-    None
+    made_with(KEY, about(), IS_A_TESTS)
 }
 
-/// What each event says of this purlis, or none for a build no release workflow made, which never
-/// sends.
+/// What a build given `key` sends to and by, where `about` is what it says of itself.
+fn made_with(key: Option<&str>, about: Option<About>, is_a_tests: bool) -> Option<Sending> {
+    if is_a_tests {
+        return None;
+    }
+    Some(Sending {
+        build: Build {
+            recipient: Arc::new(PostHog::with_key(key?)?),
+            about: about?,
+        },
+        carrier: Box::new(Https::default()),
+    })
+}
+
+/// purlis's own HTTPS client, as the Report intake's is. [`send_due`] lists what it did.
+#[derive(Default)]
+struct Https {
+    client: crate::httpspost::Client,
+}
+
+impl Carrier for Https {
+    fn carry(&self, request: &Request) -> Carried {
+        let Request { url, headers, body } = request;
+        match self.client.post(url, headers, body.as_bytes()) {
+            Ok(status) => Carried::Answered(status),
+            Err(why) => {
+                tracing::info!("purlis: a send of Usage data had no answer: {why}");
+                Carried::NoAnswer
+            }
+        }
+    }
+}
+
+/// What each event says of this purlis, or none for a build in neither of a release's profiles, which
+/// never sends.
 pub fn about() -> Option<About> {
     let channel = match crate::adopt::build_profile() {
         "release" => Channel::Stable,
@@ -95,6 +146,8 @@ pub fn about() -> Option<About> {
         },
         os_version: os_main_version(),
         device: Device::Computer,
+        // The device's to say, as it is opened.
+        internal: false,
     })
 }
 
@@ -127,6 +180,14 @@ pub fn open(config_root: &Path, build: Option<Build>, do_not_track: bool) -> io:
     crate::machine::supported()?;
     let dir = crate::machine::private_dir(config_root)?.join(DIR);
     crate::machine::tightened(&dir)?;
+    let internal = dir
+        .join(INTERNAL_FILE)
+        .symlink_metadata()
+        .is_ok_and(|found| found.is_file());
+    let build = build.map(|mut build| {
+        build.about.internal = internal;
+        build
+    });
     Ok(UsageData::at(
         dir,
         purlis_usage_data::Host {

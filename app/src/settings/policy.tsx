@@ -14,6 +14,7 @@ import {
 } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
 import { SETTLE_MS } from "../noticeSettle";
+import { pressBegan } from "../pressBegan";
 import { codeSpans } from "../PanelList";
 import { SETTINGS, usePlaneChanged } from "../planeChanged";
 import { grantingAnswer, pressToAccept } from "../PrerequisiteDialog";
@@ -151,7 +152,7 @@ export function PolicyStanding({
   };
   const accept = () => {
     if (state === undefined || busy) return;
-    if (newKey && performance.now() - armedAt.current < SETTLE_MS) {
+    if (newKey && pressBegan() - armedAt.current < SETTLE_MS) {
       setSaid(NEW_KEY_TOO_SOON);
       return;
     }

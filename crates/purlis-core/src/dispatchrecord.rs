@@ -1907,6 +1907,26 @@ pub fn cancelled_before_its_start(
     Ok(())
 }
 
+/// Whether the task `record` is of had finished: ended with a report, not blocked, and not taken over
+/// by the person.
+pub fn is_finished(record: &Record) -> bool {
+    !record.kept_open && Finished::of(record).is_some_and(|how| how != Finished::Blocked)
+}
+
+/// **Whether whoever starts the open chats again leaves task chat `chat` out** (#1485): it had
+/// finished ([`is_finished`]), by the dispatch record of it in the project at `root`, by its id.
+pub fn chat_had_finished(root: &Path, chat: &crate::reopen::Chat) -> bool {
+    let Some(id) = chat.identity.id.clone() else {
+        return false;
+    };
+    let me = ChatRef {
+        chat: chat.number.unwrap_or_default(),
+        id: Some(id),
+        ..Default::default()
+    };
+    latest_for(root, &me).is_some_and(|record| is_finished(&record))
+}
+
 /// How a finished task ended, as its row says it (#1485, V100-9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Finished {

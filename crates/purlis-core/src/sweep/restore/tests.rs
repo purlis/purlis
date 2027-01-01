@@ -760,6 +760,36 @@ fn the_full_disk_stop_says_its_sizes_as_the_spec_does() {
     );
 }
 
+/// A removal set aside longer ago than Removed shows is still listed, rebuilt from its mark
+/// (R-584): its Restore says what to do first, not that there is no such removal.
+#[test]
+fn a_restore_of_a_removal_set_aside_over_thirty_days_ago_says_to_delete_it_first() {
+    crate::unsteered!();
+    let fx = a_plane();
+    let tip = fx.cut("fix-a");
+    let marked = fx.marked("fix-a", "fix-a", &tip, BranchFate::Kept);
+    let forty_days = 40 * 24 * 60 * 60 * 1000;
+    let id = ulid::Ulid::from_parts(1_780_000_000_000 - forty_days, 1);
+    let mark = fx.mark(id, &marked, true);
+    let place = format!("trash/{id}/fix-a");
+    purlis_same_user::PrivateDirectory::open(&fx.state.join(&place)).unwrap();
+    fx.records()
+        .step(
+            &mark,
+            Step::SetAside {
+                ts: at().to_string(),
+                at: Place {
+                    at: PlaceRoot::State,
+                    path: place,
+                },
+                why: SetAsideWhy::ChangedAfterRemoval,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(fx.restore(id).unwrap_err(), RestoreStop::DeleteFirst);
+}
+
 /// A removal of `fix-a` whose mark was set aside for `why` after its folder went.
 fn set_aside(fx: &Fx, why: SetAsideWhy) -> ulid::Ulid {
     let (id, marked) = fx.removed("fix-a", How::Kept, 1);

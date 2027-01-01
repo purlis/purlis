@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -39,7 +39,7 @@ const A_LINE_IS_HANDED_ON_WITHIN: Duration = Duration::from_secs(5);
 pub struct Lines {
     count: Mutex<Count>,
     /// [`State::lost`] of each project the process has held, by where it is.
-    lost: Mutex<BTreeMap<PathBuf, Arc<AtomicBool>>>,
+    lost: Mutex<BTreeMap<PathBuf, Arc<Lost>>>,
     /// What a home learned that no window knows.
     pub(super) mark: super::alone::Mark,
 }
@@ -82,8 +82,27 @@ struct State {
     /// Each link there that a line went to alone, whose window has not told the home its chats.
     untold: BTreeSet<u64>,
     /// Something a chat of this project may repeat is known to no list a window can give. It stays
-    /// so however often the project is closed and opened, until the process ends.
-    lost: Arc<AtomicBool>,
+    /// so however often the project is closed and opened, until the process ends or the person goes on.
+    lost: Arc<Lost>,
+}
+
+/// How many times a value was lost, and how many of those the person went on from.
+#[derive(Debug, Default)]
+struct Lost {
+    times: AtomicU64,
+    gone_on: AtomicU64,
+}
+
+impl Lost {
+    /// How many times, where the person did not go on from each.
+    fn times(&self) -> u64 {
+        let times = self.times.load(Ordering::SeqCst);
+        if times > self.gone_on.load(Ordering::SeqCst) {
+            times
+        } else {
+            0
+        }
+    }
 }
 
 /// An open line: when it was last handed on, or began, and each link it may have gone to.
@@ -224,7 +243,7 @@ impl State {
     }
 
     fn one_was_lost(&self) {
-        self.lost.store(true, Ordering::SeqCst);
+        self.lost.times.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -295,10 +314,23 @@ impl Word {
     }
 
     /// **A chat read a value that this process could not keep, or could not learn.** Nothing a
-    /// window says later makes up for it. It is the whole project's: its chats hand each other
-    /// what they read.
+    /// window says later makes up for it, but that the person goes on ([`Self::goes_on`]). It is the whole
+    /// project's: its chats hand each other what they read.
     pub fn one_was_lost(&self) {
         self.state().one_was_lost();
+    }
+
+    /// How many times that was so, where the person did not go on since.
+    pub fn lost(&self) -> u64 {
+        self.state().lost.times()
+    }
+
+    /// The person goes on from the first `times` of them.
+    pub fn goes_on(&self, times: u64) {
+        let state = self.state();
+        let there_are = state.lost.times.load(Ordering::SeqCst);
+        let gone_on = times.min(there_are);
+        state.lost.gone_on.fetch_max(gone_on, Ordering::SeqCst);
     }
 
     /// **Whether what a window gave is still all a chat can repeat**, at `now`, where `list` is the
@@ -306,7 +338,7 @@ impl Word {
     /// line may be answered by any, and each knows its own answers alone.
     pub fn stands(&self, lines: &Lines, list: Option<&str>, now: Instant) -> bool {
         let state = self.state();
-        let lost = state.lost.load(Ordering::SeqCst);
+        let lost = state.lost.times() > 0;
         let Some(kept) = state.kept.as_ref().filter(|_| !lost) else {
             return false;
         };

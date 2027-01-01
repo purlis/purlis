@@ -843,10 +843,12 @@ impl Hosting {
             state.programs.insert(
                 program.to_owned(),
                 Hosted {
+                    taken_back: true,
                     kind: left.kind,
                     at: at.clone(),
                     number: started.number,
                     run: started.run.clone(),
+                    resumes: None,
                     running: Arc::clone(&running),
                     typing: Arc::default(),
                     size,
@@ -1030,10 +1032,12 @@ impl Hosting {
         let mut state = self.state();
         if !state.projects.contains_key(at) {
             let channel = self.opened_channel(at).unwrap_or(None);
+            let links_came = state.a_hold();
             state.projects.insert(
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    links_came,
                     home: false,
                     channel,
                 },

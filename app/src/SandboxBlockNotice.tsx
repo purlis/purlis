@@ -30,6 +30,7 @@ import {
 import { SandboxChoose, chooseSaid, mayChoose } from "./SandboxChoose";
 import { useLevelWhys } from "./SandboxChanged";
 import { SAID } from "./menuWords";
+import { pressBegan } from "./pressBegan";
 import { SETTLE_MS } from "./TaskBlocksNotice";
 import { moreRefusedSaid, useRefusedMore } from "./refusedMore";
 import { RestartEndsLine } from "./RestartEnds";
@@ -453,7 +454,7 @@ function PointKubectl({ block, onPointed }: { block: HeldBlock; onPointed: () =>
   );
 }
 
-/** The time now: when a host joined, read once in the render that draws it, or when pressed. */
+/** The time now: when a host joined, read once in the render that draws it. */
 const joinedAt = () => performance.now();
 
 /**
@@ -538,7 +539,7 @@ function AllowNotice({
    * it join, or as the window's store held it, so a Notice drawn again keeps the guard.
    */
   const tooSoon = () => {
-    if (joinedAt() - Math.max(joined.at, block.joined ?? -Infinity) < SETTLE_MS) {
+    if (pressBegan() - Math.max(joined.at, block.joined ?? -Infinity) < SETTLE_MS) {
       setSaid(
         "A host joined this Notice just now, so nothing was allowed. Read the hosts it lists and " +
           "answer again.",
@@ -687,7 +688,7 @@ function AllowNotice({
    */
   const tellToRetry = () => {
     if (busy) return;
-    if (joinedAt() - owedSince < SETTLE_MS) {
+    if (pressBegan() - owedSince < SETTLE_MS) {
       setSaid(
         "This button appeared just now, so nothing was put in the chat's prompt. Press it again.",
       );

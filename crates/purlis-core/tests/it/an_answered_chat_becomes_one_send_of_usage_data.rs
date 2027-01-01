@@ -46,6 +46,7 @@ fn about() -> About {
         os: Os::Linux,
         os_version: Some(7),
         device: Device::Computer,
+        internal: false,
     }
 }
 

@@ -45,7 +45,7 @@ pub use turns::HostedTurns;
 
 /// One line in the host's log: the window keeps what its own host says, and `purlis serve` says
 /// it on its standard error.
-fn host_says(line: &str) {
+pub(crate) fn host_says(line: &str) {
     let _ = writeln!(std::io::stderr(), "purlisd: {line}");
 }
 
@@ -567,6 +567,8 @@ pub struct KeptBoard {
     timed: Arc<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
     /// Told of each chat this host moved here itself, once it has moved (#2226).
     moved_tells: Arc<std::sync::OnceLock<MovedTells>>,
+    /// The conversation last kept of each chat in the home's own file (#10618).
+    kept_in: Arc<Mutex<std::collections::BTreeMap<u32, String>>>,
 }
 
 /// What is told that a chat moved on the board kept here, by no window. Called with nothing of the
@@ -600,6 +602,7 @@ struct Downgraded {
     handed: std::sync::Weak<Mutex<handed::Handed>>,
     timed: std::sync::Weak<Mutex<std::collections::BTreeSet<(u32, i64)>>>,
     moved_tells: Arc<std::sync::OnceLock<MovedTells>>,
+    kept_in: Arc<Mutex<std::collections::BTreeMap<u32, String>>>,
 }
 
 impl Downgraded {
@@ -612,6 +615,7 @@ impl Downgraded {
             handed: self.handed.upgrade()?,
             timed: self.timed.upgrade()?,
             moved_tells: Arc::clone(&self.moved_tells),
+            kept_in: Arc::clone(&self.kept_in),
         })
     }
 }
@@ -702,7 +706,31 @@ impl KeptBoard {
         if let Some(until) = own_work {
             self.end_on_time(report.chat, until);
         }
+        self.keeps_its_conversation(report.chat);
         self.says_it_moved(report.chat);
+    }
+
+    /// Keeps the conversation chat `number` is in now in the home's own file, where it changed: what
+    /// the home goes on with where it starts the chat again (#10618).
+    fn keeps_its_conversation(&self, number: u32) {
+        let Some(root) = self.root.as_deref() else {
+            return;
+        };
+        let Some(now) = self.board().conversation(number).map(str::to_owned) else {
+            return;
+        };
+        let mut kept_in = self.kept_in.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept_in.get(&number) == Some(&now) {
+            return;
+        }
+        match crate::homechats::is_in(root, number, &now) {
+            Ok(()) => {
+                kept_in.insert(number, now);
+            }
+            Err(why) => host_says(&format!(
+                "the conversation chat {number} is in could not be kept: {why}"
+            )),
+        }
     }
 
     /// Has `tells` told of each chat this host moves here itself, once it has moved.
@@ -839,6 +867,7 @@ impl KeptBoard {
             handed: Arc::downgrade(&self.handed),
             timed: Arc::downgrade(&self.timed),
             moved_tells: Arc::clone(&self.moved_tells),
+            kept_in: Arc::clone(&self.kept_in),
         }
     }
 
@@ -910,6 +939,7 @@ impl KeptBoard {
             Ok(moved) => {
                 self.handed().moved(number, &moved);
                 self.board().make(number, moved);
+                self.keeps_its_conversation(number);
                 true
             }
             Err(why) => {

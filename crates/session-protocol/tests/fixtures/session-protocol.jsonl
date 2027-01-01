@@ -522,3 +522,5 @@
 {"call":{"id":326,"command":"phone_read","question":6,"read":{"open_on_your_computer":{"waits":true}}}}
 {"call":{"id":327,"command":"phone_screen","watch":2,"screen":{"open_on_your_computer":{"waits":true}}}}
 {"call":{"id":328,"command":"phone_conversation","follow":2,"shown":{"open_on_your_computer":{"waits":true}}}}
+{"call":{"id":329,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"goes_on":{"gone":1,"lost":2}}}}
+{"reply":{"re":329,"ok":{"home_holds":{"unattended":[],"not_known":{"lost":1}}}}}
