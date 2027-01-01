@@ -239,6 +239,14 @@ pub fn mark_expires(
     now: jiff::Timestamp,
     keep_for: std::time::Duration,
 ) -> bool {
+    if crate::sweep::broken::is("mark for ever") {
+        return false;
+    }
+    let keep_for = if crate::sweep::broken::is("mark early") {
+        keep_for - std::time::Duration::from_secs(24 * 60 * 60)
+    } else {
+        keep_for
+    };
     older_than(mark, now, keep_for)
         && ended_at(steps, entry_there)
             .and_then(|ts| ts.parse().ok())
@@ -795,6 +803,12 @@ impl StateRecords {
     /// Whether a set-aside place is gone for certain ([`Place::surely_gone`]); one whose root these
     /// records do not know is not.
     fn surely_gone(&self, place: &Place) -> bool {
+        if crate::sweep::broken::is("not found is gone") {
+            return self.gone(place);
+        }
+        if crate::sweep::broken::is("listed for ever") {
+            return false;
+        }
         self.root_of(place)
             .is_some_and(|root| place.surely_gone(root))
     }
@@ -987,6 +1001,9 @@ impl StateRecords {
 
     /// Whether the entry a mark of these lines was last set aside at is there, or may be.
     fn entry_there(&self, lines: &[IntentLine]) -> bool {
+        if crate::sweep::broken::is("manifest early") {
+            return false;
+        }
         last_set_aside(lines).is_some_and(|(at, _)| !self.surely_gone(at))
     }
 
@@ -1008,6 +1025,9 @@ impl StateRecords {
                 _ => None,
             })
         };
+        if crate::sweep::broken::is("restore early") {
+            self.delete_named(&[restore_file(id)])?;
+        }
         // Judged once with no lock, so a mark that stays is never waited on or given a lock file.
         if expires()?.is_none() {
             return Ok(false);
@@ -1021,7 +1041,16 @@ impl StateRecords {
         if let Some(folder) = folder_of(&lines) {
             self.set_marker(id, &folder, false)?;
         }
-        super::trash::forget_manifest(&self.state, id)?;
+        if !crate::sweep::broken::is("manifest for ever") {
+            super::trash::forget_manifest(&self.state, id)?;
+        }
+        if crate::sweep::broken::is("unnamed") {
+            self.delete_named(&[format!("{id}.extra")])?;
+        }
+        if crate::sweep::broken::is("restore for ever") {
+            self.delete_named(&[mark_file(id), lock_file(id)])?;
+            return Ok(true);
+        }
         // The record goes after all it names and before its lock: a pass cut short leaves a mark
         // to judge again, or a lock with no mark, which expires by its own age.
         self.delete_named(&[
@@ -1036,9 +1065,10 @@ impl StateRecords {
     /// **The lock of `id`, which has no mark file, deleted** (R-169): taken first, so one held
     /// stays. Whether it went.
     pub(super) fn expire_lock(&self, id: ulid::Ulid) -> io::Result<bool> {
-        let Some(_held) = self.lock(id)? else {
+        let held = self.lock(id)?;
+        if held.is_none() && !crate::sweep::broken::is("lock held") {
             return Ok(false);
-        };
+        }
         if self.read(id)?.is_some() {
             return Ok(false);
         }
@@ -1069,6 +1099,17 @@ impl StateRecords {
         marks: &std::collections::BTreeSet<ulid::Ulid>,
     ) -> Vec<String> {
         let one = |id: ulid::Ulid| -> io::Result<()> {
+            if crate::sweep::broken::is("marker early")
+                && let Some(MarkFile::Unreadable(_)) = self.read(id)?
+            {
+                std::fs::remove_file(self.state.join("removing/open/alpha/api/torn"))?;
+            }
+            if crate::sweep::broken::is("marker for ever")
+                && let Some(MarkFile::Lines(lines)) = self.read(id)?
+                && marks_its_folder(&lines, |place| self.gone(place)).is_none()
+            {
+                return Ok(());
+            }
             if let Some(MarkFile::Lines(_)) = self.read(id)?
                 && let Some(_held) = self.lock(id)?
                 && let Some(MarkFile::Lines(lines)) = self.read(id)?
@@ -1097,7 +1138,9 @@ impl StateRecords {
             None => None,
             Some(MarkFile::Unreadable(_)) => return Ok(None),
             Some(MarkFile::Lines(lines)) => {
-                if ended_at(&steps_in(&lines), self.entry_there(&lines)).is_none() {
+                if !crate::sweep::broken::is("not ended")
+                    && ended_at(&steps_in(&lines), self.entry_there(&lines)).is_none()
+                {
                     return Ok(None);
                 }
                 let Some(held) = self.lock_restore(id)? else {
@@ -1168,6 +1211,9 @@ impl StateRecords {
                     _ => None,
                 })
                 .unwrap_or(BranchFate::Kept);
+            if crate::sweep::broken::is("not rebuilt") {
+                continue;
+            }
             let mut entry = super::removed::Entry::of(marked.removed_line(id, fate));
             entry.set_aside = note;
             read.entries.push(entry);

@@ -88,3 +88,9 @@ fn the_sweepers_thread_asks_for_an_expiry_after_each_run() {
         "a launch, the pass that only notes its time, then one a day"
     );
 }
+
+#[test]
+fn broken_thread_the_sweepers_thread_asks_for_an_expiry_after_each_run() {
+    purlis_core::sweep::broken::now("thread");
+    the_sweepers_thread_asks_for_an_expiry_after_each_run();
+}

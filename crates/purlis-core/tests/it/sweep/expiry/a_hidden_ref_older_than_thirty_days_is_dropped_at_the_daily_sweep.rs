@@ -130,3 +130,39 @@ fn a_hidden_ref_of_a_removal_still_under_way_stays() {
     b.expire_after(DAY);
     assert!(!b.has(&held), "it has");
 }
+
+#[test]
+fn broken_ref_for_ever_a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep() {
+    purlis_core::sweep::broken::now("ref for ever");
+    a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep();
+}
+
+#[test]
+fn broken_ref_early_a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep() {
+    purlis_core::sweep::broken::now("ref early");
+    a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep();
+}
+
+#[test]
+fn broken_link_a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep() {
+    purlis_core::sweep::broken::now("link");
+    a_hidden_ref_older_than_thirty_days_is_dropped_at_the_daily_sweep();
+}
+
+#[test]
+fn broken_not_ended_a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does() {
+    purlis_core::sweep::broken::now("not ended");
+    a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does();
+}
+
+#[test]
+fn broken_not_found_is_gone_a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does() {
+    purlis_core::sweep::broken::now("not found is gone");
+    a_hidden_ref_of_a_removal_set_aside_stays_while_its_folder_does();
+}
+
+#[test]
+fn broken_not_ended_a_hidden_ref_of_a_removal_still_under_way_stays() {
+    purlis_core::sweep::broken::now("not ended");
+    a_hidden_ref_of_a_removal_still_under_way_stays();
+}

@@ -481,6 +481,12 @@ fn at_neither_place(
                 (PlaceRoot::State, None) => crate::appstate::dir(plane),
                 (PlaceRoot::Project, None) => Some(crate::names::state(plane)),
             };
+            if crate::sweep::broken::is("recovery ends none") {
+                return false;
+            }
+            if crate::sweep::broken::is("recovery believes") {
+                return root.is_some_and(|root| absent(&root.join(&place.path)));
+            }
             root.is_some_and(|root| place.surely_gone(&root))
         }
     }

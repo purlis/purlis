@@ -131,3 +131,39 @@ fn what_was_twenty_nine_days_old_at_the_pass_before_is_kept() {
         "30 days old by now, and not yet 29 at the pass before"
     );
 }
+
+#[test]
+fn broken_first_expiry_waits_until_the_clocks_agree() {
+    purlis_core::sweep::broken::now("first");
+    expiry_waits_until_the_clocks_agree();
+}
+
+#[test]
+fn broken_launch_a_launch_s_first_run_expires_nothing() {
+    purlis_core::sweep::broken::now("launch");
+    a_launch_s_first_run_expires_nothing();
+}
+
+#[test]
+fn broken_agree_clocks_that_disagree_expire_nothing() {
+    purlis_core::sweep::broken::now("agree");
+    clocks_that_disagree_expire_nothing();
+}
+
+#[test]
+fn broken_gap_a_gap_of_over_thirty_days_waits_twenty_four_observed_hours() {
+    purlis_core::sweep::broken::now("gap");
+    a_gap_of_over_thirty_days_waits_twenty_four_observed_hours();
+}
+
+#[test]
+fn broken_torn_a_clock_file_that_is_gone_or_torn_counts_as_such_a_gap() {
+    purlis_core::sweep::broken::now("torn");
+    a_clock_file_that_is_gone_or_torn_counts_as_such_a_gap();
+}
+
+#[test]
+fn broken_now_what_was_twenty_nine_days_old_at_the_pass_before_is_kept() {
+    purlis_core::sweep::broken::now("now");
+    what_was_twenty_nine_days_old_at_the_pass_before_is_kept();
+}

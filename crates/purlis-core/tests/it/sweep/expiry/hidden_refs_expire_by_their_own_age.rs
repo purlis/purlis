@@ -80,3 +80,15 @@ fn hidden_refs_expire_by_their_own_age() {
     b.run_after(DAY);
     assert!(!b.has(&hidden), "older than 30 days");
 }
+
+#[test]
+fn broken_ref_for_ever_hidden_refs_expire_by_their_own_age() {
+    purlis_core::sweep::broken::now("ref for ever");
+    hidden_refs_expire_by_their_own_age();
+}
+
+#[test]
+fn broken_ref_early_hidden_refs_expire_by_their_own_age() {
+    purlis_core::sweep::broken::now("ref early");
+    hidden_refs_expire_by_their_own_age();
+}

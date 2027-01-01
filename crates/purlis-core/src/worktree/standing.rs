@@ -357,7 +357,8 @@ pub(crate) fn hidden_refs(clone: &Path) -> Result<Vec<(ulid::Ulid, String)>, Str
         let mut parts = line.split(' ');
         let (name, commit, points) = (parts.next()?, parts.next()?, parts.next()?);
         let id: ulid::Ulid = name.strip_prefix(REMOVED)?.parse().ok()?;
-        (points.is_empty() && name == hidden_ref(id)).then(|| (id, commit.to_owned()))
+        ((points.is_empty() || crate::sweep::broken::is("link")) && name == hidden_ref(id))
+            .then(|| (id, commit.to_owned()))
     };
     Ok(listed.out.lines().filter_map(one).collect())
 }

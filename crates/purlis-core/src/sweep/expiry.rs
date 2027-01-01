@@ -65,6 +65,14 @@ pub struct Expired {
 /// **One pass**, every age read at `at`.
 pub fn run(with: &Expires<'_>, at: jiff::Timestamp) -> Expired {
     let mut done = Expired::default();
+    for (rule, name) in [("reserve", "reserve"), ("consent", "sweep-consent.json")] {
+        if crate::sweep::broken::is(rule) {
+            std::fs::write(with.records.state().join(name), "expired").unwrap();
+        }
+    }
+    if crate::sweep::broken::is("clock goes") {
+        std::fs::remove_file(with.records.state().join("clock.json")).unwrap();
+    }
     hidden_refs(with, at, &mut done);
     if !(with.stopped)() {
         months(with, at, &mut done);
@@ -78,7 +86,18 @@ pub fn run(with: &Expires<'_>, at: jiff::Timestamp) -> Expired {
 
 /// Whether `id` was minted more than [`Limits::keep_for`] before `at`.
 fn old(with: &Expires<'_>, id: ulid::Ulid, at: jiff::Timestamp) -> bool {
-    super::intent::older_than(id, at, with.limits.keep_for)
+    let days = |n: u64| std::time::Duration::from_secs(n * 24 * 60 * 60);
+    if crate::sweep::broken::is("ref for ever") || crate::sweep::broken::is("lock for ever") {
+        return false;
+    }
+    let keep_for = if crate::sweep::broken::is("ref early") {
+        with.limits.keep_for - days(2)
+    } else if crate::sweep::broken::is("lock early") {
+        with.limits.keep_for - days(1)
+    } else {
+        with.limits.keep_for
+    };
+    super::intent::older_than(id, at, keep_for)
 }
 
 /// **The hidden refs** (R-166), listed from each clone itself and never from Removed.
@@ -144,7 +163,11 @@ fn hidden_refs_of(
 fn drop_ref(clone: &Path, name: &str, commit: &str) -> Result<(), String> {
     let ran = git::run(
         clone,
-        &["update-ref", "--no-deref", "-d", name, commit],
+        &["update-ref", "--no-deref", "-d", name, commit][..if crate::sweep::broken::is("commit") {
+            4
+        } else {
+            5
+        }],
         git::WRITES_RECORD,
     )
     .map_err(|why| why.to_string())?;
@@ -157,7 +180,15 @@ fn drop_ref(clone: &Path, name: &str, commit: &str) -> Result<(), String> {
 /// **Removed's months** (R-154).
 fn months(with: &Expires<'_>, at: jiff::Timestamp, done: &mut Expired) {
     let store = Removed::at(with.records.state());
-    match removed::expire(&store, at, with.limits.keep_for, Clocks::Agree) {
+    if crate::sweep::broken::is("month for ever") {
+        return;
+    }
+    let keep_for = if crate::sweep::broken::is("month early") {
+        with.limits.keep_for - std::time::Duration::from_secs(24 * 60 * 60)
+    } else {
+        with.limits.keep_for
+    };
+    match removed::expire(&store, at, keep_for, Clocks::Agree) {
         Ok(expired) => {
             done.months = expired.gone;
             done.kept.extend(
@@ -220,7 +251,12 @@ fn folders_seen(with: &Expires<'_>, done: &mut Expired) {
         let pieces = listed
             .entry(((*ws).to_owned(), (*repo).to_owned()))
             .or_insert_with(|| pieces_of(with, ws, repo));
-        let stays = pieces.as_ref().is_none_or(|pieces| pieces.contains(*piece));
+        let stays = crate::sweep::broken::is("seen for ever")
+            || pieces
+                .as_ref()
+                .map_or(!crate::sweep::broken::is("seen early"), |pieces| {
+                    pieces.contains(*piece)
+                });
         if !stays {
             gone.push(key.clone());
         }
@@ -412,5 +448,17 @@ mod tests {
             assert!(ref_goes(), "{away}: its ref, the entry removed");
             assert!(mark_goes(), "{away}: its mark, the entry removed");
         }
+    }
+
+    #[test]
+    fn broken_commit_a_hidden_ref_is_dropped_only_at_the_commit_read() {
+        crate::sweep::broken::now("commit");
+        a_hidden_ref_is_dropped_only_at_the_commit_read();
+    }
+
+    #[test]
+    fn broken_not_found_is_gone_a_set_aside_entry() {
+        crate::sweep::broken::now("not found is gone");
+        a_set_aside_entry_is_gone_only_where_the_folder_that_held_it_was_reached();
     }
 }

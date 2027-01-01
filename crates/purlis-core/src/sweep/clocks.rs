@@ -140,12 +140,25 @@ impl Expiring {
 
         let observed = kept
             .as_ref()
-            .filter(|kept| u128::from(wall.abs_diff(kept.wall)) <= limits.clock_gap.as_millis())
-            .map_or(0, |kept| kept.observed.saturating_add(since));
+            .filter(|kept| {
+                crate::sweep::broken::is("gap")
+                    || crate::sweep::broken::is("jump")
+                    || u128::from(wall.abs_diff(kept.wall)) <= limits.clock_gap.as_millis()
+            })
+            .map_or(
+                if crate::sweep::broken::is("torn") {
+                    u64::MAX
+                } else {
+                    0
+                },
+                |kept| kept.observed.saturating_add(since),
+            );
         // A pass later than now was noted by a clock that has since been put right.
         let passed = kept.and_then(|kept| kept.passed).filter(|at| *at <= wall);
-        let due = agree
-            && long(monotonic.saturating_sub(first), limits.timer)
+        let unchecked = crate::sweep::broken::is("launch")
+            || crate::sweep::broken::is("agree")
+            || crate::sweep::broken::is("jump");
+        let due = (unchecked || agree && long(monotonic.saturating_sub(first), limits.timer))
             && long(observed, limits.observed_after_gap)
             && passed.is_none_or(|at| long(wall - at, limits.expire_every));
         let now = Kept {
@@ -157,6 +170,22 @@ impl Expiring {
         if let Err(why) = small::write(state, Small::Clock, &now) {
             tracing::warn!("purlis: clock.json could not be written, so nothing expires: {why}");
             return None;
+        }
+        if crate::sweep::broken::is("log") {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(state.join("clock.json"))
+                .unwrap();
+            file.write_all(&[b' '; 300]).unwrap();
+        }
+        if due
+            && (crate::sweep::broken::is("torn")
+                || crate::sweep::broken::is("now")
+                || crate::sweep::broken::is("jump")
+                || crate::sweep::broken::is("first"))
+        {
+            return jiff::Timestamp::from_millisecond(i64::try_from(wall).ok()?).ok();
         }
         let every = u64::try_from(limits.expire_every.as_millis()).ok()?;
         let at = passed.filter(|_| due)?.checked_add(every)?;
