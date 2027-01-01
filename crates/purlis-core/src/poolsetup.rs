@@ -3010,6 +3010,7 @@ pub fn install_part(
                 context: context.to_owned(),
                 cluster,
                 key: key.spelled(),
+                replaced: false,
             },
         )
     };
@@ -3027,12 +3028,15 @@ pub struct MadeKey {
     #[serde(default)]
     pub cluster: String,
     pub key: String,
+    /// Whether another key was pinned or named for its cluster since ([`keysmade::another_key`]):
+    /// then it confirms nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
 }
 
 /// **How the cluster operator key a Pool names (`named`, with its cluster) is confirmed before it
 /// is pinned** (#4495): by the key the person `pasted`, as their cluster's admin gave it, which
-/// must be the same; or, with nothing pasted, only where this machine made the signing key,
-/// on `context`, in the same cluster, and `named` names its public half
+/// must be the same; or, with nothing pasted, only where this machine made the signing key
 /// ([`made_here`]). Anything else pins nothing.
 pub fn confirm_key(
     config: &Path,
@@ -3066,24 +3070,20 @@ pub fn confirm_key(
 }
 
 /// **Whether this machine made the signing key the Pool names (`named`), on `context`, in the
-/// cluster it names** (#4495), in this setup or an earlier one ([`keysmade`]): then no paste is asked for. The context's name
-/// alone is not enough: a context renamed, or pointed at another cluster since, names another
+/// cluster it names** (#4495), in this setup or an earlier one: then no paste is asked for. Only
+/// while it is the newest key made here for that cluster and no other has been pinned
+/// ([`keysmade::counting`]). The context's name alone is not enough: a context renamed, or pointed at another cluster since, names another
 /// cluster's `kube-system` uid, and confirms nothing. Pool setup's Pool step, Settings' Add a
 /// pool and [`crate::pools::add_cluster`] all ask this, through [`confirm_key`].
 #[must_use]
 pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolPin) -> bool {
     let before = read_choices(config).ok().and_then(|choices| choices.made);
-    keysmade::read(config)
-        .unwrap_or_default()
-        .into_iter()
-        .chain(before)
-        .any(|made| {
-            made.context == context
-                && !made.cluster.is_empty()
-                && made.cluster == named.cluster
-                && crate::clusterpool::OperatorKey::from_spelled(&made.key)
-                    .is_ok_and(|key| key == named.key)
-        })
+    keysmade::counting(config, &named.cluster, before).is_some_and(|made| {
+        made.context == context
+            && !made.cluster.is_empty()
+            && crate::clusterpool::OperatorKey::from_spelled(&made.key)
+                .is_ok_and(|key| key == named.key)
+    })
 }
 
 /// **Makes the Pool `name` in the cluster chosen on Where** (#4494), of runner image `image` by

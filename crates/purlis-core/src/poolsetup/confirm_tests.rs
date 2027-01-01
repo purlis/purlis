@@ -29,12 +29,14 @@ fn made_on(config: &Path, context: &str, cluster: &str, key: &OperatorKey) {
         context: context.to_owned(),
         cluster: cluster.to_owned(),
         key: key.spelled(),
+        replaced: false,
     });
     write_choices(config, choices).unwrap();
 }
 
-/// **The paste is asked for on every path** but where this machine made the signing key: a key pasted must be the Pool's, however it was copied, and with none pasted only the
-/// key made here, on the same context, is pinned.
+/// **The paste is asked for on every path** but where this machine made the signing key: a key
+/// pasted must be the Pool's, however it was copied, and with none pasted only the key made here,
+/// on the same context, is pinned.
 #[test]
 fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
     let config = tempfile::tempdir().unwrap();
@@ -72,26 +74,97 @@ fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
     assert!(confirm_key(config.path(), "team", &named, Some(&a_key(1).spelled())).is_err());
 }
 
-/// **A key made here is known to every later setup** (#4495), and so is the one before it: each
-/// confirms itself alone, and only in its own cluster.
+/// Keeps the key of `byte` as made here, on context `team`.
+fn kept_as_made(config: &Path, byte: u8) {
+    keysmade::keep(
+        config,
+        MadeKey {
+            context: "team".to_owned(),
+            cluster: CLUSTER.to_owned(),
+            key: a_key(byte).spelled(),
+            replaced: false,
+        },
+    )
+    .unwrap();
+}
+
+/// Keeps the pool `name` here, pinning `key`, as an add does once the key is confirmed.
+fn kept_pinning(config: &Path, name: &str, key: &OperatorKey) {
+    let file = Path::new("/nowhere/kubeconfig");
+    let pin = a_pin(key, CLUSTER);
+    let pool = runners::ClusterPool::new(name, file, "team", "team", "ada", pin).unwrap();
+    runners::record_cluster_pool_locked(config, &pool, &runners::lock(config)).unwrap();
+}
+
+/// A key made here counts only until another is pinned for its cluster, by an add, by a paste or
+/// by a roll, and never again after that, whether the pool stays or goes.
+#[test]
+fn a_key_made_here_asks_for_the_paste_once_another_is_pinned_for_its_cluster() {
+    let named = |byte| a_pin(&a_key(byte), CLUSTER);
+    // Pinning it, in any pool, leaves it counting.
+    let config = tempfile::tempdir().unwrap();
+    kept_as_made(config.path(), 3);
+    kept_pinning(config.path(), "one", &a_key(3));
+    assert!(made_here(config.path(), "team", &named(3)));
+    let another: [&dyn Fn(&Path); 3] = [
+        &|config| kept_pinning(config, "two", &a_key(4)),
+        &|config| {
+            kept_pinning(config, "two", &a_key(3));
+            let pin = a_pin(&a_key(4), CLUSTER);
+            runners::keep_cluster_pin_confirmed(config, "two", &pin, Confirmed::Pasted).unwrap();
+        },
+        &|config| {
+            kept_pinning(config, "two", &a_key(3));
+            runners::keep_cluster_pin(config, "two", &a_pin(&a_key(4), CLUSTER)).unwrap();
+        },
+    ];
+    for pins in another {
+        // As this purlis keeps it, and as an older one did.
+        for older in [false, true] {
+            let config = tempfile::tempdir().unwrap();
+            if older {
+                made_on(config.path(), "team", CLUSTER, &a_key(3));
+            } else {
+                kept_as_made(config.path(), 3);
+            }
+            assert!(made_here(config.path(), "team", &named(3)));
+            pins(config.path());
+            assert!(confirm_key(config.path(), "team", &named(3), None).is_err());
+            runners::forget_pool_locked(config.path(), "two", &runners::lock(config.path()))
+                .unwrap();
+            assert!(confirm_key(config.path(), "team", &named(3), None).is_err());
+            // The one pinned was not made here.
+            assert!(confirm_key(config.path(), "team", &named(4), None).is_err());
+        }
+    }
+}
+
+/// A list that can't be read may say that the older record's key was replaced.
+#[test]
+fn a_list_that_cant_be_read_confirms_no_key() {
+    let config = tempfile::tempdir().unwrap();
+    made_on(config.path(), "team", CLUSTER, &a_key(3));
+    let named = a_pin(&a_key(3), CLUSTER);
+    assert!(made_here(config.path(), "team", &named));
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+        .and_then(|folder| folder.replace_file(keysmade::FILE, b"{"))
+        .unwrap();
+    assert!(!made_here(config.path(), "team", &named));
+}
+
+/// **The newest key made here is known to every later setup** (#4495): it confirms itself alone,
+/// and only in its own cluster, and the one before it no longer does.
 #[test]
 fn a_key_made_here_is_known_to_the_setups_after_it() {
     let config = tempfile::tempdir().unwrap();
     choose_cluster(config.path(), "team").unwrap();
-    for byte in [3, 4] {
-        keysmade::keep(
-            config.path(),
-            MadeKey {
-                context: "team".to_owned(),
-                cluster: CLUSTER.to_owned(),
-                key: a_key(byte).spelled(),
-            },
-        )
-        .unwrap();
-    }
-    start_adding(config.path()).unwrap();
+    made_on(config.path(), "team", CLUSTER, &a_key(2));
+    kept_as_made(config.path(), 3);
+    kept_as_made(config.path(), 4);
     let here = |byte, cluster| made_here(config.path(), "team", &a_pin(&a_key(byte), cluster));
-    assert!(here(3, CLUSTER) && here(4, CLUSTER));
+    assert!(here(4, CLUSTER) && !here(3, CLUSTER) && !here(2, CLUSTER));
+    start_adding(config.path()).unwrap();
+    assert!(here(4, CLUSTER) && !here(3, CLUSTER));
     assert!(!here(5, CLUSTER));
     assert!(!here(4, "another-cluster-uid"));
     assert!(

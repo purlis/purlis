@@ -3,13 +3,16 @@
 
 //! **The signing keys this machine made in clusters** (#4495), each by its public half and the
 //! cluster it was made in: `<config>/cluster-keys-made.json`, `{"version": 1, "keys": [{"context",
-//! "cluster", "key"}]}`, oldest first. What lets a pool of such a cluster pin its operator's key
-//! without a paste ([`super::made_here`]), in this setup and in every later one.
+//! "cluster", "key", "replaced"?}]}`, oldest first. What lets a pool of such a cluster pin its
+//! operator's key without a paste ([`super::made_here`]), in this setup and in every later one.
 //!
+//! - **A key counts while it is the newest one made here for its cluster and no other has been
+//!   pinned** ([`counting`], [`another_key`]). One that no longer counts is pinned only with a
+//!   paste, as any other key.
 //! - **A key is kept before it is made**, and where it can't be, none is made: one the cluster
 //!   took without saying so is known all the same, and one it didn't take confirms nothing.
-//! - **Nothing here is ever taken back or written over**: a new key in a cluster stands beside the
-//!   one before it, and a list that can't be read is left as it is.
+//! - **No row is ever taken out or made to count again**: a new key in a cluster stands beside the
+//!   one before it, and a list that can't be read is left as it is, and confirms nothing.
 //! - **Only public halves**: the keys themselves went to their clusters alone.
 
 use std::path::Path;
@@ -17,6 +20,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::MadeKey;
+use crate::clusterpool::PoolPin;
 use crate::runners::{self, Refused};
 
 /// The file, in the machine store's folder. Denied to chats, reading and writing.
@@ -62,7 +66,7 @@ pub fn read(config: &Path) -> Result<Vec<MadeKey>, Refused> {
 
 /// **Keeps `key`**, which is about to be made, beside those before it. Refused, with nothing
 /// written, where it names no cluster or the list can't be read.
-pub(super) fn keep(config: &Path, key: MadeKey) -> Result<(), Refused> {
+pub(crate) fn keep(config: &Path, key: MadeKey) -> Result<(), Refused> {
     if key.cluster.is_empty() {
         return Err(Refused::Other(
             "purlis couldn't tell which cluster the signing key is for".to_owned(),
@@ -74,9 +78,64 @@ pub(super) fn keep(config: &Path, key: MadeKey) -> Result<(), Refused> {
         return Ok(());
     }
     keys.push(key);
+    write(config, keys)
+}
+
+/// **The key made here that may be pinned in `cluster` without a paste**, where one may: the newest
+/// made here for it, unless another was pinned since. `before` is the one an older purlis kept,
+/// older than every key of the list.
+pub(super) fn counting(config: &Path, cluster: &str, before: Option<MadeKey>) -> Option<MadeKey> {
+    before
+        .into_iter()
+        .chain(read(config).ok()?)
+        .rfind(|made| made.cluster == cluster)
+        .filter(|made| !made.replaced)
+}
+
+/// **Another key than one made here is now that of a cluster**, `now`: this machine pins it, or a
+/// pool that pinned another names it. No other key made here for that cluster counts from then on.
+/// What can't be read confirms nothing, and is left as it is.
+pub(crate) fn another_key(
+    config: &Path,
+    now: &PoolPin,
+    _locked: &runners::Locked,
+) -> Result<(), Refused> {
+    let named = now.key.spelled();
+    let marked = |made: &mut MadeKey| {
+        let marks = made.cluster == now.cluster && made.key != named && !made.replaced;
+        made.replaced |= marks;
+        marks
+    };
+    match read(config) {
+        Ok(mut keys) => {
+            // Each is marked, not only the first.
+            if keys
+                .iter_mut()
+                .filter_map(|made| marked(made).then_some(()))
+                .count()
+                > 0
+            {
+                write(config, keys)?;
+            }
+        }
+        Err(why) => tracing::warn!("purlis: {why}"),
+    }
+    match super::read_choices(config) {
+        Ok(mut choices) => {
+            if choices.made.as_mut().is_some_and(marked) {
+                super::write_choices(config, choices)?;
+            }
+        }
+        Err(why) => tracing::warn!("purlis: {why}"),
+    }
+    Ok(())
+}
+
+/// Writes the list whole, under the lock its caller holds.
+fn write(config: &Path, keys: Vec<MadeKey>) -> Result<(), Refused> {
     let not_written = |why: String| {
         Refused::Other(format!(
-            "the signing key's public half could not be kept: {why}"
+            "the list of signing keys made on this machine could not be written: {why}"
         ))
     };
     let text = serde_json::to_string_pretty(&Held { version: 1, keys })
@@ -95,6 +154,7 @@ mod tests {
             context: "team".to_owned(),
             cluster: cluster.to_owned(),
             key: crate::clusterpool::OperatorKey::of_public([byte; 32]).spelled(),
+            replaced: false,
         }
     }
 

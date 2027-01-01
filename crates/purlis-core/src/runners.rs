@@ -3874,6 +3874,9 @@ pub fn record_cluster_pool_locked(
     if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
         tracing::warn!("purlis: an earlier pool {name}'s code settings are kept: {why}");
     }
+    if let Ok(pin) = pool.pin() {
+        crate::poolsetup::keysmade::another_key(config_root, &pin, _locked)?;
+    }
     held.clusters.push(pool.clone());
     write(config_root, &held)
 }
@@ -4082,7 +4085,7 @@ pub fn forget_kubeconfig(config_root: &Path, name: &str) -> Result<(), Refused> 
 /// before a link: the pool's runner is linked with it from now on. Nothing where the pool is not
 /// kept, or pins it already.
 pub fn keep_cluster_pin(config_root: &Path, name: &str, pin: &PoolPin) -> Result<(), Refused> {
-    let _locked = lock(config_root);
+    let locked = lock(config_root);
     let mut held = load(config_root)?;
     let Some(at) = held.clusters.iter().position(|pool| pool.name() == name) else {
         return Ok(());
@@ -4091,6 +4094,10 @@ pub fn keep_cluster_pin(config_root: &Path, name: &str, pin: &PoolPin) -> Result
         return Ok(());
     }
     held.clusters[at] = held.clusters[at].repinned(pin);
+    // The pool follows its roll whether or not this can be written.
+    if let Err(why) = crate::poolsetup::keysmade::another_key(config_root, pin, &locked) {
+        tracing::warn!("purlis: {why}");
+    }
     write(config_root, &held)
 }
 
@@ -4102,12 +4109,13 @@ pub fn keep_cluster_pin_confirmed(
     pin: &PoolPin,
     confirmed: clusterpool::Confirmed,
 ) -> Result<(), Refused> {
-    let _locked = lock(config_root);
+    let locked = lock(config_root);
     let mut held = load(config_root)?;
     let Some(at) = held.clusters.iter().position(|pool| pool.name() == name) else {
         return Ok(());
     };
     held.clusters[at] = held.clusters[at].repinned(pin).confirmed_by(confirmed);
+    crate::poolsetup::keysmade::another_key(config_root, pin, &locked)?;
     write(config_root, &held)
 }
 

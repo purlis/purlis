@@ -3828,8 +3828,10 @@ pub enum PinNow {
 }
 
 /// **[`PinNow`] for the cluster pool `name`** at `now`, read through its own copy of its context.
-/// Only reads: a roll the pinned key vouches for is followed where a link checks it
-/// ([`before_cluster_link`]), never here.
+/// The pin stays as it is: a roll the pinned key vouches for is followed where a link checks it
+/// ([`before_cluster_link`]), never here. Where the key changed, one made here before it no longer
+/// counts ([`crate::poolsetup::keysmade::another_key`]), so a pool removed and added again asks
+/// for the paste too.
 pub fn pin_now(
     config_root: &Path,
     kubectl: &crate::clusterpool::Kubectl,
@@ -3857,12 +3859,24 @@ pub fn pin_now(
     }
     match pinned.followed(&seen, now) {
         Ok(_) => PinNow::Holds,
-        Err(why) => match seen.signing_key {
-            Some(named) if crate::clusterpool::OperatorKey::from_spelled(&named).is_ok() => {
-                PinNow::Changed { named }
+        Err(why) => {
+            let Some(key) = seen
+                .signing_key
+                .and_then(|named| crate::clusterpool::OperatorKey::from_spelled(&named).ok())
+            else {
+                return unread(why.to_string());
+            };
+            let named = key.spelled();
+            let now = crate::clusterpool::PoolPin {
+                key,
+                cluster: pinned.cluster,
+            };
+            let locked = runners::lock(config_root);
+            if let Err(why) = crate::poolsetup::keysmade::another_key(config_root, &now, &locked) {
+                tracing::warn!("purlis: {why}");
             }
-            _ => unread(why.to_string()),
-        },
+            PinNow::Changed { named }
+        }
     }
 }
 
