@@ -121,19 +121,37 @@ fn an_image_name_that_is_none_ends_the_wait_at_once() {
 }
 
 #[test]
-fn a_download_that_keeps_failing_ends_the_wait_and_one_that_mends_does_not() {
+fn a_download_that_fails_again_ends_the_wait_and_one_that_mends_does_not() {
     let failing = |reason: &str| (Some(coming()), waiting("new", reason));
-    let began = Instant::now();
-    let (answer, looks) = waited(&[failing("ErrImagePull"), failing("ImagePullBackOff")]);
+    let (answer, looks) = waited(&[
+        failing("ErrImagePull"),
+        failing("ErrImagePull"),
+        failing("ImagePullBackOff"),
+        failing("ErrImagePull"),
+    ]);
     assert_eq!(
         answer.unwrap_err(),
-        "ImagePullBackOff: says the cluster",
+        "ErrImagePull: says the cluster",
         "the cluster's own reason"
     );
-    assert!(looks > 1, "the cluster's next try is waited for");
-    assert!(began.elapsed() >= FAILED_DOWNLOAD);
+    assert_eq!(
+        looks, 4,
+        "at its second failure, not at the first seen twice"
+    );
     let (answer, _) = waited(&[failing("ErrImagePull"), (Some(rolled(coming())), none())]);
     assert_eq!(answer, Ok(()));
+}
+
+/// While the cluster tries again, the pod shows the failure before for as long as that takes.
+#[test]
+fn a_slow_download_after_one_that_failed_is_waited_for() {
+    let mut looks = vec![(Some(coming()), waiting("new", "ErrImagePull"))];
+    looks.extend(vec![
+        (Some(coming()), waiting("new", "ImagePullBackOff"));
+        60
+    ]);
+    looks.push((Some(rolled(coming())), none()));
+    assert_eq!(waited(&looks), (Ok(()), 62));
 }
 
 #[test]

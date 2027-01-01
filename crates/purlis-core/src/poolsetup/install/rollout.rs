@@ -3,8 +3,12 @@
 
 //! **The wait for a Deployment that was applied**: it is read every few seconds until its pods
 //! run, and the wait **ends early where waiting mends nothing**: a pod the cluster refuses (a full
-//! quota, a policy), an image name that is none, and a download that keeps failing. Each is said
-//! with the cluster's own reason.
+//! quota, a policy), an image name that is none, and a download that failed again when the cluster
+//! tried it again. Each is said with the cluster's own reason.
+//!
+//! **A download under way is never taken for a failed one.** While a cluster tries again, its pod
+//! goes on showing that the try before failed (`ImagePullBackOff`), for as long as the download
+//! takes. So how long that is shown says nothing: only a new failure after it does.
 
 use std::time::{Duration, Instant};
 
@@ -19,9 +23,9 @@ const UP_TO: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 180 });
 /// How often it is read.
 const EVERY: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 5_000 });
 
-/// How long a download must go on failing to end the wait: the cluster tries again by itself, and
-/// one more try often does it.
-const FAILED_DOWNLOAD: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 30_000 });
+/// What a container waits for from a failed download until the next try has ended, that try's own
+/// download included.
+const BETWEEN_TRIES: &str = "ImagePullBackOff";
 
 /// The Deployment that is waited for.
 pub(super) struct Awaited<'a> {
@@ -37,8 +41,13 @@ enum Stands {
     Up,
     /// Not up yet, with what the cluster says of it, where it says anything.
     Coming(Option<String>),
-    /// An image isn't downloading.
-    NotDownloading(String),
+    /// The last try to download the image of `container` failed. `between_tries` once the cluster
+    /// has gone on from that, so the next try may be under way.
+    NotDownloading {
+        container: String,
+        between_tries: bool,
+        why: String,
+    },
     /// The cluster makes no pod for it.
     NoPod(String),
     /// Nothing it waits for can come.
@@ -48,7 +57,8 @@ enum Stands {
 /// **Waits until `of` runs as it was applied**, or says why it doesn't.
 pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
     let began = Instant::now();
-    let mut failing: Option<Instant> = None;
+    // The container last seen between two tries: its next failure is a second one.
+    let mut failed_once: Option<String> = None;
     let mut no_pod = false;
     let mut unread = false;
     let mut last = None;
@@ -59,18 +69,24 @@ pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
             // Said twice, since what an earlier try left may still stand at the first look.
             Ok(Stands::NoPod(why)) if no_pod => return Err(why),
             Ok(Stands::NoPod(why)) => {
-                (no_pod, failing, unread) = (true, None, false);
+                (no_pod, unread) = (true, false);
                 last = Some(why);
             }
-            Ok(Stands::NotDownloading(why)) => {
-                if failing.get_or_insert_with(Instant::now).elapsed() >= FAILED_DOWNLOAD {
+            Ok(Stands::NotDownloading {
+                container,
+                between_tries,
+                why,
+            }) => {
+                if between_tries {
+                    failed_once = Some(container);
+                } else if failed_once.as_ref() == Some(&container) {
                     return Err(why);
                 }
                 (no_pod, unread) = (false, false);
                 last = Some(why);
             }
             Ok(Stands::Coming(why)) => {
-                (no_pod, failing, unread) = (false, None, false);
+                (no_pod, unread) = (false, false);
                 last = why;
             }
             // One read that fails is no answer about the Deployment.
@@ -179,27 +195,40 @@ fn of_its_pods(deployment: &Value, listed: &Value) -> Stands {
             .flat_map(|pod| {
                 items(pod, "/status/initContainerStatuses")
                     .chain(items(pod, "/status/containerStatuses"))
+                    .map(|container| (*pod, container))
             })
-            .filter_map(|container| container.pointer("/state/waiting"))
-            .find_map(|waiting| {
-                let text = |field: &str| waiting.get(field).and_then(Value::as_str);
-                let reason = text("reason").filter(|reason| reasons.contains(reason))?;
-                Some(text("message").map_or_else(
-                    || reason.to_owned(),
+            .find_map(|(pod, container)| {
+                let text = |of: &Value, at: &str| {
+                    of.pointer(at).and_then(Value::as_str).map(str::to_owned)
+                };
+                let reason = text(container, "/state/waiting/reason")
+                    .filter(|reason| reasons.contains(&reason.as_str()))?;
+                let why = text(container, "/state/waiting/message").map_or_else(
+                    || reason.clone(),
                     |said| {
                         format!(
                             "{reason}: {}",
-                            crate::shown::readable(said, MOST_OF_A_REASON)
+                            crate::shown::readable(&said, MOST_OF_A_REASON)
                         )
                     },
-                ))
+                );
+                let named = [text(pod, "/metadata/name"), text(container, "/name")]
+                    .map(Option::unwrap_or_default)
+                    .join("/");
+                Some((named, reason, why))
             })
     };
-    if let Some(why) = waiting(&["InvalidImageName"]) {
+    if let Some((_, _, why)) = waiting(&["InvalidImageName"]) {
         return Stands::Never(why);
     }
-    if let Some(why) = waiting(&["ErrImagePull", "ImagePullBackOff", "RegistryUnavailable"]) {
-        return Stands::NotDownloading(why);
+    if let Some((container, reason, why)) =
+        waiting(&["ErrImagePull", "RegistryUnavailable", BETWEEN_TRIES])
+    {
+        return Stands::NotDownloading {
+            container,
+            between_tries: reason == BETWEEN_TRIES,
+            why,
+        };
     }
     if pods.is_empty()
         && let Some(why) = condition(deployment, "ReplicaFailure", "True")
