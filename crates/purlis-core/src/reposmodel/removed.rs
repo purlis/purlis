@@ -60,14 +60,15 @@ pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
     let branch = named(&entry.branch_name);
     // The title of a line a chat removed is that chat's, not its folder's.
     let title = match entry.why {
-        RemovedWhy::ByChat { .. } => entry.title.as_deref(),
-        _ => None,
+        RemovedWhy::ByChat { .. } => None,
+        _ => entry.title.as_deref(),
     };
     let kind = match branch {
         Some(_) => RowKind::Branch,
         None => RowKind::Detached,
     };
     let restore = match (&entry.why, &entry.set_aside) {
+        (RemovedWhy::BuildOutputsCleared { .. }, _) => RemovedRestore::None,
         (_, Some(note)) => RestoreStop::first(&note.why).said(),
         (_, None) => RemovedRestore::Can,
     };
@@ -89,7 +90,7 @@ pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
             last_commit: commit(&entry.last_commit),
             name: folder_name(title, branch.as_deref(), Some(&entry.piece)),
             why_said: why_said(entry),
-            freed: None,
+            freed: entry.bytes_freed.map(as_bytes),
             why: entry.why.clone(),
             branch: entry.branch,
             tip_moved: false,

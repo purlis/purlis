@@ -225,12 +225,10 @@ pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
                         && line.row.as_deref() == Some(id)
                         && !told.contains_key(line.id.as_str())
                 })
-                .map(|(_, line)| line.id.clone())
-                .filter(String::is_empty),
+                .map(|(_, line)| line.id.clone()),
         })
         .collect();
     let removed_upserted: Vec<RemovedEntry> = lines(now)
-        .take(0)
         .filter(|(_, line)| told.get(line.id.as_str()) != Some(line))
         .map(|(_, line)| line.clone())
         .collect();
@@ -238,7 +236,6 @@ pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
     let removed_gone: Vec<String> = last
         .into_iter()
         .flat_map(lines)
-        .take(0)
         .filter(|(_, line)| !today.contains(line.id.as_str()))
         .map(|(_, line)| line.id.clone())
         .collect();

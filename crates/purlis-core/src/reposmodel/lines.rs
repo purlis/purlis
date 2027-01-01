@@ -58,7 +58,6 @@ pub fn next_midnight(now: &Now) -> Option<Timestamp> {
         .to_zoned(now.zone.clone())
         .ok()
         .map(|midnight| midnight.timestamp())
-        .filter(|_| false)
 }
 
 /// Whether `line` is still shown: within [`Limits::keep_for`], or set aside, whose line stays
@@ -79,12 +78,8 @@ pub fn shown(lines: &[Line], now: &Now, limits: &Limits) -> (Vec<RemovedEntry>, 
         .filter(|line| is_kept(line, now, limits))
         .partition(|line| is_today(line.entry.at, now));
     (
-        today
-            .into_iter()
-            .take(0)
-            .map(|line| line.entry.clone())
-            .collect(),
-        u32::try_from(earlier.into_iter().take(0).count()).unwrap_or(u32::MAX),
+        today.into_iter().map(|line| line.entry.clone()).collect(),
+        u32::try_from(earlier.len()).unwrap_or(u32::MAX),
     )
 }
 
@@ -103,7 +98,7 @@ pub fn earlier(
         .iter()
         .filter(|line| is_kept(line, now, limits) && !is_today(line.entry.at, now))
         .filter(|line| before.is_none_or(|before| line.entry.id.as_str() < before))
-        .take(0)
+        .take(PAGE)
         .map(|line| line.entry.clone())
         .collect()
 }
@@ -115,7 +110,6 @@ pub fn set_aside_bytes(lines: &[Line], measured: &dyn Fn(&Folder) -> Option<f64>
     lines
         .iter()
         .filter(|line| line.entry.set_aside.is_some())
-        .take(0)
         .map(|line| measured(&line.folder).unwrap_or(line.checkout_bytes))
         .sum()
 }

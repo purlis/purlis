@@ -705,9 +705,9 @@ fn plan_from(line: &Line, rows: &[porcelain::Row], at: &RefAt<'_>) -> Result<Pla
 /// could run now, by Restore's own checks, and whether its branch has commits the line did not.
 /// By the line's id; one not judged, a clearing, is not in it.
 ///
-/// Each repo's git runs twice at most, however many lines it has: one `worktree list`, one
-/// `for-each-ref`, in its checked clone. Nothing is written. The disk's free space is not
-/// asked: it moves with no line, and a press says it.
+/// Each repo is read twice, however many lines it has: one `worktree list`, one `for-each-ref`,
+/// in its clone, checked first. Nothing is written. The disk's free space is not asked: it moves
+/// with no line, and a press says it.
 pub(crate) fn judge(
     plane: &Path,
     state: &Path,
@@ -724,7 +724,7 @@ pub(crate) fn judge(
         match check_line(plane, ws, entry).and_then(|line| may_start(&records, state, line)) {
             Ok(line) => by_repo.entry(line.repo.clone()).or_default().push(line),
             Err(stop) => {
-                judged.insert(entry.id, (RemovedRestore::Can, stop.in_window().is_empty()));
+                judged.insert(entry.id, (stop.said(), false));
             }
         }
     }
@@ -756,8 +756,13 @@ pub(crate) fn judge(
                 .and_then(|(rows, refs)| {
                     plan_from(line, rows, &|full| Ok(refs.get(full).cloned()))
                 });
-            drop(plan);
-            judged.insert(line.id, (RemovedRestore::Can, false));
+            judged.insert(
+                line.id,
+                match plan {
+                    Ok(plan) => (RemovedRestore::Can, plan.tip_moved),
+                    Err(stop) => (stop.said(), false),
+                },
+            );
         }
     }
     judged

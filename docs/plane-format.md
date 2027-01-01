@@ -11187,19 +11187,27 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   space: the deleting child's own count of the bytes it unlinked, A4.1; none is written for a
   folder found already gone, whose size is not known), `{"v":1,"branch_for":<id>,"branch":<fate>}` (its branch, corrected) and
   `{"v":1,"restored":<id>,"ts":<time>}` (for the view only). A `why` of
-  `{"kind":"build_outputs_cleared","because":…}` (#8206; `because` is `pressure`, `reached_base` or
-  `you`) removed no folder: its build outputs were cleared. Its `branch` is `kept`, its
+  `{"kind":"build_outputs_cleared","because":…}` (#8206; `because` is `pressure`, `reached_base`,
+  `chat_ended` (#10748) or `you`) removed no folder: its build outputs were cleared. Its `branch` is `kept`, its
   `checkout_bytes` 0, its `bytes_freed` the outputs' sizes as last measured, or `null` where one
   was not, it has no Restore, and no `freed_for` line joins it. A purlis from before #8206 does not
   read that `why`: it skips the line and counts it as one it could not read. A `why` of `{"kind":"fetched"}` (#10328)
   is a runner's: its session host removed the folder once the desktop had fetched its work. A purlis
   from before #10328 skips and counts that line the same way.
+  A `why` says who asked only where somebody did (#8165): `you_removed` is the person's own act in
+  the window, `by_chat` a chat's, whose `title` is then that chat's and whose `chat` is its number in
+  the app or 0 where it has none, and `from_terminal` a terminal's. Every other line says why its
+  commits were safe; `pr_merged`'s `forge` and `merged_elsewhere`'s `into`, and `last_commit`'s
+  `subject` and `at`, are empty where they were not known. Lines written before #8165 have them
+  empty, and say `you_removed` for a chat's and a terminal's removal too.
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
   a join line is applied to its entry and skipped where no entry has its `id`, and only entries
   whose mark (the ULID's time) is within the last 30 days are shown. The entry carries no
   trigger. The hidden ref of a removal is `refs/purlis/removed/<id>`, derived from `id` and never
   read from a line (`sweep::removed::hidden_ref`).
+  The app's sweeper reads each workspace's lines with its open marks, holds them in memory, and the
+  Repos view's model is made from that (#8165): today's lines, and the rest under Earlier.
 - **The newline rule:** every append takes the file's `flock`, reads its last byte, and writes
   `\n` before its line where the file does not end in one, and the whole line in one write; a
   write or sync that fails part way (a full disk) is taken back to the file's length before it,
