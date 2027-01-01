@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChatAsk } from "./ChatAsk";
 import { Loss } from "./DispatchesTab";
 import { commands, type BranchMerge, type PlaneId, type WorktreeLoss } from "./bindings";
@@ -57,7 +57,11 @@ export function useTaskBranchActs({
     of: { task: string } | { cut: Cut; warns?: string };
     merge: BranchMerge;
     trouble?: string;
+    /** How many times it has been read again since it opened. */
+    again?: number;
   }>();
+  /** **The latest press on Merge** (#11264): an answer to an earlier one opens nothing. */
+  const press = useRef(0);
   /** The discard being asked about, with the core's refusal of the last answer. */
   const [discarding, setDiscarding] = useState<{
     id: string;
@@ -66,19 +70,24 @@ export function useTaskBranchActs({
   }>();
   const [busy, setBusy] = useState(false);
 
+  const readMerge = (of: NonNullable<typeof merging>["of"]) =>
+    ("task" in of
+      ? commands.taskBranchMergeQuestion(plane, of.task)
+      : commands.worktreeMergeQuestion(plane, of.cut.workspace, of.cut.repo, of.cut.piece)
+    ).catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
   const askToMerge = async (id: string) => {
-    const answer = await commands
-      .taskBranchMergeQuestion(plane, id)
-      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    const mine = ++press.current;
+    const answer = await readMerge({ task: id });
+    if (mine !== press.current) return;
     if (answer.status === "error") return told({ tone: "trouble", says: answer.error });
     const blocked = mergeBlocked(answer.data);
     if (blocked !== undefined) return told({ tone: "trouble", says: blocked });
     setMerging({ of: { task: id }, merge: answer.data });
   };
   const askToMergeFolder = async (cut: Cut, open: readonly string[]) => {
-    const answer = await commands
-      .worktreeMergeQuestion(plane, cut.workspace, cut.repo, cut.piece)
-      .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+    const mine = ++press.current;
+    const answer = await readMerge({ cut });
+    if (mine !== press.current) return undefined;
     if (answer.status === "error") return answer.error;
     const blocked = mergeBlocked(answer.data);
     if (blocked !== undefined) return blocked;
@@ -112,8 +121,30 @@ export function useTaskBranchActs({
     if (merging === undefined) return;
     setBusy(true);
     const refused = await answerMerge(merging);
+    const next = refused === undefined ? undefined : await afterRefusal(merging, refused);
     setBusy(false);
-    setMerging(refused === undefined ? undefined : { ...merging, trouble: refused });
+    setMerging(next);
+  };
+  /**
+   * **A refused yes reads the question again**: where what would land is no longer what was
+   * shown, the question shows it, so a second yes is to what is seen. It never merges by itself.
+   */
+  const afterRefusal = async (asked: NonNullable<typeof merging>, refused: string) => {
+    const read = await readMerge(asked.of);
+    const same = { ...asked, trouble: refused };
+    if (read.status === "error" || JSON.stringify(read.data) === JSON.stringify(asked.merge))
+      return same;
+    const blocked = mergeBlocked(read.data);
+    if (blocked !== undefined) {
+      told({ tone: "trouble", says: blocked });
+      return undefined;
+    }
+    return {
+      of: asked.of,
+      merge: read.data,
+      trouble: "It has changed since you opened this.",
+      again: (asked.again ?? 0) + 1,
+    };
   };
   const askToDiscard = async (id: string) => {
     const answer = await commands
@@ -144,6 +175,7 @@ export function useTaskBranchActs({
           warns={"task" in merging.of ? undefined : merging.of.warns}
           answer="Merge branch"
           trouble={merging.trouble}
+          reread={merging.again}
           busy={busy}
           onAnswer={() => void merge()}
           onCancel={() => setMerging(undefined)}

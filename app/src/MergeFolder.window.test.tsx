@@ -56,7 +56,18 @@ function core({
   seen = {},
   merge,
   chats = [],
-}: { seen?: Partial<typeof SEEN>; merge?: () => unknown; chats?: number[] } = {}) {
+  asks,
+  two = false,
+}: {
+  /** Whether there is a second branch folder. */
+  two?: boolean;
+  seen?: Partial<typeof SEEN>;
+  merge?: () => unknown;
+  chats?: number[];
+  /** What each question answers, the nth time it is asked. */
+  asks?: (nth: number) => unknown;
+} = {}) {
+  let nth = 0;
   const asked: Asked[] = [];
   mockIPC((cmd, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
@@ -105,6 +116,18 @@ function core({
       return { workspace: a.workspace, repos: [], cache_refused: null };
     if (cmd === "worktree_list")
       return [
+        ...(two
+          ? [
+              {
+                piece: "two",
+                path: `${ALPHA}/.worktrees/svc/two`,
+                branch: "fix/two",
+                name: "two",
+                wired: true,
+                stale: false,
+              },
+            ]
+          : []),
         {
           piece: "one",
           path: `${ALPHA}/.worktrees/svc/one`,
@@ -123,7 +146,7 @@ function core({
         wired: true,
         stale: false,
       };
-    if (cmd === "worktree_merge_question") return { ...SEEN, ...seen };
+    if (cmd === "worktree_merge_question") return asks?.(nth++) ?? { ...SEEN, ...seen };
     if (cmd === "worktree_merge")
       return merge?.() ?? { branch: "fix/one", was: "abc1234", now: "def5678" };
     if (cmd === "branch_status") return { changes: [], folders: [], more: 0, base: "main" };
@@ -150,10 +173,10 @@ afterEach(() => {
 const merged = (asked: Asked[]) => asked.filter((one) => one.cmd === "worktree_merge");
 
 /** The branch's row, and Merge pressed in its menu. */
-async function pressMerge() {
+async function pressMerge(branch = /fix\/one/) {
   await showTheExplorer();
   const tree = await screen.findByRole("treegrid", { name: "Repos and branches" });
-  const row = await within(tree).findByRole("row", { name: /fix\/one/ });
+  const row = await within(tree).findByRole("row", { name: branch });
   // A pointer's press gives the row the keyboard before its menu opens; `fireEvent` does not.
   act(() => row.focus());
   fireEvent.contextMenu(row);
@@ -222,6 +245,54 @@ describe("Merge on a branch folder's row (#11264)", () => {
     await userEvent.click(within(asking).getByRole("button", { name: "Merge branch" }));
 
     expect(await within(asking).findByRole("alert")).toHaveTextContent(said);
+  });
+
+  it("shows what would land now after a refusal, and a second yes is to that", async () => {
+    const moved = { ...SEEN, tip: "2".repeat(40), ahead: 4 };
+    let tries = 0;
+    const asked = core({
+      asks: (nth) => (nth === 0 ? SEEN : moved),
+      merge: () => {
+        if (tries++ === 0) throw "What that branch would land has changed.";
+        return undefined;
+      },
+    });
+    render(<App />);
+    await pressMerge();
+    const asking = await question();
+
+    await userEvent.click(within(asking).getByRole("button", { name: "Merge branch" }));
+
+    expect(await within(asking).findByRole("alert")).toHaveTextContent(
+      "It has changed since you opened this.",
+    );
+    expect(asking).toHaveTextContent("This lands 4 commits of fix/one");
+    await waitFor(() =>
+      expect(within(asking).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
+    // Nothing merges by itself.
+    expect(merged(asked)).toHaveLength(1);
+
+    await userEvent.click(within(asking).getByRole("button", { name: "Merge branch" }));
+    await waitFor(() => expect(merged(asked)).toHaveLength(2));
+    expect(merged(asked)[1]?.args.seen).toEqual(moved);
+  });
+
+  it("opens only the question of the latest press", async () => {
+    let first: (seen: unknown) => void = () => {};
+    const asked = core({
+      two: true,
+      asks: (nth) => (nth === 0 ? new Promise((done) => (first = done)) : { ...SEEN, ahead: 2 }),
+    });
+    render(<App />);
+    await pressMerge();
+    await pressMerge(/fix\/two/);
+    expect(await question()).toHaveTextContent("This lands 2 commits");
+
+    await act(async () => first(SEEN));
+
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("This lands 2 commits");
+    expect(asked.filter((one) => one.cmd === "worktree_merge_question")).toHaveLength(2);
   });
 
   it("names the chat still open in the branch", async () => {

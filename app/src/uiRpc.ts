@@ -4623,8 +4623,8 @@ export type BranchFolder = {
 
 /**
  *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
- *  window shows it before it asks, and as the window hands it back with the answer: **what is
- *  merged is what the person was shown, or nothing is.**
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
+ *  or nothing is.**
  */
 export type BranchMerge = {
 	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */

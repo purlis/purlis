@@ -211,8 +211,11 @@ function core({
   sharing = [],
   left = LEFT_CHANGES,
   deleted,
+  questions,
 }: {
   merge?: BranchMerge;
+  /** What each question answers, asked again. */
+  questions?: () => BranchMerge;
   /** What the core says of LEFT. */
   left?: TaskChanges;
   /** The delete's refusal, or nothing for a delete that goes. */
@@ -261,7 +264,7 @@ function core({
           seal: "seal",
           unmerged: 0,
         };
-      if (cmd === "task_branch_merge_question") return merge;
+      if (cmd === "task_branch_merge_question") return questions?.() ?? merge;
       if (cmd === "task_branch_merge") {
         if (merged !== undefined) throw new Error(merged);
         return { branch: BRANCH };
@@ -441,6 +444,29 @@ describe("what a task changed", () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(said.asked("task_branch_merge")).toEqual([]);
+  });
+
+  it("reads a task's question again after a refusal, and shows what would land now", async () => {
+    let answers = 0;
+    const said = core({
+      merged: "What that branch would land has changed.",
+      questions: () => (answers++ === 0 ? MERGE : { ...MERGE, tip: "f".repeat(40), ahead: 5 }),
+    });
+    render(<App />);
+    const tab = await openChangesOf("Review changes of fix the queue");
+    await userEvent.click(within(tab).getByRole("button", { name: "Merge…" }));
+    const question = await screen.findByRole("alertdialog", { name: "Merge this task's branch?" });
+
+    await userEvent.click(within(question).getByRole("button", { name: "Merge branch" }));
+
+    expect(await within(question).findByRole("alert")).toHaveTextContent(
+      "It has changed since you opened this.",
+    );
+    expect(question).toHaveTextContent("This lands 5 commits");
+    await waitFor(() =>
+      expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
+    expect(said.asked("task_branch_merge")).toHaveLength(1);
   });
 
   it("says what is left of a branch whose folder is gone, and deletes it only as shown (#1472)", async () => {
