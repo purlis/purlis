@@ -321,10 +321,13 @@ jobs:
   # its OIDC token, and so its build provenance, names. The nightly run and a pull request
   # publish nothing. The permissions are the most the called workflow's jobs ask for; each of
   # its jobs holds only its own. It needs no secret: the registry takes the run's own token.
+  #
+  # `scope` is skipped on a push, and a job whose `if` calls no status function is skipped with
+  # it, however far up it is: so this one asks for both results by name.
   image:
     name: operator image
     needs: [checks, kind]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.kind.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     permissions:
       attestations: write
       contents: read

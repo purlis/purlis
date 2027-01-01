@@ -521,6 +521,8 @@ const WALK_ONLY_CODE = {
     "crates/*/src, app/src-tauri/src and the plugin's skills",
   "crates/purlis-core/tests/it/a_held_ci_push_is_read_in_a_quarantine_never_from_the_chat_clone.rs":
     "crates/ and app/src-tauri/ Rust sources",
+  "crates/purlis-core/build.rs":
+    "its own crate's folders; PRIVACY.md and UsageDataRows.tsx by name, which run everything (#10712)",
   "crates/purlis-core/src/doctor/shadowed/tests.rs": "a plane's docs/; purlis's own is exempt",
   "crates/purlis-core/tests/it/each_repos_model_type_is_defined_once_in_core.rs":
     "crates/purlis-core/src and app/src-tauri/src Rust",
@@ -1167,7 +1169,7 @@ test("Pool setup's walks on Docker and on a kind cluster run on a pull request t
 // **What Pool setup's run reads, found from the run itself** (#8457): the steps of the scenario
 // legs that only Pool setup's leg runs (`if: ... matrix.pool`), each repository path they name,
 // and what those name in turn: a script or composite action they run, the `npm run` script they
-// start, a tool's relative imports, and, for an image manifest (`fixture-images.mjs`'s), every
+// start, a tool's relative imports, a scenario config's and its specs' (#9620), and, for an image manifest (`fixture-images.mjs`'s), every
 // file a fixture's image is built from, as the tool itself reads it (`sourceOf`). Only tracked
 // files count, so a path the run writes (`operator/target/...`) is never one; a folder named
 // counts as every file in it. Comment lines are not read: a path a comment mentions is not run.
@@ -1217,6 +1219,16 @@ function poolSetupReads() {
     if (file.endsWith(".mjs"))
       for (const [, spec] of text.matchAll(/\bfrom\s+"(\.{1,2}\/[^"]+)"/g))
         add([posix.normalize(posix.join(posix.dirname(file), spec))]);
+    // A scenario run's config and specs: each file of app/e2e they name, which is what they import
+    // and what the config has mocha require, and the specs the config picks. What they import of the
+    // window and of the tools is under those paths' own gates.
+    if (/^app\/e2e\/.*\.ts$/.test(file))
+      for (const [, spec] of uncommented(text).matchAll(/"(\.{1,2}\/[^"]+)"/g)) {
+        const at = posix.normalize(posix.join(posix.dirname(file), spec));
+        if (at === "app/e2e/specs/**/*.pool.e2e.ts") add(tracked.filter((one) => one.endsWith(".pool.e2e.ts")));
+        // Never another spec: the config this one spreads names those it leaves out.
+        else if (/^app\/e2e\/[^/*]+$/.test(at)) add([at.replace(/\.js$/, ".ts")]);
+      }
     if (file.endsWith(".json")) {
       let fixtures;
       try {
@@ -1249,6 +1261,11 @@ test("a pull request that changes anything Pool setup's run reads runs Pool setu
     "tests/parity/fixture-images.json",
     "tests/remote-docker/sshd.Dockerfile",
     "app/e2e/wdio.pool.conf.ts",
+    "app/e2e/wdio.conf.ts",
+    "app/e2e/processes.ts",
+    "app/e2e/leftBehind.ts",
+    "app/e2e/poolrunner.ts",
+    "app/e2e/specs/pool-setup-docker.pool.e2e.ts",
     ".github/actions/kind/action.yml",
   ])
     assert.ok(reads.includes(path), `the walk finds ${path}`);

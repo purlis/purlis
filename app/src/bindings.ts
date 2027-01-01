@@ -1656,6 +1656,35 @@ export const commands = {
 	 *  id `chat`. The window's alone.
 	 */
 	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
+	/**  **What paired devices are shown less for until the person goes on** (#10619); none where nothing is. */
+	phonesHeldBack: () => typedError<{
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+} | null, string>(__TAURI_INVOKE("phones_held_back")),
+	/**
+	 *  **The person's press that shows paired devices as much as before** (#10619), though a value from before may
+	 *  then be shown: from `read`, as [`HeldBack::read`] named it. The window's alone.
+	 */
+	showPhonesAgain: (read: string) => typedError<null, string>(__TAURI_INVOKE("show_phones_again", { read })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -4852,6 +4881,16 @@ export const commands = {
 	updateChannel: () => __TAURI_INVOKE<string>("update_channel"),
 	/**  Put this machine on a channel. A word charter does not know is refused, not guessed at. */
 	setUpdateChannel: (channel: string) => typedError<null, string>(__TAURI_INVOKE("set_update_channel", { channel })),
+	/**
+	 *  Whether the weekly count is on at this machine, and whether `DO_NOT_TRACK` stops it anyway. The
+	 *  window's alone.
+	 */
+	weeklyCount: () => typedError<WeeklyCount, string>(__TAURI_INVOKE("weekly_count")),
+	/**
+	 *  Turns the weekly count on or off at this machine, from the next check. It never touches the
+	 *  answer about Usage data. The window's alone.
+	 */
+	setWeeklyCount: (on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_weekly_count", { on })),
 	/**  **The browser limits in force on this machine**, and their defaults here. */
 	browserLimits: () => typedError<BrowserLimitsShown, string>(__TAURI_INVOKE("browser_limits")),
 	/**
@@ -13215,6 +13254,40 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+};
+
+/**  **What paired devices are shown less for**, as Settings says it. */
+export type HeldBack = {
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+};
+
+/**  **An open chat that phones are shown more of after the press.** */
+export type HeldBackChat = {
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Only what it asks is shown as a mask now. Else phones are shown nothing of it. */
+	asks_only: boolean,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -25485,6 +25558,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
@@ -25924,6 +26002,17 @@ export type Way =
 "report" | 
 /**  Its end, at once. */
 "now";
+
+/**  The weekly count as Settings shows it (#10709). */
+export type WeeklyCount = {
+	/**  What the person chose: on until they turn it off. */
+	on: boolean,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+	 *  says.
+	 */
+	do_not_track: boolean,
+};
 
 /**
  *  **Where the person's address took their browser** (#2176): the page is at `address` now, or

@@ -100,9 +100,11 @@ pub struct MergeHolds {
     /// The requests a press is at the forge for (#9491): each counts as waiting for the whole
     /// press, whatever becomes of its ask meanwhile.
     pressing: Mutex<Vec<Queued>>,
-    /// **The commits a chat's push or update-branch moves now** (#11212), on their way to the forge:
-    /// no carried merge is listed as queued at one ([`MergeHolds::will_queue`]).
-    moving: std::sync::Arc<Mutex<Vec<Moving>>>,
+    /// The commits writes move now in this project, which outlive these holds: no carried merge is
+    /// listed as queued at one ([`MergeHolds::will_queue`]).
+    moving: MovingHeads,
+    /// Which opening of the project these holds are of ([`Ways::openings`]).
+    opening: u64,
     /// The requests whose ask went with nobody having asked the forge since (#9491), and how often
     /// it did not say: the watch looks once more, for one the person queued on the forge.
     gone: Mutex<Vec<InQueue>>,
@@ -404,17 +406,54 @@ struct Moving {
     oid: String,
 }
 
-/// One of [`MergeHolds::moving`], let go as its write is answered or not sent.
+/// **The commits a chat's push, update-branch or rebase moves now in one project** (#11212), on their
+/// way to the forge. The app keeps one for each project root, whether it is open or not
+/// ([`Planes::moving_heads`], #11229), so a close or an opening again forgets none. Locked after the
+/// list of queued requests where both are held, never before it.
+#[derive(Debug, Clone, Default)]
+pub struct MovingHeads(std::sync::Arc<Mutex<Ways>>);
+
+#[derive(Debug, Default)]
+struct Ways {
+    heads: Vec<Moving>,
+    /// How many times the project was opened: only the latest opening lists an enqueue, or writes
+    /// the list.
+    openings: u64,
+}
+
+impl MovingHeads {
+    fn ways(&self) -> std::sync::MutexGuard<'_, Ways> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**,
+    /// until what this answers is dropped ([`purlis_core::forge::proxy::QueuedHeads`]).
+    pub(crate) fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> OnItsWay {
+        let one = Moving {
+            host: host.to_owned(),
+            port,
+            repo: repo.to_owned(),
+            oid: oid.to_owned(),
+        };
+        self.ways().heads.push(one.clone());
+        OnItsWay::holding(LetGo {
+            of: self.clone(),
+            one,
+        })
+    }
+}
+
+/// One of [`MovingHeads`], let go as its write is answered or not sent.
 struct LetGo {
-    of: std::sync::Arc<Mutex<Vec<Moving>>>,
+    of: MovingHeads,
     one: Moving,
 }
 
 impl Drop for LetGo {
     fn drop(&mut self) {
-        let mut moving = self.of.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = moving.iter().position(|one| *one == self.one) {
-            moving.swap_remove(at);
+        let mut ways = self.of.ways();
+        if let Some(at) = ways.heads.iter().position(|one| *one == self.one) {
+            ways.heads.swap_remove(at);
         }
     }
 }
@@ -524,11 +563,19 @@ impl MergeHolds {
         record.keep(&now);
     }
 
-    /// The holds of the project at `root`, with the requests `store` keeps as queued (#9491).
-    pub fn kept(store: Option<mergequeued::Store>, root: &Path) -> Self {
-        let read = store
-            .as_ref()
-            .map_or_else(|| Ok(Vec::new()), |store| store.read(root));
+    /// The holds of the project at `root` as it opens, with the requests `store` keeps as queued
+    /// (#9491) and the commits writes move in it now, `moving`. No earlier opening's holds list an
+    /// enqueue from here on.
+    pub fn kept(store: Option<mergequeued::Store>, root: &Path, moving: MovingHeads) -> Self {
+        // Read with the opening counted under one lock: what an earlier one listed is read here.
+        let (opening, read) = {
+            let mut ways = moving.ways();
+            ways.openings += 1;
+            let read = store
+                .as_ref()
+                .map_or_else(|| Ok(Vec::new()), |store| store.read(root));
+            (ways.openings, read)
+        };
         let unread = read.is_err();
         let queued: Vec<InQueue> = read
             .unwrap_or_else(|unread| {
@@ -548,6 +595,8 @@ impl MergeHolds {
             found: AtomicU64::new(queued.len() as u64),
             queued: Mutex::new(queued),
             kept: store.map(|store| (store, root.to_path_buf())),
+            moving,
+            opening,
             opened_at: Some(crate::sandboxing::now_secs()),
             ..Self::default()
         }
@@ -617,8 +666,26 @@ impl MergeHolds {
             }
         }
         self.list_unread.store(false, Ordering::SeqCst);
-        keep(store, root, &kept_of(&queued));
+        self.keep_list(&kept_of(&queued));
         true
+    }
+
+    /// Keeps `queued` on the disk, where it is kept, with the list held. **Not by an opening of the
+    /// project before the latest** (#11229): what the latest listed since would be lost.
+    fn keep_list(&self, queued: &[mergequeued::Kept]) {
+        let Some((store, root)) = &self.kept else {
+            return;
+        };
+        let ways = self.moving.ways();
+        if ways.openings == self.opening {
+            keep(store, root, queued);
+        } else {
+            tracing::warn!(
+                "purlis: a change to the requests in a merge queue was not kept, since the project \
+                 was opened again: {}",
+                store.file(root).display()
+            );
+        }
     }
 
     /// **What waits on commit `oid` of `repo` on the forge at `host` and `port`** (#10670): it is the
@@ -697,11 +764,8 @@ impl MergeHolds {
         let changed = change(&mut queued);
         let now = kept_of(&queued);
         // A file that did not read is the person's to repair: written over, what it held is lost.
-        if was != now
-            && !self.list_is_unread()
-            && let Some((store, root)) = &self.kept
-        {
-            keep(store, root, &now);
+        if was != now && !self.list_is_unread() {
+            self.keep_list(&now);
         }
         changed
     }
@@ -761,26 +825,11 @@ impl MergeHolds {
         });
     }
 
-    /// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**
-    /// (#11212), until what this answers is dropped ([`purlis_core::forge::proxy::QueuedHeads`]).
-    pub(crate) fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> OnItsWay {
-        let one = Moving {
-            host: host.to_owned(),
-            port,
-            repo: repo.to_owned(),
-            oid: oid.to_owned(),
-        };
-        let of = std::sync::Arc::clone(&self.moving);
-        of.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(one.clone());
-        OnItsWay::holding(LetGo { of, one })
-    }
-
     /// **`merge`, which chat `chat` is about to ask `on`'s merge queue to take, is listed as queued
     /// before it is sent** (#11202), with the chats [`Self::queue_carried`] lists, on the disk too: a
     /// list that does not read, or can't be written, lists nothing. **Nor is one listed whose head a
-    /// write moves now** ([`Self::on_its_way`]).
+    /// write moves now** ([`MovingHeads`]), **nor by an opening of the project before the latest**
+    /// (#11229), whose list no push asks.
     pub(crate) fn will_queue(
         &self,
         on: &OnForge,
@@ -797,13 +846,13 @@ impl MergeHolds {
         // Another finding, so what the watch is reading of an earlier one does not let it go.
         let found = self.found.fetch_add(1, Ordering::SeqCst) + 1;
         let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
-        // With the list held: a write said to be on its way after this reads the list only once the
-        // request is on it.
-        let moves = self
-            .moving
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
+        // With the list held, and both until the request is on the disk: a write said to be on its way
+        // after this finds it there, though the project is not open and only the file is read.
+        let ways = self.moving.ways();
+        if ways.openings != self.opening {
+            return Err(Unlisted::OpenedAgain { list: self.list() });
+        }
+        let moves = (ways.heads.iter())
             .any(|one| is_at_head(&at, &one.host, one.port, &one.repo, &one.oid));
         if moves {
             return Err(Unlisted::HeadMoving);

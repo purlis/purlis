@@ -560,17 +560,28 @@ pub(crate) struct ValuesTold {
     not_known: std::sync::Arc<NotKnown>,
 }
 
-/// **What this process does not know of the values a project's chats read** (#10619): kept for as long as
-/// the process runs, however often the project is closed and opened again. It holds no value, and nothing
-/// of one.
+/// **What this app does not know of the values a project's chats read** (#10619), however often the project
+/// is closed and opened again. It holds no value, and nothing of one. **That one was refused which no home
+/// there keeps** is on the disk by the project's key (`purlis_core::secrets::seen::refused_in`), until the
+/// person goes on ([`crate::notknown`]). The rest is kept for as long as the process runs.
 #[derive(Default)]
 pub(crate) struct NotKnown {
-    /// One was refused that no home there keeps: this window does not know every value its chats read.
-    refused: std::sync::atomic::AtomicBool,
+    /// The project's key.
+    project: String,
     homes: std::sync::Mutex<Homes>,
     /// The chats handed a value that is not masked, by their numbers
     /// ([`crate::chats::Chats::keeps_by_number_in`]).
     pub(crate) by_number: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u32>>>,
+}
+
+impl NotKnown {
+    /// Of the project at `root`.
+    pub(crate) fn of(root: &std::path::Path) -> Self {
+        Self {
+            project: purlis_core::secrets::seen::key_of_project(root),
+            ..Self::default()
+        }
+    }
 }
 
 /// The project's homes, each by when it began (`HomeHolds::since`).
@@ -599,31 +610,45 @@ impl ValuesTold {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A value a chat read was not taken.
+    /// A value a chat read was not taken. Waits for the disk, so it is called with nothing held.
     fn refused_one(&self) {
-        self.not_known
-            .refused
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        purlis_core::secrets::seen::refused_in(&self.not_known.project);
+    }
+
+    /// The project's key, which [`Self::refused_one`] keeps it by.
+    pub(crate) fn project(&self) -> &str {
+        &self.not_known.project
     }
 
     /// A value a chat read was not taken here, and the home that began at `home` keeps it: refused,
     /// once that home has gone ([`Self::home_is`]).
     fn refused_one_kept_by(&self, home: u64) {
-        let mut homes = self.homes();
-        let is_another = |one: Option<u64>| one.is_some_and(|one| one != home);
-        if is_another(homes.now) || is_another(homes.alone_keeps_one) {
+        let is_refused = {
+            let mut homes = self.homes();
+            let is_another = |one: Option<u64>| one.is_some_and(|one| one != home);
+            let is_refused = is_another(homes.now) || is_another(homes.alone_keeps_one);
+            homes.alone_keeps_one = Some(home);
+            is_refused
+        };
+        if is_refused {
             self.refused_one();
         }
-        homes.alone_keeps_one = Some(home);
     }
 
     /// **The project's home is the one that began at `home`** (#10619), told before that home is told
     /// anything of what this window masks. What another alone kept is known to nobody now, and a chat
     /// that began since may have been handed it.
     pub(crate) fn home_is(&self, home: u64) {
-        let mut homes = self.homes();
-        homes.now = Some(home);
-        if homes.alone_keeps_one.is_some_and(|kept| kept != home) {
+        let is_refused = {
+            let mut homes = self.homes();
+            homes.now = Some(home);
+            // Said once: the person may go on from it.
+            homes
+                .alone_keeps_one
+                .take_if(|kept| *kept != home)
+                .is_some()
+        };
+        if is_refused {
             self.refused_one();
         }
     }
@@ -635,11 +660,11 @@ impl ValuesTold {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Whether every value the project's chats told was taken, here or by the home there is now, since
-    /// this process first opened it: only then is its home told that it has all this window masks (#10619).
+    /// Whether every value the project's chats told was taken, here or by the home there is now, as far as
+    /// is known, or the person went on since: only then is its home told that it has all this window masks
+    /// (#10619).
     pub(crate) fn kept_all(&self) -> bool {
-        let refused = &self.not_known.refused;
-        !refused.load(std::sync::atomic::Ordering::SeqCst)
+        !purlis_core::secrets::seen::is_refused_in(&self.not_known.project)
     }
 
     /// Takes `value`, which chat `chat` of id `id` read, or says why not.

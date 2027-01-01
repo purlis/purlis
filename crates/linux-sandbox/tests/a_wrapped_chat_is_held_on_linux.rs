@@ -861,20 +861,8 @@ fn dial_a_stopped_test_server(p: &Project, taken: bool) -> (String, String) {
 
     let port = next();
     let held = HeldPort::at(port.parse().unwrap_or_else(|_| panic!("no port: {port}")));
-    let port = held.port;
     go.write_all(b"\n").expect("go on");
     assert_eq!(next(), "closed");
-    // The supervisor may still hold the server's socket for a moment after the chat closed it
-    // (the bind's answer goes out before its own copy is dropped, #11237), and it listens until
-    // then.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while TcpStream::connect(("127.0.0.1", port)).is_ok() {
-        assert!(
-            std::time::Instant::now() < until,
-            "the server never stopped"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
     let _held = if taken {
         let service = held.listen();
         std::thread::spawn(move || {

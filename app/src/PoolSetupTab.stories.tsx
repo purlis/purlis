@@ -110,6 +110,8 @@ let pasted: string | undefined;
 
 function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "img@sha256:a" }) {
   return () => {
+    // What the story before this one left of its setup, a refusal say, is none of this one's.
+    forgetPoolSetupStarts();
     mockIPC((cmd) => {
       if (cmd === "pool_setup") return shown;
       if (cmd === "runner_image_of_this_version") return image;

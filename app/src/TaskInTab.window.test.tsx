@@ -31,6 +31,7 @@ import type { State } from "./chatState";
 import { chatsOf } from "./laidOut";
 import { aTabForEachChat, leadOf, onScreenOf } from "./laidOut.testkit";
 import { cardOf as cardOfRow } from "./chatCard.testkit";
+import { NOTICE_MOVED_JUST_NOW } from "./noticeSettle";
 import { forgetKeyboard } from "./paneKeyboard";
 import { REFERENCE_TYPE } from "./references";
 import { forgetThisLaunch } from "./regions";
@@ -38,7 +39,7 @@ import { chipSays, rowSays, stripNamed } from "./test-strips";
 import { askOfBlock, askOfDispatch, askOfVault } from "./test-asks";
 import { forgetInboxOpen, inboxAwayAtLaunch, widenAsks } from "./test-inbox";
 import { findResult } from "./actionResult.testkit";
-import { heard } from "./frame.testkit";
+import { aFramePassed, heard } from "./frame.testkit";
 import { onTheWire } from "./chatEvents.testkit";
 import { findRow, findTree, rowsOf } from "./ui/tree/tree.testkit";
 import { rowName } from "./menus.testkit";
@@ -1916,6 +1917,9 @@ describe("what a task asks, on the pane it returns to (#1508)", () => {
     expect(screen.queryAllByRole("status", { name: /Sandbox block$/ })).toEqual([]);
 
     await userEvent.click(within(question).getByRole("button", { name: "Other scopes…" }));
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    settle();
     await userEvent.click(screen.getByRole("button", { name: "Allow only for these 3 tasks" }));
 
     // Each task with the block it was shown blocked on, exactly.
@@ -1963,7 +1967,7 @@ describe("what a task asks, on the pane it returns to (#1508)", () => {
     const question = await screen.findByRole("status", { name: "Sandbox block for 2 tasks" });
     await userEvent.click(within(question).getByRole("button", { name: "Other scopes…" }));
     await userEvent.click(screen.getByRole("button", { name: "Allow only for these 2 tasks" }));
-    expect(question.textContent).toContain("nothing was answered");
+    expect(await screen.findByText(NOTICE_MOVED_JUST_NOW)).toBeTruthy();
     await userEvent.click(within(question).getByRole("button", { name: "Keep blocked" }));
     expect(commandsOf(asked, "allow_sandbox_block_for_tasks")).toEqual([]);
     expect(commandsOf(asked, "keep_sandbox_block_for_tasks")).toEqual([]);
@@ -2013,10 +2017,11 @@ describe("what a task asks, on the pane it returns to (#1508)", () => {
     await userEvent.click(within(question).getByRole("button", { name: "Other scopes…" }));
     await userEvent.click(screen.getByRole("button", { name: "Allow only for these 3 tasks" }));
 
-    expect(question.textContent).toContain("nothing was answered");
+    expect(await screen.findByText(NOTICE_MOVED_JUST_NOW)).toBeTruthy();
     expect(commandsOf(asked, "allow_sandbox_block_for_tasks")).toEqual([]);
 
-    // Read, and answered again: it is the three it now shows.
+    // What the guard said may have moved it. Read, and answered again: it is the three it now shows.
+    await aFramePassed();
     settle();
     await userEvent.click(screen.getByRole("button", { name: "Allow only for these 3 tasks" }));
     await waitFor(() =>
@@ -2037,6 +2042,9 @@ describe("what a task asks, on the pane it returns to (#1508)", () => {
     answering.only = [4];
 
     await userEvent.click(within(question).getByRole("button", { name: "Other scopes…" }));
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    settle();
     await userEvent.click(screen.getByRole("button", { name: "Allow only for these 2 tasks" }));
 
     // sweep was not allowed: its block is still asked, on its own.

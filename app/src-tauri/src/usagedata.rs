@@ -14,8 +14,9 @@
 //! **Where the person got stuck** (#10805) is told by the window, as a screen and a kind from closed
 //! lists: a word that is on neither reads as neither, so its command never runs.
 //!
-//! **No build has a recipient yet**, so a yes is refused, and nothing is kept or sent
-//! (`purlis_core::usagedata::this_build`). Such a build only ends what another build watches.
+//! **Only a release build that was given a key has a recipient**
+//! (`purlis_core::usagedata::this_build`, #10712). In any other a yes is refused and nothing is kept
+//! or sent: it only ends what another build watches.
 
 use jiff::Timestamp;
 use purlis_core::usagedata::{
@@ -117,6 +118,9 @@ pub struct UsageDataSent {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct UsageDataStanding {
     pub sends: UsageDataSends,
+    /// Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+    /// (#11057).
+    pub do_not_track: bool,
     /// None while unanswered, which purlis reads as no.
     pub answer: Option<UsageDataAnswer>,
     /// This machine's random ID, while there is one.
@@ -224,9 +228,14 @@ fn a_day_of_use() -> Vec<Fact> {
 
 impl UsageDataStanding {
     /// What this machine holds, as a build that asks `question` shows it.
-    fn of(held: usagedata::Standing, question: Option<UsageDataQuestion>) -> Self {
+    fn of(
+        held: usagedata::Standing,
+        do_not_track: bool,
+        question: Option<UsageDataQuestion>,
+    ) -> Self {
         Self {
             question,
+            do_not_track,
             sends: held.sends.into(),
             answer: held.answer.map(|said| UsageDataAnswer {
                 yes: said.yes,
@@ -302,7 +311,7 @@ pub async fn usage_data() -> Result<UsageDataStanding, String> {
                 })
                 .ok()
         });
-        Ok(UsageDataStanding::of(held, asked))
+        Ok(UsageDataStanding::of(held, here.do_not_track, asked))
     })
     .await
 }
@@ -553,6 +562,7 @@ mod tests {
                 os: Os::Macos,
                 os_version: Some(26),
                 device: Device::Computer,
+                internal: false,
             },
         }
     }
@@ -607,6 +617,22 @@ mod tests {
         let home = tempfile::tempdir().expect("a folder");
         assert!(!asked(home.path(), TERMS, true));
         assert!(asked(home.path(), TERMS, false));
+    }
+
+    #[test]
+    fn the_window_is_told_of_do_not_track_whatever_was_answered() {
+        for set in [true, false] {
+            for answer in [None, Some(true), Some(false)] {
+                let home = tempfile::tempdir().expect("a folder");
+                let data = usagedata::open(home.path(), Some(build(TERMS)), set).expect("it opens");
+                if let Some(yes) = answer {
+                    usagedata::answer(&data, home.path(), yes, now()).expect("it is kept");
+                }
+                let held = data.standing(now()).expect("it reads");
+                let shown = UsageDataStanding::of(held, set, None);
+                assert_eq!(shown.do_not_track, set, "{answer:?}");
+            }
+        }
     }
 
     #[test]
@@ -687,7 +713,7 @@ mod tests {
     }
 
     #[test]
-    fn no_build_has_a_recipient() {
+    fn a_tests_build_has_no_recipient() {
         assert!(usagedata::this_build().is_none());
     }
 }

@@ -52,8 +52,8 @@ pub fn hidden_ref(id: ulid::Ulid) -> String {
     crate::worktree::standing::hidden_ref(id)
 }
 
-/// Whether the clocks agree (design §3.6, *The clock that expires things*): R1.2 builds the
-/// verdict from `clock.json`; [`expire`] acts only on [`Clocks::Agree`].
+/// Whether the clocks agree (design §3.6, *The clock that expires things*): [`super::Expiring`]
+/// is the verdict for what purlis keeps; [`expire`] acts only on [`Clocks::Agree`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clocks {
     Agree,
@@ -80,6 +80,9 @@ pub struct Entry {
     pub bytes_freed: Option<u64>,
     /// When it was restored, for the view only.
     pub restored: Option<String>,
+    /// Where purlis set its folder aside and why, while it is there (R-584): only
+    /// [`super::intent::StateRecords::removed_of`] fills it, from the mark.
+    pub set_aside: Option<crate::reposmodel::SetAsideNote>,
 }
 
 impl Entry {
@@ -88,7 +91,7 @@ impl Entry {
         hidden_ref(self.id)
     }
 
-    fn of(line: RemovedLine) -> Self {
+    pub(super) fn of(line: RemovedLine) -> Self {
         Self {
             id: line.id,
             ts: line.ts,
@@ -103,6 +106,7 @@ impl Entry {
             branch: line.branch,
             bytes_freed: line.bytes_freed,
             restored: None,
+            set_aside: None,
         }
     }
 }

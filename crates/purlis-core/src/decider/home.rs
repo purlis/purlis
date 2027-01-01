@@ -61,6 +61,32 @@ pub struct Telling {
     /// is told again with no harm.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub presses: Vec<crate::stops::presses::Press>,
+    /// **The person goes on from what the home said that nobody knows** ([`HomeHolds::not_known`]), by their own
+    /// press in this window. Taken from a window that gave this home its own masks, and for what it was told
+    /// alone: what became so since stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes_on: Option<NotKnown>,
+}
+
+/// **What a home relies on no masks for**, by how many times each became so since its process started. It
+/// names no chat, and holds nothing of a value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NotKnown {
+    /// A host ended before a window took a value it knew alone ([`HomeHolds::one_is_gone`]): so for every
+    /// project.
+    #[serde(default, skip_serializing_if = "is_none_of_them")]
+    pub gone: u64,
+    /// A value a chat of this project read was not kept by its home.
+    #[serde(default, skip_serializing_if = "is_none_of_them")]
+    pub lost: u64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_none_of_them(times: &u64) -> bool {
+    *times == 0
 }
 
 /// **What the home holds that the window should too**: each chat it was told is attended that it
@@ -106,10 +132,24 @@ pub struct HomeHolds {
     /// there was may repeat it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub one_is_gone: bool,
+    /// Why this home relies on no masks until the person goes on ([`Telling::goes_on`]); none where it may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_known: Option<NotKnown>,
     /// What it does of stops (#2226); none from a home that carries out none, which leaves each to
     /// its window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<StopsHere>,
+}
+
+impl HomeHolds {
+    /// **Which loss [`Self::one_is_gone`] says**: of which home, and how many there were by then. Another one
+    /// of the same home is another. None where none is said, or by a home that takes no masks.
+    pub fn loss(&self) -> Option<(u64, u64)> {
+        let gone = self.not_known.map_or(0, |not_known| not_known.gone);
+        self.since
+            .filter(|_| self.one_is_gone)
+            .map(|since| (since, gone))
+    }
 }
 
 /// **What a home says of the stops it carries out**, by ids alone.
@@ -465,6 +505,7 @@ impl Home {
             holds.close(chat);
         }
         let mut done_with = 0;
+        let mut goes_on = None;
         // Last, and under the same hold: what it says is all is so of these facts.
         if let Some(relies) = &self.relies {
             if let Some(said) = telling.word {
@@ -477,8 +518,8 @@ impl Home {
                 done_with += holds.alone.are_marked(&telling.marked);
                 lower.offer = holds.alone.offers(link);
                 lower.to_mark = holds.alone.to_mark().into_iter().collect();
+                goes_on = telling.goes_on;
             }
-            lower.one_is_gone = relies.lines.mark.is_of_one_gone();
         }
         let to_come = holds.alone.to_come(link);
         lower.untaken = holds.alone.never().union(&to_come).cloned().collect();
@@ -487,6 +528,16 @@ impl Home {
         // The disk may take its time.
         if let Some(relies) = &self.relies {
             relies.lines.mark.is_done_with(done_with);
+            if let Some(from) = goes_on {
+                relies.lines.mark.goes_on(from.gone);
+                relies.word.goes_on(from.lost);
+            }
+            let not_known = NotKnown {
+                gone: relies.lines.mark.gone(),
+                lost: relies.word.lost(),
+            };
+            lower.one_is_gone = not_known.gone > 0;
+            lower.not_known = (not_known != NotKnown::default()).then_some(not_known);
         }
         Ok(lower)
     }

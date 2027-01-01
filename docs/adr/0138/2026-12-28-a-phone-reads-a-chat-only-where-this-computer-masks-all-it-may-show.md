@@ -31,7 +31,8 @@ not mask is marked, and a phone reads nothing of a marked chat. It is told to op
 - **For how long:** for the chat's life, over restarts, on every platform. A file of their own,
   `remembered/marked-chats`, keeps the ids of these chats and nothing else of them, the newest 4,096. It
   has no key, as an id is no secret, and a mark is written before anything that rests on it is given.
-- **Where a mark may be missing** each chat that began before then is taken as marked: the file could
+- **Where a mark may be missing** each chat that began before then is taken as marked, until the person says
+  otherwise ([as amended 2026-12-31](2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)): the file could
   not be read or written, or there were more. That is this file's alone: what is unknown by the
   amendment of 2026-12-26 is as it was.
 - **Other chats** are read as before.

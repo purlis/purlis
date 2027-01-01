@@ -32,12 +32,12 @@ use purlis_core::poolsetup::clusterlook::{
 use purlis_core::poolsetup::install::PartId;
 use purlis_core::poolsetup::{self, CheckOf, Here, Kind, Setup, StepId, StepState, Verdict};
 
-fn needed(name: &str) -> String {
+pub(crate) fn needed(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} names nothing: run operator/e2e/kind.sh"))
 }
 
 /// kubectl on `PATH`, on the run's own kubeconfig.
-fn kubectl() -> Kubectl {
+pub(crate) fn kubectl() -> Kubectl {
     let path = std::env::var("PATH").unwrap_or_default();
     let program = std::env::split_paths(&path)
         .map(|folder| folder.join("kubectl"))
