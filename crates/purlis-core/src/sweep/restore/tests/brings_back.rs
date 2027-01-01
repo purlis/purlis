@@ -111,7 +111,7 @@ fn a_set_aside_entry_then_a_chat_s_claim() {
     .expect("logged");
     let held = crate::piececlaim::holder_id(
         &fx.plane,
-        &crate::piececlaim::Located {
+        &crate::worktree::Located {
             workspace: WS.to_owned(),
             repo: REPO.to_owned(),
             piece: "fix-a".to_owned(),

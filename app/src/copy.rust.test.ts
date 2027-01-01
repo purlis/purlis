@@ -333,8 +333,7 @@ const PLACES: readonly Place[] = [
   {
     file: "crates/purlis-core/src/sweep/restore.rs",
     what: "what a Restore came to, why it stopped and what it says first (R2.1, R2.2, R-633)",
-    opener:
-      /\bpub fn (?:in_window|said|lines|caveat|new_folder_said)\([^)]*\)[^{;]*\{/g,
+    opener: /\bpub fn (?:in_window|said|lines|caveat|new_folder_said)\([^)]*\)[^{;]*\{/g,
   },
   {
     file: "crates/purlis-core/src/diskwait.rs",

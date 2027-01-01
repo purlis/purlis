@@ -56,7 +56,7 @@ fn chat(id: &str, number: &str) -> Who {
 fn holder(fx: &Fx) -> Option<String> {
     crate::piececlaim::holder_id(
         &fx.plane,
-        &crate::piececlaim::Located {
+        &crate::worktree::Located {
             workspace: WS.to_owned(),
             repo: REPO.to_owned(),
             piece: "fix-a".to_owned(),
@@ -92,7 +92,7 @@ fn a_restored_folder_gets_its_base_upstream_and_layer_back() {
         );
         let (id, _) = fx.taken("fix-a", how, 1);
         if how == How::Deleted {
-            assert_eq!(kept_of_the_branch(&fx), [vec![], vec![], vec![]], "dropped");
+            assert!(kept_of_the_branch(&fx).iter().all(Vec::is_empty), "dropped");
         }
 
         fx.restore(id).expect("restored");
