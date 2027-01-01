@@ -1369,11 +1369,10 @@ mod tests {
         assert_eq!(owner("github.com", 77, "one").as_deref(), Some("chat-1"));
     }
 
-    /// **As shipped, two steps are held** (Q-B3): the project's committed key, with this thread the
-    /// app's, moves nothing through the records and the policy a route of the app reads. The gate
-    /// alone keeps it out: lifted, the same merge is the chat's to make, and no push is.
+    /// The project's committed key moves nothing through the records and the policy a route of the
+    /// app reads until the person accepts it. Then the merge is the chat's to make, and no push is.
     #[test]
-    fn as_shipped_a_chat_two_steps_above_a_head_does_not_stand_to_merge_it_whatever_the_key_says() {
+    fn a_chat_two_steps_above_a_head_stands_to_merge_it_only_once_the_committed_key_is_accepted() {
         use purlis_core::dispatchrecord::{
             self, Asker, ChatRef, Mode, Opening, Place, Worker, Worktree,
         };
@@ -1460,7 +1459,6 @@ mod tests {
 
         let _in_the_app = InTheApp;
         enforcement::in_the_app_on_this_thread(Some(true));
-        enforcement::merge_lineage_accepted_on_this_thread(Some(&project));
         assert_eq!(
             stands("top"),
             Standing::Not(Some(NotOwned::MoreThanOneStep {
@@ -1470,7 +1468,7 @@ mod tests {
         );
         assert_eq!(stands("middle"), Standing::RunningTask(tip.clone()));
 
-        let _lifted = enforcement::lift_merge_lineage_gate();
+        enforcement::merge_lineage_accepted_on_this_thread(Some(&project));
         assert_eq!(stands("top"), Standing::RunningTask(tip.clone()));
         let pushes = |chat: &str| recorded.own_tip(&project, chat, "github.com", 7, "task/low");
         assert_eq!(pushes("top"), None, "the reach is a merge's alone");

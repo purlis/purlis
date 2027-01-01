@@ -306,17 +306,9 @@ export type LiveSetting = Named & {
 
 export type Setting = FileSetting | LiveSetting;
 
-/**
- * **The `useShown` of a row for what this build does not do yet** (#10505): never drawn. The
- * palette and the search of other levels list settings without drawing them, so they ask
- * {@link notYet} instead. The change that turns the feature on takes this off its row.
- */
-export const useNotYet = (): boolean => false;
-
-/** Whether `setting` is hidden by {@link useNotYet} (#10505), or this build has none of it
- *  (`absent`, #10707): listed and found nowhere. */
+/** Whether this build has none of `setting` (`absent`, #10707): it is listed and found nowhere. */
 export const notYet = (setting: Setting): boolean =>
-  !inAFile(setting) && (setting.useShown === useNotYet || setting.absent?.() === true);
+  !inAFile(setting) && setting.absent?.() === true;
 
 /** Whether `setting` is declared over a file, rather than drawn by a hook of its own. */
 export function inAFile(setting: Setting): setting is FileSetting {

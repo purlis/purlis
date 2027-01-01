@@ -6,6 +6,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
+import { forgetWhatIsLeftOf, removeThePool } from "../poolremoval.js";
 import {
   MAKING,
   TRYING,
@@ -17,6 +19,8 @@ import {
   theStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
+import { onTheCluster } from "../poolrunner.js";
+import { makeTheClusterBare, uninstallAsPurlisSays } from "../pooluninstall.js";
 import { TABS, closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 import { LOGS } from "../processes.js";
 import { ask } from "../switching.js";
@@ -210,19 +214,15 @@ async function settingsSay(): Promise<string> {
 
 describe("Pool setup on a kind cluster", () => {
   let wereOpen: string[] | null = null;
-  let walked = false;
+  let uninstalled = false;
+  const runner = onTheCluster();
 
   after(async () => {
-    // A walk that stopped part way leaves its setup unfinished, which the next Add a pool goes
-    // on with, with Start over: pressed, so the other specs of the run begin at Where.
     if (wereOpen === null) return;
+    await forgetWhatIsLeftOf(POOL);
     await leaveSettings().catch(() => undefined);
     await closeTheViewTabsOpenedSince(wereOpen);
-    if (walked) return;
-    await runFromThePalette("Add a pool", "pool.add")
-      .then(() => press("Start over", 30_000))
-      .catch(() => undefined);
-    await closeTheViewTabsOpenedSince(wereOpen);
+    if (!uninstalled) makeTheClusterBare();
   });
 
   it("walks from Add a cluster pool to a real chat started on the cluster, with no terminal", async () => {
@@ -292,11 +292,25 @@ describe("Pool setup on a kind cluster", () => {
       });
     await expect($("aria/" + `Open a chat on ${POOL}`)).toBeClickable();
 
-    walked = true;
-
     // No step opened a shell, or any tab but Try it's chat (#10265).
     await leaveSettings();
     const added = await tabsAdded();
     expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
+  });
+
+  it("runs a command typed in each of two chats on it at once", async () => {
+    await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
+  });
+
+  it("is removed in Settings › Pools, and nothing of it is left where it ran", async () => {
+    await removeThePool(POOL, runner);
+  });
+
+  it("is uninstalled by the commands purlis shows, and nothing of purlis's is left on it", async () => {
+    await runFromThePalette("Add a cluster pool", "pool.add-cluster");
+    await on("Where chats run");
+    await press("Continue with this cluster");
+    await uninstallAsPurlisSays(MAKING);
+    uninstalled = true;
   });
 });

@@ -8,7 +8,8 @@
 //! **Only a home that says so, or that carries out no stop at all, leaves a chat to the window.** One
 //! that says nothing is asked again by the same id, and after [`SAID_UNANSWERED_AFTER`] the person is
 //! told: their next press ends the chat now. One that never said anything is waited for no longer than
-//! that.
+//! that. So the person is told of a stop whose home took it and went, where none has answered for as long
+//! since.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -58,6 +59,17 @@ pub enum Next {
     Unanswered { chat: u32 },
 }
 
+/// How the project's home stands, as its window knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Home {
+    /// It has answered this window, or none was there yet.
+    Answers,
+    /// It has not answered this window at all.
+    NotHeard,
+    /// Its link ended, and no other came.
+    Gone,
+}
+
 /// A press the home has not answered.
 #[derive(Debug)]
 struct Sent {
@@ -80,6 +92,8 @@ struct One {
     began: Instant,
     /// The home that took it, by the id that one goes by.
     home: Option<String>,
+    /// The person was told that this home went, and that none came after it.
+    said: bool,
     /// When its program ended, as this window heard.
     ended: Option<Instant>,
 }
@@ -95,6 +109,8 @@ impl One {
 pub struct Asked {
     presses: Vec<Sent>,
     chats: BTreeMap<u32, One>,
+    /// Since when no home there has answered, after one that did.
+    gone: Option<Instant>,
 }
 
 impl Asked {
@@ -113,6 +129,7 @@ impl Asked {
                 whose: press.whose.clone(),
                 began: before.as_ref().map_or(now, |one| one.began),
                 home: before.as_ref().and_then(|one| one.home.clone()),
+                said: before.as_ref().is_some_and(|one| one.said),
                 ended: before.and_then(|one| one.ended),
             };
             self.chats.insert(named.chat, one);
@@ -140,8 +157,12 @@ impl Asked {
         self.presses.iter().any(|sent| sent.press.id == id)
     }
 
-    /// Whether the person was told that a press of chat `chat` goes unanswered, and it still does.
+    /// Whether the person was told that a press of chat `chat` goes unanswered, or that the home which took
+    /// it has gone, and that is still so.
     pub fn said_unanswered(&self, chat: u32) -> bool {
+        if self.chats.get(&chat).is_some_and(|one| one.said) {
+            return true;
+        }
         let said = self.presses.iter().filter(|sent| sent.said);
         said.flat_map(|sent| &sent.press.chats)
             .any(|one| one.chat == chat)
@@ -192,6 +213,7 @@ impl Asked {
         said: Option<&StopsHere>,
         now: Instant,
     ) -> Vec<Next> {
+        self.gone = None;
         let Some(said) = said else {
             return self.no_home_stops_them(told, now);
         };
@@ -218,10 +240,11 @@ impl Asked {
                 }
                 match taken {
                     Taken::Here => {
-                        if one.home.is_none() {
+                        if one.home.is_none() || one.said {
                             next.push(Next::Taken { chat: *chat });
                         }
                         one.home = Some(said.home.clone());
+                        one.said = false;
                         continue;
                     }
                     Taken::NotHere => to_the_window.push(*chat),
@@ -255,6 +278,7 @@ impl Asked {
             .map(|one| one.program.as_str())
             .collect();
         let mut over = Vec::new();
+        let mut drawn_again = Vec::new();
         let mut asked_again: BTreeMap<(String, String), Vec<AskedAgain>> = BTreeMap::new();
         for (chat, one) in &mut self.chats {
             let Some(home) = one.home.clone() else {
@@ -262,6 +286,9 @@ impl Asked {
             };
             if under_way.contains(one.named.program.as_str()) {
                 one.home = Some(said.home.clone());
+                if std::mem::take(&mut one.said) {
+                    drawn_again.push(Next::Taken { chat: *chat });
+                }
             } else if home == said.home {
                 over.push(*chat);
             } else {
@@ -297,7 +324,7 @@ impl Asked {
                 said: false,
             });
         }
-        let mut next = Vec::new();
+        let mut next = drawn_again;
         for chat in over {
             self.leaves(chat);
             next.push(Next::Over { chat });
@@ -432,6 +459,7 @@ impl Asked {
             whose: limit.map_or(Whose::Person, |reached| Whose::Limit { reached }),
             began: now,
             home: Some(home),
+            said: false,
             ended: None,
             named,
         };
@@ -454,14 +482,36 @@ impl Asked {
         self.presses.retain(|sent| !sent.press.chats.is_empty());
     }
 
-    /// **What has gone on for longer than it may**, to be asked every second or so. `heard` says
-    /// whether the home there has answered this window at all.
-    pub fn looks(&mut self, now: Instant, heard: bool) -> Vec<Next> {
-        let mut next = if heard {
-            Vec::new()
-        } else {
+    /// Each stop a home took is said to go unanswered once that one has gone and none has answered for
+    /// [`SAID_UNANSWERED_AFTER`]. It may have typed its line, so the stop is no window's yet.
+    fn its_home_went(&mut self, now: Instant, home: Home) -> Vec<Next> {
+        if home == Home::Answers {
+            self.gone = None;
+            return Vec::new();
+        }
+        let gone = *self.gone.get_or_insert(now);
+        if now.saturating_duration_since(gone) < SAID_UNANSWERED_AFTER {
+            return Vec::new();
+        }
+        let taken = |(_, one): &(&u32, &mut One)| one.home.is_some() && !one.said;
+        let untold = self.chats.iter_mut().filter(taken);
+        untold
+            .map(|(chat, one)| {
+                one.said = true;
+                Next::Unanswered { chat: *chat }
+            })
+            .collect()
+    }
+
+    /// **What has gone on for longer than it may**, to be asked every second or so. `home` says
+    /// how the project's home stands.
+    pub fn looks(&mut self, now: Instant, home: Home) -> Vec<Next> {
+        let mut next = if home == Home::NotHeard {
             self.no_home_was_heard(now)
+        } else {
+            Vec::new()
         };
+        next.extend(self.its_home_went(now, home));
         for sent in &mut self.presses {
             let waited = now.saturating_duration_since(sent.asked);
             if !sent.said && waited >= SAID_UNANSWERED_AFTER {

@@ -104,6 +104,8 @@ export type Held = {
   removing: string | undefined;
   /** The pool whose runner is being made again, while it is (#4149). */
   remaking: string | undefined;
+  /** What each draft set up here is making, by the draft ({@link useSetupMake}). */
+  setupMakes: SetupMakes;
   /** What Make the runner again did, by the pool's name, for its row to say (#4149). */
   remade: Readonly<Record<string, string>>;
   /** Why the last removal was refused, or what it left, in the core's words. */
@@ -161,6 +163,7 @@ const START: Held = {
   added: undefined,
   removing: undefined,
   remaking: undefined,
+  setupMakes: {},
   remade: {},
   said: undefined,
   unreachable: {},
@@ -230,6 +233,7 @@ function subscribe(listener: () => void) {
       kind: held.kind,
       page: held.page,
       putAway: held.putAway,
+      setupMakes: held.setupMakes,
     };
     void rereadPools();
   }
@@ -411,7 +415,65 @@ function setStart(to: SetupStart) {
 }
 
 function startedSetup(left?: SetupLeft) {
+  set((was) => ({ ...was, setupMakes: {} }));
   setStart({ count: setupStart.count + 1, left });
+}
+
+/** A new pool being made by its setup, and what the last Create said where it made none. */
+export type SetupMake = { making: boolean; refused?: string; breaks?: readonly string[] };
+
+/** Each by its draft's id (ADR 0144), and by `` where nothing was chosen yet. */
+type SetupMakes = Readonly<Record<string, SetupMake>>;
+
+const NO_MAKE: SetupMake = { making: false };
+
+/** `was` while it is a make that still runs, and else nothing: what the last one said is over. */
+export const onlyAMake = (was: SetupMake): SetupMake => (was.making ? was : { making: false });
+
+/**
+ * **What draft `draft` is making**, for its guide. Leaving Settings takes the guide away while the
+ * make goes on, so the guide that comes back says the pool is being made and offers no second
+ * Create. It is the draft's own: what one pool's Create said, or still makes, is never another's.
+ * What an earlier setup's make answers is dropped once another has started.
+ */
+export function useSetupMake(draft: string | null): {
+  made: SetupMake;
+  /** Whether any draft here is being made. */
+  any: boolean;
+  /** Says it of draft `of`, the one drawn where none is named. */
+  setMade: (to: SetupMake | ((was: SetupMake) => SetupMake), of?: string | null) => void;
+  /** What was made from no draft yet is made from `draft`, which the name typed for it started. */
+  startedDraft: (draft: string) => void;
+} {
+  const makes = usePools().setupMakes;
+  const [mine] = useState(() => setupStart.count);
+  const change = useCallback(
+    (to: (was: SetupMakes) => SetupMakes) => {
+      if (mine === setupStart.count) set((was) => ({ ...was, setupMakes: to(was.setupMakes) }));
+    },
+    [mine],
+  );
+  const setMade = useCallback(
+    (to: SetupMake | ((was: SetupMake) => SetupMake), of: string | null = draft) => {
+      const key = of ?? "";
+      change((was) => ({
+        ...was,
+        [key]: typeof to === "function" ? to(was[key] ?? NO_MAKE) : to,
+      }));
+    },
+    [change, draft],
+  );
+  const startedDraft = useCallback(
+    (started: string) =>
+      change(({ "": none = NO_MAKE, ...others }) => ({ ...others, [started]: none })),
+    [change],
+  );
+  return {
+    made: makes[draft ?? ""] ?? NO_MAKE,
+    any: Object.values(makes).some((one) => one.making),
+    setMade,
+    startedDraft,
+  };
 }
 
 /** How many hold a pool's setup open in this window ({@link usePoolSetupOpen}). */

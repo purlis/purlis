@@ -67,7 +67,13 @@ export type Adding = {
   refused?: string;
   /** What a team's image breaks, where the last Create stopped on it. */
   breaks?: readonly string[];
-  set: (to: { making: boolean; refused?: string; breaks?: readonly string[] }) => void;
+  /** Says it of draft `of`, the one shown where none is named. */
+  set: (
+    to: { making: boolean; refused?: string; breaks?: readonly string[] },
+    of?: string | null,
+  ) => void;
+  /** The name typed started draft `draft`, where none was shown. */
+  started?: (draft: string) => void;
   /** The name typed, undefined until something is typed. */
   typed: string | undefined;
   type: (to: string) => void;
@@ -278,6 +284,7 @@ function MadePool({
   pool,
   machine,
   noticed,
+  draft,
   plane,
   adding,
   changed,
@@ -288,6 +295,8 @@ function MadePool({
   /** The machine its runner is on, as the core names it: this Mac, or another machine's host. */
   machine: string;
   noticed: boolean;
+  /** The draft whose name it was made under, where one is shown (ADR 0144). */
+  draft: string | null;
   plane: PlaneId;
   adding: Adding;
   changed: () => void;
@@ -351,13 +360,17 @@ function MadePool({
           main={noticed ? "Continue to sign-ins" : "Continue"}
           onMain={() => {
             if (!noticed) return onNext();
-            void commands.poolSetupPool(pool).then(changed);
+            void commands.poolSetupPool(draft, pool).then(changed);
           }}
         />
       )}
     </>
   );
 }
+
+/** What Create says where another window started another setup in the place of the one pressed in. */
+const SETUP_REPLACED =
+  "Another window changed this setup, so no pool was made. Check it, then create the pool.";
 
 /** The Pool step: a name and its own button, with image and limits under Options (#4481). */
 export function PoolStep({
@@ -380,14 +393,54 @@ export function PoolStep({
   // Kept as it is typed, so a tab closed mid-word comes back with it. A step left before the
   // wait ends keeps the name then, so no wait outlives it (#4823).
   const unkept = useRef<string>(undefined);
+  // The draft shown and the name it holds, which each keeping names (ADR 0144): the first name
+  // starts a draft, and the next is of that one before the setup is read again.
+  const shownDraft = shown.draft ?? null;
+  const holds = useRef({ draft: shownDraft, name: shown.name });
+  // The draft a name typed here started, where none was shown.
+  const started = useRef<string | null>(null);
+  const startedDraft = useRef(adding.started);
+  useEffect(() => {
+    startedDraft.current = adding.started;
+  }, [adding.started]);
+  useEffect(() => {
+    if (holds.current.draft !== shownDraft) holds.current = { draft: shownDraft, name: shown.name };
+  }, [shownDraft, shown.name]);
+  // One after another, so each names what the last one left. With none under way it is asked for
+  // at once, as the tab may be closing.
+  const kept = useRef<Promise<void>>(undefined);
   const keep = useCallback(() => {
     clearTimeout(keeping.current);
     const to = unkept.current;
     if (to === undefined) return;
     unkept.current = undefined;
-    const kept = to.trim();
-    void commands.poolSetupName(kept === "" ? null : kept);
-  }, []);
+    const name = to.trim() === "" ? null : to.trim();
+    const ask = async () => {
+      try {
+        const { draft, name: was } = holds.current;
+        const answer = await commands.poolSetupName(draft, was, name);
+        if (answer.status === "ok") {
+          if (draft === null && answer.data !== null) {
+            started.current = answer.data;
+            startedDraft.current?.(answer.data);
+          }
+          holds.current = { draft: answer.data, name };
+          return;
+        }
+        // Another window changed it: the next word typed is held to what is there now.
+        const now = await commands.poolSetup(plane);
+        if (now.status === "ok")
+          holds.current = { draft: now.data.draft ?? null, name: now.data.name };
+      } catch {
+        // It never reached purlis, so nothing changed there: the next one is held to the same, and
+        // Create sends this one again.
+      }
+    };
+    const mine: Promise<void> = (kept.current?.then(ask) ?? ask()).then(() => {
+      if (kept.current === mine) kept.current = undefined;
+    });
+    kept.current = mine;
+  }, [plane]);
   useEffect(() => keep, [keep]);
   // The Start the last Create named (#8489), and the step its make is on.
   const pressed = useRef<string>(undefined);
@@ -433,12 +486,18 @@ export function PoolStep({
   // An empty box is the recommended name, one no pool here has (#6256), as an empty limit is its own.
   const recommended = shown.recommended ?? "";
   const naming = name.trim() === "" ? recommended : name;
-  // A pool on another machine is made there, with the key trusted at Connect (#6266).
+  // A pool on another machine is made there, with the key, or over TLS the authority, trusted at
+  // Connect (#6266, #6267). The machine is always named: with none the pool would be made on this
+  // one, and the core refuses one that isn't trusted.
   const machine = shown.steps.find((one) => one.id === "connect")?.machine;
   const plain = asked(naming, using, chosen);
   const wanted =
-    plain && machine?.trusted && machine.route
-      ? { ...plain, on: machine.route, trust: machine.trusted.fingerprint }
+    plain && machine?.route
+      ? {
+          ...plain,
+          on: machine.route,
+          trust: machine.trusted?.fingerprint ?? machine.trusted_ca,
+        }
       : plain;
   const wantedKey = JSON.stringify(wanted);
 
@@ -472,6 +531,7 @@ export function PoolStep({
         // A core that names no machine is an older one, which made pools on this one alone.
         machine={shown.machine ?? "this machine"}
         noticed={shown.noticed}
+        draft={shownDraft}
         plane={plane}
         adding={adding}
         changed={changed}
@@ -494,27 +554,51 @@ export function PoolStep({
     if (using === "") return adding.set({ making: false, refused: IMAGE_NOT_NAMED });
     if (wanted === undefined)
       return adding.set({ making: false, refused: "A limit under Options isn't a whole number." });
+    const from = holds.current.draft;
+    keep();
     // This press's Start (#8489): the steps its make takes are read by it while it waits.
     const start = mintStartId();
     pressed.current = start;
-    adding.set({ making: true });
+    adding.set({ making: true }, from);
     // Docker may have changed since this step was read: what is made is held to now.
     const now = await commands.poolSetup(plane);
-    if (now.status === "error") return adding.set({ making: false, refused: now.error });
+    // The draft pressed in, or the one its name has started since.
+    const mine = () => from ?? started.current;
+    if (now.status === "error") return adding.set({ making: false, refused: now.error }, mine());
     const where = now.data.steps.find((one) => one.id === "where");
     if (where?.state !== "done") {
-      adding.set({ making: false });
+      adding.set({ making: false }, mine());
       changed();
       return;
     }
-    const answer = await commands.poolSetupCreate(wanted, start);
-    if (answer.status === "error") return adding.set({ making: false, refused: answer.error });
+    // The draft it is made from is the one the name just typed went to, and never one another
+    // window put in its place since the press: that one is shown first.
+    const replaced = () => {
+      const { draft } = holds.current;
+      if (draft === from || (from === null && draft === started.current)) return false;
+      adding.set({ making: false }, mine());
+      // Of the one in its place, which is shown next.
+      adding.set({ making: false, refused: SETUP_REPLACED }, draft);
+      changed();
+      return true;
+    };
+    await kept.current;
+    if (replaced()) return;
+    // A name refused or lost on its way is sent once more.
+    if (adding.typed !== undefined && (adding.typed.trim() || null) !== holds.current.name) {
+      unkept.current = adding.typed;
+      keep();
+      await kept.current;
+      if (replaced()) return;
+    }
+    // What it answers is said of the draft it was asked of, whichever is shown by then.
+    const { draft } = holds.current;
+    const answer = await commands.poolSetupCreate(draft, wanted, start);
+    if (answer.status === "error")
+      return adding.set({ making: false, refused: answer.error }, draft);
     if (answer.data.breaks.length > 0)
-      return adding.set({ making: false, breaks: answer.data.breaks });
-    const going = await commands.poolSetupPool(wanted.name);
-    adding.set(
-      going.status === "error" ? { making: false, refused: going.error } : { making: false },
-    );
+      return adding.set({ making: false, breaks: answer.data.breaks }, draft);
+    adding.set({ making: false }, draft);
     // The rest of the window lists the new pool too.
     await rereadPools();
     changed();

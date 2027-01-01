@@ -809,6 +809,17 @@ fn read_made(plane: &Path) -> Made {
         .unwrap_or_default()
 }
 
+/// **Whether the app said it made the clone at `top`** ([`made_by_the_app`]), and its `.git` is
+/// still that one. Its config may have changed since.
+#[cfg(unix)]
+pub(crate) fn app_made(plane: &Path, top: &Path) -> bool {
+    read_made(plane)
+        .repos
+        .get(&key(top))
+        .zip(Pin::of(&top.join(".git")))
+        .is_some_and(|(made, now)| made.own == now.own)
+}
+
 /// Where the kernel lists each process's mounts, as `<pid>/mountinfo`.
 const PROC: &str = "/proc";
 

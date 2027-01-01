@@ -455,28 +455,28 @@ pub(crate) async fn task_changes(
 // Merge
 // ---------------------------------------------------------------------------------------
 
-/// What merging a task's own branch would land, as the window shows it before it asks, and as
-/// the window hands it back with the answer: **what is merged is what the person was shown,
+/// What merging a branch would land, a task's own or another branch folder's (#11264), as the
+/// window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
 /// or nothing is.**
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub(crate) struct BranchMerge {
-    /// The task, by the name its row has.
-    pub task: String,
+    /// The task, by the name its row has; `null` for a branch folder that is no task's.
+    pub task: Option<String>,
     /// The repo the branch is in.
     pub repo: String,
-    /// The branch purlis cut for the task.
+    /// The branch its folder is on.
     pub branch: String,
     /// The branch it was cut from, which is where it lands; `null` where purlis has no record
     /// of one, and the merge is then refused with that reason.
     pub into: Option<String>,
-    /// The commit the task's branch is at.
+    /// The commit that branch is at.
     pub tip: String,
     /// How many commits it would land.
     pub ahead: u32,
     /// How many commits the branch it was cut from has gained since. Above 0 the merge is
     /// refused: purlis fast-forwards or does nothing.
     pub behind: u32,
-    /// The uncommitted paths in the task's folder. Any, and the merge is refused.
+    /// The uncommitted paths in its folder. Any, and the merge is refused.
     pub uncommitted: Vec<String>,
 }
 
@@ -524,7 +524,7 @@ pub(crate) fn merge_asked(held: &Held, id: &str) -> Result<BranchMerge, String> 
         Branch::piece(&tree.workspace, &tree.repo, &tree.piece),
     )?;
     Ok(BranchMerge {
-        task: name_of(&record),
+        task: Some(name_of(&record)),
         repo: tree.repo.clone(),
         branch: read.branch,
         into: apart.base,
@@ -560,7 +560,7 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
     let called = called(&record);
     tracing::info!(
         "purlis: the person merged the branch of {called} '{}' in {}",
-        purlis_core::shown::short(&seen.task),
+        purlis_core::shown::short(&name_of(&record)),
         tree.repo
     );
     // A merge purlis made is read at once (R-214).
@@ -571,6 +571,7 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
             repo: tree.repo.clone(),
         });
     }
+    let name = name_of(&record);
     // Off the person's press (#8021): the tidy runs git, and may ask the forge.
     // A tidy that gets no thread is not run, and the folder stays as it is (fail closed).
     let tidying = Arc::clone(held);
@@ -578,7 +579,7 @@ pub(crate) fn merge(held: &Arc<Held>, id: &str, seen: &BranchMerge) -> Result<Ta
     if let Err(why) = held.start_tidy(tidy) {
         tracing::warn!(
             "purlis: the folder of merged {called} '{}' is kept: no thread to look at it on ({why})",
-            purlis_core::shown::short(&seen.task)
+            purlis_core::shown::short(&name)
         );
     }
     Ok(TaskMerged {

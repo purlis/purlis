@@ -2296,7 +2296,6 @@ fn a_backtick_in_a_merge_lineage_value_cannot_end_the_quote() {
 
 #[test]
 fn a_merge_lineage_value_purlis_cannot_read_never_turns_the_project_strict() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let policy = "[policy]\nguards.merge = \"log\"\n";
     let root = a_committed_plane(policy);
@@ -2329,7 +2328,6 @@ fn a_policy_that_does_not_read_turns_merge_lineage_off() {
 
 #[test]
 fn merge_lineage_in_the_local_file_or_the_working_tree_alone_is_off() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let local = plane("", Some(ANY_STEP));
     assert!(!Settings::read(local.path()).merge_lineage);
@@ -2342,7 +2340,6 @@ fn merge_lineage_in_the_local_file_or_the_working_tree_alone_is_off() {
 
 #[test]
 fn a_commit_that_adds_merge_lineage_waits_for_the_press_and_one_that_removes_it_holds_at_once() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("");
     let before = digest_of(root.path());
@@ -2370,7 +2367,6 @@ fn a_commit_that_adds_merge_lineage_waits_for_the_press_and_one_that_removes_it_
 
 #[test]
 fn removing_merge_lineage_is_a_tightening_the_acceptance_keeps() {
-    let _lifted = lift_merge_lineage_gate();
     let on = resolved(ANY_STEP);
     let off = resolved("");
     assert!(on.loosens(&off));
@@ -2386,7 +2382,6 @@ fn removing_merge_lineage_is_a_tightening_the_acceptance_keeps() {
 
 #[test]
 fn merge_lineage_changes_the_digest_only_when_it_is_on() {
-    let _lifted = lift_merge_lineage_gate();
     for text in ["", "[merge_lineage]\nreach = \"some\"\n"] {
         assert_eq!(
             digest_text_for_test(&resolved(text)),
@@ -2402,7 +2397,6 @@ fn merge_lineage_changes_the_digest_only_when_it_is_on() {
 
 #[test]
 fn an_older_builds_acceptance_drops_merge_lineage_and_the_press_asks_again() {
-    let _lifted = lift_merge_lineage_gate();
     let on = resolved(ANY_STEP);
     let kept = on.as_kept_for_test();
     assert_eq!(kept.get("merge_lineage").map(String::as_str), Some("any"));
@@ -2422,7 +2416,6 @@ fn an_older_builds_acceptance_drops_merge_lineage_and_the_press_asks_again() {
 
 #[test]
 fn an_older_build_reads_a_kept_map_with_the_pair_as_the_same_map_without_it() {
-    let _lifted = lift_merge_lineage_gate();
     let spelled = |kept: &BTreeMap<String, String>| {
         kept.iter()
             .map(|(key, word)| format!("{key}={word}"))
@@ -2438,7 +2431,6 @@ fn an_older_build_reads_a_kept_map_with_the_pair_as_the_same_map_without_it() {
 
 #[test]
 fn merge_lineage_is_off_under_strict_a_broken_acceptance_and_outside_the_app() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     for off in [
         Resolved::strict(),
@@ -2465,88 +2457,49 @@ fn merge_lineage_is_off_under_strict_a_broken_acceptance_and_outside_the_app() {
     assert!(standing.merge_lineage_waiting);
 }
 
-// The gate as it ships, closed: none of these lifts it.
-
+/// An acceptance kept by a build that did not act on the key names no pair for it, whatever the file
+/// said then. The key waits for an Accept of its own, and is not in force until it has one.
 #[test]
-fn as_shipped_a_committed_merge_lineage_changes_nothing_and_asks_nothing() {
+fn an_acceptance_kept_before_merge_lineage_counted_accepts_none_of_it() {
     let _home = OwnConfigHome::new();
-    assert!(!merge_lineage_gate_open());
-    assert!(said(ANY_STEP).merge_lineage);
-    let now = resolved(ANY_STEP);
-    assert_eq!(now, resolved(""));
-    assert!(!now.merge_lineage());
-    assert!(!now.loosens(&resolved("")));
-    assert_eq!(digest_text_for_test(&now), WATCH_DIGESTED);
-    assert!(!now.as_kept_for_test().contains_key("merge_lineage"));
-    let root = a_committed_plane(ANY_STEP);
-    let standing = standing(root.path());
-    assert!(!standing.merge_lineage_waiting);
-    assert!(!standing.waits());
-    assert!(!in_force(root.path()).merge_lineage());
-}
+    let root = a_committed_plane(&format!("{DISPATCH}{ANY_STEP}"));
+    let mut older = committed(root.path()).as_kept_for_test();
+    older.remove("merge_lineage");
+    assert!(older.contains_key("workflow_dispatch"), "{older:?}");
+    crate::sandbox::local::accept_policy(root.path(), older).expect("sealed");
 
-#[test]
-fn as_shipped_a_press_for_another_row_keeps_no_pair_for_merge_lineage() {
-    let _home = OwnConfigHome::new();
-    let root = a_committed_plane("");
-    commit_file(root.path(), &format!("{DISPATCH}{ANY_STEP}"));
+    assert!(!merge_lineage_in_force(root.path()));
     let shown = standing(root.path());
-    assert!(!shown.dispatch_added.is_empty());
-    assert!(!shown.merge_lineage_waiting);
+    assert!(shown.dispatch_added.is_empty());
+    assert!(shown.merge_lineage_waiting);
+    assert!(shown.waits());
+    assert!(!held(root.path()).contains_key("merge_lineage"));
+
     press(root.path(), &shown.digest).expect("pressed");
-    let crate::sandbox::local::PolicyAccepted::Held(kept) =
-        crate::sandbox::local::policy_accepted_record(root.path())
-    else {
-        panic!("an acceptance is held");
-    };
-    assert!(kept.contains_key("workflow_dispatch"));
-    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
-    // Once the gate opens, the key still waits for a press of its own.
-    let _lifted = lift_merge_lineage_gate();
-    assert!(!in_force(root.path()).merge_lineage());
-    assert!(standing(root.path()).merge_lineage_waiting);
+    assert!(merge_lineage_in_force(root.path()));
+    assert_eq!(held(root.path())["merge_lineage"], "any");
 }
 
+/// A chat's proposal that holds the key, applied as the window applies one: the file says it, and
+/// only the person's Accept of the commit puts it in force.
 #[test]
-fn as_shipped_accepting_a_proposal_that_holds_merge_lineage_keeps_no_pair() {
+fn a_proposal_that_holds_merge_lineage_is_in_force_only_once_committed_and_accepted() {
     use crate::proposed::{Change, prepare, proposable, write_pinned};
     let _home = OwnConfigHome::new();
-    let root = a_committed_plane("");
-    // A chat's proposal, applied as the window applies one, committed, and Accept pressed.
+    let root = an_accepted_plane("");
     let rel = proposable(root.path(), &root.path().join("charter.toml")).expect("proposable");
     let whole = Change::Whole {
         content: ANY_STEP.to_owned(),
     };
     let made = prepare(root.path(), &rel, None, &whole).expect("made");
     write_pinned(root.path(), &rel, made.base.as_deref(), &made.after).expect("applied");
+    assert!(!merge_lineage_in_force(root.path()));
+    assert!(!standing(root.path()).waits(), "not committed");
     commit_file(root.path(), &made.after);
-    assert!(!standing(root.path()).waits());
-    press(root.path(), &digest_of(root.path())).expect("pressed");
-    let crate::sandbox::local::PolicyAccepted::Held(kept) =
-        crate::sandbox::local::policy_accepted_record(root.path())
-    else {
-        panic!("an acceptance is held");
-    };
-    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
-    let _lifted = lift_merge_lineage_gate();
-    assert!(!in_force(root.path()).merge_lineage());
+    assert!(!merge_lineage_in_force(root.path()));
     assert!(standing(root.path()).merge_lineage_waiting);
-}
-
-#[test]
-fn as_shipped_a_kept_pair_reads_as_off() {
-    let _home = OwnConfigHome::new();
-    let root = a_committed_plane(ANY_STEP);
-    let kept = {
-        let _lifted = lift_merge_lineage_gate();
-        press(root.path(), &digest_of(root.path())).expect("pressed");
-        assert!(in_force(root.path()).merge_lineage());
-        resolved(ANY_STEP).as_kept_for_test()
-    };
-    assert!(kept.contains_key("merge_lineage"));
-    assert!(!Resolved::of_kept_for_test(&kept).merge_lineage());
-    assert!(!in_force(root.path()).merge_lineage());
-    assert!(!standing(root.path()).waits());
+    accept_what_stands(root.path());
+    assert!(merge_lineage_in_force(root.path()));
 }
 
 // ---- where the key counts: `merge_lineage_in_force`, the one reader a merge asks (#10666) --------
@@ -2574,7 +2527,6 @@ fn held(root: &Path) -> BTreeMap<String, String> {
 /// S13: only in the working tree, whether it was never committed or no longer is.
 #[test]
 fn merge_lineage_in_the_working_tree_only_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let never = an_accepted_plane("");
     std::fs::write(never.path().join("charter.toml"), ANY_STEP).expect("edited, not committed");
@@ -2590,7 +2542,6 @@ fn merge_lineage_in_the_working_tree_only_is_absent() {
 /// S13: only in the person's local file, with the committed one's acceptance held or not.
 #[test]
 fn merge_lineage_in_the_local_file_only_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let never = an_accepted_plane("");
     std::fs::write(never.path().join("charter.local.toml"), ANY_STEP).expect("the local file");
@@ -2606,7 +2557,6 @@ fn merge_lineage_in_the_local_file_only_is_absent() {
 /// S13: only in a branch folder's file, on a branch cut while the plane root said it too.
 #[test]
 fn merge_lineage_in_a_branch_folders_file_only_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane(ANY_STEP);
     assert!(merge_lineage_in_force(root.path()));
@@ -2631,7 +2581,6 @@ fn merge_lineage_in_a_branch_folders_file_only_is_absent() {
 /// S13: committed, and not accepted. An Accept of what stood before accepts nothing of it.
 #[test]
 fn merge_lineage_committed_and_not_accepted_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane("");
     let before = digest_of(root.path());
@@ -2646,7 +2595,6 @@ fn merge_lineage_committed_and_not_accepted_is_absent() {
 /// S13: the committed text changed between what the person was shown and their Accept.
 #[test]
 fn merge_lineage_shown_and_then_committed_otherwise_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane("");
     commit_file(root.path(), ANY_STEP);
@@ -2662,7 +2610,6 @@ fn merge_lineage_shown_and_then_committed_otherwise_is_absent() {
 /// Accepted, and in the committed file no longer: absent at once, and put back it waits again.
 #[test]
 fn merge_lineage_accepted_and_no_longer_committed_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane(ANY_STEP);
     assert!(merge_lineage_in_force(root.path()));
@@ -2676,7 +2623,6 @@ fn merge_lineage_accepted_and_no_longer_committed_is_absent() {
 /// S13: anything but a table holding `reach = "any"`, in a project that had accepted one.
 #[test]
 fn merge_lineage_that_is_not_a_table_holding_any_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("");
     for text in [
@@ -2705,7 +2651,6 @@ fn merge_lineage_that_is_not_a_table_holding_any_is_absent() {
 /// longer than it lasts.
 #[test]
 fn merge_lineage_beside_a_policy_that_does_not_read_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = a_committed_plane("");
     for text in [
@@ -2733,7 +2678,6 @@ fn merge_lineage_beside_a_policy_that_does_not_read_is_absent() {
 /// S13: a host, a runner or a hook reads it as absent, whatever it was answered.
 #[test]
 fn merge_lineage_read_outside_the_app_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane(ANY_STEP);
     assert!(merge_lineage_in_force(root.path()));
@@ -2753,7 +2697,6 @@ fn merge_lineage_read_outside_the_app_is_absent() {
 /// Q-M9: an acceptance that was kept and is not here now.
 #[test]
 fn merge_lineage_under_a_broken_acceptance_is_absent() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane(ANY_STEP);
     assert!(merge_lineage_in_force(root.path()));
@@ -2762,27 +2705,23 @@ fn merge_lineage_under_a_broken_acceptance_is_absent() {
     assert!(!merge_lineage_in_force(root.path()));
 }
 
-/// The gate as it ships, over a committed file and a sealed acceptance that both name the key.
-/// The acceptance is sealed as a build that acts on the key seals it, with nothing lifted here.
+/// The key counts once the project's committed file and the person's sealed acceptance both name it.
 #[test]
-fn as_shipped_merge_lineage_committed_and_accepted_is_not_in_force() {
+fn merge_lineage_committed_and_accepted_is_in_force() {
     let _home = OwnConfigHome::new();
     let root = a_committed_plane(ANY_STEP);
+    assert!(!merge_lineage_in_force(root.path()));
     let mut kept = committed(root.path()).as_kept_for_test();
     kept.insert("merge_lineage".to_owned(), "any".to_owned());
     crate::sandbox::local::accept_policy(root.path(), kept).expect("sealed");
-    assert!(!merge_lineage_in_force(root.path()));
-    assert_eq!(held(root.path())["merge_lineage"], "any", "still held");
-    // The gate alone kept it out.
-    let _lifted = lift_merge_lineage_gate();
     assert!(merge_lineage_in_force(root.path()));
+    assert_eq!(held(root.path())["merge_lineage"], "any");
 }
 
 /// R-047: each call reads it again, so an Accept and a removal both reach a chat already running
 /// at its next call.
 #[test]
 fn merge_lineage_is_read_again_on_each_call() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let call = |root: &Path| resolved_once(|| merge_lineage_in_force(root));
     let root = an_accepted_plane("");
@@ -2798,7 +2737,6 @@ fn merge_lineage_is_read_again_on_each_call() {
 /// P-C2-1: within one call the key comes from the resolution the call's other policy reads made.
 #[test]
 fn merge_lineage_costs_a_call_that_reads_the_policy_no_resolution_of_its_own() {
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let root = an_accepted_plane(ANY_STEP);
     let before = RESOLUTIONS.with(std::cell::Cell::get);
@@ -2814,7 +2752,6 @@ fn merge_lineage_costs_a_call_that_reads_the_policy_no_resolution_of_its_own() {
 #[test]
 fn merge_lineage_has_no_start_or_chain_floor_and_guards_merge_keeps_its_own() {
     use crate::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
-    let _lifted = lift_merge_lineage_gate();
     let _home = OwnConfigHome::new();
     let strict = Resolved::strict().spelled();
     let root = an_accepted_plane("[policy]\nguards.merge = \"log\"\n");

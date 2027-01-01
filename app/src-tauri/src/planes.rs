@@ -715,6 +715,9 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// The thread its older repos are separated on (#11235), started with its sweeper.
+    #[cfg(unix)]
+    separating: Mutex<Option<crate::separating::Separating>>,
     /// **Whether its app state has followed its arrival** (A4.2, R-147): set once
     /// `appstate::follow_arrival` has run and its chats are back, and only then does its
     /// sweeper's recovery read a mark ([`purlis_core::sweep::sweeper::Real::arrival_followed`]).
@@ -3842,6 +3845,14 @@ impl Held {
             events.stop();
         }
         drop(events);
+        // No repo of it is separated past the step under way, which leaves each whole.
+        #[cfg(unix)]
+        drop(
+            self.separating
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its sweeper stops, and is waited for: no run reads the plane past here. Taken out
         // first, so the join holds no lock of the plane's.
         let sweeper = self
@@ -6045,6 +6056,15 @@ impl Planes {
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
         if let Some(starts) = &self.sweepers {
             *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
+            #[cfg(unix)]
+            {
+                let root = held.root().to_path_buf();
+                *held
+                    .separating
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) =
+                    crate::separating::start(&held, move || purlis_core::appstate::made(&root));
+            }
             // A folder its cut made, or a chat claimed, is read again at once (D28.15).
             let told = Arc::downgrade(&held);
             *held
@@ -8564,7 +8584,7 @@ impl Planes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(id.clone())
-                .or_default(),
+                .or_insert_with(|| Arc::new(crate::vaults::NotKnown::of(&root))),
         );
         chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
@@ -8639,6 +8659,8 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            #[cfg(unix)]
+            separating: Mutex::new(None),
             arrival_followed: Arc::default(),
             requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),

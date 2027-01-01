@@ -247,7 +247,7 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
             )
         }
         Some(NotOwned::MoreThanOneStep { owner, .. }) => format!(
-            "this chat is above {}, but more than one step",
+            "this chat is above {}, but more than one step. See Settings › Project › Policy",
             chat_named(owner.as_deref(), "the chat that pushed the head")
         ),
         Some(NotOwned::LineageDenied) => "`[policy] lineage` is denied here".to_owned(),

@@ -1667,6 +1667,35 @@ export const commands = {
 	 *  id `chat`. The window's alone.
 	 */
 	showChatOnPhones: (plane: PlaneId, session: number, chat: string, whole: boolean) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat, whole })),
+	/**  **What paired devices are shown less for until the person goes on** (#10619); none where nothing is. */
+	phonesHeldBack: () => typedError<{
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+} | null, string>(__TAURI_INVOKE("phones_held_back")),
+	/**
+	 *  **The person's press that shows paired devices as much as before** (#10619), though a value from before may
+	 *  then be shown: from `read`, as [`HeldBack::read`] named it. The window's alone.
+	 */
+	showPhonesAgain: (read: string) => typedError<null, string>(__TAURI_INVOKE("show_phones_again", { read })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -4691,8 +4720,17 @@ export const commands = {
 	 *  their behalf, and the window asks for it only after showing them what the refusal said.
 	 */
 	worktreeRemove: (plane: PlaneId, workspace: string, repo: string, piece: string, force: boolean) => typedError<null, string>(__TAURI_INVOKE("worktree_remove", { plane, workspace, repo, piece, force })),
-	/**  Land a piece in its clone, fast-forward only. Never pushes. */
-	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece })),
+	/**
+	 *  What merging the branch folder `piece` would land (#11264), for the question the window asks
+	 *  before it merges. Reads and changes nothing. Refused where the merge would be for a reason
+	 *  already visible: a task's own folder, a change's branch, a folder on no branch.
+	 */
+	worktreeMergeQuestion: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<BranchMerge, string>(__TAURI_INVOKE("worktree_merge_question", { plane, workspace, repo, piece })),
+	/**
+	 *  Land a piece in its clone, fast-forward only, where it is still what `seen` says the person
+	 *  was shown. Never pushes.
+	 */
+	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string, seen: BranchMerge) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece, seen })),
 	/**
 	 *  Declare a piece done, from its row (charter#368).
 	 * 
@@ -5092,10 +5130,17 @@ export const commands = {
 	 *  answered.
 	 */
 	poolSetupStopWaiting: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_stop_waiting")),
-	/**  **Keeps the name typed on the Pool step**, or none, so coming back finds it. */
-	poolSetupName: (name: string | null) => typedError<null, string>(__TAURI_INVOKE("pool_setup_name", { name })),
-	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
-	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
+	/**
+	 *  **Keeps the name typed on the Pool step**, or none, so coming back finds it: in `draft`, the one
+	 *  the window shows, whose name it has as `shown`. Answers the draft it is in, which is a new one
+	 *  where none was shown. Refused where that draft is gone, or its name is another by now.
+	 */
+	poolSetupName: (draft: string | null, shown: string | null, name: string | null) => typedError<string | null, string>(__TAURI_INVOKE("pool_setup_name", { draft, shown, name })),
+	/**
+	 *  **Keeps that this setup goes on with pool `name`**, once it has made it from `draft`, the one the
+	 *  window showed: that draft goes, and no other.
+	 */
+	poolSetupPool: (draft: string | null, name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { draft, name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
 	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. `on` is the
@@ -5116,8 +5161,10 @@ export const commands = {
 	 *  runs, a team's image held to the contract first. `start` is the id the window named as Create
 	 *  was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
 	 *  under way (`start_chat_step`), the runner image's download among them, as Start chat does.
+	 *  `draft` is the one the window shows: it goes once the pool is made, Pool setup goes on with that
+	 *  pool, and a refusal is kept in it.
 	 */
-	poolSetupCreate: (adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { adding, start })),
+	poolSetupCreate: (draft: string | null, adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { draft, adding, start })),
 	/**
 	 *  **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
 	 *  recorded on pool `pool`, each of `taking_off` taken off it, then each of `signing_in` signed in
@@ -8701,23 +8748,23 @@ export type BranchFolder = {
 };
 
 /**
- *  What merging a task's own branch would land, as the window shows it before it asks, and as
- *  the window hands it back with the answer: **what is merged is what the person was shown,
+ *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
  *  or nothing is.**
  */
 export type BranchMerge = {
-	/**  The task, by the name its row has. */
-	task: string,
+	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */
+	task: string | null,
 	/**  The repo the branch is in. */
 	repo: string,
-	/**  The branch purlis cut for the task. */
+	/**  The branch its folder is on. */
 	branch: string,
 	/**
 	 *  The branch it was cut from, which is where it lands; `null` where purlis has no record
 	 *  of one, and the merge is then refused with that reason.
 	 */
 	into: string | null,
-	/**  The commit the task's branch is at. */
+	/**  The commit that branch is at. */
 	tip: string,
 	/**  How many commits it would land. */
 	ahead: number,
@@ -8726,7 +8773,7 @@ export type BranchMerge = {
 	 *  refused: purlis fast-forwards or does nothing.
 	 */
 	behind: number,
-	/**  The uncommitted paths in the task's folder. Any, and the merge is refused. */
+	/**  The uncommitted paths in its folder. Any, and the merge is refused. */
 	uncommitted: string[],
 };
 
@@ -13236,6 +13283,40 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+};
+
+/**  **What paired devices are shown less for**, as Settings says it. */
+export type HeldBack = {
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+};
+
+/**  **An open chat that phones are shown more of after the press.** */
+export type HeldBackChat = {
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Only what it asks is shown as a mask now. Else phones are shown nothing of it. */
+	asks_only: boolean,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -18036,6 +18117,12 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
+/**  A pool being set up whose file can't be read (ADR 0144): the file, and why. */
+export type PoolSetupNotRead = {
+	file: string,
+	why: string,
+};
+
 /**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
@@ -18137,6 +18224,13 @@ export type PoolSetupShown = {
 	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
 	 */
 	machine?: string | null,
+	/**
+	 *  **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+	 *  next, so a press never lands in a draft started since. None where nothing is chosen yet.
+	 */
+	draft?: string | null,
+	/**  **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else. */
+	not_read?: PoolSetupNotRead[] | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */

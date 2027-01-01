@@ -388,7 +388,7 @@ const DRESS: Readonly<Record<string, Dress>> = {
   "worktree.shell": { said: SAID.shellHere, slot: "open" },
   "worktree.merge": {
     said: (offer) =>
-      offer.does.verb === "mergeWorktree" ? `Merge into ${offer.does.cut.repo}` : unnamed(offer),
+      offer.does.verb === "mergeWorktree" ? `Merge into ${offer.does.cut.repo}…` : unnamed(offer),
     slot: "run",
   },
   // The folder goes and the branch stays, and a folder with work in it is refused: no danger.

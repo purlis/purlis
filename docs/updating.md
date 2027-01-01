@@ -148,6 +148,34 @@ still succeeds and sends no report at all.
 gh secret set PURLIS_REPORT_INTAKE_DSN --repo purlis/purlis --env release
 ```
 
+**The key Usage data is sent with** is a fifth secret in the same environment,
+`PURLIS_USAGE_DATA_KEY` (#10712, ADR 0083): the PostHog project's token, which starts with `phc_`.
+It can send and cannot read, and is in the clear in every app that carries it. Only the `build`
+job's compile is given it, for a publish, stable and dev alike, and each event says which of the
+two it came from. It is set by #10717 and not before.
+
+- **Without it** a build is made as ever: it has nobody to send to, so it does not ask and cannot
+  send.
+- **With it, the build stops** while `PRIVACY.md` has a "To be completed" left, or
+  `DELETION_ADDRESS` in `app/src/settings/UsageDataRows.tsx` is the placeholder, and for any other
+  kind of PostHog key. `crates/purlis-core/build/usage_data_key.rs` holds that rule.
+- **A test's build never sends**, whatever it was given: one with the fence or `test-support`, and
+  any made in a profile other than `release` and `dev-release`.
+- **Nothing at run time changes it.** The service and its address are in
+  `crates/usage-data/src/posthog.rs`. No setting, file or variable names another.
+
+**Marking one of the team's own devices.** Its events then say `"internal":true`, so they can be
+left out of what is counted. There is no control for it in the window. Quit purlis, make an empty
+file, and start purlis again:
+
+```sh
+mkdir -p -m 700 ~/.config/purlis/usage-data
+touch ~/.config/purlis/usage-data/internal-device
+```
+
+The mark is for what is recorded from then on. It gives no yes: the device sends only after one,
+as any other does. Saying no leaves it, and deleting the file ends it.
+
 Until all three upload secrets are set, the `symbols` job skips with a note on the run and stays green. A failed upload
 leaves the release published and the run green with a warning. Rerun the `symbols` job to try
 again: the build keeps its symbols artifact for 90 days. The release profile writes line tables

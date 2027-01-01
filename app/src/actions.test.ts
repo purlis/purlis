@@ -1320,7 +1320,7 @@ describe("the one list of actions", () => {
     const cut = { workspace: "alpha", repo: "svc", piece: "fix-it" };
     const offers = catalogue(now({ plane: "/plane", pieces: [cut] }));
 
-    expect(by(offers, "worktree.merge:svc/fix-it")?.title).toBe("Merge folder fix-it into svc");
+    expect(by(offers, "worktree.merge:svc/fix-it")?.title).toBe("Merge folder fix-it into svc…");
     expect(by(offers, "worktree.done:svc/fix-it")?.title).toBe("Mark folder fix-it done");
     expect(by(offers, "worktree.remove:svc/fix-it")?.title).toBe("Remove folder fix-it in svc");
     for (const row of offers.filter((offer) => offer.id.startsWith("worktree."))) {
@@ -1337,7 +1337,7 @@ describe("the one list of actions", () => {
 
     // #989: the merge names the branch by its own name; the removal takes the folder and
     // leaves the branch, so it names the folder.
-    expect(by(offers, "worktree.merge:svc/fix-it")?.title).toBe("Merge branch fix/login into svc");
+    expect(by(offers, "worktree.merge:svc/fix-it")?.title).toBe("Merge branch fix/login into svc…");
     expect(by(offers, "worktree.remove:svc/fix-it")?.title).toBe("Remove folder fix-it in svc");
     // The clone is in the id and in the title, because two clones of one workspace can each
     // hold a piece called `fix-it` and a destructive row may not be ambiguous about which.
@@ -2950,8 +2950,10 @@ describe("the palette at fifty chats", () => {
     // 1507 since #10682: Your settings: Diagnostics › Time typing, a setting's row.
     // 1508 since #10585: Your settings: Phones › Older chats, a setting's row.
     // 1514 since #10708: Your settings: Usage data, and its five settings' rows.
-    // 1515 since #10709: Your settings: Usage data › Weekly count, a setting's row.
-    expect(offers).toHaveLength(1515);
+    // 1515 since #10619: Your settings: Phones › What phones aren't shown, a setting of its own.
+    // 1516 since #10709: Your settings: Usage data › Weekly count, a setting's row.
+    // 1517 since #10671: the project's settings: Policy › Merges from further down.
+    expect(offers).toHaveLength(1517);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

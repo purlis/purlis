@@ -234,6 +234,7 @@ mod nativewindow;
 mod navguard;
 mod network;
 mod notheld;
+mod notknown;
 mod off_the_main_thread;
 mod oldplugins;
 mod onboarding;
@@ -312,6 +313,8 @@ mod searchfiles;
 mod secretasks;
 mod secretasksteps;
 mod secretfills;
+#[cfg(unix)]
+mod separating;
 #[cfg(unix)]
 mod sessionhost;
 mod sessions;
@@ -6262,8 +6265,9 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             // Letting go of every plane also saves each one whose auto-save is on, and gives
             // its push a few seconds (`Planes::let_go_of_every_plane`, ADR 0051).
             app.state::<Planes>().let_go_of_all();
-            // What was learned since the last write (#10390).
+            // What was learned since the last write (#10390), and each mark a write failed of.
             purlis_core::secrets::seen::write_what_is_owed();
+            purlis_core::secrets::seen::marks_are_written();
             // Then the session host, once every plane has written its record and ended its
             // chats, wherever they ran (#1998): it is told the window quits, and ends what is
             // left as it stops. A window that goes without this crashed, and the host keeps

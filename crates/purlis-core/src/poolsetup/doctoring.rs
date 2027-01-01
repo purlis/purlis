@@ -635,4 +635,4 @@ pub fn machine_of(pool: &crate::runners::Pool) -> Option<super::connecting::Conn
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

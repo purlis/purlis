@@ -17,7 +17,7 @@
 //! [`Recorded`] answers from recorded exchanges, as the forge's recorded transport does.
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::Deserialize;
 
@@ -174,35 +174,18 @@ impl<P: Post> Intake for Sentry<P> {
 }
 
 /// purlis's own HTTPS client, every request listed in the network log.
+#[derive(Default)]
 pub struct Https {
-    agent: ureq::Agent,
-}
-
-impl Default for Https {
-    fn default() -> Self {
-        let agent = ureq::Agent::config_builder()
-            // A refusal is an answer: the adapter reads it.
-            .http_status_as_error(false)
-            .max_redirects(0)
-            // A crash report is sent from a panicking process on its way out.
-            .timeout_global(Some(Duration::from_secs(5)))
-            .user_agent(concat!("purlis/", env!("CARGO_PKG_VERSION")))
-            .tls_config(crate::tlsroute::ureq_tls())
-            .build()
-            .new_agent();
-        Https { agent }
-    }
+    client: crate::httpspost::Client,
 }
 
 impl Post for Https {
     fn post(&self, request: &Request) -> Result<Answer, String> {
         let started = Instant::now();
-        let mut sent = self.agent.post(&request.url);
-        for (name, value) in &request.headers {
-            sent = sent.header(name, value);
-        }
-        let said = sent.send(&request.body[..]);
-        let status = said.as_ref().ok().map(|answer| answer.status().as_u16());
+        let said = self
+            .client
+            .post(&request.url, &request.headers, &request.body);
+        let status = said.as_ref().ok().copied();
         if let Ok(uri) = request.url.parse::<http::Uri>()
             && let Some(host) = uri.authority().map(|a| a.as_str().to_string())
         {
@@ -217,12 +200,8 @@ impl Post for Https {
                 took: started.elapsed(),
             });
         }
-        match said {
-            Ok(answer) => Ok(Answer {
-                status: answer.status().as_u16(),
-            }),
-            Err(err) => Err(format!("purlis's report service did not answer: {err}")),
-        }
+        said.map(|status| Answer { status })
+            .map_err(|err| format!("purlis's report service did not answer: {err}"))
     }
 }
 
