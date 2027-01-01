@@ -8,7 +8,6 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::time::Duration;
 
 use purlis_core::reposmodel::changed::ActOutcome;
 use purlis_core::reposmodel::{ConfirmAction, ConfirmList, Outputs};
@@ -209,9 +208,15 @@ fn what_was_seen_is_read_while_an_act_reads_the_outputs_again() {
     let (waited, came) = mpsc::channel();
     *bench.world.reading.lock().unwrap() = Some(Box::new(move || {
         began.send(()).unwrap();
-        // It ends only where nothing could read it: no run that passes waits this long.
-        let read: Result<(), _> = was_read.recv_timeout(Duration::from_secs(10));
-        waited.send(read.is_ok()).unwrap();
+        // The turns run out only where nothing could read it: no run that passes takes them all.
+        let read = (0..10_000_000).any(|_| {
+            let read: Result<(), _> = was_read.try_recv();
+            if read.is_err() {
+                std::thread::yield_now();
+            }
+            read.is_ok()
+        });
+        waited.send(read).unwrap();
     }));
     let shown = bench.clears(&["one"]);
 
