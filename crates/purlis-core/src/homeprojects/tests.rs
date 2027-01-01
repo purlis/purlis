@@ -157,6 +157,65 @@ fn a_device_opens_a_project_at_home_with_its_yes_to_what_it_was_shown() {
 }
 
 #[test]
+fn a_chat_the_last_host_left_is_kept_with_the_process_it_noted() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let one = a_project(&dir.path().join("project"));
+    let file = crate::homechats::path(&one.path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "01K6W0RKER000000000000000A";
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": id, "number": 7, "began": true, "run": "first",
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let mut left: purlis_host::Started = serde_json::from_value(serde_json::json!({
+        "program": id, "project": one.project, "project_path": one.path, "number": 7,
+        "run": "first", "process": 30, "boot": "this",
+    }))
+    .unwrap();
+    let homes = homes(&dir.path().join("config"), Ok(false));
+    let its = || {
+        crate::homechats::every(&one.path).unwrap()[0]
+            .process
+            .clone()
+    };
+
+    homes.was_left(&left).unwrap();
+    assert_eq!(
+        its(),
+        None,
+        "a process with no start is not told from another"
+    );
+
+    left.process_started = Some("1000".into());
+    homes.was_left(&left).unwrap();
+    let noted = crate::homechats::Process {
+        pid: 30,
+        started: Some("1000".into()),
+        boot: Some("this".into()),
+    };
+    assert_eq!(its(), Some(noted));
+}
+
+/// Whether the project is a copy, whose chats are another's, is told by that store.
+#[test]
+fn no_chat_comes_back_where_this_machines_store_cannot_be_read() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let one = a_project(&dir.path().join("project"));
+    let config = dir.path().join("config");
+    let homes = homes(&config, Ok(false));
+    let none = std::collections::HashSet::new();
+    assert!(homes.come_back(&one.path, &none).unwrap().is_empty());
+
+    let store = crate::machine::file(&config);
+    std::fs::remove_file(&store).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    let why = homes.come_back(&one.path, &none).err().unwrap();
+    assert!(why.contains("is a copy could not be told"), "{why}");
+}
+
+#[test]
 fn a_paired_runner_is_the_home_of_no_project() {
     use purlis_host::Homes as _;
     use purlis_session_protocol::session::HomeStands;
@@ -335,10 +394,11 @@ fn a_home_waits_while_a_chat_of_another_versions_host_runs_in_a_project_of_the_l
 
     runs_in(&one);
     assert_eq!(homes.is_the_home(), Ok(false));
-    assert!(matches!(
-        homes.kept().unwrap()[0].stands,
-        HomeStands::Closed { .. }
-    ));
+    let kept = homes.kept().unwrap();
+    assert!(
+        matches!(&kept[0].stands, HomeStands::Closed { why } if why.contains("chat 1 of project.")),
+        "{kept:?}"
+    );
     std::fs::write(&record, "").unwrap();
     std::fs::remove_file(&record).unwrap();
     std::fs::create_dir(&record).unwrap();

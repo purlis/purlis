@@ -35,6 +35,8 @@ pub struct ChatAtHome {
     pub workspace: Option<String>,
     pub persona: Option<String>,
     pub cwd: Option<PathBuf>,
+    /// The conversation it goes on with, where its start named one.
+    pub conversation: Option<String>,
     /// How its program is sandboxed, as it was composed.
     pub sandbox: RunSandbox,
     /// Whether whoever started it chose no sandbox.
@@ -48,6 +50,29 @@ impl std::fmt::Debug for ChatAtHome {
             .field("id", &self.id)
             .field("number", &self.number)
             .field("sandbox", &self.sandbox)
+            .finish_non_exhaustive()
+    }
+}
+
+/// **A chat its home brings back** as it starts again: by its names, under the id and the number it
+/// had.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ComesBack {
+    pub id: String,
+    pub number: u32,
+    pub workspace: Option<String>,
+    pub persona: Option<String>,
+    pub profile: String,
+    /// The conversation it goes on with, where one is known.
+    pub conversation: Option<String>,
+}
+
+/// Which chat it is: where it runs and as whom is nobody's to read in a log.
+impl std::fmt::Debug for ComesBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComesBack")
+            .field("id", &self.id)
+            .field("number", &self.number)
             .finish_non_exhaustive()
     }
 }
@@ -95,6 +120,35 @@ pub trait Homes: Send + Sync + 'static {
     /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. One
     /// kept in another run stays.
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
+    /// The start of run `run` of the chat `id`, kept as about to start, failed: one that ran before
+    /// is kept as it was, and any other is the home's no more.
+    fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+        self.is_over(path, id, run)
+    }
+    /// `left` is what the last host noted of a program it left running, which this one ends. A chat
+    /// this home keeps in that run with no process ran as the one noted. One it does not keep is
+    /// passed over. Writes a file, so it blocks.
+    fn was_left(&self, left: &crate::Started) -> Result<(), String> {
+        let _ = left;
+        Ok(())
+    }
+    /// Run `run` of the chat `id` was stopped: by a person, a hibernation or the kill switch, and not
+    /// by its host's own end. One this home does not keep is passed over.
+    fn stopped(&self, path: &Path, id: &str, run: &str) -> Result<(), String> {
+        let _ = (path, id, run);
+        Ok(())
+    }
+    /// The chats of the project at `path` to start again as this host starts, in their order, or why
+    /// they cannot be told, and then none is. `runs` are the programs that run here now. What is over
+    /// goes from what is kept. Reads and writes the project's files, so it blocks.
+    fn come_back(
+        &self,
+        path: &Path,
+        runs: &std::collections::HashSet<String>,
+    ) -> Result<Vec<ComesBack>, String> {
+        let _ = (path, runs);
+        Ok(Vec::new())
+    }
     /// This host is the home of the project at `path`, or that `path` is in, no more.
     fn leave(&self, path: &Path) -> Left;
 }

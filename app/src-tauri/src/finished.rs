@@ -716,15 +716,7 @@ pub(crate) fn resumed_by_the_person(held: &Held, session: u32) {
 /// by the chat's id: ended with a report, not blocked, and not taken over by the person. What a
 /// quit keeps the screen of too (#6305), since the chat never closes through `Chats::close_as`.
 pub(crate) fn left_out(root: &std::path::Path, chat: &purlis_core::reopen::Chat) -> bool {
-    let Some(id) = chat.identity.id.clone() else {
-        return false;
-    };
-    let me = dispatchrecord::ChatRef {
-        chat: chat.number.unwrap_or_default(),
-        id: Some(id),
-        ..Default::default()
-    };
-    had_finished(root, &me)
+    dispatchrecord::chat_had_finished(root, chat)
 }
 
 /// **Whether task chat `me` had finished**, by its dispatch record and the chat's id: ended with
@@ -737,7 +729,7 @@ pub(crate) fn had_finished(root: &std::path::Path, me: &dispatchrecord::ChatRef)
 
 /// Whether the task `record` is of had finished, as [`had_finished`] judges it.
 pub(crate) fn is_finished(record: &dispatchrecord::Record) -> bool {
-    !record.kept_open && Finished::of(record).is_some_and(|how| how != Finished::Blocked)
+    dispatchrecord::is_finished(record)
 }
 
 /// **The record to put back at a launch**: `record` without the task chats that had finished

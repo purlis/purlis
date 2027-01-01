@@ -613,7 +613,11 @@ type OneBegun = (String, Option<String>, Option<u32>);
 
 /// What a host was told began.
 #[derive(Clone, Default)]
-struct Began(Arc<Mutex<Vec<OneBegun>>>);
+struct Began(
+    Arc<Mutex<Vec<OneBegun>>>,
+    /// And what it was told the last host left, that it ends.
+    Arc<Mutex<Vec<Started>>>,
+);
 
 impl Homes for Began {
     fn is_the_home(&self) -> Result<bool, String> {
@@ -652,6 +656,10 @@ impl Homes for Began {
         Ok(())
     }
     fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn was_left(&self, left: &Started) -> Result<(), String> {
+        self.1.lock().unwrap().push(left.clone());
         Ok(())
     }
     fn leave(&self, _: &Path) -> Left {
@@ -1114,6 +1122,32 @@ async fn a_confined_program_with_any_of_it_missing_is_ended_and_settled() {
         assert!(next.runs.taken_over().is_empty());
         assert_eq!(service.store.names(), [""; 0], "nothing of it is kept");
     }
+}
+
+/// So the home knows which process it was, though the last host never came to write it.
+#[tokio::test]
+async fn the_home_of_a_chat_that_is_not_taken_back_is_told_the_process_it_ran_as() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    let program = window.start_program(a_chat("run-1")).await.unwrap();
+    let process = the_only_program(&window).await.process;
+    assert!(process.is_some());
+    service.store.loses(".terminal");
+
+    let told = Began::default();
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(told.clone());
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    let left = told.1.lock().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (&left[0].program, left[0].run.as_deref(), left[0].process),
+        (&program, Some("run-1"), process)
+    );
+    assert!(left[0].process_started.is_some() && left[0].boot.is_some());
+    assert!(told.0.lock().unwrap().is_empty(), "it does not run on");
 }
 
 /// What is held beside a confinement, a forge route, is no reason to end its chat.

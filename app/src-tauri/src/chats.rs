@@ -12998,7 +12998,9 @@ impl Chats {
             .iter()
             .enumerate()
             .filter(|(_, one)| !one.starting)
-            .min_by_key(|(at, one)| (one.chat.profile.is_some(), Some(one.number) != front, *at))
+            .min_by_key(|(at, one)| {
+                purlis_core::homereturns::starts_by(&one.chat, Some(one.number) == front, *at)
+            })
             .map(|(at, _)| at)?;
         coming[at].starting = true;
         #[cfg(test)]

@@ -3451,9 +3451,44 @@ impl Hosting {
         Ok(started)
     }
 
+    /// [`Self::start_as_home`], of a chat that was open before this host started, under the id and
+    /// the number it had: refused where another has either now.
+    async fn start_again(
+        &self,
+        project: String,
+        chat: crate::ComesBack,
+    ) -> Result<Answer, Refusal> {
+        let named = NamedChat {
+            project,
+            workspace: chat.workspace,
+            persona: chat.persona,
+            profile: Some(chat.profile),
+            harness: None,
+            resume: chat.conversation,
+            first_message: None,
+        };
+        let start = StartProgram {
+            program: Some(chat.id),
+            number: Some(chat.number),
+            ..named.start()
+        };
+        self.start_of(start, None, true).await
+    }
+
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
     /// project's home ([`Self::start_as_home`]).
     async fn start(&self, start: StartProgram, asked: Option<&Peer>) -> Result<Answer, Refusal> {
+        self.start_of(start, asked, false).await
+    }
+
+    /// [`Self::start`], or a chat's own start again, where its home `comes_back` with it
+    /// ([`Self::start_again`]).
+    async fn start_of(
+        &self,
+        start: StartProgram,
+        asked: Option<&Peer>,
+        comes_back: bool,
+    ) -> Result<Answer, Refusal> {
         self.notes_a_start()?;
         // A stop written elsewhere since the last look is heard before anything starts (#2190).
         self.heed_a_stop_written_elsewhere().await;
@@ -3495,7 +3530,7 @@ impl Hosting {
                 .and_then(purlis_session_protocol::steps::StartId::parse)
                 .as_ref(),
         );
-        let start = ids_of(start, scope);
+        let start = ids_of(start, scope, comes_back);
         let size = Size {
             columns: start.cols.unwrap_or(80),
             rows: start.rows.unwrap_or(24),
@@ -3598,10 +3633,13 @@ impl Hosting {
             } else {
                 let dealt = state.dealt.get(&at).copied().unwrap_or(0);
                 if home.is_some() {
-                    at_home::may_name(start.number, dealt, scope)?;
+                    at_home::may_name(start.number, dealt, scope, comes_back)?;
                 }
                 let number = match start.number {
                     Some(wanted) if wanted > 0 && !in_use(wanted, &state) => wanted,
+                    Some(its) if comes_back => {
+                        return Err(not_started(format!("another chat is chat {its} now")));
+                    }
                     _ => match dealt.checked_add(1) {
                         Some(next) if !in_use(next, &state) => next,
                         _ => return Err(no_number_left(&start.project)),
@@ -3857,6 +3895,7 @@ impl Hosting {
                 workspace: start.workspace.clone(),
                 persona: start.persona.clone(),
                 cwd: cwd.clone(),
+                conversation: start.resume.clone(),
                 sandbox: sandbox.clone(),
                 without_sandbox: start.without_sandbox,
             };
@@ -4121,6 +4160,7 @@ impl Hosting {
                     stopped,
                     watched,
                 });
+                hosting.keeps_that_it_was_stopped(&at, &ended, run.as_deref(), stopped);
             }
             // A Probe is no chat, so its end is not the last chat's.
             if !a_probe {
@@ -5511,10 +5551,11 @@ fn take_confinements(state: &mut State, whose: impl Fn(&Owner) -> bool) -> Vec<A
 /// the runner keeps them too, and what it writes of the chat joins the window's own. From every
 /// other scope the host mints both, so what the host writes under a chat's id is only ever
 /// written for the chat the id was minted for. An id the host already holds is refused either
-/// way. A start from the link that names no run, as the desktop's relay sends on the start of
+/// way. A chat its home `comes_back` with is that very chat, so it keeps its id: this host names it
+/// itself, over no link, and begins a run of its own. A start from the link that names no run, as the desktop's relay sends on the start of
 /// a client that is not its window, begins a run the host mints, so its run is written as any
 /// other's.
-fn ids_of(start: StartProgram, scope: Option<Scope>) -> StartProgram {
+fn ids_of(start: StartProgram, scope: Option<Scope>, comes_back: bool) -> StartProgram {
     match scope {
         Some(Scope::LocalUi) => return start,
         Some(Scope::RemoteLink) => {
@@ -5527,8 +5568,9 @@ fn ids_of(start: StartProgram, scope: Option<Scope>) -> StartProgram {
         }
         _ => {}
     }
+    let its = start.program.filter(|_| comes_back && scope.is_none());
     StartProgram {
-        program: None,
+        program: its,
         run: Some(ulid::Ulid::generate().to_string()),
         ..start
     }
@@ -7369,6 +7411,7 @@ impl Hosting {
             ended.extend(program.still_running());
             // Before it is settled, so it is settled once; each after it stays noted until it is
             // come to, for the next host where this one is killed first.
+            self.keeps_what_it_ran_as(program);
             host_record.ended(&program.program);
             self.inner.run.end_what_was_left(program);
             self.record().left_by_its_last_host(program);

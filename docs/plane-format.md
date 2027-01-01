@@ -128,8 +128,8 @@ its own plane:
 - what appeared in a sandboxed chat's folders, `.charter/app/arrived/<chat>.json`, last written
   30 days or more before, unless the chat, by its id, is one the reopen record will bring back.
 - a closed chat's entry in `.charter/app/chat-records/closed.json` whose chat ended 30 days or
-  more before, as the entry says (`chatrecords::sweep`), and every entry that does not hold
-  together (#6304).
+  more before, as the entry says (`chatrecords::sweep`), unless `home.json` beside it still names
+  that chat or cannot be read, and every entry that does not hold together (#6304).
 - a dispatched task's kept screen, `.charter/app/chat-screens/<ULID>.screen`, whose chat no
   dispatch record names, or last written 30 days or more before (`chatscreens::on_open`, #6214).
   It runs whatever the reopen record says, so a screen never outlives its record.
@@ -9084,7 +9084,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   id that is not a ULID, a time that is not one) is left out, and a file of another version,
   too large, a link or not a file reads as empty and is never written over. A write keeps the
   newest closes that fit in 2000 entries and 8 MiB, so purlis never writes one too large to
-  read.
+  read; a chat that [`home.json`](#appchat-recordshomejson--the-chats-the-projects-home-started)
+  still names goes last, as only its entry here says that it was closed.
 - **Status:** **internal** — **purlis only**. Written by the app as a chat closes for good:
   closed in the window, dropped at a launch's Start fresh, left out of a launch's put back
   (a task that had finished, or one that cannot carry on), or let go with *Forget this chat*
@@ -9099,7 +9100,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   project's root following no link, and asked what it is of the descriptor the read uses. Denied a sandboxed chat's reading and writing
   under every harness, as the dispatch records are. **Collected at the project's open**
   (`chatrecords::sweep`, from `retention::on_open`): an entry whose chat ended 30 days or more
-  before goes, and so does one whose end stands in the future: the app keeps an end no later
+  before goes, unless [`home.json`](#appchat-recordshomejson--the-chats-the-projects-home-started)
+  still names that chat or cannot be read, and so does one whose end stands in the future: the app keeps an end no later
   than its own clock's now, so such an end was written by a clock ahead of this one. A write killed before its rename leaves its temp file
   (`.purlis-generated.closed.json.<pid>.<tag>.tmp`) beside the file, and the sweep removes it.
 - **Tier:** Clone state — the card of a closed chat no dispatch started, and what its Reopen
@@ -9142,15 +9144,25 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `{"pid": <int>, "started": "<when the kernel says it started>", "boot": "<the boot>"}`, the last
   two where the system says them: a process that started at another time, or in another boot, is
   another one, given the number again. A chat with no `process` whose `home` is not there, or runs no
-  more, is not known by its program. A `sandbox` that is missing, or is another word, is not known: such a chat is never
-  started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
+  more, is not known by its program, until a home that settles what the last host left writes the
+  process that host noted. `conversation` is its harness's own id for the one it is in, `was_in` the
+  run it was last in, while a start of it again is under way, and `stopped` the run a person, a
+  hibernation or the kill switch stopped: a chat last in that run is not started again as its home
+  starts. A `sandbox` that is missing, or is another word, is not known: such a chat is never
+  started from its entry. **A purlis from before `conversation`, `was_in` and `stopped` that writes
+  the file again leaves them out**: a chat brought back then starts a new conversation where no
+  other record names its own, one whose next start was under way is not brought back, and one that
+  was stopped is. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
-  again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat
-  that cannot be kept is not started, nor one whose number is another chat's here. Read by a window
-  as it opens the project: a chat it names that still runs, by its number and run, and that
+  again once it did, as the chat moves to another conversation, and as it fails to start or is
+  closed, each by its `id` and `run`. A chat that ran before and fails to start again stays, as it
+  was. A chat that cannot be kept is not started, nor one whose number is another chat's here. Read
+  by the home as it starts, to start again the chats that were open, and by a window as it opens the
+  project: a chat it names that still runs, by its number and run, and that
   `app/reopen.json` does not name is taken back as it runs. No program it names is ended for having
-  no tab. One that `closed.json` holds under the same `id` and number was closed since: it is not
-  taken back, and ends. So does one a fresh start drops, in the run it dropped, whatever the two
+  no tab. One that `closed.json` holds under the same `id` and number was closed since, unless its
+  `run` began in a later second than that close: it is not
+  taken back, and ends, and the home takes it off as it starts, with those whose program never ran. So does one a fresh start drops, in the run it dropped, whatever the two
   files say. Where `closed.json` cannot be read, it is as where this file cannot. What is swept by
   age at the project's open spares the chats it names, and spares every chat's where it cannot be
   read. So does what settles the dispatches of chats that

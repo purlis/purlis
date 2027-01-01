@@ -18,7 +18,8 @@ use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal, StartProgram};
 
 use super::{
-    Held, HeldAt, Hosting, Peer, Saving, State, held_at, link_of, no_such_project, not_started,
+    Held, HeldAt, Hosting, Peer, Saving, State, Stopped, held_at, link_of, no_such_project,
+    not_started,
 };
 
 impl Held {
@@ -31,6 +32,10 @@ impl Held {
 
 /// How soon what could not be kept of a chat is written again, and the longest it waits after that.
 const WRITES_AGAIN_AFTER: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
+
+/// How many chats a home starts again at once: each is a harness and its sandbox coming up, and one
+/// that hangs leaves room for the others.
+const BACK_AT_ONCE: usize = 3;
 
 /// How often a host asks whether it is the home, or is a runner's now: nothing tells it that
 /// another version's host ended, or that this machine was paired.
@@ -139,14 +144,16 @@ impl Hosting {
         };
         for one in kept {
             match &one.stands {
-                HomeStands::Open => {
-                    if let Err(why) = self.hold_at_home(&one) {
-                        crate::say(&format!(
-                            "project {} at {} is not opened: {why}",
-                            one.project, one.path
-                        ));
-                    }
-                }
+                HomeStands::Open => match self.hold_at_home(&one) {
+                    Ok(()) => self.brings_its_chats_back(HeldAt {
+                        project: one.project.clone(),
+                        path: PathBuf::from(&one.path),
+                    }),
+                    Err(why) => crate::say(&format!(
+                        "project {} at {} is not opened: {why}",
+                        one.project, one.path
+                    )),
+                },
                 HomeStands::Asks { .. } => crate::say(&format!(
                     "project {} at {} is not opened: it must be approved first",
                     one.project, one.path
@@ -157,6 +164,71 @@ impl Hosting {
                 )),
             }
         }
+    }
+
+    /// **Starts the chats that were open at `at` again** (#10618), as this host starts or becomes the
+    /// home, a few at a time in their order: each under its id and number, decided as any start of
+    /// this home's own is. One that does not start is said, and holds up no other. A window that
+    /// holds the project puts its chats back itself, so from then on this starts no more.
+    fn brings_its_chats_back(&self, at: HeldAt) {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let host = Arc::downgrade(&self.inner);
+        runtime.spawn(async move {
+            let path = at.path.clone();
+            let Some(inner) = host.upgrade() else {
+                return;
+            };
+            let runs = Hosting { inner }.state().programs.keys().cloned().collect();
+            let asks = move || homes.come_back(&path, &runs);
+            let back = match tokio::task::spawn_blocking(asks).await {
+                Ok(Ok(back)) => back,
+                Ok(Err(why)) => {
+                    return crate::say(&format!(
+                        "no chat of project {} is started again: {why}",
+                        at.project
+                    ));
+                }
+                Err(_) => return,
+            };
+            let mut starting = tokio::task::JoinSet::new();
+            for chat in back {
+                if starting.len() >= BACK_AT_ONCE {
+                    starting.join_next().await;
+                }
+                // It ends with its host.
+                let Some(inner) = host.upgrade() else {
+                    return;
+                };
+                let hosting = Hosting { inner };
+                if !hosting.may_bring_back(&at, &chat) {
+                    continue;
+                }
+                let project = at.project.clone();
+                starting.spawn(async move {
+                    let number = chat.number;
+                    if let Err(why) = hosting.start_again(project, chat).await {
+                        crate::say(&format!("chat {number} is not started again: {}", why.why));
+                    }
+                });
+            }
+            starting.join_all().await;
+        });
+    }
+
+    /// Whether `chat` is this home's to start again at `at` now: no window holds the project, and
+    /// the chat does not run already.
+    fn may_bring_back(&self, at: &HeldAt, chat: &crate::ComesBack) -> bool {
+        let state = self.state();
+        let alone = state
+            .projects
+            .get(at)
+            .is_some_and(|held| held.home && held.links.is_empty());
+        alone && !state.programs.contains_key(&chat.id) && !is_taken(&state, at, chat.number)
     }
 
     /// Holds `one`, which may open, as its home, or says why it stays closed, which is kept for
@@ -492,6 +564,19 @@ impl Hosting {
         }
     }
 
+    /// What the last host `left` running, about to be settled as ended: where its project's home keeps
+    /// it with no process, the one it was noted as is written, so it is known to be over. It blocks.
+    pub(super) fn keeps_what_it_ran_as(&self, left: &crate::Started) {
+        if let Some(homes) = self.inner.homes.get()
+            && let Err(why) = homes.was_left(left)
+        {
+            crate::say(&format!(
+                "which process chat {} ran as is not kept: {why}",
+                left.program
+            ));
+        }
+    }
+
     async fn keeps_that_it_began(&self, one: Began) -> Result<(), Refusal> {
         self.of_its_numbers(move |homes| {
             homes.began(&one.path, &one.chat, one.run.as_deref(), one.process)
@@ -532,14 +617,35 @@ impl Hosting {
         });
     }
 
-    /// **What a close found is over**: its project's home keeps that run no more.
+    /// Keeps that run `run` of the chat `id` at `at` was `stopped`, so it is not started again as this
+    /// host next starts. A host's own end is no stop, and a close is over altogether
+    /// ([`Self::keeps_it_no_more`]). It blocks.
+    pub(super) fn keeps_that_it_was_stopped(
+        &self,
+        at: &HeldAt,
+        id: &str,
+        run: Option<&str>,
+        stopped: Option<Stopped>,
+    ) {
+        let by_an_act = matches!(
+            stopped,
+            Some(Stopped::Hibernated | Stopped::Operator | Stopped::Untold | Stopped::Killed)
+        );
+        if let (true, Some(homes), Some(run)) = (by_an_act, self.inner.homes.get(), run)
+            && let Err(why) = homes.stopped(&at.path, id, run)
+        {
+            crate::say(&format!(
+                "chat {id} was stopped, and that is not kept: {why}"
+            ));
+        }
+    }
+
+    /// **What a close found is over**: its project's home keeps that run no more, also where this
+    /// host is the home there no longer.
     pub(super) async fn keeps_it_no_more(&self, closed: ClosedRun) {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
             return;
         };
-        if !is_home_at(&self.state(), &closed.at) {
-            return;
-        }
         let _ = tokio::task::spawn_blocking(move || {
             let ClosedRun { at, chat, run } = closed;
             if let Err(why) = homes.is_over(&at.path, &chat, run.as_deref()) {
@@ -744,7 +850,7 @@ fn nothing_is_kept_of(hosting: &Hosting, at: &HeldAt, number: u32, start: &Start
     compose.did_not_start(&at.path, number, start);
     if let (Some(homes), Some(chat)) = (hosting.inner.homes.get(), &start.program)
         && start.launch.is_none()
-        && let Err(why) = homes.is_over(&at.path, chat, start.run.as_deref())
+        && let Err(why) = homes.did_not_start(&at.path, chat, start.run.as_deref())
     {
         crate::say(&format!(
             "chat {chat} did not start, and is still kept: {why}"
@@ -826,18 +932,20 @@ pub(super) fn place_for(
 /// one was dealt: a window deals a few of its own while a start of it waits on this host.
 pub(super) const MOST_AHEAD: u32 = 1000;
 
-/// Whether a start over a link of `scope` may be given the number it names, where `dealt` is the
+/// Whether a start may be given the number it names. A chat its home `comes_back` with has its own;
+/// for any other, whether one over a link of `scope` may, where `dealt` is the
 /// highest dealt here: a window's or its relay's, which deal the numbers of what they start, and
 /// one near those dealt.
 pub(super) fn may_name(
     number: Option<u32>,
     dealt: u32,
     scope: Option<Scope>,
+    comes_back: bool,
 ) -> Result<(), Refusal> {
     let Some(number) = number else {
         return Ok(());
     };
-    if !matches!(scope, Some(Scope::LocalUi | Scope::RemoteLink)) {
+    if !comes_back && !matches!(scope, Some(Scope::LocalUi | Scope::RemoteLink)) {
         return Err(not_started(
             "only purlis's window names a chat's number: start it with none, and its project's \
              home deals it one"
@@ -893,12 +1001,12 @@ mod tests {
     #[test]
     fn a_chats_number_is_named_by_a_window_or_its_relay_alone_and_near_the_last() {
         for scope in [Scope::LocalUi, Scope::RemoteLink] {
-            may_name(Some(1007), 7, Some(scope)).unwrap();
-            may_name(Some(1008), 7, Some(scope)).unwrap_err();
+            may_name(Some(1007), 7, Some(scope), false).unwrap();
+            may_name(Some(1008), 7, Some(scope), false).unwrap_err();
         }
         for scope in [Some(Scope::Terminal), Some(Scope::FleetMcp), None] {
-            may_name(Some(8), 7, scope).unwrap_err();
-            may_name(None, 7, scope).unwrap();
+            may_name(Some(8), 7, scope, false).unwrap_err();
+            may_name(None, 7, scope, false).unwrap();
         }
     }
 }
