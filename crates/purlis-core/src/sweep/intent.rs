@@ -132,6 +132,11 @@ pub fn marks_its_folder(lines: &[IntentLine], gone: impl Fn(&Place) -> bool) -> 
     }
 }
 
+/// The steps of a mark's lines.
+fn steps_in(lines: &[IntentLine]) -> Vec<Step> {
+    lines.iter().map(|line| line.step.clone()).collect()
+}
+
 /// A mark's last line that is a step: `forward_failed` is a count on the mark, not a step.
 pub(crate) fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
     lines
@@ -153,6 +158,18 @@ pub(crate) fn last_set_aside(lines: &[IntentLine]) -> Option<(&Place, &super::Se
         Step::SetAside { at, why, .. } => Some((at, why)),
         _ => None,
     })
+}
+
+/// Where a mark of these lines was set aside and why, where that is how it stands: its last step
+/// is `set_aside`, or `delete_asked` after it.
+fn stands_aside(lines: &[IntentLine]) -> Option<(&Place, &super::SetAsideWhy)> {
+    if !matches!(
+        last_step(lines)?.step.kind(),
+        StepKind::SetAside | StepKind::DeleteAsked
+    ) {
+        return None;
+    }
+    last_set_aside(lines)
 }
 
 /// **Whether a chat finds `folder` being removed** (R-106, D7.9): one `stat` of its open
@@ -189,13 +206,32 @@ pub fn marker_held_by(state: &Path, folder: &Folder) -> io::Result<Option<String
     StateRecords::at(state).marker_of(folder)
 }
 
-/// **Whether a mark expires now** (R-121, design §3.4, §3.6): its id's time more than
-/// `keep_for` before `now`, and the mark ended: its last step (a `forward_failed` aside) is
-/// `deleted` or `released`, or `set_aside` with its entry gone. A set-aside mark, and with it its
-/// kept manifest, never expires while its entry exists, at any age; nor does a mark still under
-/// way (a delete waiting on a full disk or a held lock), whose record the child still needs.
-/// R1.2's expiry asks this of each mark; an entry with no mark is never one, and stays for the
-/// person ([`super::trash::leftovers`]).
+/// **Whether mark `id` was minted more than `keep_for` before `now`**, by its id's own time.
+pub(super) fn older_than(
+    id: ulid::Ulid,
+    now: jiff::Timestamp,
+    keep_for: std::time::Duration,
+) -> bool {
+    i64::try_from(id.timestamp_ms())
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .is_some_and(|born| longer_ago(born, now, keep_for))
+}
+
+/// Whether `then` is more than `keep_for` before `now`.
+fn longer_ago(then: jiff::Timestamp, now: jiff::Timestamp, keep_for: std::time::Duration) -> bool {
+    jiff::SignedDuration::try_from(keep_for)
+        .is_ok_and(|keep_for| now.duration_since(then) > keep_for)
+}
+
+/// **Whether a mark expires now** (R-121, R-169, design §3.4, §3.6): it was minted and it ended
+/// more than `keep_for` before `now`. It ended where its last step (a `forward_failed` aside) is
+/// `deleted` or `released`, or `set_aside` with its entry gone, at the time that line says; a
+/// time that does not read is no end. A set-aside mark, and with it its kept manifest, never
+/// expires while its entry exists, at any age; nor does a mark still under way (a delete waiting
+/// on a full disk or a held lock), whose record the child still needs. [`super::expiry`] asks this
+/// of each mark; an entry with no mark is never one, and stays for the person
+/// ([`super::trash::leftovers`]).
 pub fn mark_expires(
     mark: ulid::Ulid,
     steps: &[Step],
@@ -203,28 +239,33 @@ pub fn mark_expires(
     now: jiff::Timestamp,
     keep_for: std::time::Duration,
 ) -> bool {
-    let Ok(born) = i64::try_from(mark.timestamp_ms()).map(jiff::Timestamp::from_millisecond) else {
-        return false;
-    };
-    let Ok(born) = born else {
-        return false;
-    };
-    let Ok(keep_for) = jiff::SignedDuration::try_from(keep_for) else {
-        return false;
-    };
-    if now.duration_since(born) <= keep_for {
-        return false;
-    }
-    match steps
+    older_than(mark, now, keep_for)
+        && ended_at(steps, entry_there)
+            .and_then(|ts| ts.parse().ok())
+            .is_some_and(|ended| longer_ago(ended, now, keep_for))
+}
+
+/// When a mark of `steps` ended, as its ending line says ([`mark_expires`]); `None` where it has
+/// not.
+fn ended_at(steps: &[Step], entry_there: bool) -> Option<&str> {
+    let last = steps
         .iter()
         .rev()
-        .find(|step| step.kind() != StepKind::ForwardFailed)
-        .map(Step::kind)
-    {
-        Some(StepKind::Deleted | StepKind::Released) => true,
-        Some(StepKind::SetAside) => !entry_there,
-        _ => false,
+        .find(|step| step.kind() != StepKind::ForwardFailed)?;
+    match last {
+        Step::Deleted { ts, .. } | Step::Released { ts, .. } => Some(ts),
+        Step::SetAside { ts, .. } if !entry_there => Some(ts),
+        _ => None,
     }
+}
+
+/// The marks and the locks `<state>/removing` names ([`StateRecords::named`]).
+#[derive(Debug, Default)]
+pub(super) struct Named {
+    /// The ids with a mark file.
+    pub marks: std::collections::BTreeSet<ulid::Ulid>,
+    /// The ids with a mark's lock.
+    pub locks: std::collections::BTreeSet<ulid::Ulid>,
 }
 
 /// **The intent records of one `<state>`** (see the module), and the real [`Records`].
@@ -653,16 +694,7 @@ impl StateRecords {
         let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
             return None;
         };
-        if !matches!(
-            last_step(lines)?.step.kind(),
-            StepKind::SetAside | StepKind::DeleteAsked
-        ) {
-            return None;
-        }
-        let (at, why) = last_set_aside(lines)?;
-        if self.gone(at) {
-            return None;
-        }
+        let (at, why) = stands_aside(lines).filter(|(at, _)| !self.gone(at))?;
         let path = self.place_below(at)?.display().to_string();
         Some(crate::reposmodel::SetAsideNotice {
             mark: id.to_string(),
@@ -745,7 +777,9 @@ impl StateRecords {
         place.below(self.root_of(place)?)
     }
 
-    /// Whether a set-aside place is gone; one that cannot be told is not.
+    /// Whether nothing is found at a set-aside place now: what a notice, a folder's row and the
+    /// open marker ask. One whose root is not there reads as gone too, so nothing purlis keeps is
+    /// deleted for it ([`StateRecords::surely_gone`]).
     fn gone(&self, place: &Place) -> bool {
         let Some(root) = self.root_of(place) else {
             return false;
@@ -756,6 +790,13 @@ impl StateRecords {
             place.open_held(root),
             Err(why) if why.kind() == io::ErrorKind::NotFound
         )
+    }
+
+    /// Whether a set-aside place is gone for certain ([`Place::surely_gone`]); one whose root these
+    /// records do not know is not.
+    fn surely_gone(&self, place: &Place) -> bool {
+        self.root_of(place)
+            .is_some_and(|root| place.surely_gone(root))
     }
 
     /// The marker's folder `<state>/removing/open/<ws>/<repo>`, held: made where `make`.
@@ -846,7 +887,7 @@ impl StateRecords {
 
     /// Mark `id`'s lock, tried: `None` where another holds it.
     fn lock(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
-        self.lock_named(&format!("{id}.lock"))
+        self.lock_named(&lock_file(id))
     }
 
     /// **Mark `id`'s lock, tried, by its id alone** (A4.1): what the deleting child takes before
@@ -909,62 +950,238 @@ impl StateRecords {
             .collect()
     }
 
-    /// **The files of `<state>/removing` that expire at `now`** (R-169, R-121, design §3.6), by
-    /// name: every file of each mark [`mark_expires`] says has expired, its record, its lock, its
-    /// kept manifest, and Restore's record and lock, which are kept while their mark is and go
-    /// with it. A mark's set-aside entry counts as there where its place is. Read only: R1.2's
-    /// expiry deletes them.
-    pub fn expired_files(
-        &self,
-        now: jiff::Timestamp,
-        keep_for: std::time::Duration,
-    ) -> io::Result<Vec<String>> {
-        let entries = match std::fs::read_dir(self.state.join("removing")) {
-            Ok(entries) => entries,
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(why) => return Err(why),
+    /// **The marks and the locks named in `<state>/removing`**, by their whole names as purlis
+    /// writes them; any other name there is passed by. Nothing is opened.
+    pub(super) fn named(&self) -> io::Result<Named> {
+        let mut named = Named::default();
+        let Some(dir) = self.removing(false)? else {
+            return Ok(named);
         };
-        let mut by_mark: std::collections::BTreeMap<ulid::Ulid, Vec<String>> =
-            std::collections::BTreeMap::new();
-        for entry in entries {
-            let entry = entry?;
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
+        for name in dir.names()? {
             let Some(id) = name
                 .split_once('.')
-                .and_then(|(id, _)| ulid::Ulid::from_string(id).ok())
+                .and_then(|(id, _)| id.parse::<ulid::Ulid>().ok())
             else {
                 continue;
             };
-            by_mark.entry(id).or_default().push(name);
-        }
-        let mut going = Vec::new();
-        for (id, names) in by_mark {
-            let Some(MarkFile::Lines(lines)) = self.read(id)? else {
-                continue;
-            };
-            let steps: Vec<Step> = lines.iter().map(|line| line.step.clone()).collect();
-            let entry_there = lines.iter().rev().find_map(|line| match &line.step {
-                Step::SetAside { at, .. } => Some(!self.gone(at)),
-                _ => None,
-            });
-            if mark_expires(id, &steps, entry_there.unwrap_or(false), now, keep_for) {
-                going.extend(names);
+            if name == mark_file(id) {
+                named.marks.insert(id);
+            } else if name == lock_file(id) {
+                named.locks.insert(id);
             }
         }
-        going.sort();
-        Ok(going)
+        Ok(named)
+    }
+
+    /// Whether a mark of these lines expires ([`mark_expires`]), its set-aside entry looked for
+    /// where its last `set_aside` says.
+    fn lines_expire(
+        &self,
+        id: ulid::Ulid,
+        lines: &[IntentLine],
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> bool {
+        mark_expires(id, &steps_in(lines), self.entry_there(lines), now, keep_for)
+    }
+
+    /// Whether the entry a mark of these lines was last set aside at is there, or may be.
+    fn entry_there(&self, lines: &[IntentLine]) -> bool {
+        last_set_aside(lines).is_some_and(|(at, _)| !self.surely_gone(at))
+    }
+
+    /// **Mark `id`'s files, deleted where it expired** (R-169, R-121): judged again under its lock
+    /// and Restore's, then its open marker, its kept manifest, Restore's record and lock, its own
+    /// record and last its lock, each by its name. Whether they went; a mark another holds, and one
+    /// that cannot be read, stay.
+    pub(super) fn expire_mark(
+        &self,
+        id: ulid::Ulid,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<bool> {
+        let expires = || -> io::Result<Option<Vec<IntentLine>>> {
+            Ok(match self.read(id)? {
+                Some(MarkFile::Lines(lines)) if self.lines_expire(id, &lines, now, keep_for) => {
+                    Some(lines)
+                }
+                _ => None,
+            })
+        };
+        // Judged once with no lock, so a mark that stays is never waited on or given a lock file.
+        if expires()?.is_none() {
+            return Ok(false);
+        }
+        let (Some(_held), Some(_restoring)) = (self.lock(id)?, self.lock_restore(id)?) else {
+            return Ok(false);
+        };
+        let Some(lines) = expires()? else {
+            return Ok(false);
+        };
+        if let Some(folder) = folder_of(&lines) {
+            self.set_marker(id, &folder, false)?;
+        }
+        super::trash::forget_manifest(&self.state, id)?;
+        // The record goes after all it names and before its lock: a pass cut short leaves a mark
+        // to judge again, or a lock with no mark, which expires by its own age.
+        self.delete_named(&[
+            restore_file(id),
+            restore_lock_file(id),
+            mark_file(id),
+            lock_file(id),
+        ])?;
+        Ok(true)
+    }
+
+    /// **The lock of `id`, which has no mark file, deleted** (R-169): taken first, so one held
+    /// stays. Whether it went.
+    pub(super) fn expire_lock(&self, id: ulid::Ulid) -> io::Result<bool> {
+        let Some(_held) = self.lock(id)? else {
+            return Ok(false);
+        };
+        if self.read(id)?.is_some() {
+            return Ok(false);
+        }
+        self.delete_named(&[lock_file(id)])?;
+        Ok(true)
+    }
+
+    /// Deletes the files `names` of `<state>/removing`, in order; one not there is passed by.
+    fn delete_named(&self, names: &[String]) -> io::Result<()> {
+        let Some(dir) = self.removing(false)? else {
+            return Ok(());
+        };
+        for name in names {
+            match self.volume.remove(&dir, name) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+                _ => {}
+            }
+        }
+        self.volume.sync_dir(&dir)
+    }
+
+    /// **`removing/open/` made again from the marks** (R-169, R-106), as [`recover`] makes it, but
+    /// ending no mark: each of `marks` that reads whole under its lock has its marker made, or removed
+    /// where it is no open removal ([`marks_its_folder`]). A marker of a mark that cannot be read,
+    /// or has no file, stays: `recover` settles the second. What could not be, each with why.
+    pub(super) fn rebuild_open(
+        &self,
+        marks: &std::collections::BTreeSet<ulid::Ulid>,
+    ) -> Vec<String> {
+        let one = |id: ulid::Ulid| -> io::Result<()> {
+            if let Some(MarkFile::Lines(_)) = self.read(id)?
+                && let Some(_held) = self.lock(id)?
+                && let Some(MarkFile::Lines(lines)) = self.read(id)?
+            {
+                self.mark_as(id, &lines)?;
+            }
+            Ok(())
+        };
+        marks
+            .iter()
+            .filter_map(|id| Some(format!("the open marker of {id}: {}", one(*id).err()?)))
+            .collect()
+    }
+
+    /// **`go`, where the hidden ref of removal `id` may be dropped** (R-166), with Restore's lock
+    /// held where the removal still has a mark, since Restore reads the ref. `None` where it may
+    /// not: a Restore is under way, the mark cannot be read, or the removal has not ended. One set
+    /// aside with its folder there, and one whose folder may yet be put back, may have its commits
+    /// nowhere else.
+    pub(super) fn while_its_ref_may_go<T>(
+        &self,
+        id: ulid::Ulid,
+        go: impl FnOnce() -> T,
+    ) -> io::Result<Option<T>> {
+        let _restoring = match self.read(id)? {
+            None => None,
+            Some(MarkFile::Unreadable(_)) => return Ok(None),
+            Some(MarkFile::Lines(lines)) => {
+                if ended_at(&steps_in(&lines), self.entry_there(&lines)).is_none() {
+                    return Ok(None);
+                }
+                let Some(held) = self.lock_restore(id)? else {
+                    return Ok(None);
+                };
+                Some(held)
+            }
+        };
+        Ok(Some(go()))
+    }
+
+    /// **`ws`'s Removed, with every removal set aside whose folder is still there** (R-584, design
+    /// §3.4, §3.6): [`super::removed::Removed::read`]'s entries, and one rebuilt from its mark for
+    /// each such removal whose line its month's file no longer gives, or is older than `keep_for`.
+    /// Each of them says where its folder is and why ([`super::removed::Entry::set_aside`]). No file
+    /// is written. A mark set aside before `removed` is not here: its folder's own row says so.
+    /// Where the marks cannot be read, [`super::removed::Read::files`] says it.
+    pub fn removed_of(
+        &self,
+        ws: &str,
+        now: jiff::Timestamp,
+        keep_for: std::time::Duration,
+    ) -> io::Result<super::removed::Read> {
+        let mut read = super::removed::Removed::at(&self.state).read(ws, now, keep_for)?;
+        let marks = match self.marks() {
+            Ok(marks) => marks,
+            Err(why) => {
+                read.files.push(super::removed::Unread {
+                    path: self.state.join(DIR),
+                    why: why.to_string(),
+                });
+                return Ok(read);
+            }
+        };
+        for (id, mark) in marks {
+            let MarkFile::Lines(lines) = mark else {
+                continue;
+            };
+            let Some(Step::Marked(marked)) = lines.first().map(|line| &line.step) else {
+                continue;
+            };
+            let removed = lines
+                .iter()
+                .any(|line| line.step.kind() == StepKind::Removed);
+            if marked.ws != ws || !removed {
+                continue;
+            }
+            let Some((at, why)) = stands_aside(&lines).filter(|(at, _)| !self.surely_gone(at))
+            else {
+                continue;
+            };
+            let Some(path) = self.place_below(at) else {
+                continue;
+            };
+            let note = Some(crate::reposmodel::SetAsideNote {
+                why: why.clone(),
+                path: path.display().to_string(),
+            });
+            if let Some(entry) = read.entries.iter_mut().find(|entry| entry.id == id) {
+                entry.set_aside = note;
+                continue;
+            }
+            let fate = lines
+                .iter()
+                .rev()
+                .find_map(|line| match &line.step {
+                    Step::Branch { fate, .. } => Some(fate.fate()),
+                    _ => None,
+                })
+                .unwrap_or(BranchFate::Kept);
+            let mut entry = super::removed::Entry::of(marked.removed_line(id, fate));
+            entry.set_aside = note;
+            read.entries.push(entry);
+        }
+        read.entries
+            .sort_by_key(|entry| std::cmp::Reverse(entry.id));
+        Ok(read)
     }
 
     /// **Restore's own lock on mark `id`** (R-173): `<state>/removing/<mark>.restore.lock`,
     /// tried; `None` where another Restore holds it. Never the mark's lock, so a deletion in
     /// flight and a Restore do not wait on each other.
     pub fn lock_restore(&self, id: ulid::Ulid) -> io::Result<Option<Held>> {
-        self.lock_named(&format!("{id}.restore.lock"))
+        self.lock_named(&restore_lock_file(id))
     }
 
     /// The lock file `name` of `<state>/removing`, tried: `None` where another holds it.
@@ -1246,6 +1463,16 @@ fn folder_of(lines: &[IntentLine]) -> Option<Folder> {
 
 fn mark_file(id: ulid::Ulid) -> String {
     format!("{id}.jsonl")
+}
+
+/// A mark's lock.
+fn lock_file(id: ulid::Ulid) -> String {
+    format!("{id}.lock")
+}
+
+/// Restore's own lock on a mark.
+fn restore_lock_file(id: ulid::Ulid) -> String {
+    format!("{id}.restore.lock")
 }
 
 /// The mark file `name` in `dir`, read: `None` where it is not there.
