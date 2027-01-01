@@ -1569,11 +1569,12 @@ fn asked_back(shared: &Shared) -> bool {
     }
 }
 
-/// This machine, as the log of what the window itself does names it: no chat.
+/// This machine, as the log of what the window itself does names it: no chat. Every recovery asks
+/// it, so a fenced (test) build that pinned no store of its own is named by its host alone.
 #[cfg(unix)]
 fn this_machine() -> Who {
     Who::here(
-        crate::machine::config_root_if_there().as_deref(),
+        crate::machine::config_root_a_start_may_change().as_deref(),
         None,
         None,
     )

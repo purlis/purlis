@@ -124,6 +124,8 @@ fn a_stop_after_the_checkout_with_an_ignored_file_since() {
     let fx = a_plane();
     let (id, _) = fx.removed("fix-a", How::Deleted, 1);
     cut_after(&fx, id, Point::Readded);
+    // The fixture's repository is made from no template, so it has no `info`.
+    std::fs::create_dir_all(fx.clone.join(".git/info")).unwrap();
     std::fs::write(fx.clone.join(".git/info/exclude"), "built\n").unwrap();
     let built = fx.place("fix-a").join("built");
     std::fs::write(&built, "since\n").unwrap();
