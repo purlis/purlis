@@ -39,8 +39,14 @@ import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
 import { carriedSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
 import { Choice, type RowIds } from "./components";
-import { useNotYet, type LiveSetting, type SettingsGroup } from "./groups";
+import { type LiveSetting, type SettingsGroup } from "./groups";
 import { linkedControl, linkToGroup, settingsPlace } from "./links";
+import {
+  FROM_THEIR_NEXT_CALL,
+  MERGE_LINEAGE_HELP,
+  mergeLineageSaid,
+  queuedSaid,
+} from "./mergeLineageSaid";
 
 /** The Policy group's address in Settings › Project. */
 export const POLICY = "project.policy";
@@ -410,34 +416,6 @@ function saysAnyStep(file: SettingsFile): boolean {
 }
 
 /**
- * **Where the key stands, in one sentence**: `written` is what the file on disk says, `state`
- * what `HEAD` says and what is in force. On is never said alone while something else holds the
- * merges it is for: what holds every merge first, then what narrows them.
- */
-function mergeLineageSaid(state: PolicyState, written: boolean): string {
-  if (written !== (state.merge_lineage !== "off"))
-    return "Written. It applies once the project is saved.";
-  if (state.merge_lineage === "off")
-    return "A chat merges only its own requests and those of tasks it started itself. To be asked before every merge, set `guards.merge` to `enforce`.";
-  if (state.merge_lineage === "waiting") return "Saved. Accept it below.";
-  if (state.locked.includes("guards.merge"))
-    return "On, but merges are held here: an administrator's lock enforces `guards.merge`.";
-  if (!state.merges_accepted)
-    return "On, but merges are held here: `guards.merge` is `enforce` in this project.";
-  if (state.lineage_locked)
-    return "On, but only a chat's own requests merge here: an administrator's lock denies `[policy] lineage`.";
-  if (!state.lineage_allowed)
-    return "On, but only a chat's own requests merge here: `[policy] lineage` is denied.";
-  return "On.";
-}
-
-/** What turning the key off leaves in the merge queue. */
-const queuedSaid = (count: number): string =>
-  count === 1
-    ? "1 request is already in a merge queue and will still merge."
-    : `${count} requests are already in a merge queue and will still merge.`;
-
-/**
  * The project's committed file and its policy, read together and again when either changes. What
  * is in force is what the window last held ({@link useHeldPolicy}), so an Accept pressed on this
  * page is said at once; the queue's count is this read's, since only it counts.
@@ -515,17 +493,14 @@ function useMergeLineage(plane: PlaneId) {
 /**
  * **Merges from further down** (`[merge_lineage]`, #10505): writes the key to the committed file
  * or takes it out, with no confirm, since off only tightens. It then waits for the project's
- * save and, to loosen, for the Accept under it on this page. Hidden until C2-03 opens the key's
- * gate in the core, which reads it as off meanwhile.
+ * save and, to loosen, for the Accept under it on this page.
  */
 function mergeLineageSetting(plane: PlaneId): LiveSetting {
   return {
     id: `${POLICY}.merge_lineage`,
     label: "Merges from further down",
     writes: "per control",
-    // The sentence on giving goes with D-04, which brings it.
-    help: "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it. Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI. Giving a branch arrives in a later build.",
-    useShown: useNotYet,
+    help: MERGE_LINEAGE_HELP,
     useControl: function useMergeLineageControl() {
       const { state, file, queued, trouble, turn } = useMergeLineage(plane);
       const readOnly = useReadOnlySaid();
@@ -552,7 +527,7 @@ function mergeLineageSetting(plane: PlaneId): LiveSetting {
               </p>
             )}
             {queued > 0 && <p>{queuedSaid(queued)}</p>}
-            <p>Chats already running follow from their next call.</p>
+            <p>{FROM_THEIR_NEXT_CALL}</p>
           </div>
         ),
       };

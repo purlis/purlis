@@ -368,19 +368,16 @@ fn from_the_top(root: &Path, worker: usize) -> Link {
     link_on(root, &id(0), &id(worker), &format!("task/work-{worker}"))
 }
 
-/// The committed key, accepted and the gate lifted for the test, in the project at `root`.
-struct WithTheKey {
-    _lifted: crate::enforcement::MergeLineageLifted,
-}
+/// The committed key, accepted for the test, in the project at `root`.
+struct WithTheKey;
 
 impl WithTheKey {
     fn at(root: &Path) -> Self {
-        let _lifted = crate::enforcement::lift_merge_lineage_gate();
         let key = "[merge_lineage]\nreach = \"any\"\n";
         std::fs::write(root.join(crate::plane::MANIFEST), key).unwrap();
         crate::enforcement::merge_lineage_accepted_on_this_thread(Some(root));
         assert!(crate::enforcement::merge_lineage_in_force(root));
-        Self { _lifted }
+        Self
     }
 }
 

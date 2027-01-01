@@ -309,7 +309,7 @@ export const OnlyTheAcceptForMergeLineageIsMissing: Story = {
     shown: {
       key_only: true,
       reason:
-        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step.",
+        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step. See Settings › Project › Policy.",
       pushed_here: false,
       owner: "`Fix the parser`",
       vouch: { said: "ready", chat: "`Verify request 12`" },

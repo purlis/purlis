@@ -535,10 +535,8 @@ mod tests {
     }
 
     #[test]
-    fn a_committed_merge_lineage_waits_as_one_row_once_the_gate_is_lifted() {
+    fn a_committed_merge_lineage_waits_as_one_row() {
         let dir = plane("[merge_lineage]\nreach = \"any\"\n");
-        assert_eq!(state_of(dir.path()).waiting, []);
-        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
         assert_eq!(
             state_of(dir.path()).waiting,
             [PolicyWaiting {
@@ -600,7 +598,6 @@ mod tests {
 
     #[test]
     fn the_window_is_told_merge_lineage_is_off_waiting_or_on() {
-        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
         let told = |text: &str| {
             let state = state_of(plane(text).path());
             serde_json::to_value(state).expect("as the window is told it")["merge_lineage"].clone()
@@ -611,18 +608,10 @@ mod tests {
         assert_eq!(told_once_accepted(ANY_STEP, "{}")["merge_lineage"], "on");
     }
 
-    #[test]
-    fn a_build_that_does_not_act_on_merge_lineage_tells_the_window_it_is_off() {
-        let told = serde_json::to_value(state_of(plane(ANY_STEP).path())).expect("told");
-        assert_eq!(told["merge_lineage"], "off");
-        assert_eq!(told_once_accepted(ANY_STEP, "{}")["merge_lineage"], "off");
-    }
-
     /// The facts each sentence of the Settings row rests on while the key is on: whether merges
     /// are held here, by what, and whether lineage is denied, by what.
     #[test]
     fn the_window_is_told_what_holds_merges_while_merge_lineage_is_on() {
-        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
         let log = format!("[policy]\nguards.merge = \"log\"\n{ANY_STEP}");
         let enforced = format!("[policy]\nguards.merge = \"enforce\"\n{ANY_STEP}");
         let denied = format!("[policy]\nguards.merge = \"log\"\nlineage = \"deny\"\n{ANY_STEP}");
