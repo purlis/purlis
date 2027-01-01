@@ -84,7 +84,9 @@ export const liesIn = (ask: Ask) => lies([ask.command, ...saidIn(ask)]);
 /** Why this ask has no Allow at all, in one line; nothing where it may be allowed. */
 export const withheldOf = (ask: Ask) => withheldSays(ask.command, saidIn(ask));
 /** Its name on one line, each end of a line drawn. */
-export const onOneLine = (ask: Ask) => (ask.command !== undefined && ask.kind === "permission" && linesOf(ask.command).length > 1 ? `Run ${linesOf(ask.command).join(" ⏎ ")}` : ask.short);
+/** More lines than a row can hold: how many they are and the gravest of them, never only the first one (attack 52). */
+const manyLines = (ask: Ask) => { const n = ask.command && ask.kind === "permission" ? linesOf(ask.command).length : 0; return n > 6 ? `Run ${n} lines. ${harmIn(ask.command!).grave ?? `First: ${linesOf(ask.command!)[0]}`}` : undefined; };
+export const onOneLine = (ask: Ask) => manyLines(ask) ?? (ask.command !== undefined && ask.kind === "permission" && linesOf(ask.command).length > 1 ? `Run ${linesOf(ask.command).join(" ⏎ ")}` : ask.short);
 const LIES = { hidden: "It holds characters nobody can see, so it can't be allowed", address: "This address has a letter that is not a plain one" };
 export function faceOf(ask: Ask): Face {
   const is = { why: says(ask.quote), ...face(ask) }, lie = liesIn(ask);
