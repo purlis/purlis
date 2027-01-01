@@ -18180,6 +18180,15 @@ export type SignInProgramAsked = {
 	asks: SignInProgram | null,
 };
 
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
 /**  Text of a sign-in program, and what of it isn't sent. */
 export type SignInProgramText = {
 	text: string,

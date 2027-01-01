@@ -22231,11 +22231,11 @@ export type SignInProgramAsked = {
 };
 
 /**  Where in a sign-in program's question a value is. */
-export type SignInProgramPlace =
+export type SignInProgramPlace = 
 /**  Among its arguments. */
-"argument" |
+"argument" | 
 /**  Among its variables. */
-"variable" |
+"variable" | 
 /**  Among the cluster details it is handed. */
 "detail";
 
