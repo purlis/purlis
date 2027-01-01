@@ -46,6 +46,13 @@ await part("stop", async ({ page, wait, fw, foot, under, row, is, fin, went }) =
   ok(/Not sent: you stopped it/.test(await under()) && await fw.locator("[data-send]").count() === 1 && /Take back/.test(await fw.locator("[data-main]").innerText()), "61.4 the waiting words say so, with Send and Take back", await under()); await page.locator('[data-view="chats"] [data-row]').first().focus(); await wait(5600); ok(await went() === before, "61.4 nothing goes by itself after a Stop", await fin());
   const merge = await page.evaluate((id) => window.whole.truth(id), ID); ok(merge.proof.warn && merge.doubt, "61.3 the work is in doubt, for Merge too", merge.proof); await fw.locator("[data-send]").click(); await page.waitForFunction((n) => (window.whole.get().fin["0:9102"].asks ?? []).length > n, before, { timeout: 4000 }).catch(() => undefined); ok(await went() === before + 1, "61.4 Send sends them", await fin());
 });
+await part("moment", async ({ page, wait, foot, under, is, fin, went }) => {
+  // The moment after Return: what is typed then is no part of what went, and no word is cut in two.
+  await foot.click(); await page.keyboard.type("Keep the old sum"); await page.keyboard.press("Enter"); for (const one of ", too") { await page.keyboard.type(one); await wait(50); } await wait(1500);
+  const asks = (await fin()).asks ?? [], left = await foot.inputValue(); ok(asks.at(-1) === "Keep the old sum" && left === ", too", "61.1 Return sends the words as they stood, and what is typed after it stays whole", [asks, left]);
+  await is("ended"); await foot.fill(""); await foot.fill("Once more"); await page.keyboard.press("Enter"); await is("working"); await wait(900); await foot.fill("And the docs"); const had = await went(); await page.keyboard.press("Enter"); await wait(40);
+  await page.evaluate((id) => window.whole.stopChat(id), ID); await wait(2600); ok(await went() === had && /Not sent: you stopped it/.test(await under()), "61.4 a Stop right after Return holds the words", [await fin(), await under()]);
+});
 await part("between", async ({ page, wait, foot, under, is, fin, went }) => {
   await is("working"); await foot.click(); await page.keyboard.type("And the docs"); await page.keyboard.press("Enter"); await page.waitForFunction((id) => window.whole.get().fin[id].held === true, ID);
   await page.evaluate((id) => { window.whole.set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], state: "ended", doing: "Finished just now" } } })); window.whole.stopChat(id); }, ID); await wait(1600); ok(await went() === 0 && /Not sent: you stopped it/.test(await under()), "61.4 a Stop in the moment between two turns holds them too", [await fin(), await under()]);

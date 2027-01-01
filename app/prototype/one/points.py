@@ -23,11 +23,13 @@ seen("still55", "55.1", "55.2", "55.3", "55.4", "55.5")
 seen("strata 1", "57.1"); seen("strata 2", "57.2"); seen("strata 3", "57.3")
 seen("day60", "60.3", "60.4", "60.5", "60.6", "60.7", "60.8", "60.9")
 seen("wait61", "61.1", "61.2", "61.4")
+seen("house", "238.1", "239.1")
 HALF = {
     "252.3": "built (8 px under the two addresses), no check", "37.5": "the steps of a slow push and Stop in Push's place", "38.7": "the files too large to keep, by name, in Versions and Go back",
     "45.3": "columns first, then the split, in one pass", "43.9": "the chat's letter over a pane", "F.12": "Undo under the control at text 24", "41.2": "one left edge for the words of the head",
     "50.2": "struck by 60.2: a remark's own key keeps it and sends nothing; Command-Return on the page still sends", "51.1": "\"Stopped in the middle\" is the headline and the row; the one order for all pages and its walk are missing",
     "52.7": "the kept draft is checked at a choice; \"Draft\" in the row and the first words in Write have no check", "60.1": "checked while chats are stopped (day60); no network, no program, no room and a runner that is gone have no check",
+    "238.2": "the new tab is drawn anew by another chat (new-tab.md); here only 60.1 is kept",
     "61.3": "headline, row, tick and doubt are checked (wait61); the words in the Merge question have no check", "63.1": "Repos and Explorer (held63), Chats, Log and Notices for new rows (hands); Search uses the part without a check, and a row that goes from Log or Notices goes at once",
 }
 NOT = ["47.8", "38.6", "45.6", "226.3", "40.15", "47.11", "226.1"] + [f"51.{n}" for n in range(2, 16)] + ["55.6", "55.7", "55.8"] + [f"56.{n}" for n in range(1, 12)] + [f"59.{n}" for n in range(1, 12)] + [f"61.{n}" for n in range(5, 13)] + [f"63.{n}" for n in range(2, 10)]
@@ -43,6 +45,8 @@ points = sorted([*S, *HALF, *NOT], key=order)
 assert len(points) == len(set(points)), [one for one in points if points.count(one) > 1]
 build = json.load(open(os.path.join(root, "one", "build.json")))["n"]
 lines = [f"Build {build}. One line for every taken point. Seen: its check passed on this build. Half: what is missing. Not yet: nothing is built, or nothing shows it.", ""] + [f"{one} {says(one)}" for one in points]
+lines += ["", "238.1 is the house, 239.1 the numbers of the three views of Asks. Other switches of views, and why they carry no number:",
+  "Changes / Terminal: two faces of one chat, nothing to count; the files stand beside it in the head.", "Since you looked / Everything: the line of files under it counts what is shown.", "Log and Notices have no switch of views."]
 lines += ["", "Counted under a newer number (points.md): " + ", ".join(NEWER) + "."]
 open(os.path.join(root, "ready", "points.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 kinds = [says(one).split(" ")[0] for one in points]

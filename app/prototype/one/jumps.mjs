@@ -25,7 +25,7 @@ await on(1440, 900, "", async (page, wait) => {
   await page.evaluate(() => window.whole.set((s) => ({ shut: { ...s.shut, left: true } }))); await wait(400);
   let run = film(page, chats); await page.evaluate(() => window.whole.set((s) => ({ shut: { ...s.shut, left: false } }))); let seen = await run;
   check("Chats shown again stands right at once", seen.length === 1, seen);
-  const [home, other] = await page.evaluate(() => [...document.querySelectorAll(".w-ws")].slice(0, 2).map((one) => one.innerText));
+  const [home, other] = await page.evaluate(() => [...document.querySelectorAll(".w-workspaces .w-ws")].slice(0, 2).map((one) => one.innerText));
   await page.locator(".w-ws", { hasText: other }).first().click(); await wait(700);
   run = film(page, chats); await page.locator(".w-ws", { hasText: home }).first().click(); seen = await run;
   check("a workspace come back to stands right at once", seen.length <= 2, seen);

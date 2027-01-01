@@ -119,7 +119,7 @@ export function FinishedWork({ id }: { id: string }) {
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
             : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
   // Beside the field, and never in the place of another button: what goes on never turns into what sends (47.7).
-  const sends: [string, () => void | Promise<void>] = fin.gone || t.discarded ? ["Start from this record", () => void again()] : ["Send", () => wait(SEEN).then(sendIt)];
+  const sends: [string, () => void | Promise<void>] = fin.gone || t.discarded ? ["Start from this record", () => void again()] : ["Send", /* The words are taken at the press: what is typed after it, or a Stop, finds them gone or waiting (61.1, 61.4). Only the look of it takes its time. */ t.plant === "late" ? () => wait(SEEN).then(sendIt) : () => { sendIt(); return wait(SEEN); }];
   // A second press within a double press goes nowhere: the button says something else by then.
   const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says !== "" && !sameSpot(says)) setNote("Not counted. It came just now. Press again."); else onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
   const hands = since ? files.length : t.many, unread = unreadSays(t), waits = notMerged(s);

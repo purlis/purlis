@@ -40,7 +40,7 @@ await on("places", 1440, 640, async (page, wait) => {
   await wait(400); const had = await scroll("chats", 150); await wait(400); ok(had > 100, "Chats can be scrolled, the chosen chat out of sight", had);
   await page.evaluate(() => window.whole.set((s) => ({ shut: { ...s.shut, left: true } }))); await wait(400); await page.evaluate(() => window.whole.set((s) => ({ shut: { ...s.shut, left: false } }))); await wait(500);
   ok(Math.abs(await scroll("chats", null) - had) <= 1, "Chats hidden and shown stands where it stood", [had, await scroll("chats", null)]);
-  const names = await page.evaluate(() => [...document.querySelectorAll(".w-ws")].slice(0, 2).map((one) => one.innerText)); for (const one of [names[1], names[0]]) { await page.locator(".w-ws", { hasText: one }).first().click(); await wait(700); }
+  const names = await page.evaluate(() => [...document.querySelectorAll(".w-workspaces .w-ws")].slice(0, 2).map((one) => one.innerText)); for (const one of [names[1], names[0]]) { await page.locator(".w-ws", { hasText: one }).first().click(); await wait(700); }
   ok(Math.abs(await scroll("chats", null) - had) <= 1, "another workspace and back: Chats stands where it stood", [had, await scroll("chats", null)]);
   const most = await scroll("asks", 9999); await wait(300); const memory = page.locator('[aria-label="Attention"]').getByRole("button", { name: /Memory/ }).first(); await memory.click(); await wait(600); await memory.click().catch(() => {}); await wait(600);
   ok(most > 20 && Math.abs(await scroll("asks", null) - most) <= 1, "Memory opened and closed: Asks stands where it stood", [most, await scroll("asks", null)]);
