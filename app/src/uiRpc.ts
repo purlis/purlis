@@ -21314,6 +21314,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
