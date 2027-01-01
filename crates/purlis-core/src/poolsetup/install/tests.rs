@@ -651,8 +651,8 @@ fn a_refused_run_is_said_by_what_it_was_for() {
     let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE), NO_KEY).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "the operator was applied, and it isn't running: kubectl couldn't see the operator start: \
-         timed out. Try again."
+        "the operator was applied, and whether it runs couldn't be read: kubectl couldn't see the \
+         operator start: timed out. Try again."
     );
 }
 
