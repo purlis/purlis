@@ -144,9 +144,6 @@ A server home starts **locked**.
 - **A device can tell the real server before it sends the seal's key.** The proof comes from outside
   the disk: a key in a TPM or a Secure Enclave, or a pin the person confirms on a device. The
   recovery code needs none, since it is typed in a shell on the server.
-- **A locked home gives one answer, whatever was asked:** *locked*. A device that may unlock is also
-  given what it needs to unlock, the server's proof included. A caller on the network with no paired
-  key gets no answer ([each answer](server-home-seal.md#what-a-locked-home-answers)).
 - **What a phone sees at a locked home:** at Read and answer, only *locked*. At Standard or Full, an
   unlock with Face ID and nothing else.
 - **A phone does not unlock an older home**, one that is behind what the phone remembers, as after a
@@ -241,7 +238,8 @@ over. Streaming a browser to a phone comes later.
   and the home's link key. The last three are in it only sealed.
 - **Outside the seal it carries** the seal's key wrapped to each full device and to the recovery
   code, with those devices' public unlocking keys, and the seal's id, generation, format's version,
-  signatures and handovers. It has no phone's copy. What opens a backup is a full device or the code,
+  signatures and handovers, each handover with the public device key of the device that ordered the
+  change, where one did. It has no phone's copy. What opens a backup is a full device or the code,
   and nothing in the file.
 - **A restored home starts locked**, and has no link key until it is unlocked. So its first unlock is
   by a full device over SSH, in a restore the person started there, or by the recovery code.

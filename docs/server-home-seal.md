@@ -981,8 +981,7 @@ there too:
 **After it, in the tickets that own them:** the stores and the unit (#10608), the device list (#10609),
 then the lock itself, its answers and its screens (#10610).
 
-**To settle before the build picks a form of pin:** whether [the pin](#the-server-proves-which-machine-it-is)
-is bound to the link or not.
+How [a pin](#the-server-proves-which-machine-it-is) is made and shown is the build ticket's.
 
 ## The ticket's criteria
 
