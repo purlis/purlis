@@ -10,7 +10,7 @@ import { emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, t
 import { askFor } from "../whole/dialogs";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
-import { keyTo } from "../notices/place";
+import { byPurlis, keyTo, PLANTED } from "../notices/place";
 import { stepText, usualText } from "../settings/two/text";
 
 const mac = /Mac/.test(navigator.platform);
@@ -216,10 +216,17 @@ const settles = (event: Event) => {
   if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== "Escape") return;
   const on = event.target;
   if (!(on instanceof Element) || on.closest(".one-bar") || !on.closest("button, a, input, textarea, [role]")) return;
+  // Pressed in an ask, in the list: the keyboard goes on to the next ask, or stays in the list. On a busy Mac it stands nowhere for a while.
+  const list = PLANTED ? null : on.closest('[data-view="asks"]'), ids = list ? $$("[data-ask]", list).map((one) => one.dataset.ask!) : [], at = ids.indexOf(on.closest<HTMLElement>("[data-ask]")?.dataset.ask ?? "");
+  const then = [...ids.slice(at + 1), ...ids.slice(0, at + 1).reverse()];
   setTimeout(() => {
     const s = get();
     if (s.dialog || s.way || s.palette || s.leaving || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
-    if (document.activeElement === null || document.activeElement === document.body) toTerminal();
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    const view = list && $('[data-view="asks"]');
+    if (view) return keyTo(() => then.map((id) => $(`[data-ask="${CSS.escape(id)}"]`, view)).find(Boolean) ?? $(".n-asks", view) ?? $("button", view));
+    byPurlis();
+    toTerminal();
   }, 360);
 };
 addEventListener("click", settles, true);

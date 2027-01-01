@@ -143,7 +143,7 @@ function Main() {
       if (word) return keyTo(() => word);
       const next = document.querySelector<HTMLElement>('[data-view="asks"] .n-asks [data-ask]');
       // The next ask itself, never one of its answers.
-      if (next) keyTo(() => next); else goBack(true);
+      if (next) keyTo(() => next); else goBack(true, true);
     }, 60); };
   }, [shown]);
   // The window under Settings takes no press and no key; its title bar and rail go on.

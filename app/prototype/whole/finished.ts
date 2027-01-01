@@ -106,7 +106,9 @@ export const mergeOf = (id: string): boolean => {
 export const aheadOf = (s: S) => Object.entries(s.fin).filter(([id, one]) => one.merged && !one.pushed && s.chats[id]?.project === s.project).length;
 export const mainWent = () => set((s) => ({ fin: Object.fromEntries(Object.entries(s.fin).map(([id, one]) => [id, one.merged ? { ...one, pushed: true } : one])) }));
 /** Its folder is gone, and what was in it that was not committed. */
-export const discardOf = (id: string) => putFin(id, { discarded: true, comments: [], words: "", clash: false, since: undefined, newer: undefined });
+export const discardOf = (id: string) => putFin(id, { discarded: true, clash: false, since: undefined, newer: undefined, ...(PLANT === "forgets" ? { comments: [], words: "" } : {}) });
+/** What the person wrote about a piece and has not sent: it stays with its chat, whatever goes. */
+export const keptSays = (s: S, id: string): string => { const fin = finOf(s, id), n = fin.comments.length, words = Boolean(fin.words?.trim()); return PLANT === "forgets" || (!n && !words) ? "" : `Your ${[n && some(n, "comment"), words && `${n ? "your " : ""}words`].filter(Boolean).join(" and ")} ${n === 1 && !words ? "stays" : "stay"} with the chat.`; };
 export const isFive = (id: string) => id in FIVE;
 const REFUND = textsOf([{ name: "refund.md" }]);
 export function hardToRead() { fiveFinished(true); openFinished(HARD); pickChat(HARD); }

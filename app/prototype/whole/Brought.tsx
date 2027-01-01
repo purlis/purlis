@@ -89,7 +89,7 @@ export function FinishedWork({ id }: { id: string }) {
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
-    : state === "send" && fin.gone ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => wait(SEEN).then(sendIt)]
+    : state === "send" && (fin.gone || t.discarded) ? ["Start from this record", again] : state === "send" ? [n ? `Send ${some(n, "comment")}` : "Send", () => wait(SEEN).then(sendIt)]
       : state === "asks" ? ["Open the ask", openAsk]
         // Never "Done, next" under the finger that opened the failure: that stands beside it, all the time.
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
@@ -111,7 +111,7 @@ export function FinishedWork({ id }: { id: string }) {
   // ---- Keys: a line, several, the file before and after
   const key = (event: KeyboardEvent) => {
     const on = event.target as HTMLElement;
-    if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (unsent && fin.gone) again(); else if (unsent) sendIt(); return; }
+    if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (unsent && (fin.gone || t.discarded)) again(); else if (unsent) sendIt(); return; }
     if (on.closest("textarea")) return;
     const lines = [...box.current!.querySelectorAll<HTMLElement>("[data-line]")], here = on.closest<HTMLElement>("[data-line]"), by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (by !== 0 && !event.metaKey && !event.ctrlKey) {
@@ -185,6 +185,7 @@ export function FinishedWork({ id }: { id: string }) {
         ) : t.lost.length > 0 ? <p className="fw-none">It had changed {t.lost.slice(0, 3).join(", ")}{t.lost.length > 3 && ` and ${t.lost.length - 3} more`}. purlis has no copy of them.</p>
           : t.undone ? <p className="fw-none">{t.proof.says.includes(" at ") ? "These changes are no longer in your folder. Versions has them." : "What it wrote is not in the folder now. Versions has it."}</p> : t.discarded ? <p className="fw-none">Its folder is gone. The branch and its commits stay.</p>
           : <p className="fw-none">What it found is in the terminal. <Button size="sm" variant="ghost" onPress={() => { putFin(id, { on: "terminal" }); toTerminal(); }}>Show the terminal</Button></p>}
+        {t.discarded && n > 0 && <ul className="fw-wrote" aria-label="What you wrote">{fin.comments.map((one) => <li key={one.id}><span>{one.file}</span> {one.says}</li>)}</ul>}
         {files.map((one) => {
           const is = !shut.includes(one.file);
           return (

@@ -250,9 +250,11 @@ export function keyTo(find: () => HTMLElement | null | undefined) {
 let fresh = 0;
 const FRONT = ".w-pane[data-front] .n-term textarea";
 /** `answered`: a press ended an ask, and the keyboard goes back by itself. */
-export function goBack(answered = false) {
+export function goBack(answered = false, toList = false) {
   // A second hand-back, such as a card that closes after its last answer, does not end it early.
-  if (answered) fresh = performance.now() + SIGHT;
+  if (answered) { fresh = performance.now() + SIGHT; byPurlis(); }
+  // After an answer in the list the keyboard stands in the list, also when none is left: never in a terminal.
+  if (answered && toList && !PLANTED) return keyTo(() => document.querySelector<HTMLElement>('[data-view="asks"] .n-asks') ?? document.querySelector<HTMLElement>('[data-view="asks"] button') ?? document.querySelector<HTMLElement>(".w-pane[data-front]"));
   // They typed in no terminal: then what is typed next is meant for none. The keyboard rests on the list.
   const terminal = last?.isConnected ? last.closest(".n-term") !== null : true;
   if (answered && terminal && !(typedIn?.isConnected && (typedIn === last || !last?.isConnected))) return keyTo(() => document.querySelector<HTMLElement>('[data-view="asks"] .n-asks') ?? document.querySelector<HTMLElement>(".w-pane[data-front]"));
@@ -262,6 +264,29 @@ export function goBack(answered = false) {
   if (document.querySelector(FRONT)) return keyTo(() => document.querySelector<HTMLElement>(FRONT));
   toTerminal();
 }
+/** The old rule, for one/orders.mjs: the keyboard falls into a terminal between two asks, and a Return is sent there. */
+export const PLANTED = new URLSearchParams(location.search).get("plant") === "fallsback";
+/** ONE RULE FOR WHAT purlis DOES WITH THE KEYBOARD: a terminal that got it by purlis, not by the person, sends nothing until the person has
+ *  pressed a key or the mouse in it after a pause. Letters are shown and not sent: words never go where nobody sent them. */
+let coming = 0, guard: { on: Element; since: number } | null = null;
+export const byPurlis = () => { coming = performance.now(); };
+addEventListener("focusin", (event) => {
+  const on = event.target as Element, here = on.closest(".n-term");
+  if (!here) { guard = null; return; }
+  if (coming > 0 && performance.now() - coming < 5000 && !PLANTED) guard = { on: here, since: performance.now() };
+  coming = 0;
+}, true);
+addEventListener("pointerdown", (event) => { coming = 0; if (guard?.on.contains(event.target as Node)) guard = null; }, true);
+addEventListener("keydown", (event) => {
+  if (!guard || !guard.on.contains(event.target as Node) || ["Shift", "Meta", "Control", "Alt"].includes(event.key)) return;
+  const paused = event.timeStamp - guard.since >= SIGHT;
+  if (paused) guard = null;
+  if (event.key !== "Enter" || event.isComposing || event.metaKey) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!event.repeat) tellAt("Not sent. The keyboard came to this chat by itself. Press Return again to send", event.target as Element);
+}, true);
+
 let dropping = false;
 addEventListener("keydown", (event) => {
   const first = fresh > 0 && event.timeStamp < fresh;

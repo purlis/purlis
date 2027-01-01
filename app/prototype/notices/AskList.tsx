@@ -11,7 +11,7 @@ import { Mark } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { PROJECTS } from "../world";
 import { backIn, goAsks, openChat, toTerminal, waitingAway, wsOf } from "../whole/store";
-import { Dot, placeOf } from "../whole/place";
+import { placeOf } from "../whole/place";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { Busy, usePhase, useSign } from "./Act";
 import { AskCard } from "./Ask";
@@ -163,7 +163,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     // Answered, by key or pointer: on to the next ask itself, never to one of its answers.
     const to = [...next.slice(at + 1), ...next.slice(0, Math.max(0, at)).reverse()].find((one) => !one.gone && !twice(one.ask));
     if (to) keyTo(() => box.current?.querySelector<HTMLElement>(`[data-ask="${idOf(to)}"]`));
-    else goBack(true);
+    else goBack(true, from === "asks");
   });
   // The last answer hands the keyboard back as it is pressed, so what is typed right after it is the
   // terminal's from its first letter. What can be stopped keeps it, for Stop.
@@ -175,7 +175,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     handed.current = work.since;
     if (work.stop || next.some((one) => !one.gone && idOf(one) !== id)) return;
     focused.current = null;
-    goBack(true);
+    goBack(true, from === "asks");
   });
 
   // ---- What is out of sight
@@ -292,7 +292,7 @@ function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: str
       <span><b>{answered ? <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
       {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
       {who !== undefined && refused(gone!) && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
-      {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={() => { hold(); dismiss(ask.id); goBack(true); }} />}
+      {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={(event) => { const inList = event.target.closest('[data-view="asks"]') !== null; hold(); dismiss(ask.id); goBack(true, inList); }} />}
     </div>
   );
 }
@@ -310,8 +310,7 @@ function Row({ ask, twins, work, trouble, open, here }: { ask: Ask; twins?: bool
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first">{alike && `${chat!.name}: `}{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
-        {!here && chat && (placeOf(s, chat) || q().scope === "project") && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
-        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
+        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second n-row-who"><span>{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>{!here && chat && placeOf(s, chat) && <span className="n-row-ws">in {chat.ws}</span>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ask.late ? "Timed out" : waited(ask.since)}</span>
     </button>

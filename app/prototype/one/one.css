@@ -1217,3 +1217,10 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .fw-table :is(tr, td)[data-is="new"] { background: color-mix(in srgb, var(--terminal-ansi-green) 22%, transparent); }
 .fw-table del { color: var(--text-secondary); } .fw-table ins { text-decoration: none; font-weight: var(--w6); }
 .w-window .fw .pg-file > h3 > button:disabled { background: none !important; color: inherit; opacity: 1; cursor: default; } .fw .pg-file > h3 > button:disabled > svg { visibility: hidden; }
+/* What was written about a piece whose folder is gone: it stands here until it is sent on. */
+.fw-wrote { margin: 0; padding: 0 var(--d16) var(--d12) 39px; list-style: none; font-size: var(--t13); line-height: var(--l20); }
+.fw-wrote span { color: var(--text-secondary); margin-inline-end: var(--d8); }
+/* Where a chat that asks works stands on its own line, and only when that is not the workspace in front: a card is as high with it as without. */
+.n-asker-ws, .n-row-ws { flex: none; max-inline-size: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-quiet, var(--text-muted)); }
+.w-window .n-row .n-row-who { display: flex; gap: var(--d4); }
+.n-row-who > span:first-child { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

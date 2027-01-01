@@ -53,7 +53,7 @@ html[data-own-theme] .sf-settings[data-v="c"] { --front: var(--surface-overlay);
 .r2-changed[data-focus-visible] { outline: none !important; }
 .r2-changed[data-focus-visible] > span:last-child { outline: 2px solid var(--focus-ring); outline-offset: 0; }
 /* ---- What stands in the column ---- */
-.r2-pair { display: flex; align-items: center; gap: var(--d8); min-block-size: var(--h28); white-space: nowrap; }
+.r2-pair { display: flex; align-items: baseline; gap: var(--d8); min-block-size: var(--h28); white-space: nowrap; }
 .r2-pair > .sf-said { flex: 0 1 auto; }
 .sf-said { gap: var(--d8); }
 .sf-said > svg, .r2-force > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); color: var(--calm-grey); }

@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
-import { aheadOf, cannotMerge, doubtsOf, looseSays, pieceOn, truthOf } from "../whole/finished";
+import { aheadOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from "./loss";
@@ -101,7 +101,7 @@ export function real(one: Modal, of: Of): Modal {
       lines: [
         ...(n && is.t?.plant !== "loose" ? [looseSays({ loose: is.loose }, "goes for good")] : []),
         ...(is.chat && ["working", "needs"].includes(is.chat.state) ? [`${nameOf(is.chat)} works in it now.`] : []),
-        `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...unreadSays(has), ...(isNothing(has) ? ["Nothing in it is lost."] : [])],
+        `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...(is.chat && keptSays(s, is.chat.id) ? [keptSays(s, is.chat.id)] : []), ...unreadSays(has), ...(isNothing(has) ? ["Nothing in it is lost."] : [])],
       lists: lossLists(has, n > 3 ? [] : ["loose"]), also: undefined,
     };
   }

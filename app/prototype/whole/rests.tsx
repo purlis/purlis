@@ -13,7 +13,7 @@ import type { Terminal } from "@xterm/xterm";
 import { Shape } from "../calm/Shape";
 import { Working } from "../calm/Working";
 import { Button } from "../../src/ui/button/Button";
-import { tell } from "../notices/place";
+import { byPurlis, tell } from "../notices/place";
 import { marked, put as putAsks, q, withdraw } from "../notices/queue";
 import { terms } from "../notices/Term";
 import { answer, dim, sendTo, typeTo } from "../notices/told";
@@ -61,7 +61,7 @@ function goOn(id: string, how: How, ms = 2200) {
     if (!send) { answer(id, dim("Back on the same conversation. The turn it was in did not finish.")); set((s) => (s.chats[id]?.state === "idle" ? { chats: { ...s.chats, [id]: { ...s.chats[id], doing: BACK } } } : {})); marked(id); }
     putAsks((was) => ({ said: back, ended: was.ended.map((one) => (one.ask.kind === "stopped" && one.ask.chat === id && one.how === "answered" && !one.lasts && one.says === one.ask.yes?.done ? { ...one, says: back } : one)) }));
     const on = document.activeElement;
-    if (frontOf(get()) === id && (here || on === null || on === document.body)) toTerminal();
+    if (frontOf(get()) === id && (here || on === null || on === document.body)) { byPurlis(); toTerminal(); }
   }, ms));
 }
 /** Resume in the ask is Resume in the pane: one event, one act. */

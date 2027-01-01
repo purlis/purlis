@@ -223,7 +223,7 @@ function PoolList() {
   const one = useOneAtATime();
   return (
     <List aria-label="Your pools" className="r2-pools">
-      {POOLS.filter((pool) => !s.removed.includes(pool.name)).map((pool) => {
+      {POOLS.filter((pool) => !s.removed.includes(pool.name) || (!one && s.pool === pool.name)).map((pool) => {
         const need = needOf(s, pool);
         return (
           <ListRow key={pool.name} id={pool.name} data-two="" textValue={`${pool.name}, ${need.says}`} current={!one && s.pool === pool.name ? "true" : undefined} onAction={() => { put({ pool: pool.name, tab: "overview", inPool: true }); if (one) lost(); }}>

@@ -12,7 +12,7 @@ import { Icon, useAll } from "../whole/ui";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall, riskOf } from "./face";
-import { byKey, goBack, hold, keyTo, STEP } from "./place";
+import { byKey, byPurlis, goBack, hold, keyTo, STEP } from "./place";
 import { plain, raw } from "./raw";
 import { inWindow, keyOf, missingSays, useSeen, type Missing } from "./sight";
 export { raw };
@@ -350,7 +350,7 @@ export function Changes({ ask }: { ask: Ask }) {
   const push = ask.kind === "push";
   const straight = ask.brief !== undefined || (push && switches.flow === "b");
   const fresh = all.fresh[ask.id];
-  const leave = () => { put({ shows: null }); keyTo(() => document.querySelector<HTMLElement>(`[data-ask="${ask.id}"]`)); setTimeout(() => { if (document.activeElement === document.body) goBack(); }, 200); };
+  const leave = () => { put({ shows: null }); keyTo(() => document.querySelector<HTMLElement>(`[data-ask="${ask.id}"]`)); setTimeout(() => { if (document.activeElement === document.body) { byPurlis(); goBack(); } }, 200); };
   useEffect(() => { scroll.current?.focus(); }, []);
   const yes = ask.yes!;
   const files = ask.files ?? [];
