@@ -229,16 +229,17 @@ impl Hear for Channels {
     }
 }
 
-/// The chat that may start one, the one being stopped, and the one whose stop begins as its start is
-/// under way.
+/// The chat that may start one, the one being stopped, the one whose stop begins as its start is under
+/// way, and the one whose project a window takes meanwhile, before it told the home of it.
 const MAY_START: u32 = 3;
 const STOPPED: u32 = 4;
 const STOPPED_MEANWHILE: u32 = 5;
+const NOT_KNOWN_MEANWHILE: u32 = 6;
 
 struct OneChannel {
     /// Counted while it lives.
     _open: Arc<()>,
-    /// Whether [`STOPPED_MEANWHILE`] was asked of already.
+    /// Whether [`NOT_KNOWN_MEANWHILE`] was asked of already.
     asked: AtomicBool,
 }
 
@@ -255,11 +256,15 @@ impl Channel for OneChannel {
     fn replied(&self, _: u64, _: Value) {}
     fn starts_nothing(&self, number: u32) -> Option<String> {
         let stopped = match number {
-            MAY_START => false,
-            STOPPED_MEANWHILE => self.asked.swap(true, Ordering::SeqCst),
+            MAY_START | STOPPED_MEANWHILE => false,
+            NOT_KNOWN_MEANWHILE => self.asked.swap(true, Ordering::SeqCst),
             _ => true,
         };
         stopped.then(|| "it is being stopped".to_owned())
+    }
+    fn started_for(&self, asker: u32, _: u32, program: &str) -> Option<String> {
+        assert!(!program.is_empty());
+        (asker == STOPPED_MEANWHILE).then(|| "it is being stopped".to_owned())
     }
 }
 
@@ -1226,6 +1231,22 @@ async fn a_home_starts_no_chat_for_one_that_is_being_stopped() {
 
     starts(MAY_START).await.expect("a chat nobody stops may");
     assert_eq!(kept(), 1);
+}
+
+/// #2226: a window that takes the project as a home starts a chat has not told it of the chat that asks.
+/// That is no stop of it, so what was started stays.
+#[tokio::test]
+async fn a_chat_a_home_started_stays_where_a_window_took_the_project_meanwhile() {
+    let home = a_home().started_with_its_project();
+
+    let started = home
+        .hosting
+        .start_as_home(a_named_chat(), Some(NOT_KNOWN_MEANWHILE))
+        .await;
+
+    assert!(started.is_ok(), "{started:?}");
+    let device = home.linked().await;
+    assert_eq!(device.list().await.unwrap().len(), 1);
 }
 
 fn a_named_chat() -> NamedChat {

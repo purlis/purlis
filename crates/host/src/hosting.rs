@@ -1503,11 +1503,34 @@ enum OpenedBy {
 /// Whether chat `asker` may start a chat, by what its project's channel knows of it
 /// ([`Channel::starts_nothing`]), asked off the runtime as it may wait.
 async fn may_start(channel: Option<Arc<dyn Channel>>, asker: u32) -> Result<(), Refusal> {
-    let refuses = tokio::task::spawn_blocking(move || match channel {
+    unless_refused(move || match channel {
         Some(channel) => channel.starts_nothing(asker),
         None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
-    });
-    match refuses.await {
+    })
+    .await
+}
+
+/// Whether `program`, chat `number`, which this host started for chat `asker`, goes on, by what the
+/// project's channel knows of that one now ([`Channel::started_for`]).
+async fn started_for(
+    channel: Option<Arc<dyn Channel>>,
+    asker: u32,
+    number: u32,
+    program: String,
+) -> Result<(), Refusal> {
+    unless_refused(move || match channel {
+        Some(channel) => channel.started_for(asker, number, &program),
+        None => Some(crate::NOT_KNOWN_TO_START.to_owned()),
+    })
+    .await
+}
+
+/// Nothing, or the refusal of a start in the words `refuses` answers, asked off the runtime. One that
+/// could not be asked refuses.
+async fn unless_refused(
+    refuses: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Result<(), Refusal> {
+    match tokio::task::spawn_blocking(refuses).await {
         Ok(None) => Ok(()),
         Ok(Some(why)) => Err(not_started(why)),
         Err(why) => Err(not_started(why.to_string())),
@@ -3458,14 +3481,23 @@ impl Hosting {
         let channel = self.channel(&at);
         may_start(channel.clone(), asker).await?;
         let started = self.start(chat.start(), None).await?;
-        // A stop of it that began while this one started: what it started does not outlive it. One that
-        // begins from here on finds this one listed.
-        if let Err(why) = may_start(channel, asker).await {
-            if let Answer::ProgramStarted { program, .. } = &started {
-                let closed = self.close(program)?;
-                // Nor does this home start it again as it next starts.
-                self.keeps_it_no_more(closed).await;
-            }
+        let Answer::ProgramStarted {
+            program, number, ..
+        } = &started
+        else {
+            return Ok(started);
+        };
+        // A stop of the chat that asks which began while this one started ends this one: nothing it
+        // started outlives it. From here on, what stops that chat knows of this one. One with no number
+        // could not be known to it, and ends.
+        let goes_on = match number {
+            Some(number) => started_for(channel, asker, *number, program.clone()).await,
+            None => Err(not_started(crate::NOT_KNOWN_TO_START.to_owned())),
+        };
+        if let Err(why) = goes_on {
+            let closed = self.close(program)?;
+            // Nor does this home start it again as it next starts.
+            self.keeps_it_no_more(closed).await;
             return Err(why);
         }
         Ok(started)

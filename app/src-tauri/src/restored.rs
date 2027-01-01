@@ -579,34 +579,15 @@ pub(crate) fn refuse_twice(
     persona: Option<&str>,
     brief: &str,
 ) -> Result<(), String> {
-    let (Some(id), Some(run)) = (
-        asking.identity.id.as_deref(),
-        asking.identity.run.as_deref(),
-    ) else {
-        return Ok(());
+    let open = |id: Option<&str>| {
+        let mut open = held.chats().open_now().into_iter();
+        open.find(|one| {
+            let at = held.chats().chat_at(one.session).and_then(|at| at.id);
+            at.as_deref() == id
+        })
+        .map(|one| one.session)
     };
-    let me = ChatRef {
-        chat: asker,
-        id: Some(id.to_owned()),
-        ..ChatRef::default()
-    };
-    let restored =
-        dispatchrestart::made_before_its_run(dispatchrecord::list(held.root()), &me, run);
-    let Some(before) = dispatchrestart::dispatched_before(&restored, persona, brief) else {
-        return Ok(());
-    };
-    // By its number now: a task brought back keeps its id, and its number is its own.
-    let number = held.chats().open_now().into_iter().find(|one| {
-        held.chats().chat_at(one.session).and_then(|at| at.id) == before.worker.chat.id
-    });
-    match number {
-        Some(open) => Err(dispatchrestart::not_again(
-            before.task.as_deref().unwrap_or(&before.worker.chat.name),
-            open.session,
-        )),
-        // Its chat is not open: nothing of it is at work, and a new task is a new task.
-        None => Ok(()),
-    }
+    dispatchrestart::refuse_twice(held.root(), asker, &asking.identity, persona, brief, &open)
 }
 
 /// **The session record chat `chat` wrote**, by its project-relative path: the one the app noted
