@@ -109,6 +109,14 @@ export function DeleteWorkspace({
         },
       }}
     >
+      {/* **What git found, said as it lands** (#11105): it comes after the question opened, and a
+          description that changes then is not announced. A refusal's own list is said by its alert. */}
+      <span aria-live="polite" className="sr-only">
+        {refusal === undefined &&
+          risky.length > 0 &&
+          `What purlis would discard: ${risky.map((risk) => risk.said).join("; ")}`}
+      </span>
+
       {/* The three lines below are **about the preview**, so they stop being drawn the moment
           there has been an attempt: after one, what is on screen is the core's own reading and a
           sentence about how the guess was taken is noise at best and a contradiction at worst —

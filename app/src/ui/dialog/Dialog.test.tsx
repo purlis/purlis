@@ -1102,11 +1102,24 @@ describe.each([
     expect(walk()).toEqual(['button "Delete"', 'button "Cancel"']);
   });
 
-  it("answers nothing with Return on its body, though Return in a field is its main action", async () => {
-    layOut(isTheBody);
+  it("answers nothing with Return on its body or a box in it, though Return in a field is its main action", async () => {
+    layOut((element) => isTheBody(element) || element.dataset.testid === "box");
     const answered = vi.fn();
-    render(asked({ onClose: answered, main: { children: "Delete", onPress: answered } }));
+    render(
+      asked({
+        onClose: answered,
+        main: { children: "Delete", onPress: answered },
+        children: (
+          <ScrollBox aria-label="What goes" data-testid="box">
+            Many lines
+          </ScrollBox>
+        ),
+      }),
+    );
     await waitFor(() => expect(cancel()).toHaveFocus());
+    pressTab(true);
+    expect(said(document.activeElement as Element)).toBe('group "What goes"');
+    await userEvent.keyboard("{Enter}");
     pressTab(true);
     expect(said(document.activeElement as Element)).toBe('group "Delete workspace writing?"');
     await userEvent.keyboard("{Enter}");

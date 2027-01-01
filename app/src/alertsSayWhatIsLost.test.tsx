@@ -35,15 +35,21 @@ const described = (words: string) =>
 describe("an alert's description", () => {
   it("names the work a deleted workspace would discard", () => {
     const said = "svc: 2 unpushed commits";
-    render(
+    const asked = (atRisk?: { what: string; said: string }[]) => (
       <DeleteWorkspace
         workspace="alpha"
-        atRisk={[{ what: "svc", said }]}
+        atRisk={atRisk}
         deleting={false}
         onDelete={none}
         onCancel={none}
-      />,
+      />
     );
+    // Git answers after the question opened: a live line that was there already says it.
+    const { rerender } = render(asked());
+    const live = screen.getByRole("alertdialog").querySelector('[data-part="body"] [aria-live]');
+    expect(live).toBeEmptyDOMElement();
+    rerender(asked([{ what: "svc", said }]));
+    expect(live).toHaveTextContent(`What purlis would discard: ${said}`);
     described(said);
   });
 

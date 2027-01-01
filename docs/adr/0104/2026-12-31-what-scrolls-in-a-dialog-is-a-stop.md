@@ -12,7 +12,8 @@ that fits is no stop.
 **A box inside a dialog that scrolls by itself is a `ScrollBox`** (`app/src/ui/dialog/ScrollBox.tsx`),
 which is a stop by the same rule, named for what it holds. A `List`, a `Table` and a field scroll by
 keys of their own and need none. It is a component and not a search of the dialog for what scrolls,
-because only the screen knows what to call it.
+because only the screen knows what to call it. It draws nothing of its own, so it has no parts for a
+theme: its height, and that it scrolls, are the screen's class, as they were.
 
 **A dialog never opens on such a stop.** What has the keyboard as it opens is what had it before:
 its first field, else the first thing in it that does something; an alert's safe answer. Return on
