@@ -41,6 +41,8 @@ mod clearing;
 #[cfg(unix)]
 mod deleting;
 mod each_open_and_timer_trigger_yields_its_scope_delay_and_forge;
+#[cfg(unix)]
+pub(crate) mod expiry;
 mod fetching_the_base_moves_origin_s_branches;
 mod five_triggers_during_a_run_yield_one_follow_up_with_the_joined_scope_and_the_first_trigger;
 mod forge_data_cannot_finish_a_folder;
