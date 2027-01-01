@@ -4,6 +4,7 @@
 //! F3 (#8165): what the Repos view says of a removal (R-163, R-164).
 
 use super::*;
+use crate::reposmodel::SetAsideNote;
 use crate::sweep::{BranchFate, ClearedBecause, LastCommit, RemovedWhy};
 
 /// A removal for `why`, its branch `fate`, with nothing known of its size.
