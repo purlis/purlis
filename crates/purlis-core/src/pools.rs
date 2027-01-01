@@ -2181,8 +2181,17 @@ fn newer_goes_first(config_root: &Path, kept: &Kept, to: &Kept) -> Result<Option
         .iter()
         .rev()
         .take_while(|one| one.name() != kept.name())
-        .filter(|one| one.pool() == kept.pool())
-        .find(|one| one.held || !carried.contains_key(&carried_between(config_root, one, to)));
+        .filter(|one| one.pool() == kept.pool() || broken('b'))
+        .find(|one| {
+            let was_carried = carried.contains_key(&carried_between(config_root, one, to));
+            if broken('c') {
+                !one.held && !was_carried
+            } else if broken('h') {
+                !was_carried
+            } else {
+                broken('d') || one.held || !was_carried
+            }
+        });
     Ok(newer.map(|newer| {
         let next = if newer.held {
             "bring them back or discard them in Devices first"
@@ -2295,7 +2304,7 @@ pub fn carry_conversations(
     // One held is not read by this: its copy finds what it holds.
     if !look_in_its_home(config_root, docker, name, false)? {
         // One that runs may have a chat yet to write its first turn.
-        if still.is_some() {
+        if still.is_some() || broken('f') {
             carried_homes().insert(carried_at, still);
         }
         return Ok(Carry::All { found: 0 });
@@ -2372,7 +2381,11 @@ pub fn carry_conversations(
             found: copied.found,
         });
     }
-    carried_homes().remove(&carried_at);
+    if broken('e') {
+        carried_homes().insert(carried_at, still);
+    } else {
+        carried_homes().remove(&carried_at);
+    }
     if how.hold && !now.held {
         runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     }
@@ -2655,7 +2668,9 @@ pub fn bring_back(
             to.made.runner.user().spelled()
         )));
     }
-    if let Some(why) = newer_goes_first(config_root, &kept, &to)? {
+    if let Some(why) = newer_goes_first(config_root, &kept, &to)?
+        && !broken('a')
+    {
         return Err(Refused::Other(why));
     }
     let gone = docker
@@ -4510,3 +4525,23 @@ fn claim_released(
 pub mod clearing;
 #[cfg(test)]
 mod tests;
+
+/// DO NOT MERGE: whether rule `which` is broken now. Each test named here meets one break alone;
+/// `PURLIS_BREAK` breaks one for every test instead.
+fn broken(which: char) -> bool {
+    if let Ok(one) = std::env::var("PURLIS_BREAK") {
+        return one == which.to_string();
+    }
+    let test = match which {
+        'a' => "bringing_back_from_an_earlier_runner_waits_for_a_newer_ones_later_turns",
+        'b' => "bringing_back_waits_for_no_runner_of_another_pool",
+        'c' => "a_press_refused_for_a_newer_runner_says_what_to_do_with_that_one",
+        'd' => "a_newer_runner_whose_conversations_are_carried_blocks_no_press_and_no_look",
+        'e' => "a_newer_runner_carried_once_goes_first_again_when_held_or_when_some_is_left",
+        'f' => "a_newer_runner_that_runs_with_an_empty_home_is_not_taken_as_carried",
+        _ => return false,
+    };
+    std::thread::current()
+        .name()
+        .is_some_and(|name| name.ends_with(test))
+}
