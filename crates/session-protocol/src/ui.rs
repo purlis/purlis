@@ -1739,6 +1739,9 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // Why a Repos view row was kept (F2.1, #8152): a read of the model, as `repos_model` is,
     // whose fresh reading is a local one.
     "folder_why_kept",
+    // A page of what was removed before today (F3, #8165): a read of the model, which acts on
+    // nothing.
+    "removed_earlier",
     // What a Remove takes and leaves, and the first proposal's list (F2.2, #8164): reads of the
     // model, whose yes stays the window's.
     "folders_preview",

@@ -203,6 +203,7 @@ const REASON_KINDS: Record<RowReason, true> = {
   set_aside: true,
   failed: true,
   no_commit: true,
+  cannot_restore: true,
 };
 
 const EVERY_REASON: Reason[] = (Object.keys(REASON_KINDS) as RowReason[]).map((kind) => ({

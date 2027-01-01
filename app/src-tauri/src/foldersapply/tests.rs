@@ -124,4 +124,77 @@ mod carried_out {
         assert!(!folder.exists(), "the folder is gone from its place");
         drop(project.dir);
     }
+
+    /// Every event sent, in order.
+    type Events = Arc<Mutex<Vec<purlis_core::reposmodel::changed::ReposModelChanged>>>;
+
+    #[test]
+    fn the_event_for_a_removed_row_names_its_removed_id() {
+        // R-086: one event says the row went and which Removed line it became, and carries it.
+        let project = model::a_project_of(&[("api", &["done"])]);
+        let (clock, events) = (model::a_clock(), Events::default());
+        let keep = Arc::clone(&events);
+        let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+            .telling_sweeper(crate::sweeper::counted_telling(
+                Arc::clone(&clock) as _,
+                model::a_scope(),
+                purlis_core::appstate::made(&project.root).expect("its app state"),
+                Some(Arc::new(model::Nobody)),
+                Arc::new(move |_, event, _: &[Acted]| {
+                    keep.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(event.clone());
+                }),
+            ));
+        let plane = planes.open(&project.root);
+        let held = planes.held(&plane).expect("held");
+        held.arrival_followed().store(true, Ordering::SeqCst);
+        // Past every window under way, so what was told goes out.
+        let window_passes = |events: &crate::reposevents::Emitter| {
+            let window = Limits::default().coalesce_measuring.as_millis();
+            clock.advance(u64::try_from(window).expect("ms"));
+            events.until_caught_up(clock.monotonic());
+            events.until_idle();
+        };
+        // The window has the row before it goes.
+        held.with_repos_events(|events| {
+            events.until_told(2);
+            window_passes(events);
+        })
+        .expect("the model follows");
+        let app = model::an_app(planes);
+        let id = model::id_of("api", "done");
+        let list = model::folders_preview(&app, &plane, std::slice::from_ref(&id));
+
+        let planes = tauri::Manager::state::<Planes>(&app);
+        tauri::async_runtime::block_on(hand(&planes, &plane, list)).expect("taken up");
+        held.with_repos_events(|events| {
+            events.until_acted();
+            window_passes(events);
+        })
+        .expect("the model follows");
+
+        let events = events.lock().unwrap_or_else(PoisonError::into_inner);
+        let gone: Vec<_> = events
+            .iter()
+            .filter(|event| event.rows_gone.iter().any(|row| row.id == id))
+            .collect();
+        let [event] = &gone[..] else {
+            panic!("one event says it went: {events:#?}");
+        };
+        let [line] = &event.removed_upserted[..] else {
+            panic!("and carries its line: {event:#?}");
+        };
+        assert_eq!(event.rows_gone[0].removed.as_ref(), Some(&line.id));
+        assert_eq!(line.branch_name, "done");
+        assert_eq!(line.why, purlis_core::sweep::RemovedWhy::YouRemoved);
+        assert!(line.why_said.starts_with("You removed it"), "{line:#?}");
+        assert_eq!(
+            line.restore,
+            purlis_core::reposmodel::RemovedRestore::Can,
+            "its branch was kept"
+        );
+        assert!(line.last_commit.is_some(), "filled: {line:#?}");
+        drop(project.dir);
+    }
 }

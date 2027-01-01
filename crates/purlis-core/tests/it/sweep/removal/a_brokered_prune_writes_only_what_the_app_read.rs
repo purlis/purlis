@@ -128,11 +128,11 @@ fn a_brokered_prune_writes_only_what_the_app_read() {
         base,
         last_commit: LastCommit {
             sha: tip,
-            subject: String::new(),
-            at: String::new(),
+            subject: lines[0].last_commit.subject.clone(),
+            at: lines[0].last_commit.at.clone(),
         },
         checkout_bytes: 0,
-        why: RemovedWhy::OnBase,
+        why: RemovedWhy::ByChat { chat: 4 },
         branch: BranchFate::Deleted,
         // Through the trash, what its deletion freed is joined to its line.
         bytes_freed: lines[0]
@@ -142,6 +142,7 @@ fn a_brokered_prune_writes_only_what_the_app_read() {
         set_aside: None,
     };
     assert_eq!(lines[0], want);
+    assert!(!lines[0].last_commit.subject.is_empty(), "{:?}", lines[0]);
     if purlis_core::sweep::removes_through_the_trash() {
         assert!(
             lines[0].bytes_freed.is_some_and(|freed| freed > 0),

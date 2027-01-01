@@ -1986,11 +1986,11 @@ fn the_fixture_model() -> ReposModel {
                 repo: "purlis".to_owned(),
                 title: Some("Fix the merge queue retry".to_owned()),
                 branch_name: "fix-merge-queue".to_owned(),
-                last_commit: Commit {
+                last_commit: Some(Commit {
                     sha: "9f31e19d".to_owned(),
                     subject: "Retry once".to_owned(),
                     at: at(-7_200),
-                },
+                }),
                 name: "Fix the merge queue retry".to_owned(),
                 why_said: "Its pull request #8015 merged.".to_owned(),
                 freed: Some(1.4 * GB),
@@ -2003,6 +2003,7 @@ fn the_fixture_model() -> ReposModel {
                 restore: RemovedRestore::Can,
                 set_aside: None,
                 busy: None,
+                row: None,
             }],
             earlier: 3,
             notices: vec![DiskNotice {
@@ -2428,11 +2429,15 @@ fn the_shared_model_types_serialize_as_their_snapshot() {
         RemovedWhy::MergedElsewhere {
             number: 8016,
             into: "release".to_owned(),
+            forge: "gitlab".to_owned(),
         },
         RemovedWhy::OnBase,
         RemovedWhy::Carried,
         RemovedWhy::InHistory,
-        RemovedWhy::ClosedPushed { number: 8017 },
+        RemovedWhy::ClosedPushed {
+            number: 8017,
+            forge: "gitlab".to_owned(),
+        },
         RemovedWhy::NothingLeft,
         RemovedWhy::NoBranch,
         RemovedWhy::YouRemoved,
@@ -2459,11 +2464,11 @@ fn the_shared_model_types_serialize_as_their_snapshot() {
         repo: "purlis".to_owned(),
         title: None,
         branch_name: "fix-aside".to_owned(),
-        last_commit: Commit {
+        last_commit: Some(Commit {
             sha: "9f31e19d".to_owned(),
             subject: "Retry once".to_owned(),
             at: at(-3_600),
-        },
+        }),
         name: "Fix aside".to_owned(),
         why_said: "You removed it".to_owned(),
         freed: None,
@@ -2476,6 +2481,7 @@ fn the_shared_model_types_serialize_as_their_snapshot() {
             path: "/plane/.purlis/trash/01JD".to_owned(),
         }),
         busy: Some(Busy::PuttingBack),
+        row: Some("never on the wire".to_owned()),
     };
     assert_snapshot(
         "src/reposmodel/snapshots/shared_types.json",

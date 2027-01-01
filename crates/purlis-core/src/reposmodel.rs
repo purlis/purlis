@@ -16,7 +16,7 @@
 //! one whose variant holds a value carries it under `of`. No `Result<(), _>` is in a
 //! serialized struct (design §7.1, *Sizes*).
 //!
-//! **Strings.** Nothing here writes a sentence yet. Every string a type carries is built from
+//! **Strings.** Every string a type carries is built from
 //! [`crate::sweep::Limits`] where it states a number (C69), and the limit-literal check reads
 //! this file as it reads `sweep.rs`.
 
@@ -30,9 +30,12 @@ use crate::sweep::{BranchFate, Folder, Kept, Removal, RemovedWhy, SetAsideWhy};
 
 pub mod changed;
 pub mod confirm;
+pub mod lines;
 pub mod needs;
 pub mod proposing;
 pub mod reasons;
+#[cfg(unix)]
+pub mod removed;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
@@ -547,6 +550,8 @@ pub enum ReasonKind {
     Failed,
     /// Its last commit is not shown, and why (#9112, D41).
     NoCommit,
+    /// A Removed line cannot be restored now, and why (F3, #8165).
+    CannotRestore,
     /// The person's list was refused whole: something they did not see going would go. It
     /// carries the list as it is now, each row that changed marked (R-191, R-314).
     ListChanged(ConfirmList),
@@ -672,9 +677,13 @@ pub struct RemovedEntry {
     pub id: String,
     pub at: Timestamp,
     pub repo: String,
+    /// The title of the folder's request. A line a chat removed keeps that chat's title instead,
+    /// which is said in `why_said` and never here.
     pub title: Option<String>,
     pub branch_name: String,
-    pub last_commit: Commit,
+    /// `None` where the line does not keep all three of its parts: no time is made up for one
+    /// (D28.11).
+    pub last_commit: Option<Commit>,
     /// Built as [`RowWords::name`].
     pub name: String,
     /// `why` in window words.
@@ -687,6 +696,10 @@ pub struct RemovedEntry {
     /// An entry set aside after `removed`.
     pub set_aside: Option<SetAsideNote>,
     pub busy: Option<Busy>,
+    /// The [`row_id`] its folder had, which the event pairs its row's going with (R-086). Never
+    /// on the wire: a window names a line by its id.
+    #[serde(skip)]
+    pub row: Option<String>,
 }
 
 /// **Whether a Removed line can be restored.**

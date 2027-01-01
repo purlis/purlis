@@ -444,6 +444,12 @@ export const commands = {
 	 */
 	folderWhyKept: (plane: PlaneId, ws: string, id: string) => typedError<Reason[], string>(__TAURI_INVOKE("folder_why_kept", { plane, ws, id })),
 	/**
+	 *  **A page of what was removed before today** (F3, R-309; class `Model`): `ws`'s lines under
+	 *  Earlier, newest first, older than line `before`, or the first page with none. Answered from what
+	 *  the sweeper last heard: it reads no file and starts no process (R-294, R-539).
+	 */
+	removedEarlier: (plane: PlaneId, ws: string, before: string | null) => typedError<RemovedEntry[], string>(__TAURI_INVOKE("removed_earlier", { plane, ws, before })),
+	/**
 	 *  **What `action` over the rows `ids` of workspace `ws` takes and leaves** (F2.2, R-311; class
 	 *  `Model`), for the person to say yes to: from the readings held, so it starts no process. The
 	 *  same list is handed to `folders_apply`, which judges every folder again.
@@ -19361,6 +19367,8 @@ export type Reason = {
 export type ReasonKind = "uncommitted" | "ahead" | "ahead_unasked" | "closed_not_on_origin" | "ignored" | "own_state" | "linked_into" | "unread" | "task_running" | "open_request" | "held" | "held_not_known" | "locked" | "mount" | "other_disk" | "git_busy" | "gone" | "not_worked_in" | "young" | "restored" | "proposed" | "set_aside" | "failed" | 
 /**  Its last commit is not shown, and why (#9112, D41). */
 "no_commit" | 
+/**  A Removed line cannot be restored now, and why (F3, #8165). */
+"cannot_restore" | 
 /**
  *  The person's list was refused whole: something they did not see going would go. It
  *  carries the list as it is now, each row that changed marked (R-191, R-314).
@@ -19604,9 +19612,17 @@ export type RemovedEntry = {
 	id: string,
 	at: string,
 	repo: string,
+	/**
+	 *  The title of the folder's request. A line a chat removed keeps that chat's title instead,
+	 *  which is said in `why_said` and never here.
+	 */
 	title: string | null,
 	branch_name: string,
-	last_commit: Commit,
+	/**
+	 *  `None` where the line does not keep all three of its parts: no time is made up for one
+	 *  (D28.11).
+	 */
+	last_commit: Commit | null,
 	/**  Built as [`RowWords::name`]. */
 	name: string,
 	/**  `why` in window words. */
@@ -19627,7 +19643,7 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string; forge?: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number; forge?: string } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
 /**  A runner removed it once its desktop had fetched its work (#10328). */
 { kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
@@ -20474,7 +20490,7 @@ export type RowDetails = {
 
 /**
  *  A row gone: its workspace and id, and the Removed entry it became, where it became one
- *  (phase 2's F3; `None` in phase 1).
+ *  (F3, R-086).
  */
 export type RowGone = {
 	workspace: string,

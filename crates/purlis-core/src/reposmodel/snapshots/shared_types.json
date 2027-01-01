@@ -44,7 +44,8 @@
     {
       "kind": "merged_elsewhere",
       "number": 8016,
-      "into": "release"
+      "into": "release",
+      "forge": "gitlab"
     },
     {
       "kind": "on_base"
@@ -57,7 +58,8 @@
     },
     {
       "kind": "closed_pushed",
-      "number": 8017
+      "number": 8017,
+      "forge": "gitlab"
     },
     {
       "kind": "nothing_left"

@@ -8,10 +8,11 @@
 //! No file here sleeps or reads the real clock (R-606).
 
 use purlis_core::reposmodel::changed::{self, LowDisks};
+use purlis_core::reposmodel::lines;
 use purlis_core::reposmodel::{
     self, CloneState, ConfirmAction, ConfirmList, Facts, Failures, FirstReadings, FolderRow,
-    FolderState, MergeWatchState, Now, Proposal, ReadState, Reading, Reason, RepoFolders,
-    ReposModel, RowKind, RowWords, Size, Stays, Uses, WorkspaceRepos,
+    FolderState, MergeWatchState, Now, Proposal, ReadState, Reading, Reason, RemovedEntry,
+    RepoFolders, ReposModel, RowKind, RowWords, Size, Stays, Uses, WorkspaceRepos,
 };
 use purlis_core::sweep::Limits;
 use std::collections::BTreeMap;
@@ -53,8 +54,10 @@ use crate::reposevents::Viewers;
 /// - **A repo's head is Changes'** (M1, R-299): read through `panels::repo_states` on the
 ///   sweeper's thread while a window holds the view open, as `changed` is; none while it is
 ///   closed.
-/// - **Phase 1 fills no more** (design §13 V2): Removed is its empty value until phase 2's F3,
-///   and the forge's state C3's. C2's merge watch reads, but nothing hands what it heard to the
+/// - **Removed is what the sweeper last heard of it** (F3, R-283): today's lines, by the day it is
+///   where the person is, and how many are under Earlier, which [`removed_earlier`] pages. What an
+///   entry set aside after its removal holds is in `set_aside_bytes`, and in no count (R-120).
+/// - **The forge's state is C3's** (design §13 V2). C2's merge watch reads, but nothing hands what it heard to the
 ///   model before C3.1, so `merge_watch` is `NotYet` (D28.11), never a time it was not read at.
 ///   `generation` is the last event's, which [`answer`] sets.
 ///
@@ -207,18 +210,35 @@ fn workspace(seen: &Seen, ws: &str, measured: &Measured, say: &Saying) -> Worksp
             (first.state(), repos)
         }
     };
-    let (counts, totals) = reposmodel::tally(
+    let lines = seen
+        .removed
+        .get(ws)
+        .map_or(&[][..], |lines| lines.as_slice());
+    let (removed, earlier) = lines::shown(lines, &say.now, &say.limits);
+    let (counts, mut totals) = reposmodel::tally(
         repos.iter().flat_map(|repo: &RepoFolders| &repo.folders),
         &|row| measured.mid_turn_in(row),
     );
+    // What purlis set aside after removing it has no row any more (R-120).
+    totals.set_aside_bytes += lines::set_aside_bytes(lines, &|folder| {
+        let listed = seen.listings.get(ws).is_some_and(|listing| {
+            let mut folders = listing.folders.iter();
+            folders.any(|listed| listed.folder == *folder)
+        });
+        // A folder cut again under the name is another folder, and its size is its own.
+        match measured.sizes.get(folder) {
+            Some(Size::Known { total, .. }) if !listed => Some(*total),
+            _ => None,
+        }
+    });
     WorkspaceRepos {
         workspace: ws.to_owned(),
         read,
         totals,
         counts,
         repos,
-        removed: Vec::new(),
-        earlier: 0,
+        removed,
+        earlier,
         notices: measured.disks.notices.get(ws).cloned().unwrap_or_default(),
     }
 }
@@ -542,6 +562,50 @@ pub(crate) fn view_closed(planes: &Planes, viewers: &Viewers, window: &str, plan
             held.repos_view(false);
         }
     });
+}
+
+/// What [`removed_earlier`]'s door says it is doing.
+pub(crate) const EARLIER: &str = "reading what was removed earlier";
+
+/// **A page of what was removed before today** (F3, R-309; class `Model`): `ws`'s lines under
+/// Earlier, newest first, older than line `before`, or the first page with none. Answered from what
+/// the sweeper last heard: it reads no file and starts no process (R-294, R-539).
+#[tauri::command]
+#[specta::specta]
+pub async fn removed_earlier(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    ws: String,
+    before: Option<String>,
+) -> Result<Vec<RemovedEntry>, String> {
+    let read = earlier(&planes, &plane, ws, before)?;
+    crate::answer("removed_earlier", EARLIER, read).await
+}
+
+/// What [`removed_earlier`] reads off the window's thread.
+pub(crate) fn earlier(
+    planes: &Planes,
+    plane: &PlaneId,
+    ws: String,
+    before: Option<String>,
+) -> Result<impl FnOnce() -> Result<Vec<RemovedEntry>, String> + Send + 'static, String> {
+    let held = planes.held(plane)?;
+    Ok(move || {
+        let Some(removed) = held
+            .sweeper_seen()
+            .and_then(|mut seen| seen.removed.remove(&ws))
+        else {
+            return Ok(Vec::new());
+        };
+        let measured = measured_of(&held);
+        let now = Now::here(measured.now.unwrap_or(jiff::Timestamp::UNIX_EPOCH));
+        Ok(lines::earlier(
+            &removed,
+            before.as_deref(),
+            &now,
+            &measured.limits,
+        ))
+    })
 }
 
 /// What [`folder_why_kept`]'s door says it is doing.

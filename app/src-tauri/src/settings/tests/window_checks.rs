@@ -1376,6 +1376,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &[
             "repos_model",
             "folder_why_kept",
+            "removed_earlier",
             "folders_preview",
             "proposal_preview",
             "low_disks",

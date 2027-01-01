@@ -23,8 +23,8 @@
 //! - **Unix only.** The store is built on [`purlis_same_user`], which is unix's alone, so Windows
 //!   has no Removed yet: its first build carries core local work without the sweep's removals
 //!   (D27.2), and nothing there reads or writes these files.
-//! - **Nothing writes it yet** in a shipped path (D27.3): the removal path that calls
-//!   [`Removed::append`] is phase 2's A2, after these readers have shipped.
+//! - **The Repos view reads it through the sweeper** (F3, #8165): with each workspace's open
+//!   marks, kept in memory, so the model and a page of Earlier read no file.
 
 use std::collections::{HashMap, HashSet};
 use std::io;

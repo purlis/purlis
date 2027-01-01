@@ -14,9 +14,13 @@
 //! - **A row is keyed by its workspace and [`FolderRow::id`]**. A row's id is its repo and
 //!   branch (R-290), and two workspaces may each hold a clone of one repo, so the workspace
 //!   goes with it.
-//! - **Phase 1 fills no Removed list** (R-302's later part, F3): `removed_upserted` and
-//!   `removed_gone` are empty, and a gone row's `removed` is `None`. There is no `private`
-//!   field (D21.3, D22.3).
+//! - **Today's Removed lines are keyed by their id** (F3, R-302): one new or changed is in
+//!   `removed_upserted`, and one no longer among today's in `removed_gone`. They stay in the
+//!   head too, each in its workspace, which is where a window takes them from. There is no
+//!   `private` field (D21.3, D22.3).
+//! - **A gone row names the line it became** (F3, R-086): the one of its workspace, new since
+//!   the last event, whose folder had that row. A row gone for another reason (its folder
+//!   deleted by hand, a workspace let go) names none.
 //! - **An act's result goes only to the window that asked** (F2.1, R-303): [`changes`] leaves
 //!   `acts` empty, and the app's emit site fills it in that window's copy alone.
 
@@ -59,7 +63,7 @@ pub struct RowUpserted {
 }
 
 /// A row gone: its workspace and id, and the Removed entry it became, where it became one
-/// (phase 2's F3; `None` in phase 1).
+/// (F3, R-086).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RowGone {
@@ -117,6 +121,8 @@ pub struct Applied {
 pub struct Changes {
     pub rows_upserted: Vec<RowUpserted>,
     pub rows_gone: Vec<RowGone>,
+    pub removed_upserted: Vec<RemovedEntry>,
+    pub removed_gone: Vec<String>,
     pub head: ReposModel,
 }
 
@@ -128,8 +134,8 @@ impl Changes {
             generation,
             rows_upserted: self.rows_upserted,
             rows_gone: self.rows_gone,
-            removed_upserted: Vec::new(),
-            removed_gone: Vec::new(),
+            removed_upserted: self.removed_upserted,
+            removed_gone: self.removed_gone,
             head: ReposModel {
                 generation,
                 ..self.head
@@ -145,6 +151,8 @@ pub fn unmoved(now: &ReposModel) -> Changes {
     Changes {
         rows_upserted: Vec::new(),
         rows_gone: Vec::new(),
+        removed_upserted: Vec::new(),
+        removed_gone: Vec::new(),
         head: head(now),
     }
 }
@@ -174,12 +182,26 @@ fn rows(model: &ReposModel) -> Vec<((&str, &str), &FolderRow)> {
         .collect()
 }
 
+/// Today's Removed lines of `model`, each with its workspace.
+fn lines(model: &ReposModel) -> impl Iterator<Item = (&str, &RemovedEntry)> {
+    model.workspaces.iter().flat_map(|ws| {
+        let of = ws.removed.iter();
+        of.map(|line| (ws.workspace.as_str(), line))
+    })
+}
+
 /// **What moved from `last`, the model last sent (`None` before the first), to `now`**:
 /// `None` where nothing did, since an event that says nothing is not sent.
 pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
     let before: HashMap<(&str, &str), &FolderRow> =
         last.map(rows).unwrap_or_default().into_iter().collect();
     let after = rows(now);
+    // The lines the last event left the window with, by id.
+    let told: HashMap<&str, &RemovedEntry> = last
+        .into_iter()
+        .flat_map(lines)
+        .map(|(_, line)| (line.id.as_str(), line))
+        .collect();
     let rows_upserted: Vec<RowUpserted> = after
         .iter()
         .filter(|(key, row)| before.get(key) != Some(row))
@@ -197,14 +219,33 @@ pub fn changes(last: Option<&ReposModel>, now: &ReposModel) -> Option<Changes> {
         .map(|((workspace, id), _)| RowGone {
             workspace: workspace.to_owned(),
             id: id.to_owned(),
-            removed: None,
+            removed: lines(now)
+                .find(|(ws, line)| {
+                    *ws == workspace
+                        && line.row.as_deref() == Some(id)
+                        && !told.contains_key(line.id.as_str())
+                })
+                .map(|(_, line)| line.id.clone()),
         })
+        .collect();
+    let removed_upserted: Vec<RemovedEntry> = lines(now)
+        .filter(|(_, line)| told.get(line.id.as_str()) != Some(line))
+        .map(|(_, line)| line.clone())
+        .collect();
+    let today: HashSet<&str> = lines(now).map(|(_, line)| line.id.as_str()).collect();
+    let removed_gone: Vec<String> = last
+        .into_iter()
+        .flat_map(lines)
+        .filter(|(_, line)| !today.contains(line.id.as_str()))
+        .map(|(_, line)| line.id.clone())
         .collect();
     let head = head(now);
     let head_moved = last.is_none_or(|last| self::head(last) != head);
     (head_moved || !rows_upserted.is_empty() || !rows_gone.is_empty()).then_some(Changes {
         rows_upserted,
         rows_gone,
+        removed_upserted,
+        removed_gone,
         head,
     })
 }

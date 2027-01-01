@@ -1546,6 +1546,9 @@ pub enum RemovedWhy {
         #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
         into: String,
+        // Empty where it is not known, as in a line from before #8165.
+        #[serde(default)]
+        forge: String,
     },
     OnBase,
     Carried,
@@ -1553,6 +1556,9 @@ pub enum RemovedWhy {
     ClosedPushed {
         #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
+        // As `MergedElsewhere`'s.
+        #[serde(default)]
+        forge: String,
     },
     NothingLeft,
     NoBranch,
@@ -2245,7 +2251,7 @@ mod open_read;
 pub use open_read::OPEN_READ_K;
 
 /// **What a run tells as it goes** ([`run_heard`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
     /// A workspace's folders, as git listed them, none read yet. A workspace git could not list
     /// at all tells nothing; a repo it could not list is in `repos` with none of its folders.
@@ -2273,6 +2279,9 @@ pub enum Heard {
         marks: Vec<(Folder, crate::reposmodel::Marked)>,
         /// Its standing set-aside marks, read in the same scan (R-628).
         set_aside: Vec<crate::reposmodel::SetAsideNotice>,
+        /// Its Removed lines, read in the same scan (F3, R-294); `None` where they could not be
+        /// read, which leaves those last heard.
+        removed: Option<std::sync::Arc<Vec<crate::reposmodel::lines::Line>>>,
     },
 }
 
@@ -2705,6 +2714,7 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+pub(crate) mod about;
 #[cfg(unix)]
 pub mod caches;
 #[cfg(unix)]

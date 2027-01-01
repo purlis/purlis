@@ -1295,3 +1295,109 @@ fn recovery_that_cannot_read_the_place_never_says_nothing_was_changed() {
     assert!(!why.contains("nothing was changed"), "{why}");
     assert!(why.starts_with("Restore stopped partway"), "{why}");
 }
+
+/// What [`super::judge`] says of every line of `alpha`'s Removed, and how many git processes it
+/// ran in the clone.
+fn judged(
+    fx: &Fx,
+) -> (
+    std::collections::BTreeMap<ulid::Ulid, (crate::reposmodel::RemovedRestore, bool)>,
+    u64,
+) {
+    let read = Removed::at(&fx.state)
+        .read(WS, at(), fx.limits.keep_for)
+        .unwrap();
+    let lines: Vec<_> = read.entries.iter().collect();
+    let before = git::tally(&fx.clone).spawned;
+    let said = super::judge(&fx.plane, &fx.state, WS, &lines);
+    (said, git::tally(&fx.clone).spawned - before)
+}
+
+/// The hint of a disabled Restore.
+fn hint(said: &(crate::reposmodel::RemovedRestore, bool)) -> &str {
+    match &said.0 {
+        crate::reposmodel::RemovedRestore::Cannot(why) => &why.in_window,
+        other => panic!("disabled: {other:?}"),
+    }
+}
+
+#[test]
+fn an_expired_ref_is_a_disabled_restore_with_its_hint() {
+    // R-294: its branch deleted, its hidden ref expired.
+    let fx = a_plane();
+    let (gone, marked) = fx.removed("fix-a", How::Deleted, 1);
+    let (kept, _) = fx.removed("fix-b", How::Deleted, 2);
+    let (said, _) = judged(&fx);
+    assert_eq!(said[&gone].0, crate::reposmodel::RemovedRestore::Can);
+
+    assert!(testgit::run(&fx.clone, &["update-ref", "-d", &hidden_ref(gone)]).ok());
+    let (said, _) = judged(&fx);
+    assert_eq!(
+        hint(&said[&gone]),
+        format!(
+            "Cannot restore: purlis no longer keeps its commits. Its last commit was `{}`",
+            marked.last_commit.sha
+        )
+    );
+    assert_eq!(
+        said[&kept].0,
+        crate::reposmodel::RemovedRestore::Can,
+        "the one whose ref stands"
+    );
+}
+
+#[test]
+fn a_line_s_button_says_what_a_restore_of_it_would_and_five_cost_what_one_does() {
+    // The rule is Restore's own: each line judged is then restored, and the two agree.
+    let fx = a_plane();
+    let (can, _) = fx.removed("fix-a", How::Kept, 1);
+    let (_, one) = judged(&fx);
+    let (moved, _) = fx.removed("fix-b", How::Kept, 2);
+    let (taken, _) = fx.removed("fix-c", How::Deleted, 3);
+    let (there, _) = fx.removed("fix-d", How::Kept, 4);
+    let (detached, _) = fx.removed("fix-e", How::NoBranch, 5);
+    let run = |args: &[&str]| assert!(testgit::run(&fx.clone, args).ok(), "{args:?}");
+    run(&["commit", "-q", "--allow-empty", "-m", "two"]);
+    run(&["branch", "-f", "fix-b", "main"]);
+    run(&["branch", "fix-c", "main"]);
+    std::fs::create_dir_all(fx.place("fix-d")).unwrap();
+
+    let (said, ran) = judged(&fx);
+    assert_eq!(
+        ran, one,
+        "a repo's git runs no more for five lines than for one"
+    );
+    assert_eq!(said.len(), 5);
+    assert!(!said[&can].1);
+    assert!(said[&moved].1, "its branch has commits the line did not");
+    for id in [can, moved, taken, there, detached] {
+        match fx.restore(id) {
+            Ok(restored) => {
+                let can = crate::reposmodel::RemovedRestore::Can;
+                assert_eq!(said[&id], (can, restored.tip_moved));
+            }
+            Err(stop) => assert_eq!(hint(&said[&id]), stop.in_window()),
+        }
+    }
+    assert!(hint(&said[&taken]).contains("a branch named `fix-c` exists now"));
+    assert!(hint(&said[&there]).contains("a folder named `fix-d` is there now"));
+}
+
+#[test]
+fn a_line_heard_before_its_own_marker_goes_is_not_said_to_be_removing() {
+    // The mark's `removed` is told before its open marker is taken away.
+    let fx = a_plane();
+    let (id, marked) = fx.removed("fix-a", How::Kept, 1);
+    let marker = |mark: ulid::Ulid| {
+        let at = fx.state.join("removing/open/alpha/api/fix-a");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, mark.to_string()).unwrap();
+    };
+    marker(id);
+    assert_eq!(judged(&fx).0[&id].0, crate::reposmodel::RemovedRestore::Can);
+    // Another removal of the same place, still open, does hold it.
+    let other = ulid::Ulid::from_parts(u64::try_from(at().as_millisecond()).unwrap(), 9);
+    fx.mark(other, &marked, false);
+    marker(other);
+    assert!(hint(&judged(&fx).0[&id]).contains("still removing this folder"));
+}
