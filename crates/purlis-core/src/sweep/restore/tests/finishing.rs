@@ -7,7 +7,7 @@
 use super::*;
 use crate::dispatchrecord;
 use crate::pieces::{self, Event};
-use crate::sweep::restore::{caveat, finish};
+use crate::sweep::restore::{caveat, finish, folder_recut};
 
 /// One of the clone's own settings, every value it holds.
 fn setting(fx: &Fx, key: &str) -> Vec<String> {
@@ -141,12 +141,79 @@ fn a_restored_branch_keeps_the_base_and_upstream_set_since() {
 }
 
 #[test]
+fn an_upstream_is_written_back_as_a_pair_or_not_at_all() {
+    // A remote and a merge that were never set together are a mix nobody chose.
+    const REMOTE: &str = "branch.fix-a.remote";
+    const MERGE: &str = "branch.fix-a.merge";
+    const OURS: &str = "refs/heads/fix-a";
+    const THEIRS: &str = "refs/heads/theirs";
+    for (key, since, remote, merge) in [
+        // Another remote, with no merge: no old merge beside it. And the other way about.
+        (REMOTE, "fork", Some("fork"), None),
+        (MERGE, THEIRS, None, Some(THEIRS)),
+        // One of ours: the Restore stopped between the two writes.
+        (REMOTE, "origin", Some("origin"), Some(OURS)),
+        (MERGE, OURS, Some("origin"), Some(OURS)),
+    ] {
+        let fx = a_plane();
+        a_folder_with_an_upstream(&fx);
+        let (id, _) = fx.taken("fix-a", How::Deleted, 1);
+        assert!(testgit::run(&fx.clone, &["config", key, since]).ok());
+
+        fx.restore(id).expect("restored");
+
+        let [has_remote, has_merge, _] = kept_of_the_branch(&fx);
+        let one = |value: Option<&str>| value.map(str::to_owned).into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            (has_remote, has_merge),
+            (one(remote), one(merge)),
+            "{key} {since}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_branch_gets_back_nothing_the_person_took_away() {
+    // git kept the kept branch's settings, so one that is missing was taken away since: for a
+    // Restore, and for the recovery of one cut short.
+    for recovers in [false, true] {
+        let fx = a_plane();
+        a_folder_with_an_upstream(&fx);
+        let (id, _) = fx.taken("fix-a", How::Kept, 1);
+        let base = worktree::base_key("fix-a");
+        for key in ["branch.fix-a.remote", "branch.fix-a.merge", base.as_str()] {
+            assert!(testgit::run(&fx.clone, &["config", "--unset-all", key]).ok());
+        }
+        if recovers {
+            let with = Standing::Sweeps;
+            let cut = folder_restore_cut(&fx.with(&with), WS, &id.to_string(), &|at| {
+                at == Point::Readded
+            });
+            assert!(cut.is_err(), "cut short");
+            let settled = recover(&fx.with(&with), WS, id).expect("settled");
+            assert_eq!(settled, Settled::Restored);
+        } else {
+            fx.restore(id).expect("restored");
+        }
+        assert!(fx.place("fix-a").exists());
+        let has = kept_of_the_branch(&fx);
+        assert!(
+            has.iter().all(Vec::is_empty),
+            "recovers: {recovers}: {has:?}"
+        );
+    }
+}
+
+#[test]
 fn a_mark_keeps_no_upstream_that_is_an_address() {
     // An address in a remote's place may hold a password: no record takes it.
     let fx = a_plane();
     fx.cut("fix-a");
     let key = "branch.fix-a.remote";
     assert!(testgit::run(&fx.clone, &["config", key, "https://u:p@forge.invalid/a"]).ok());
+    // Nor the merge beside it: alone, git would read it as a branch of `origin`.
+    let merge = ["config", "branch.fix-a.merge", "refs/heads/fix-a"];
+    assert!(testgit::run(&fx.clone, &merge).ok());
     assert_eq!(
         worktree::upstream::recorded(&fx.clone, "fix-a"),
         Default::default()
@@ -203,6 +270,29 @@ fn a_restored_folder_starts_a_new_life_in_the_claims_log() {
     // A chat takes the restored folder's claim, as it takes any.
     logged(&fx, Event::Claimed, &chat("chat-five", "5"));
     assert_eq!(holder(&fx).as_deref(), Some("chat-five"));
+}
+
+#[test]
+fn a_new_folder_for_one_deleted_by_hand_is_no_earlier_chat_s() {
+    // Nothing logged that the folder went, so the lines of its old life are still the last.
+    let fx = a_plane();
+    fx.cut("fix-a");
+    let three = chat("chat-three", "3");
+    // By a clock ahead of this run's: the lines are read in the order of their times.
+    let ahead = at() + jiff::SignedDuration::from_secs(5);
+    for event in [Event::Claimed, Event::Done, Event::Claimed] {
+        pieces::record(&fx.plane, WS, event, REPO, "fix-a", None, &three, ahead).expect("logged");
+    }
+    std::fs::remove_dir_all(fx.place("fix-a")).unwrap();
+    assert_eq!(holder(&fx).as_deref(), Some("chat-three"));
+
+    folder_recut(&fx.with(&Standing::Sweeps), WS, REPO, "fix-a").expect("re-cut");
+
+    assert_eq!(holder(&fx), None, "not chat 3's");
+    let key = (REPO.to_owned(), "fix-a".to_owned());
+    assert!(!pieces::declarations(&fx.plane, WS).contains_key(&key));
+    let claim = &pieces::claims(&fx.plane, WS)[&key];
+    assert!(claim.get("chat").is_none(), "{claim}");
 }
 
 /// A task that ended with its folder `fix-a` taken away: its record's id.
