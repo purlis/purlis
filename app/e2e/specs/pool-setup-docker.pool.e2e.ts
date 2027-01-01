@@ -33,7 +33,8 @@ import { leaveSettings } from "../settings.js";
  * **A run of its own** (`wdio.pool.conf.ts`), on Linux's scenario job alone, which has Docker.
  */
 
-const POOL = "scenario-pool";
+// Its own for each try: a retry finds the pool the first try made still there.
+const POOL = `scenario-pool-${process.pid}`;
 /** The runner image, by digest, in the job's own registry (`wdio.pool.conf.ts`). */
 const IMAGE = process.env.PURLIS_E2E_POOL_IMAGE ?? "";
 describe("Pool setup on Docker", () => {

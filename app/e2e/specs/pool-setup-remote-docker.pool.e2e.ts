@@ -4,9 +4,9 @@
 import { expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
-import { addAndTryARemoteDockerPool, tabsAdded, watchTheTabs } from "../poolsetup.js";
+import { addAndTryARemoteDockerPool, beginAWalk, tabsAdded } from "../poolsetup.js";
 import { leaveSettings } from "../settings.js";
-import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
+import { closeTheViewTabsOpenedSince, runFromThePalette } from "../reach.js";
 
 /**
  * **Pool setup's path to Docker on another machine, walked in the real window** (#6266, ADR 0123
@@ -23,9 +23,11 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * fixture. Without it the spec says so and fails: that job always serves one.
  */
 
-const POOL = "scenario-remote";
+/** The retry of a failed spec file finds the pools its first try made still there, so each try names
+ *  its own, by its worker's process. */
+const POOL = `scenario-remote-${process.pid}`;
 /** The pool the one press makes, on the same machine. */
-const ONE_PRESS_POOL = "scenario-one-press";
+const ONE_PRESS_POOL = `scenario-one-press-${process.pid}`;
 /** The runner image, by digest, in the registry inside dind (`tests/remote-docker/up.sh`). */
 const IMAGE = process.env.PURLIS_E2E_REMOTE_POOL_IMAGE ?? "";
 /** The machine, as a person types it: the fixture's sshd. */
@@ -35,14 +37,14 @@ describe("Pool setup on Docker on another machine", () => {
   let wereOpen: string[] | null = null;
 
   after(async () => {
+    await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
 
   it("walks from Add a pool to a real chat on a machine reached over SSH, with no terminal", async () => {
     expect(IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
     await openThroughTheTrustQuestion({ within: 5_000, ifAsked: true });
-    wereOpen = await tabNames();
-    await watchTheTabs();
+    wereOpen = await beginAWalk(wereOpen);
 
     await runFromThePalette("Add a pool", "pool.add");
 
@@ -56,10 +58,8 @@ describe("Pool setup on Docker on another machine", () => {
   it("makes the pool in the one press of Trust and create the pool, and a real chat starts on it", async () => {
     expect(IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
     await openThroughTheTrustQuestion({ within: 5_000, ifAsked: true });
-    // The first walk's Pool setup and Try it tabs go first, so nothing here finds their controls.
-    if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
-    wereOpen = await tabNames();
-    await watchTheTabs();
+    // What the first walk left goes first, so nothing here finds its controls or counts its tabs.
+    wereOpen = await beginAWalk(wereOpen);
 
     await runFromThePalette("Add a pool", "pool.add");
 

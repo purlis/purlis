@@ -33,7 +33,8 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * fixture. Without it the spec says so and fails: that job always serves one.
  */
 
-const POOL = "scenario-podman";
+// Its own for each try: a retry finds the pool the first try made still there.
+const POOL = `scenario-podman-${process.pid}`;
 /** The runner image, by digest, pulled into that Podman (`tests/remote-podman/up.sh`). */
 const IMAGE = process.env.PURLIS_E2E_REMOTE_PODMAN_IMAGE ?? "";
 /** The fixture's machine, as `podman system connection list` names it. */

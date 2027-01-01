@@ -177,16 +177,30 @@ fn what_the_home_withholds_is_opened_on_the_computer_and_what_it_cannot_read_is_
     assert_eq!(
         page(
             Reads::Report,
-            Reading::OpenOnYourComputer { from_before: false }
+            Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }
         ),
         Some(open)
     );
     assert_eq!(
         page(
             Reads::Changes,
-            Reading::OpenOnYourComputer { from_before: true }
+            Reading::OpenOnYourComputer {
+                from_before: true,
+                waits: false
+            }
         ),
         Some(serde_json::json!({ "masked": false, "fromBefore": true }))
+    );
+    let for_now = Reading::OpenOnYourComputer {
+        from_before: false,
+        waits: true,
+    };
+    assert_eq!(
+        page(Reads::Report, for_now),
+        Some(serde_json::json!({ "masked": false, "waits": true }))
     );
     assert_eq!(
         page(Reads::Changes, Reading::TooLarge {}),
@@ -476,7 +490,10 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
             &screen(
                 *new,
                 2,
-                ScreenShown::OpenOnYourComputer { from_before: false },
+                ScreenShown::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false,
+                },
             ),
         )
         .await;
@@ -485,11 +502,19 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
             &screen(
                 *new,
                 3,
-                ScreenShown::OpenOnYourComputer { from_before: true },
+                ScreenShown::OpenOnYourComputer {
+                    from_before: true,
+                    waits: false,
+                },
             ),
         )
         .await;
-        write_frame(&mut io, &screen(*new, 4, ScreenShown::Gone {})).await;
+        let for_now = ScreenShown::OpenOnYourComputer {
+            from_before: false,
+            waits: true,
+        };
+        write_frame(&mut io, &screen(*new, 4, for_now)).await;
+        write_frame(&mut io, &screen(*new, 5, ScreenShown::Gone {})).await;
         let _ = io.read_u8().await;
         (first, ended, second)
     });
@@ -497,7 +522,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
     let mut step = client.watch("c1".into());
     step.send.extend(client.watch("c1".into()).send);
     let seen = carry(&client, &mut phone_end, step, |seen| {
-        screens(seen).len() == 4
+        screens(seen).len() == 5
     })
     .await;
     // It is gone, so there is nothing to unwatch.
@@ -511,6 +536,7 @@ async fn a_screen_is_watched_in_the_run_the_home_showed_and_one_of_an_older_watc
                                 "cursor": { "row": 0, "column": 1 }, "learned": 2 }),
             serde_json::json!({ "is": "withheld" }),
             serde_json::json!({ "is": "withheld", "fromBefore": true }),
+            serde_json::json!({ "is": "withheld", "waits": true }),
             serde_json::json!({ "is": "gone" }),
         ]
     );
@@ -740,7 +766,9 @@ async fn a_conversation_that_is_withheld_is_gone_on_with_from_nothing_and_one_go
         write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
         let first = read_frame(&mut io).await;
         let (id, ..) = asked_to_follow(&first);
-        write_frame(&mut io, &batch(id, Followed::OpenOnYourComputer {})).await;
+        for waits in [true, false] {
+            write_frame(&mut io, &batch(id, Followed::OpenOnYourComputer { waits })).await;
+        }
         write_frame(&mut io, &batch(id, Followed::Gone {})).await;
         let _ = io.read_u8().await;
         first
@@ -749,12 +777,13 @@ async fn a_conversation_that_is_withheld_is_gone_on_with_from_nothing_and_one_go
     let since = r#"{"epoch":"e1","count":4}"#.to_owned();
     let step = client.follow("c1".into(), Some(since));
     let seen = carry(&client, &mut phone_end, step, |seen| {
-        batches(seen).len() == 2
+        batches(seen).len() == 3
     })
     .await;
     assert_eq!(
         batches(&seen),
         [
+            serde_json::json!({ "is": "withheld", "waits": true }),
             serde_json::json!({ "is": "withheld" }),
             serde_json::json!({ "is": "gone" }),
         ]
