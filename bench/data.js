@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798805365842,
+  "lastUpdate": 1798806892884,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96096,6 +96096,48 @@ window.BENCHMARK_DATA = {
             "value": 101.634559,
             "unit": "ms",
             "extra": "median of 5 runs: 100.834, 101.524, 101.635, 101.724, 102.158 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9e1177079fbd2b798f16f773a7adb122902a5754",
+          "message": "What purlis can't read holds a merge, and a push never overlaps an enqueue (#11212) (#11223)\n\n* What purlis can't read holds a merge, and the person hears of a pressed request said not ready (#11212)\n\nA dispatch record cut short before it says which chat worked it is a doubt about every chat.\nA chat's change of a request's base waits while the list of queued requests does not read.\nA request the person's press queued, said not ready since, is told to the person.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n* No enqueue is listed at a head while a push from it is at the forge (#11212)\n\nA chat's push, update-branch or rebase says its head is on its way before it asks the list of\nqueued requests, until the forge has answered it. An enqueue at that head is held for the person\nmeanwhile, so of two that race at most one goes on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n* A merge is held by a record that does not say whose it is, and what a request moves is kept boxed (#11212)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB76DPHVG9T8Y1F9NNXAMASN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:33:11Z",
+          "tree_id": "18a547d6089d2f85775e5aa3cdde9c6b253e4981",
+          "url": "https://github.com/purlis/purlis/commit/9e1177079fbd2b798f16f773a7adb122902a5754"
+        },
+        "date": 1798806872898,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.377706,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.359, 0.363, 0.378, 0.381, 0.382 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.292317,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.251, 16.260, 16.292, 16.300, 16.510 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.88129800000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.173, 101.669, 101.881, 102.006, 102.352 ms"
           }
         ]
       }
