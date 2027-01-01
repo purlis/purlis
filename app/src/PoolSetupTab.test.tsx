@@ -394,6 +394,174 @@ describe("PoolSetup", () => {
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
+  const KEY = {
+    algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:abc",
+    file_there: "/etc/ssh/key.pub",
+  };
+  const ELSEWHERE = {
+    identity: null,
+    host: "lab",
+    key: null,
+    known: null,
+    trusted: null,
+    now: null,
+    engine: "engine-there",
+    tls: null,
+    ca: null,
+    trusted_ca: null,
+    ca_now: null,
+    context: null,
+  };
+  it.each([
+    ["SSH", { ...ELSEWHERE, route: "ssh://me@lab", over: "ssh", trusted: KEY }, KEY.fingerprint],
+    [
+      "Docker's API over TLS",
+      { ...ELSEWHERE, route: "tcp://lab:2376", over: "tls", trusted_ca: "7A:3F:91" },
+      "7A:3F:91",
+    ],
+  ])(
+    "makes the pool on the machine trusted over %s, never on this one",
+    async (_, machine, trust) => {
+      const calls = core(
+        () =>
+          setup("pool", [
+            step("where", "Where chats run", "done"),
+            step("connect", "Connect", "done", { machine }),
+            step("pool", "Pool", "current"),
+          ]),
+        { pool_setup_create: () => new Promise(() => {}) },
+      );
+      render(<PoolSetup plane="p" />);
+      await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+      const create = screen.getByRole("button", { name: "Create the pool" });
+      await waitFor(() => expect(create).toHaveProperty("disabled", false));
+      await userEvent.click(create);
+      await waitFor(() =>
+        expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true),
+      );
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        adding: { name: "dev-box", on: machine.route, trust },
+      });
+    },
+  );
+
+  it("still says the pool is being made when Settings is left and opened again, then goes on", async () => {
+    let now = CHOSEN;
+    let finish: (made: { breaks: string[] }) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((done) => (finish = done)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    // Settings is left, which takes the page away, and opened again while the make goes on.
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+
+    // Made, and the page that came back goes on by itself.
+    now = MADE;
+    finish({ breaks: [] });
+    expect(
+      await screen.findByRole("heading", { name: "Choose the profiles for this pool" }),
+    ).toBeTruthy();
+    expect(calls.filter((call) => call.cmd === "pool_setup_create")).toHaveLength(1);
+  });
+
+  it("says a refusal once: one that was on the page is gone when Settings is opened again", async () => {
+    core(() => CHOSEN, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    await screen.findByRole("textbox", { name: /Name/ });
+    expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull();
+  });
+
+  it("says a refusal that came while Settings was left, once it is opened again", async () => {
+    let refuse: (why: string) => void = () => undefined;
+    const calls = core(() => CHOSEN, {
+      pool_setup_create: () => new Promise((_, no) => (refuse = no)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    unmount();
+    await act(async () => refuse("its image can't be pulled"));
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText("its image can't be pulled")).toBeTruthy();
+  });
+
+  it("keeps a refusal while the same place is set up, and drops it once another is chosen", async () => {
+    let now = CHOSEN;
+    core(() => now, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    // Read again with nothing chosen anew: it stands.
+    const readAgain = async () => {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+      });
+    };
+    await readAgain();
+    expect(screen.getByText("a pool named dev-box is on this machine")).toBeTruthy();
+
+    // Another machine, then another one: what the first place said is no word on either.
+    const on = (route: string) => ({
+      ...setup("pool", [
+        step("where", "Where chats run", "done"),
+        step("connect", "Connect", "done", { machine: { ...ELSEWHERE, route, over: "ssh" } }),
+        step("pool", "Pool", "current"),
+      ]),
+      kind: "remote-docker",
+    });
+    for (const route of ["ssh://me@lab", "ssh://me@attic"]) {
+      now = on(route);
+      await readAgain();
+      await waitFor(() =>
+        expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull(),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+      await screen.findByText("a pool named dev-box is on this machine");
+    }
+  });
+
   it("keeps what was typed when the pool is refused, and says why", async () => {
     const calls = core(() => CHOSEN, {
       pool_setup_create: () => {

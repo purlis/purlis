@@ -844,8 +844,8 @@ fn watches(held: &Held) {
             loop {
                 std::thread::sleep(LOOKED_AT);
                 let Some(held) = weak.upgrade() else { return };
-                let heard = !held.hooks().home().is_not_heard_from();
-                let next = held.stopping().asked().looks(Instant::now(), heard);
+                let home = held.hooks().home().stands();
+                let next = held.stopping().asked().looks(Instant::now(), home);
                 carries_on(&held, next, None);
                 let mut watched = held.stopping().watched();
                 if held.stopping().asked().is_empty() {
@@ -1042,11 +1042,13 @@ pub(crate) fn given_back_late_in_a_test(held: &Held, chats: Vec<u32>, meanwhile:
     carries_on(held, next, None);
 }
 
-/// The person was told that no home answered for the stop of any chat pressed until now.
+/// The person was told that no home answers for the stop of any chat pressed until now.
 #[cfg(test)]
 pub(crate) fn said_unanswered_in_a_test(held: &Held) {
-    let later = Instant::now() + purlis_core::stops::asked::SAID_UNANSWERED_AFTER;
-    let next = held.stopping().asked().looks(later, true);
+    let (now, home) = (Instant::now(), held.hooks().home().stands());
+    let later = now + purlis_core::stops::asked::SAID_UNANSWERED_AFTER;
+    let mut next = held.stopping().asked().looks(now, home);
+    next.extend(held.stopping().asked().looks(later, home));
     carries_on(held, next, None);
 }
 

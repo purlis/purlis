@@ -1,0 +1,1 @@
+ghcr.io/purlis/purlis-cluster-operator@sha256:8503fc25ce17848e05ac70b5570e855b2bd1b1cc88392ebb03464e0e8984deeb

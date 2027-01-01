@@ -190,6 +190,9 @@ pub(super) fn manifest(id: PartId, image: Option<&str>) -> Option<String> {
 /// Who the cluster says set a field with `kubectl set image`.
 const SET_IMAGE_MANAGER: &str = "kubectl-set";
 
+/// How often the hold on the image is given up again, where the Deployment changed meanwhile.
+const GIVE_UP_TRIES: u32 = 5;
+
 /// **The patch that gives up `kubectl set image`'s hold on the operator's image** (#11087), where
 /// `deployment` has one: an apply with another image is refused while it holds the field.
 ///
@@ -680,11 +683,16 @@ pub fn apply(
                 }
                 define(&run)?;
                 if held {
-                    // Last, and from a new read: a Deployment changed since refuses the patch.
-                    let now = operator::there(&run)?;
-                    operator::may_change(now.as_ref(), Some(image))?;
-                    if let Some(patch) = now.as_ref().and_then(give_up_set_image) {
-                        run(
+                    // Last, and from a new read: a Deployment changed since refuses the patch. The
+                    // cluster writes its status there as its pods come and go, so a refused one is
+                    // read and judged again, a few times.
+                    for left in (0..GIVE_UP_TRIES).rev() {
+                        let now = operator::there(&run)?;
+                        operator::may_change(now.as_ref(), Some(image))?;
+                        let Some(patch) = now.as_ref().and_then(give_up_set_image) else {
+                            break;
+                        };
+                        let given_up = run(
                             "take back the operator's image from kubectl set image",
                             &[
                                 "--namespace",
@@ -696,7 +704,14 @@ pub fn apply(
                                 &patch,
                             ],
                             None,
-                        )?;
+                        );
+                        match given_up {
+                            Err(why) if left > 0 && why.to_string().contains("(Conflict)") => {}
+                            other => {
+                                other?;
+                                break;
+                            }
+                        }
                     }
                 }
             }

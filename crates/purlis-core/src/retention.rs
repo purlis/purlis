@@ -354,22 +354,24 @@ impl Recorded {
     }
 }
 
-/// The chats of `plane` that worked a task, as the records of the dispatches say: none where those are not all
-/// there to be read.
-pub(crate) fn chats_that_worked(plane: &Path) -> Option<Recorded> {
+/// The chats of `plane` that something else than the closed ones' file names: those that worked a task, as the
+/// records of the dispatches say, and those its home started, which it may bring back
+/// ([`crate::homechats`]). None where those are not all there to be read.
+pub(crate) fn chats_named_elsewhere(plane: &Path) -> Option<Recorded> {
     let (records, unread) = crate::dispatchrecord::all_or_none(plane)?;
-    let ids = records.into_iter().filter_map(|one| one.worker.chat.id);
+    let worked = records.into_iter().filter_map(|one| one.worker.chat.id);
+    let homes = crate::homechats::every(plane).ok()?;
     Some(Recorded {
-        ids: ids.collect(),
+        ids: worked.chain(homes.into_iter().map(|one| one.id)).collect(),
         unread,
     })
 }
 
-/// The chats of `plane` that a record names: the closed ones, and those that worked a task. None where one of
-/// the two stores is not read.
+/// The chats of `plane` that a record names: the closed ones, those that worked a task and those its home
+/// started. None where one of these stores is not read.
 fn chats_with_a_record(plane: &Path) -> Option<Recorded> {
     let closed = crate::chatrecords::every_strictly(plane)?;
-    let mut recorded = chats_that_worked(plane)?;
+    let mut recorded = chats_named_elsewhere(plane)?;
     recorded.ids.extend(closed.into_iter().map(|one| one.id));
     Some(recorded)
 }

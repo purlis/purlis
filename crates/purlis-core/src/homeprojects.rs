@@ -45,6 +45,15 @@ pub struct Kept {
     pub project: String,
     /// Its root, resolved.
     pub path: PathBuf,
+    /// What marks the chats this machine starts in it as its home ([`mark_of`]), once it started one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+}
+
+impl Kept {
+    fn is(&self, other: &Kept) -> bool {
+        self.path == other.path && self.project == other.project
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,12 +111,40 @@ pub fn keep(config: &Path, one: &Kept) -> Result<(), String> {
     let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut projects = kept(config)?;
     match projects.iter_mut().find(|kept| kept.path == one.path) {
-        Some(there) if there == one => return Ok(()),
+        Some(there) if there.is(one) => return Ok(()),
         // Its folder has another id now, which is the one it is held by.
         Some(there) => *there = one.clone(),
         None => projects.push(one.clone()),
     }
     write(config, projects)
+}
+
+/// **What marks a chat as started by this machine, as the home of the project at `path`**: an id of its
+/// own, kept in the list in `config` and never decided by a file in the project. What the project's
+/// folder brings along, as a copy or from its repository, has another or none. None where the project
+/// is not on the list, or no chat was started in it since it was put there.
+pub fn mark_of(config: &Path, path: &Path) -> Result<Option<String>, String> {
+    let projects = kept(config)?;
+    Ok(projects
+        .into_iter()
+        .find(|kept| kept.path == path)
+        .and_then(|kept| kept.mark))
+}
+
+/// [`mark_of`], given one now where it has none and is on the list.
+fn marked(config: &Path, path: &Path) -> Result<Option<String>, String> {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut projects = kept(config)?;
+    let Some(one) = projects.iter_mut().find(|kept| kept.path == path) else {
+        return Ok(None);
+    };
+    if one.mark.is_none() {
+        one.mark = Some(ulid::Ulid::generate().to_string());
+        let mark = one.mark.clone();
+        write(config, projects)?;
+        return Ok(mark);
+    }
+    Ok(one.mark.clone())
 }
 
 /// Takes the project at `path` off the list in `config`: whether it was on it.
@@ -177,10 +214,35 @@ pub struct Homes {
     home: Mutex<Option<filelock::Held>>,
 }
 
-/// Why a host opens nothing, and changes nothing, while one of another version is the home.
-const ANOTHER_IS_THE_HOME: &str = "a session host of another version of purlis is the home of this \
-                                   machine's projects, or its chats still run in them. This one is \
-                                   the home once those have ended and that host has stopped";
+/// Why a host opens nothing, and changes nothing, while one of another version is the home, whose
+/// chats `running` are. **Two versions may each wait on the other's chats**, so those to close are
+/// named: by number and by their project's folder.
+fn another_is_the_home(running: &[purlis_host::Started]) -> String {
+    let mut chats: Vec<(String, u32)> = running
+        .iter()
+        .filter(|started| started.number > 0)
+        .map(|started| {
+            let folder = started.project_path.file_name().unwrap_or_default();
+            (folder.to_string_lossy().into_owned(), started.number)
+        })
+        .collect();
+    chats.sort();
+    chats.dedup();
+    if chats.is_empty() {
+        return "a session host of another version of purlis is the home of this machine's \
+                projects. This one is the home once that host has stopped"
+            .to_owned();
+    }
+    let named: Vec<String> = chats
+        .into_iter()
+        .map(|(folder, number)| format!("chat {number} of {folder}"))
+        .collect();
+    format!(
+        "chats that a session host of another version of purlis started still run in this \
+         machine's projects: {}. Close them, and this one is the home once that host has stopped",
+        named.join(", ")
+    )
+}
 
 impl Homes {
     /// The homes kept in `config`.
@@ -251,37 +313,46 @@ impl Homes {
     /// Whether a program the host of another version started still runs in one of the projects at
     /// `roots`, by the host record each version keeps. One that cannot be read is an error.
     pub(crate) fn runs_elsewhere_in(config: &Path, roots: &[PathBuf]) -> Result<bool, String> {
-        if roots.is_empty() {
-            return Ok(false);
-        }
-        let own = crate::machine::host_folder(config);
-        Self::one_runs_in(config, roots, |host| host != own)
+        Self::running_elsewhere_in(config, roots).map(|running| !running.is_empty())
     }
 
     /// Whether a program any version's host started still runs in the project at `root`, this
     /// one's own among them. A record that cannot be read is an error.
     pub(crate) fn runs_in(config: &Path, root: &Path) -> Result<bool, String> {
-        Self::one_runs_in(config, std::slice::from_ref(&root.to_path_buf()), |_| true)
+        Self::running_in(config, std::slice::from_ref(&root.to_path_buf()), |_| true)
+            .map(|running| !running.is_empty())
     }
 
-    fn one_runs_in(
+    /// The programs [`Self::runs_elsewhere_in`] finds.
+    fn running_elsewhere_in(
+        config: &Path,
+        roots: &[PathBuf],
+    ) -> Result<Vec<purlis_host::Started>, String> {
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let own = crate::machine::host_folder(config);
+        Self::running_in(config, roots, |host| host != own)
+    }
+
+    fn running_in(
         config: &Path,
         roots: &[PathBuf],
         asked: impl Fn(&Path) -> bool,
-    ) -> Result<bool, String> {
+    ) -> Result<Vec<purlis_host::Started>, String> {
         use crate::runnerinstall::prune;
+        let mut found = Vec::new();
         for host in host_folders(config)?.iter().filter(|host| asked(host)) {
             let record = host.join(prune::HOST_RECORD);
             let running = prune::still_running(&record)
                 .ok_or_else(|| untold(&record, "it is not a record a host wrote"))?;
-            if running
-                .iter()
-                .any(|started| roots.contains(&started.project_path))
-            {
-                return Ok(true);
-            }
+            found.extend(
+                running
+                    .into_iter()
+                    .filter(|started| roots.contains(&started.project_path)),
+            );
         }
-        Ok(false)
+        Ok(found)
     }
 
     /// Refuses where this host is not the home.
@@ -294,7 +365,14 @@ impl Homes {
         if self.has_the_lock()? {
             Ok(())
         } else {
-            Err(ANOTHER_IS_THE_HOME.to_owned())
+            let listed: Vec<PathBuf> = kept(&self.config)?
+                .into_iter()
+                .map(|one| one.path)
+                .collect();
+            Err(another_is_the_home(&Self::running_elsewhere_in(
+                &self.config,
+                &listed,
+            )?))
         }
     }
 }
@@ -343,6 +421,7 @@ impl purlis_host::Homes for Homes {
         still_there(&Kept {
             project: one.project.clone(),
             path: PathBuf::from(&one.path),
+            mark: None,
         })
     }
 
@@ -372,10 +451,12 @@ impl purlis_host::Homes for Homes {
         let one = Kept {
             project: held_by(&root)?,
             path: root,
+            mark: None,
         };
         // It may not be on the list yet, whose projects alone were looked at for the lock.
-        if Self::runs_elsewhere_in(&self.config, std::slice::from_ref(&one.path))? {
-            return Err(ANOTHER_IS_THE_HOME.to_owned());
+        let running = Self::running_elsewhere_in(&self.config, std::slice::from_ref(&one.path))?;
+        if !running.is_empty() {
+            return Err(another_is_the_home(&running));
         }
         let config = Some(self.config.as_path());
         if let Some(digest) = approving {
@@ -409,7 +490,21 @@ impl purlis_host::Homes for Homes {
     }
 
     fn starts(&self, path: &Path, chat: &purlis_host::ChatAtHome) -> Result<(), String> {
-        crate::homechats::starting(path, crate::homechats::HomeChat::of(chat))
+        let chat = crate::homechats::HomeChat {
+            kept_by: marked(&self.config, path)?,
+            ..crate::homechats::HomeChat::of(chat)
+        };
+        crate::homechats::starting(path, chat)
+    }
+
+    fn start_went(
+        &self,
+        path: &Path,
+        id: &str,
+        run: Option<&str>,
+        started: bool,
+    ) -> Result<(), String> {
+        crate::homechats::start_went(path, id, run, started)
     }
 
     fn began(
@@ -424,6 +519,88 @@ impl purlis_host::Homes for Homes {
 
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         crate::homechats::forget(path, id, run)
+    }
+
+    fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+        crate::homechats::did_not_start(path, id, run)
+    }
+
+    fn stopped(&self, path: &Path, id: &str) -> Result<(), String> {
+        crate::homechats::runs_no_more(path, id)
+    }
+
+    fn none_runs(
+        &self,
+        path: &Path,
+        but: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        crate::homechats::none_runs(path, but)
+    }
+
+    fn come_back(
+        &self,
+        path: &Path,
+        runs: &std::collections::HashSet<String>,
+    ) -> Result<Vec<purlis_host::ComesBack>, String> {
+        // Without this device's id and the projects it opened, a copy reads as the project moved.
+        let untold_machine = |why: std::io::Error| {
+            format!("whether this project is a copy could not be told: {why}")
+        };
+        let machine = crate::machine::read(&self.config);
+        if let Some(why) = machine.unreadable {
+            return Err(untold_machine(std::io::Error::other(why)));
+        }
+        let device = crate::machine::device_id(&self.config).map_err(untold_machine)?;
+        let here = crate::reopen::CloneSeat::of(path, Some(device));
+        let known = || {
+            machine
+                .store
+                .recents
+                .into_iter()
+                .map(|recent| recent.plane)
+                .collect()
+        };
+        let mark = mark_of(&self.config, path)?;
+        let returns = crate::homereturns::come_back(path, &here, mark.as_deref(), runs, known)?;
+        // What stays in the file is passed over at every start all the same.
+        if let Err(why) = crate::homechats::settle(path, runs) {
+            crate::hookchannel::host_says(&why);
+        }
+        for left in returns.left {
+            let which = left
+                .number
+                .map_or_else(|| "a chat".to_owned(), |number| format!("chat {number}"));
+            crate::hookchannel::host_says(&format!(
+                "{which} is not started again without a window: {}",
+                left.why
+            ));
+        }
+        Ok(returns
+            .back
+            .into_iter()
+            .map(|chat| purlis_host::ComesBack {
+                id: chat.id,
+                number: chat.number,
+                workspace: chat.workspace,
+                persona: chat.persona,
+                profile: chat.profile,
+                conversation: chat.conversation,
+                sandboxed: chat.sandboxed,
+            })
+            .collect())
+    }
+
+    fn was_left(&self, left: &purlis_host::Started) -> Result<(), String> {
+        let (Some(pid), Some(started)) = (left.process, &left.process_started) else {
+            return Ok(());
+        };
+        let process = crate::homechats::Process {
+            pid,
+            started: Some(started.clone()),
+            boot: left.boot.clone(),
+        };
+        let (root, run) = (&left.project_path, left.run.as_deref());
+        crate::homechats::ran_as(root, &left.program, run, process)
     }
 
     fn leave(&self, path: &Path) -> Left {

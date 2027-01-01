@@ -8,6 +8,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import type {
   ChatFromBefore,
+  HeldBack,
   PhonePairingShown,
   PhoneRouteShown,
   PhoneShown,
@@ -80,6 +81,9 @@ let now: PhonesShown;
 /** The open chats a phone is shown the conversation of only, and what a press on one refuses with. */
 let older: ChatFromBefore[];
 let notShown: string | undefined;
+/** What phones are shown less for, and what the press that ends it refuses with. */
+let heldBack: HeldBack | null;
+let notEnded: string | undefined;
 /** How often they were read. */
 let reads: number;
 let sent: { cmd: string; args: Record<string, unknown> }[];
@@ -100,6 +104,8 @@ beforeEach(() => {
   older = [];
   reads = 0;
   notShown = undefined;
+  heldBack = null;
+  notEnded = undefined;
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -112,6 +118,13 @@ beforeEach(() => {
       if (cmd === "chats_from_before") {
         reads += 1;
         return structuredClone(older);
+      }
+      if (cmd === "phones_held_back") return structuredClone(heldBack);
+      if (cmd === "show_phones_again") {
+        sent.push({ cmd, args: a });
+        if (notEnded !== undefined) throw notEnded;
+        heldBack = null;
+        return null;
       }
       if (cmd === "show_chat_on_phones") {
         sent.push({ cmd, args: a });
@@ -263,6 +276,120 @@ describe("You › This machine › Phones", () => {
 
     await waitFor(() => expect(sent).toEqual([{ cmd: "remove_phone", args: { device: "01JB" } }]));
     expect(await within(page).findByText("No phone is paired yet.")).toBeVisible();
+  });
+});
+
+describe("what phones aren't shown", () => {
+  const HELD: HeldBack = {
+    read: "as-it-was-read",
+    cause: "what-it-is-for",
+    from_before: true,
+    chats: [
+      { name: "Docs", project: "website", asks_only: false },
+      { name: "Footer", project: "website", asks_only: true },
+    ],
+    projects: ["website"],
+    not_open: 0,
+    every_project: false,
+    older_host: false,
+    another_app: false,
+  };
+  const asks = async (page: HTMLElement) => {
+    await userEvent.click(await within(page).findByRole("button", { name: "Show again…" }));
+    return screen.findByRole("alertdialog", { name: "Let phones read these chats?" });
+  };
+
+  it("says where that is nothing, and offers no press", async () => {
+    const page = await phonesPage();
+    expect(await within(page).findByText("Nothing is held back.")).toBeVisible();
+    expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
+  });
+
+  it("asks first, naming each chat, what is read of it and what may come with it", async () => {
+    heldBack = HELD;
+    const page = await phonesPage();
+    expect(await within(page).findByText(/from before, such as “Docs”\./)).toBeVisible();
+
+    const asked = await asks(page);
+
+    const named = within(asked)
+      .getAllByRole("listitem")
+      .map((one) => one.textContent);
+    expect(named).toEqual([
+      "Docs in website: what it says, shows and asks",
+      "Footer in website: what it asks",
+    ]);
+    expect(
+      within(asked).getByText(/that secret may reach your paired phones as it is/),
+    ).toBeVisible();
+    expect(within(asked).getByText(/any chat from before that you open later too/)).toBeVisible();
+    // A screen reader says all of it with the question.
+    expect(asked).toHaveAccessibleDescription(
+      /as it is\..*Docs in website: .*Footer in website: .*open later too\./,
+    );
+    expect(sent).toEqual([]);
+  });
+
+  it("starts on Cancel, and Return there changes nothing", async () => {
+    heldBack = HELD;
+    const page = await phonesPage();
+    const asked = await asks(page);
+    await waitFor(() =>
+      expect(within(asked).getByRole("button", { name: "Cancel" })).toHaveFocus(),
+    );
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(sent).toEqual([]);
+    expect(within(page).getByRole("button", { name: "Show again…" })).toBeVisible();
+  });
+
+  it("shows them again by a press on its answer, for what was asked about", async () => {
+    heldBack = HELD;
+    const page = await phonesPage();
+    const asked = await asks(page);
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Show on phones" }));
+
+    expect(await within(page).findByText("Phones are shown these chats again.")).toBeVisible();
+    expect(sent).toEqual([{ cmd: "show_phones_again", args: { read: "as-it-was-read" } }]);
+    expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
+
+    // More is held back since: that they are shown is not so any more.
+    heldBack = HELD;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await within(page).findByRole("button", { name: "Show again…" })).toBeVisible();
+    expect(within(page).queryByText("Phones are shown these chats again.")).toBeNull();
+  });
+
+  it("says why a press did nothing, and keeps it there", async () => {
+    heldBack = HELD;
+    notEnded = "Nothing was changed: this has changed since it was shown.";
+    const page = await phonesPage();
+    const asked = await asks(page);
+
+    await userEvent.click(within(asked).getByRole("button", { name: "Show on phones" }));
+
+    expect(await within(page).findByText(notEnded)).toBeVisible();
+    expect(within(page).getByRole("button", { name: "Show again…" })).toBeVisible();
+  });
+
+  it("offers no press where an older session host runs", async () => {
+    heldBack = { ...HELD, older_host: true };
+    const page = await phonesPage();
+    expect(await within(page).findByText(/until that host restarts\./)).toBeVisible();
+    expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
+  });
+
+  it("offers no press where another purlis runs", async () => {
+    heldBack = { ...HELD, another_app: true };
+    const page = await phonesPage();
+    expect(await within(page).findByText(/Quit both, then start one\./)).toBeVisible();
+    expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
   });
 });
 
