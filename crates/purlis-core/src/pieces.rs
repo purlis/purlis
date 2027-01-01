@@ -776,7 +776,7 @@ fn latest(plane: &Path, ws: &str, kinds: &[&str]) -> BTreeMap<(String, String), 
     of_each
         .into_iter()
         .filter_map(|(key, lines)| {
-            let last = this_life(&lines)
+            let last = lines
                 .iter()
                 .rev()
                 .find(|e| kinds.contains(&word_of(e)))?;

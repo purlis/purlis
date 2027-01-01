@@ -3454,7 +3454,7 @@ file `memstore.write` could have written in its new store.
 - a `done` or `abandoned` line releases the holder only when it is the holder's own (its `chat`
   is the holder's) or the person's (it has neither `chat` nor a `session`). Any other chat's,
   and one with a `session` but no `chat`, releases nothing;
-- a `removed` line followed by a `claimed` line for the same folder starts a new life: the folder
+- a `removed` line followed by a `claimed` line for the same folder changes nothing: the folder
   was restored or cut again, and no line up to that `removed` is read for who holds it or what
   was declared of it. New folder writes that `removed` itself for a folder it found gone that no
   line says went. With no `claimed` after it, a `removed` line releases the holder only while

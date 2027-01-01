@@ -99,7 +99,7 @@ impl Restored {
 pub fn caveat(why: &super::RemovedWhy) -> &'static str {
     match why {
         super::RemovedWhy::YouDiscarded => {
-            "Brings back its commits. The files you discarded are not restored."
+            "Brings back its commits and the files you discarded."
         }
         _ => {
             "Brings the folder back from git, and its branch if it was deleted. Build outputs are \
@@ -551,7 +551,8 @@ fn mark_allows(records: &StateRecords, state: &Path, line: &Line) -> Result<(), 
     if let Some(Step::SetAside { why, .. }) = last.map(|l| &l.step) {
         return Err(match why {
             SetAsideWhy::CouldNotFinish(_) => RestoreStop::FinishRemovingFirst,
-            _ => RestoreStop::DeleteFirst,
+            _ if line.repo.is_empty() => RestoreStop::DeleteFirst,
+            _ => RestoreStop::FinishRemovingFirst,
         });
     }
     if !lines.iter().any(|l| l.step.kind() == StepKind::Removed) {
@@ -580,6 +581,9 @@ fn brokered_at<T>(
     (ws, repo, piece): (&str, &str, &str),
     then: impl FnOnce() -> Result<T, RestoreStop>,
 ) -> Result<T, RestoreStop> {
+    if !repo.is_empty() {
+        return then();
+    }
     let isolation = git::isolation().unwrap_or_default();
     match crate::gitbroker::in_a_checked_folder(plane, ws, repo, piece, &isolation, then) {
         Ok(answered) => answered,
@@ -932,7 +936,7 @@ fn answer(line: &Line, tip_moved: bool, large_files: bool) -> Result<Restored, R
         row_id,
         name: line.branch.as_ref().unwrap_or(&line.piece).clone(),
         tip_moved,
-        large_files,
+        large_files: large_files && tip_moved,
     })
 }
 
@@ -959,11 +963,11 @@ fn answer_now(plane: &Path, line: &Line) -> Result<Restored, RestoreStop> {
 pub fn finish(with: &Restoring<'_>, line: &Line) -> Result<(), RestoreStop> {
     brokered(with, line, || {
         if let Some(branch) = &line.branch
-            && line.fate != BranchFate::Kept
+            && (line.fate != BranchFate::Kept || !branch.is_empty())
         {
             let clone = clone_of(with.plane, line)?;
             if let Some(base) = &line.base
-                && worktree::recorded_base_of(&clone, branch) == worktree::RecordedBase::None
+                && worktree::recorded_base_of(&clone, branch) == worktree::RecordedBase::Unread
             {
                 worktree::record_base(&clone, branch, base).map_err(unreadable)?;
             }
@@ -971,7 +975,7 @@ pub fn finish(with: &Restoring<'_>, line: &Line) -> Result<(), RestoreStop> {
             worktree::upstream::write_back(&clone, branch, &upstream).map_err(unreadable)?;
         }
         layer(with.plane, &line.path);
-        if !pieces::begin_again(
+        if line.repo.is_empty() && !pieces::begin_again(
             with.plane,
             &line.ws,
             &line.repo,
@@ -1055,7 +1059,7 @@ pub fn recut_arguments(
     if !crate::contain::repo_name_ok(repo) {
         return Err(bad("the repo"));
     }
-    if !name::plain_branch(branch) {
+    if branch.is_empty() {
         return Err(bad("the branch"));
     }
     let piece = if name::piece_name_ok(branch) {
@@ -1091,7 +1095,7 @@ pub fn folder_recut(
     branch: &str,
 ) -> Result<Restored, RestoreStop> {
     let named = recut_arguments(with.plane, ws, repo, branch)?;
-    if *with.standing != Standing::Sweeps {
+    if repo.is_empty() && *with.standing != Standing::Sweeps {
         return Err(RestoreStop::AnotherWindow);
     }
     let isolation = git::isolation().unwrap_or_default();
@@ -1122,7 +1126,7 @@ pub fn folder_recut(
     let at = (ws, repo, piece.as_str());
     brokered_at(with.plane, at, || {
         // Before the checkout, while no chat can claim the folder: a claim made since stays.
-        if !pieces::found_gone(with.plane, ws, repo, &piece, with.who, with.now) {
+        if repo.is_empty() && !pieces::found_gone(with.plane, ws, repo, &piece, with.who, with.now) {
             tracing::warn!("purlis: that a folder was found gone could not be written");
         }
         worktree::readd(with.plane, ws, repo, &piece, Readd::Branch(branch)).map_err(|refused| {

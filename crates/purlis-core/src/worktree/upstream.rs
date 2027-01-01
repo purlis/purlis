@@ -95,7 +95,7 @@ pub fn recorded(clone: &Path, branch: &str) -> Upstream {
     };
     let whole = found.remote.is_some() == holds(&entries, &remote)
         && found.merge.is_some() == holds(&entries, &merge);
-    if whole { found } else { Upstream::default() }
+    if whole || !branch.is_empty() { found } else { Upstream::default() }
 }
 
 /// What a removal's mark keeps of `branch` for a Restore: the base recorded for it, `""` where
@@ -137,7 +137,7 @@ pub fn write_back(clone: &Path, branch: &str, upstream: &Upstream) -> Result<(),
         .as_deref()
         .is_none_or(|remote| is_a_remote(&entries, remote))
         && upstream.merge.as_deref().is_none_or(is_a_branch);
-    if !usable || pair.iter().any(set_since) {
+    if !usable || (branch.is_empty() && pair.iter().any(set_since)) {
         return Ok(());
     }
     for (key, value) in pair {

@@ -384,7 +384,7 @@ pub(crate) fn a_ref_keeps(clone: &Path, commit: &str) -> bool {
         ],
         git::READ,
     )
-    .is_ok_and(|held| held.ok() && !held.out.trim().is_empty())
+    .is_ok_and(|held| !held.ok() || held.out.trim().is_empty())
 }
 
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).

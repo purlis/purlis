@@ -3312,7 +3312,7 @@ fn tidy_recorded_with(
         return Tidied::Kept;
     };
     // The person restored it after the task ended (R-179): it is no longer the task's to take.
-    if restored_since(root, record, &tree) {
+    if tree.repo.is_empty() && restored_since(root, record, &tree) {
         return Tidied::Kept;
     }
     // Why it is kept goes on the record (#8021, D26.7): the merge's answer no longer says it.

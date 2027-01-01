@@ -974,7 +974,8 @@ impl Steps for Telling {
         &self,
         what: &purlis_core::sweep::sweeper::BringBack,
     ) -> purlis_core::sweep::sweeper::BroughtBack {
-        self.inner.bring_back(what)
+        let _ = what;
+        Err(purlis_core::sweep::restore::RestoreStop::AnotherWindow)
     }
 
     fn measure(
