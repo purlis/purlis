@@ -182,6 +182,9 @@ export interface Shown {
   /** Goes up each time the home says that every conversation kept here, but the one followed, is
    *  let go of: it learned a value to mask, or this phone was away too long to know. */
   forgotten?: number;
+  /** A home just unlocked is still bringing its chats back, and each asks as it comes. Nothing
+   *  sets it yet but a story: #10610 settles how it is known. */
+  returning?: boolean;
   /** What this phone approves with, or why it is reading only: none before the app has said. */
   approval?: Approval;
 }

@@ -765,15 +765,27 @@ It then needs these words too. Each keeps **Check {home} again**:
 
 | When | Words |
 |---|---|
-| the answer is *not allowed* | *{home} is still locked: this phone may not unlock it. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
+| the answer is *not allowed* | *This phone may not unlock it. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the key was wrong, or the phone no longer has it | *This phone's key does not open {home}. Unlock it in purlis on your computer, then pair this phone again.* |
-| a signature does not check | *purlis did not unlock {home}: it could not confirm that this is the home this phone paired with. Check that it is the right server.* |
+| a signature does not check | under **This phone cannot tell whether this is {home}**: *purlis did not unlock {home}: it could not confirm that this is the home this phone paired with. Check that it is the right server. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the home is older, or was restored | *{home} went back to an older state after this phone last opened it, as after a restore. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | the same, at a home that is already unlocked | *{home} went back to an older state after this phone last opened it, as after a restore. Go on only if you restored it.* **Open {home}** · **Cancel** |
-| the server's proof does not hold | *purlis did not unlock {home}: it could not confirm that this is the same server. Check that it is the right one.* |
+| the server's proof does not hold | under **This phone cannot tell whether this is {home}**: *purlis did not unlock {home}: it could not confirm that this is the same server. Check that it is the right one. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
 | who can unlock it changed while the phone was away | the window's words with no device named, and *this phone* for *this computer* |
 | that question, at a home that is already unlocked | the same words, with **Open {home}** for **Unlock {home}** |
-| a store or the record cannot be read | *purlis could not unlock {home}: some of what it keeps cannot be read. Open purlis on your computer to see what.* |
+| a store or the record cannot be read | *purlis could not unlock {home}: some of what it keeps cannot be read. Unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
+| this phone may unlock it | *Unlock it from this phone with Unlock {home}. Its chats start again once it is unlocked.* Under the buttons: *You can also unlock it in purlis on your computer, or run `purlis home unlock` on the server and type your recovery code.* |
+| Face ID is being asked for | *Use Face ID to unlock {home}.* |
+| Face ID did not go through | *Face ID did not go through, so {home} is still locked.* |
+| nothing came back | **{home} did not answer**: *purlis cannot tell whether it is unlocked. Check {home} again to see.* |
+| a Check finds it still locked | *Checked just now* |
+| the pairing is removed while it is locked | *This phone forgets {name}. It is locked, so it still lists this phone until someone removes it there, under Settings, Phones, Paired phones.* |
+| it is unlocked, and its chats are coming back | *Your chats are coming back.* |
+
+- **Unlock {home}** is there where trying again can help: locked, Face ID did not go through, and no
+  answer. It goes at every refusal.
+- **The computer button stays**: the list of computers is the phone's own.
+- **An ask from before the lock is not shown as open.** Each is asked anew as its chat raises it.
 
 ### In the window
 

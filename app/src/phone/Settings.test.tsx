@@ -80,6 +80,15 @@ describe("the phone's Settings", () => {
     expect(onRemove.mock.calls).toEqual([["laptop"]]);
   });
 
+  it("says a locked home still lists this phone once the pairing is removed here", async () => {
+    const { user } = settings({ computers: [{ ...STUDIO, standing: { is: "locked" } }] });
+    expect(computer("Studio Mac").getByText("Locked")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove pairing…" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "It is locked, so it still lists this phone until someone removes it there",
+    );
+  });
+
   it("says a computer it isn't linked to keeps this phone until it is removed there", async () => {
     const { user } = settings();
     await user.click(screen.getByRole("button", { name: "Remove pairing with Work laptop…" }));

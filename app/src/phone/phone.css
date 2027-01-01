@@ -422,6 +422,37 @@ p.phone-title {
   margin: 0;
 }
 
+/* **A locked home** (`LockedHome.tsx`), in the middle of the screen, in place of the tabs, with the
+   computer button over it and the quieter words under it. It scrolls where the text is too large
+   for it, and a long name breaks. */
+.phone-locked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  overflow-y: auto;
+  scroll-padding-block: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+.phone-locked-end {
+  display: flex;
+  justify-content: flex-end;
+  padding-inline: var(--space-2) var(--space-4);
+}
+
+.phone-locked-after {
+  padding: var(--space-4) var(--space-8) var(--space-6);
+  text-align: center;
+}
+
+.phone-locked-after > p {
+  margin: 0;
+}
+
 /* **The composer** at the foot of a chat, right on the safe area, whose empty room is all it
    needs under it (#10128). */
 .phone-foot {
