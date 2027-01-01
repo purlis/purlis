@@ -102,14 +102,3 @@ fn runs_none(row: Row, key: &str) {
         assert!(!fx.place("fix-a").exists(), "{case}");
     }
 }
-
-/// Only in the breaks round: the named test stops at its first row.
-#[test]
-fn breaks_round_the_finish_row_alone() {
-    runs_none(Row::Finish, "filter.x.smudge");
-}
-
-#[test]
-fn breaks_round_the_recut_row_alone() {
-    runs_none(Row::Recut, "core.hooksPath");
-}
