@@ -53,8 +53,8 @@ use crate::worktree::{self, Located, standing};
 use super::reading::{Broker, Candidate, Reading, plain, real_path};
 use super::{
     Asked, Because, BranchFate, BranchKept, BranchOutcome, FailWhy, Failure, Folder, ItsBranch,
-    Kept, LastCommit, Mark, Marked, Mode, PruneKept, Records, Removal, RemovedLine, RemovedWhy,
-    Step, StepKind, Unrecorded, Writer,
+    Kept, Mark, Marked, Mode, PruneKept, Records, Removal, RemovedLine, Step, StepKind, Unrecorded,
+    Writer,
 };
 
 /// **What removing a workspace's finished folders came to.**
@@ -1609,50 +1609,27 @@ fn marked_of(
         _ => BranchFate::Kept,
     };
     let tip = one.tip.clone().unwrap_or_default();
+    let clone = worktree::clone_dir(plane, &folder.ws, &folder.repo).ok();
+    let last_commit = super::about::last_commit(clone.as_deref(), &tip, asked.limits);
+    let (why, title) = super::about::why(plane, asked, (folder, &branch), one.commits);
     Marked {
         ts: now.to_string(),
         ws: folder.ws.clone(),
         repo: folder.repo.clone(),
         piece: folder.piece.clone(),
         branch,
-        judged_tip: tip.clone(),
+        judged_tip: tip,
         base,
         fate,
-        last_commit: LastCommit {
-            sha: tip,
-            subject: String::new(),
-            at: String::new(),
-        },
+        last_commit,
         checkout_bytes: 0,
-        why: why_of(one.commits),
+        why,
         trigger: asked.trigger,
-        title: None,
+        title,
         by: by(&asked.mode).to_owned(),
         writer: Writer {
             pid: std::process::id(),
         },
-    }
-}
-
-/// Why a folder whose commits stand as `commits` was removed, as its line says it. The
-/// request's forge and the base it merged into are A2.2's to fill.
-fn why_of(commits: finished::Commits) -> RemovedWhy {
-    use finished::Commits;
-    match commits {
-        Commits::OnBase => RemovedWhy::OnBase,
-        Commits::Carried => RemovedWhy::Carried,
-        Commits::InHistory => RemovedWhy::InHistory,
-        Commits::NoBranch => RemovedWhy::NoBranch,
-        Commits::InMergedRequest(number) => RemovedWhy::PrMerged {
-            number,
-            forge: String::new(),
-        },
-        Commits::InRequestMergedElsewhere(number) => RemovedWhy::MergedElsewhere {
-            number,
-            into: String::new(),
-        },
-        Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed { number },
-        Commits::Fetched => RemovedWhy::Fetched,
     }
 }
 

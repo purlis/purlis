@@ -452,21 +452,22 @@ fn isolated_answer(root: &Path, asker: &Asker, ask: &GitAsk, now: jiff::Timestam
                         // checked folder so its reads are pinned too: a state that will not take
                         // the mark, or a folder being removed already, refuses it. Its end
                         // writes its Removed line.
-                        let marking = match crate::prune::mark_removal(
+                        let marks = crate::sweep::Folder {
+                            ws: ask.workspace.clone(),
+                            repo: repo.clone(),
+                            piece: piece.clone(),
+                        };
+                        let marking = match crate::prune::mark_removal_among(
                             root,
-                            &crate::sweep::Folder {
-                                ws: ask.workspace.clone(),
-                                repo: repo.clone(),
-                                piece: piece.clone(),
-                            },
+                            &marks,
                             *delete_branch,
                             false,
-                            &who(asker),
+                            (&who(asker), asker.live.as_deref()),
                             now,
                         ) {
                             Ok(marking) => marking,
-                            Err(why) => {
-                                not_marked = Some(why);
+                            Err(not) => {
+                                not_marked = Some(not.said(&marks));
                                 return 1;
                             }
                         };

@@ -203,13 +203,8 @@ pub fn mark_removal(
     who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, String> {
-    mark_removal_telling(root, folder, deletes_branch, a_chat, who, now).map_err(|not| match not {
-        NotMarked::AlreadyRemoving => format!(
-            "purlis is already removing {} · {}, so this removal was not started",
-            folder.repo, folder.piece
-        ),
-        NotMarked::Refused(why) => why,
-    })
+    mark_removal_telling(root, folder, deletes_branch, a_chat, who, now)
+        .map_err(|not| not.said(folder))
 }
 
 /// **Why [`mark_removal_telling`] took no mark.**
@@ -220,6 +215,19 @@ pub enum NotMarked {
     AlreadyRemoving,
     /// The mark could not be held or written, as said: the removal is refused.
     Refused(String),
+}
+
+impl NotMarked {
+    /// Why `folder`'s removal was not started, in words.
+    pub fn said(self, folder: &crate::sweep::Folder) -> String {
+        match self {
+            Self::AlreadyRemoving => format!(
+                "purlis is already removing {} · {}, so this removal was not started",
+                folder.repo, folder.piece
+            ),
+            Self::Refused(why) => why,
+        }
+    }
 }
 
 /// [`mark_removal`], saying apart a folder being removed already (A2.3, R-129).
@@ -235,16 +243,16 @@ pub fn mark_removal_telling(
 }
 
 /// [`mark_removal_telling`], asked by `who`, whose title is among the chats open in the app
-/// where the app knows them.
+/// where the app knows them: its line names who asked (R-163), never the person for a chat.
 pub fn mark_removal_among(
     root: &Path,
     folder: &crate::sweep::Folder,
     deletes_branch: bool,
     a_chat: bool,
-    (who, _live): (&crate::pieces::Who, Option<&[crate::piececlaim::Live]>),
+    (who, live): (&crate::pieces::Who, Option<&[crate::piececlaim::Live]>),
     now: Timestamp,
 ) -> Result<Option<Marking>, NotMarked> {
-    use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
+    use crate::sweep::{BranchFate, Mark, Marked, Step, Trigger, Writer};
     let refused = NotMarked::Refused;
     let records = records_for(root, a_chat, false, now).map_err(refused)?;
     if records.unrecorded().is_some() {
@@ -269,6 +277,10 @@ pub fn mark_removal_among(
             .and_then(|clone| worktree::recorded_base(&clone, &branch))
             .unwrap_or_default()
     };
+    let clone = worktree::clone_dir(root, ws, repo).ok();
+    let limits = crate::sweep::Limits::default();
+    let last_commit = crate::sweep::about::last_commit(clone.as_deref(), &tip, &limits);
+    let (why, title) = crate::sweep::about::asked_by(who, live);
     let mark = Mark {
         id: crate::sweep::mark_id_at(now).map_err(|why| refused(why.to_string()))?,
         folder: folder.clone(),
@@ -291,22 +303,18 @@ pub fn mark_removal_among(
         repo: repo.clone(),
         piece: piece.clone(),
         branch,
-        judged_tip: tip.clone(),
+        judged_tip: tip,
         base,
         fate: if deletes_branch {
             BranchFate::Deleted
         } else {
             BranchFate::Kept
         },
-        last_commit: LastCommit {
-            sha: tip,
-            subject: String::new(),
-            at: String::new(),
-        },
+        last_commit,
         checkout_bytes: 0,
-        why: RemovedWhy::YouRemoved,
+        why,
         trigger: Trigger::You,
-        title: None,
+        title,
         by: "you".to_owned(),
         writer: Writer {
             pid: std::process::id(),
