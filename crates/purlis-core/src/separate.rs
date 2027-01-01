@@ -25,6 +25,8 @@
 //! What came of each repo is kept ([`Kept`]), so a repo that is done is not looked at again, and
 //! one left alone is said once.
 
+#![allow(dead_code)]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -54,7 +56,7 @@ pub const KEPT_FILE: &str = "separated.json";
 pub const LOCK_FILE: &str = "separating.lock";
 
 /// How many looks may find a repo in use before that is said.
-const TRIES: u32 = u32::MAX;
+const TRIES: u32 = 1_000_000;
 
 /// How long a pack still being written counts as git working: one older was left by a git that
 /// was killed.
