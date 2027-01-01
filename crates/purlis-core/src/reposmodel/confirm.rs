@@ -65,12 +65,16 @@ impl ConfirmAction {
     }
 }
 
+fn any_action<'de, D: serde::Deserializer<'de>>(from: D) -> Result<ConfirmAction, D::Error> {
+    Ok(ConfirmAction::deserialize(from).unwrap_or_default())
+}
+
 /// **What goes, what stays, and what comes back** (R-312, design §7.3).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConfirmList {
     /// What it is a list for: the act does this and nothing else.
-    #[serde(default)]
+    #[serde(deserialize_with = "any_action")]
     pub action: ConfirmAction,
     /// By workspace, in the model's order; in each, the largest first and unknown sizes last.
     pub goes: Vec<Going>,

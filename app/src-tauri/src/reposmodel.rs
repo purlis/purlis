@@ -627,9 +627,6 @@ pub async fn folders_preview(
     ids: Vec<String>,
 ) -> Result<ConfirmList, String> {
     let read = listed(&planes, &plane, move |model, seen, (held, measured)| {
-        if action == ConfirmAction::ClearBuildOutputs {
-            let _ = purlis_core::forklock::output(&mut std::process::Command::new("true"));
-        }
         let chats = ChatsNow {
             held,
             measured,

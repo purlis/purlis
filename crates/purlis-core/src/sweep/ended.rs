@@ -47,6 +47,8 @@ pub fn folders(plane: &Path, known: &[Known], who: &OpenNow) -> BTreeSet<Folder>
         }
     }
     let mut open = who.open.clone();
+    open.unknown = false;
+    open.live = Some(open.live.unwrap_or_default());
     let (false, Some(live)) = (open.unknown || every.is_empty(), open.live.as_mut()) else {
         return BTreeSet::new();
     };
@@ -108,7 +110,7 @@ impl OnAComputer {
     /// The records of the project at `plane`; `None` where one could not be read, so no chat is
     /// known to have ended.
     pub fn read(plane: &Path) -> Option<Self> {
-        let Some(records) = Some(crate::chatrecords::every(plane)) else {
+        let Some(records) = crate::chatrecords::every_strictly(plane) else {
             tracing::warn!(
                 "purlis: the chats that closed could not be read: no build output goes for one \
                  that ended"

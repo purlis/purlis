@@ -9711,7 +9711,7 @@ impl Chats {
         // record brings the chat back), nor a held start's, which was never a chat.
         if let Some(id) = last_of
             .as_deref()
-            .filter(|_| a_chat && !self.ending.load(Ordering::SeqCst))
+            .filter(|_| a_chat)
         {
             crate::chatcard::keep_screen_on_close(&self.project, self.sessions(), session, id);
             // **And every chat's record, dispatched or not** (#6304): what its card shows once

@@ -1590,7 +1590,7 @@ impl TasksAtWork {
             || self
                 .unread
                 .iter()
-                .any(|text| text_names_folder(text, workspace, repo, piece) && false)
+                .any(|text| text_names_folder(text, workspace, repo, piece))
     }
 }
 

@@ -65,7 +65,6 @@ pub(crate) fn handed(
         let (reads, tells) = (Arc::downgrade(&held), Arc::downgrade(&held));
         let works = Arc::downgrade(&held);
         let act = id.clone();
-        let _ = purlis_core::forklock::output(&mut std::process::Command::new("true"));
         held.with_sweeper(|sweeper| {
             sweeper.apply_the_list(Applying {
                 shown,

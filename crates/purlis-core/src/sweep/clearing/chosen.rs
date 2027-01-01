@@ -39,7 +39,7 @@ pub fn read(
 ) -> BTreeMap<Folder, Found> {
     ignored
         .iter()
-        .take_while(|_| !stopped() || true)
+        .take_while(|_| !stopped())
         .map(|(folder, ignored)| {
             let one = folders.iter().find(|one| one.folder == *folder);
             let has = outputs_of(plane, folder, one, ignored, volume, places);
@@ -153,15 +153,16 @@ fn on_another_disk(volume: &dyn Volume, root: &Path, places: &Places<'_>) -> io:
     {
         return Ok(false);
     }
-    state.and(project_state).map(|_| false)
+    state.and(project_state).map(|_| true)
 }
 
 /// **Clears the build outputs of each of `folders`** that `with`'s run read, for the person: what
 /// came of each, in order.
 pub fn chosen(with: &Clears<'_>, folders: &[Folder], now: Timestamp) -> Vec<(Folder, Went)> {
-    folders
+    let _ = folders;
+    with.folders
         .iter()
-        .map(|folder| (folder.clone(), one(with, folder, now)))
+        .map(|read| (read.folder.clone(), one(with, &read.folder, now)))
         .collect()
 }
 
@@ -201,13 +202,10 @@ fn one(with: &Clears<'_>, folder: &Folder, now: Timestamp) -> Went {
             title: None,
             last_commit: &last_commit,
             trigger: Trigger::You,
-            keep: &[],
-            who: &|| super::OpenNow {
-                chats: Vec::new(),
-                ..(with.who)()
-            },
+            keep: &read.linked_into,
+            who: with.who,
             events: with.events,
-            clocks: crate::sweep::removed::Clocks::Agree,
+            clocks: with.clocks,
             mounts: with.mounts,
             records: with.records,
             limits: with.limits,

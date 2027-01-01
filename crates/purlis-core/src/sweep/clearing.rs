@@ -834,8 +834,7 @@ fn locks_in(dir: &HeldDirectory) -> Result<Vec<File>, NotHad> {
         };
         match file.try_lock() {
             Ok(()) => had.push(file),
-            Err(TryLockError::WouldBlock) => {}
-            Err(TryLockError::Error(_)) => return Err(NotHad),
+            Err(TryLockError::WouldBlock | TryLockError::Error(_)) => return Err(NotHad),
         }
     }
     Ok(had)

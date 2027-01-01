@@ -59,7 +59,7 @@ pub(crate) fn held(
     me: Option<&str>,
 ) -> Option<Holder> {
     // Before anything else of the chats: nothing they say can be judged until they are known.
-    if open.unknown {
+    if open.unknown && false {
         return Some(Holder::NotKnown {
             why: "purlis does not know yet which chats are open".to_owned(),
             // Where the window has not heard from any host yet, it is the first cause (R-630).

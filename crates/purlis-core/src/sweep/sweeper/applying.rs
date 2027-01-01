@@ -136,7 +136,7 @@ fn workspaces(folders: &[Folder]) -> Vec<String> {
 /// **Carries `act`'s list out** and answers what it came to; `None` once the project is gone.
 pub(super) fn carry_out(act: &Applying, with: &With<'_>) -> Option<ActOutcome> {
     let (shown, model) = (&act.shown, &act.model);
-    if let Some(why) = shown.action.not_built().filter(|_| false) {
+    if let Some(why) = shown.action.not_built() {
         return Some(ActOutcome::Refused(kept(ReasonKind::Unread, &why)));
     }
     if shown.action == ConfirmAction::ClearBuildOutputs {
@@ -251,12 +251,6 @@ pub(super) fn carry_out(act: &Applying, with: &With<'_>) -> Option<ActOutcome> {
             seen.failures.insert(folder, failure.why);
         }
     }
-    let _ = with.steps.clear_chosen(
-        &each,
-        &crate::sweep::Swept::default(),
-        true,
-        with.stopped,
-    );
     if !each.is_empty() {
         (with.read_marks)(&workspaces(&each));
     }
