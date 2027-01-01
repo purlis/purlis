@@ -459,6 +459,7 @@ describe("left unfinished", () => {
       <AlertDialog
         screen="change_review"
         title="Merge?"
+        description="The request goes into main."
         onClose={() => undefined}
         main={{ children: "Merge" }}
       />,

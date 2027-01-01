@@ -99,6 +99,8 @@ export function DeleteWorkspace({
           branch folder made in it, its memory and its todos. There is no undo.
         </p>
       }
+      // What purlis found that nothing else holds, said with it (#11105).
+      alsoDescribedBy={[risky.length > 0 && "delete-workspace-discards"]}
       main={{
         children: deleting ? "Deleting…" : forces ? discarding(risky) : "Delete workspace",
         variant: "danger",
@@ -110,6 +112,12 @@ export function DeleteWorkspace({
         },
       }}
     >
+      {/* **How much git found, said as it lands** (#11105): it comes after the question opened, and
+          a description that changes then is not announced. The list below says each. */}
+      <span id="delete-workspace-discards" aria-live="polite" className="sr-only">
+        {risky.length > 0 && discardsSaid(risky)}
+      </span>
+
       {/* The three lines below are **about the preview**, so they stop being drawn the moment
           there has been an attempt: after one, what is on screen is the core's own reading and a
           sentence about how the guess was taken is noise at best and a contradiction at worst —
@@ -160,6 +168,19 @@ export function DeleteWorkspace({
       )}
     </AlertDialog>
   );
+}
+
+/** How many of what would be discarded are named aloud, before the rest are only counted. */
+const NAMED_ALOUD = 3;
+
+/** What would be discarded, short enough to hear before answering: how many, and the first few. */
+function discardsSaid(risky: readonly AtRisk[]): string {
+  const names = risky.slice(0, NAMED_ALOUD).map((risk) => risk.what);
+  const more = risky.length - names.length;
+  const where = `${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+  return risky.length === 1
+    ? `purlis would discard the work in ${where}.`
+    : `purlis would discard the work in ${risky.length} places: ${where}.`;
 }
 
 /**
