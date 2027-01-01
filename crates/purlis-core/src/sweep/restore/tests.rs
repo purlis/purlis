@@ -266,6 +266,11 @@ impl Fx {
     }
 }
 
+/// A file as Git LFS keeps it, whole: a git-lfs installed on the machine leaves it as it is.
+const POINTER: &str = "version https://git-lfs.github.com/spec/v1\n\
+                       oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n\
+                       size 12345\n";
+
 /// How a test's folder was removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum How {
@@ -422,7 +427,10 @@ fn a_forged_removed_line_is_refused_before_any_git_runs() {
         for (at, word) in argv.iter().enumerate() {
             if names.contains(&word.as_str()) || word.starts_with("refs/purlis/removed/") {
                 named += 1;
-                assert!(argv[..at].iter().any(|w| w == "--"), "{argv:?}");
+                // `check-ref-format` takes no `--`: it is handed a whole `refs/heads/` name,
+                // which is no option.
+                let whole = argv[0] == "check-ref-format" && word.starts_with("refs/heads/");
+                assert!(whole || argv[..at].iter().any(|w| w == "--"), "{argv:?}");
             }
         }
     }

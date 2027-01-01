@@ -170,7 +170,7 @@ fn a_large_file() {
     fx.cut("fix-a");
     let folder = fx.place("fix-a");
     std::fs::write(folder.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
-    std::fs::write(folder.join("big.bin"), "pointer\n").unwrap();
+    std::fs::write(folder.join("big.bin"), POINTER).unwrap();
     assert!(testgit::run(&folder, &["add", "."]).ok());
     assert!(testgit::run(&folder, &["commit", "-q", "-m", "big"]).ok());
     let (id, _) = fx.taken("fix-a", How::Kept, 1);
@@ -181,7 +181,7 @@ fn a_large_file() {
     );
     assert_eq!(
         std::fs::read_to_string(folder.join("big.bin")).unwrap(),
-        "pointer\n"
+        POINTER
     );
 }
 

@@ -874,7 +874,7 @@ fn cut_again(
         return Err(cut_short());
     }
     restored(with, records, line)?;
-    // In the folder `readd` just made, which the broker has not checked yet.
+    // The folder `readd` just made is new to the broker, so it is checked before git runs in it.
     brokered(with, line, || answer_now(with.plane, line))
 }
 
@@ -1127,7 +1127,7 @@ pub fn folder_recut(
             }
         })
     })?;
-    // In the folder just made, which the broker has not checked yet.
+    // The folder just made is new to the broker, so it is checked before git runs in it.
     brokered_at(with.plane, at, || {
         layer(with.plane, &path);
         if !pieces::begin_again(with.plane, ws, repo, &piece, with.who, with.now) {

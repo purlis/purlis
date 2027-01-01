@@ -92,6 +92,9 @@ const MAY_CALL: &[(&str, &str, &str)] = &[
         "carried_out",
         "folder_recut",
     ),
+    // Both commands' registration with the window: each has its core entry's name.
+    ("app/src-tauri/src/ipc_commands.rs", "", "folder_restore"),
+    ("app/src-tauri/src/ipc_commands.rs", "", "folder_recut"),
     // `folder_reveal`'s core entry's definition (A4.3, R-124).
     (
         "crates/purlis-core/src/sweep/intent.rs",

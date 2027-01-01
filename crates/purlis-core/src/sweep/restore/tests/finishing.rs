@@ -249,7 +249,6 @@ fn a_restored_lfs_folder_keeps_its_pointers_and_says_so() {
     const SMUDGE: &str = "filter.lfs.smudge=sh -c '[ \"$GIT_LFS_SKIP_SMUDGE\" = 1 ] && exec cat; \
                           cat >/dev/null; echo fetched'";
     const SAYS: &str = "Large files are placeholders until you run `git lfs pull` in it.";
-    let pointer = "version https://git-lfs.github.com/spec/v1\n";
     for large in [true, false] {
         let fx = a_plane();
         fx.cut("fix-a");
@@ -257,7 +256,7 @@ fn a_restored_lfs_folder_keeps_its_pointers_and_says_so() {
         if large {
             std::fs::write(folder.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
         }
-        std::fs::write(folder.join("big.bin"), pointer).unwrap();
+        std::fs::write(folder.join("big.bin"), POINTER).unwrap();
         assert!(testgit::run(&folder, &["add", "."]).ok());
         assert!(testgit::run(&folder, &["commit", "-q", "-m", "big"]).ok());
         let (id, _) = fx.taken("fix-a", How::Deleted, 1);
@@ -267,7 +266,7 @@ fn a_restored_lfs_folder_keeps_its_pointers_and_says_so() {
 
         assert_eq!(
             std::fs::read_to_string(folder.join("big.bin")).unwrap(),
-            pointer,
+            POINTER,
             "still the pointer"
         );
         let want: &[&str] = if large { &[SAYS] } else { &[] };
