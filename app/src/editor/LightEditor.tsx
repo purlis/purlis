@@ -19,7 +19,7 @@ import { EDITOR_HOLDER } from "../keys/contexts";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { unifiedMergeView } from "@codemirror/merge";
 import { checkGutter, type CheckMark } from "./checkGutter";
-import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, Text, type Extension } from "@codemirror/state";
 import {
   EditorView,
   highlightActiveLineGutter,
@@ -30,7 +30,7 @@ import { FindBar } from "../FindBar";
 import { opensFindInAFile } from "../keys/findKeys";
 import { isKey } from "../keys/registry";
 import { finderOver, findable } from "./find";
-import { changesOf, type GitHunk } from "./hunks";
+import { changesOf, GIT_LINES, sidesDrawn, type GitHunk } from "./hunks";
 import { grammarFor } from "./languages";
 import { look } from "./look";
 import { FOLDED, sameShown, sideBySide, type Shown } from "./sideBySide";
@@ -193,7 +193,8 @@ export function LightEditor({
  *
  * **The lines it marks are git's** (ADR 0084 §2): `hunks` is what git reported, and the merge
  * view's own diff runs only inside each hunk, for the words (`hunks.ts`). Unchanged stretches
- * are collapsed to three lines of context.
+ * are collapsed to three lines of context. Its lines are git's too, whatever ends them, and where
+ * the ends differ each carriage return is marked (`hunks.ts`).
  *
  * **In one column where there is no room for two** (`oneColumn`, the phone layout's, #9763): the
  * head, with what it replaced drawn above each change, its long lines broken.
@@ -206,8 +207,8 @@ const NO_MARKS: readonly CheckMark[] = [];
 
 export function MergeViewer({
   path,
-  base,
-  head,
+  base: baseText,
+  head: headText,
   hunks,
   marks = NO_MARKS,
   label,
@@ -242,6 +243,7 @@ export function MergeViewer({
   );
   useEffect(() => {
     if (!host.current) return;
+    const { base, head } = sidesDrawn(baseText, headText);
     const shown: Shown = { base, head, hunks, marks };
     const was = drawn.current;
     if (was !== undefined && sameShown(was.shown, shown)) return;
@@ -258,11 +260,12 @@ export function MergeViewer({
         parent: host.current,
         doc: head,
         extensions: [
+          GIT_LINES,
           checkGutter(marks),
           reading(language, `${path}, what changed`),
           EditorView.lineWrapping,
           unifiedMergeView({
-            original: base,
+            original: Text.of(base.split("\n")),
             mergeControls: false,
             gutter: true,
             collapseUnchanged: FOLDED,
@@ -291,7 +294,7 @@ export function MergeViewer({
       sides.destroy();
     };
     drawn.current = { shown, show: sides.show, destroy };
-  }, [path, base, head, hunks, marks, oneColumn]);
+  }, [path, baseText, headText, hunks, marks, oneColumn]);
   return (
     <>
       <div

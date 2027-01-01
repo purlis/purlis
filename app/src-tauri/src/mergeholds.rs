@@ -67,7 +67,7 @@ use purlis_core::forge::backend::{Caller, ForgeBackend};
 use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance};
 use purlis_core::forge::mergestands::Stands;
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::{MergeHeldBy, MergeWaits};
+use purlis_core::forge::proxy::{HeadWaits, MergeHeldBy, MergeWaits};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -94,6 +94,9 @@ pub struct MergeHolds {
     queued: Mutex<Vec<InQueue>>,
     /// Where `queued` is kept, and the project it is of (#9491); `None` keeps it in memory only.
     kept: Option<(mergequeued::Store, PathBuf)>,
+    /// **The file of `kept` did not read** (#10670), or not whole: it is left as it is, and read again
+    /// until it does ([`MergeHolds::list_reads`]).
+    list_unread: AtomicBool,
     /// The requests a press is at the forge for (#9491): each counts as waiting for the whole
     /// press, whatever becomes of its ask meanwhile.
     pressing: Mutex<Vec<Queued>>,
@@ -178,9 +181,43 @@ struct InQueue {
     /// stale, just after its enqueue, so it is taken as having left only when the next round reads
     /// it so too.
     open_once: bool,
+    /// **The forge has said it is queued since it was found** (#10670): a read of it out of the
+    /// queue is not a stale one from before its enqueue, so its head may be pushed from then on.
+    seen: bool,
+    /// The chat whose merge, carried without the person, queued it, and the chat that pushed its
+    /// head (#10670), by their lasting ids. They are told how it ends from that merge's line
+    /// ([`crate::carriedmerges`]), so they are not among `chats` for it.
+    carried: Vec<String>,
 }
 
 impl InQueue {
+    /// `at`, found in a queue just now.
+    fn new(at: Queued, found: u64) -> Self {
+        Self {
+            at,
+            unread: 0,
+            found,
+            chats: Vec::new(),
+            open_once: false,
+            seen: false,
+            carried: Vec::new(),
+        }
+    }
+
+    /// `kept`, as an earlier run left it: its chats are known by their lasting ids alone (#9957),
+    /// since the numbers they had are others' now.
+    fn kept(kept: mergequeued::Kept, found: u64) -> Self {
+        let chats = kept.chats.into_iter().map(|id| Asker {
+            session: None,
+            id: Some(id),
+        });
+        Self {
+            chats: chats.collect(),
+            carried: kept.carried,
+            ..Self::new(kept.queued, found)
+        }
+    }
+
     /// Whether `self` is the finding `was` is of.
     fn is(&self, was: &InQueue) -> bool {
         self.at == was.at && self.found == was.found
@@ -316,13 +353,45 @@ pub fn kept_queued(
 ) -> Option<MergeWaits> {
     store
         .read(root)
+        .unwrap_or_else(|unread| unread.known)
         .iter()
+        .map(|one| &one.queued)
         .any(|one| names(&one.key, repo, number) && is_at(&one.on, host, port))
         .then_some(MergeWaits::Queued)
 }
 
+/// Whether `one` is at commit `oid` of `repo` on the forge at `host` and `port`.
+fn is_at_head(one: &Queued, host: &str, port: u16, repo: &str, oid: &str) -> bool {
+    one.key.head.as_str().eq_ignore_ascii_case(oid)
+        && one.key.repo.as_str().eq_ignore_ascii_case(repo)
+        && is_at(&one.on, host, port)
+}
+
+/// **What waits on commit `oid` of `repo`, for the project at `root`, which is not open** (#10670):
+/// [`MergeHolds::waits_on_head`] of what `store` keeps.
+pub fn kept_head(
+    store: &mergequeued::Store,
+    root: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> Option<HeadWaits> {
+    let (kept, otherwise) = match store.read(root) {
+        Ok(kept) => (kept, None),
+        Err(unread) => (unread.known, Some(HeadWaits::ListUnread)),
+    };
+    if kept
+        .iter()
+        .any(|one| is_at_head(&one.queued, host, port, repo, oid))
+    {
+        return Some(HeadWaits::Queued);
+    }
+    otherwise
+}
+
 /// What is kept of `queued` (#9491): each request, with the lasting ids of the chats it tells
-/// (#9957).
+/// (#9957) and of those whose merge queued it (#10670).
 fn kept_of(queued: &[InQueue]) -> Vec<mergequeued::Kept> {
     queued
         .iter()
@@ -333,8 +402,18 @@ fn kept_of(queued: &[InQueue]) -> Vec<mergequeued::Kept> {
                 .iter()
                 .filter_map(|chat| chat.id.clone())
                 .collect(),
+            carried: one.carried.clone(),
         })
         .collect()
+}
+
+/// Keeps `queued` as the queued requests of the project at `root`.
+fn keep(store: &mergequeued::Store, root: &Path, queued: &[mergequeued::Kept]) {
+    if let Err(why) = store.write(root, queued) {
+        tracing::warn!(
+            "purlis: the requests in a merge queue were not kept, so a relaunch knows none: {why}"
+        );
+    }
 }
 
 impl MergeHolds {
@@ -388,29 +467,25 @@ impl MergeHolds {
 
     /// The holds of the project at `root`, with the requests `store` keeps as queued (#9491).
     pub fn kept(store: Option<mergequeued::Store>, root: &Path) -> Self {
-        let queued = store.as_ref().map_or_else(Vec::new, |store| {
-            store
-                .read_kept(root)
-                .into_iter()
-                .zip(1..)
-                .map(|(kept, found)| InQueue {
-                    at: kept.queued,
-                    unread: 0,
-                    found,
-                    // By their lasting ids alone (#9957): the numbers they had are others' now.
-                    chats: kept
-                        .chats
-                        .into_iter()
-                        .map(|id| Asker {
-                            session: None,
-                            id: Some(id),
-                        })
-                        .collect(),
-                    open_once: false,
-                })
-                .collect()
-        });
+        let read = store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.read(root));
+        let unread = read.is_err();
+        let queued: Vec<InQueue> = read
+            .unwrap_or_else(|unread| {
+                tracing::warn!(
+                    "purlis: the requests kept as in a merge queue did not read, so a push to a \
+                     branch with an open request waits: {}",
+                    unread.why
+                );
+                unread.known
+            })
+            .into_iter()
+            .zip(1..)
+            .map(|(kept, found)| InQueue::kept(kept, found))
+            .collect();
         Self {
+            list_unread: AtomicBool::new(unread),
             found: AtomicU64::new(queued.len() as u64),
             queued: Mutex::new(queued),
             kept: store.map(|store| (store, root.to_path_buf())),
@@ -442,16 +517,65 @@ impl MergeHolds {
             self.gone
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(InQueue {
-                    at: Queued {
+                .push(InQueue::new(
+                    Queued {
                         key: key.clone(),
                         on,
                     },
-                    unread: 0,
-                    found: 0,
-                    chats: Vec::new(),
-                    open_once: false,
-                });
+                    0,
+                ));
+        }
+    }
+
+    /// The file the queued requests are kept in, for the person to repair where it does not read.
+    pub(crate) fn list(&self) -> Option<PathBuf> {
+        self.kept.as_ref().map(|(store, root)| store.file(root))
+    }
+
+    /// Whether the list of queued requests is still not read ([`Self::list_reads`]).
+    pub(crate) fn list_is_unread(&self) -> bool {
+        self.list_unread.load(Ordering::SeqCst)
+    }
+
+    /// **Whether the list of queued requests reads** (#10670). One that did not is read again here,
+    /// so a file the person repaired or took away counts at once: what it holds is added to what
+    /// was found meanwhile, and all of it is kept.
+    fn list_reads(&self) -> bool {
+        let Some((store, root)) = &self.kept else {
+            return true;
+        };
+        if !self.list_is_unread() {
+            return true;
+        }
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(kept) = store.read(root) else {
+            return false;
+        };
+        for one in kept {
+            if !queued.iter().any(|known| known.at == one.queued) {
+                let found = self.found.fetch_add(1, Ordering::SeqCst) + 1;
+                queued.push(InQueue::kept(one, found));
+            }
+        }
+        self.list_unread.store(false, Ordering::SeqCst);
+        keep(store, root, &kept_of(&queued));
+        true
+    }
+
+    /// **What waits on commit `oid` of `repo` on the forge at `host` and `port`** (#10670): it is the
+    /// head of a queued request, or the list of those does not read. A request the forge took out of
+    /// its queue counts until the watch next reads it, at most [`WATCH_EVERY`] later; one it never
+    /// said was queued counts until a second read says the same, as for its retarget.
+    pub fn waits_on_head(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<HeadWaits> {
+        let reads = self.list_reads();
+        let queued = self.queued();
+        let mut at_head = queued.iter().filter(|one| {
+            is_at_head(&one.at, host, port, repo, oid) && !(one.seen && one.open_once)
+        });
+        match at_head.next() {
+            Some(one) if one.unread >= UNREAD_ROUNDS => Some(HeadWaits::QueueUnread),
+            Some(_) => Some(HeadWaits::Queued),
+            None => (!reads).then_some(HeadWaits::ListUnread),
         }
     }
 
@@ -503,13 +627,12 @@ impl MergeHolds {
         let was = kept_of(&queued);
         let changed = change(&mut queued);
         let now = kept_of(&queued);
+        // A file that did not read is the person's to repair: written over, what it held is lost.
         if was != now
+            && !self.list_is_unread()
             && let Some((store, root)) = &self.kept
-            && let Err(why) = store.write_kept(root, &now)
         {
-            tracing::warn!(
-                "purlis: the requests in a merge queue were not kept, so a relaunch knows none: {why}"
-            );
+            keep(store, root, &now);
         }
         changed
     }
@@ -519,15 +642,18 @@ impl MergeHolds {
     /// named, is told which (#9920). **The chats an earlier finding of it tells are told too**
     /// (#9957): a second chat's finding never takes the first's place.
     fn queue(&self, key: &MergeKey, on: &OnForge, chat: Option<Asker>) {
-        self.queue_again(key, on, chat, |_| true);
+        self.queue_again(key, on, chat, Vec::new(), |_| true);
     }
 
-    /// [`Self::queue`], in place of the earlier findings of the request that `same` says of alone.
+    /// [`Self::queue`], in place of the earlier findings of the request that `same` says of alone:
+    /// `carried`, or where it is empty those of a finding of it at the same head, are the chats whose
+    /// merge queued it.
     fn queue_again(
         &self,
         key: &MergeKey,
         on: &OnForge,
         chat: Option<Asker>,
+        mut carried: Vec<String>,
         same: impl Fn(&MergeKey) -> bool,
     ) {
         let at = Queued {
@@ -543,6 +669,9 @@ impl MergeHolds {
                     for chat in &one.chats {
                         named(&mut chats, chat.clone());
                     }
+                    if carried.is_empty() && one.at.key.head == key.head {
+                        carried.clone_from(&one.carried);
+                    }
                 }
                 !again
             });
@@ -550,27 +679,31 @@ impl MergeHolds {
                 named(&mut chats, chat);
             }
             queued.push(InQueue {
-                at,
-                unread: 0,
-                found,
                 chats,
-                open_once: false,
+                carried,
+                ..InQueue::new(at, found)
             });
         });
     }
 
-    /// **`merge`, which a chat carried, is in its base's merge queue on `on`** (#10664): it is
-    /// watched there, and no chat waits on it. Whether it can be, which is where its base is known.
+    /// **`merge`, which chat `chat` carried, is in its base's merge queue on `on`** (#10664): it is
+    /// watched there, listed with `chat` and the chat that pushed its head by their lasting ids
+    /// (R-054), and no chat waits on it. Whether it can be, which is where its base is known.
     pub(crate) fn queue_carried(
         &self,
         on: &OnForge,
+        chat: &str,
         merge: &purlis_core::enforcement::CarriedMerge<'_>,
     ) -> bool {
         let Some(at) = queued_at(on, merge, merge.base) else {
             return false;
         };
         // One found at another head is kept: the merge that queued it there is due its own end.
-        self.queue_again(&at.key, &at.on, None, |was| was.head == at.key.head);
+        let mut carried = vec![chat.to_owned()];
+        carried.extend(merge.pushed_by.filter(|by| *by != chat).map(str::to_owned));
+        self.queue_again(&at.key, &at.on, None, carried, |was| {
+            was.head == at.key.head
+        });
         true
     }
 
@@ -649,6 +782,7 @@ impl MergeHolds {
                     one.unread.saturating_add(1)
                 };
                 one.open_once = open;
+                one.seen |= read && !open;
             }
         });
     }
@@ -949,6 +1083,29 @@ pub(crate) fn waits_in(
             .unread()
             .into_iter()
             .find(|one| names(&one.key, repo, number) && is_at(&one.on, host, port))
+            .map(shown_of);
+        project.queue_unread_moved(refused);
+    }
+    waits
+}
+
+/// **What waits on commit `oid` of `repo` in `project`** (#10670), as the forge route asks it before a
+/// chat's push or update-branch: [`MergeHolds::waits_on_head`]. A refusal for a request the forge
+/// does not say of tells the window again, as [`waits_in`]'s does.
+pub(crate) fn head_waits_in(
+    project: &dyn Project,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> Option<HeadWaits> {
+    let holds = project.holds();
+    let waits = holds.waits_on_head(host, port, repo, oid);
+    if waits == Some(HeadWaits::QueueUnread) {
+        let refused = holds
+            .unread()
+            .into_iter()
+            .find(|one| is_at_head(one, host, port, repo, oid))
             .map(shown_of);
         project.queue_unread_moved(refused);
     }
@@ -1565,6 +1722,8 @@ fn to_watch(project: &dyn Project) -> bool {
 fn watched_once(project: &dyn Project) -> bool {
     purlis_core::windowonly::expire(project.root(), project.now());
     let holds = project.holds();
+    // One the person repaired is watched from now on.
+    holds.list_reads();
     for one in holds.queued() {
         match project.landed(&one.at.on, &one.at.key) {
             // Open once may be a stale read just after its enqueue (#9920): it left only where

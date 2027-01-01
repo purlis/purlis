@@ -4026,7 +4026,7 @@ impl Hosting {
         // Once its end is heard, the host record has it and it is kept for the next host: this may
         // wait on the file's lock, and an ask dropped meanwhile goes no further.
         if let Some(home) = kept_at {
-            self.its_chat_began(home, &program, start.run.as_deref())
+            self.its_chat_began(home, &program, start.run.as_deref(), process)
                 .await;
         }
         if windowless {
