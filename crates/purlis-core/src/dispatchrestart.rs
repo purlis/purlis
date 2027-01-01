@@ -915,6 +915,42 @@ pub fn made_before_its_run(
         .collect()
 }
 
+/// **A brief its asking chat already dispatched before its current run is refused** (#1513):
+/// the chat `asker`, known by `its`, whose run began after it dispatched the task (purlis restarted
+/// it, or it was started again or cleared), sends `brief` to `persona` again while that task still
+/// works. A chat in the run that dispatched it is asking for a second task on purpose, and gets one.
+/// `open` answers the number that the chat with an id is open under now.
+pub fn refuse_twice(
+    root: &Path,
+    asker: u32,
+    its: &crate::reopen::Identity,
+    persona: Option<&str>,
+    brief: &str,
+    open: &dyn Fn(Option<&str>) -> Option<u32>,
+) -> Result<(), String> {
+    let (Some(id), Some(run)) = (its.id.as_deref(), its.run.as_deref()) else {
+        return Ok(());
+    };
+    let me = ChatRef {
+        chat: asker,
+        id: Some(id.to_owned()),
+        ..ChatRef::default()
+    };
+    let restored = made_before_its_run(dispatchrecord::list(root), &me, run);
+    let Some(before) = dispatched_before(&restored, persona, brief) else {
+        return Ok(());
+    };
+    // By its number now: a task brought back keeps its id, and its number is its own.
+    match open(before.worker.chat.id.as_deref()) {
+        Some(number) => Err(not_again(
+            before.task.as_deref().unwrap_or(&before.worker.chat.name),
+            number,
+        )),
+        // Its chat is not open: nothing of it is at work, and a new task is a new task.
+        None => Ok(()),
+    }
+}
+
 /// What a chat is told when it dispatches a brief that is already running as the task called
 /// `name`, in chat `task`, from before its current run: purlis restarted it, a restart gave it
 /// a grant, it was started fresh, or it was cleared.

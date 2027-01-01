@@ -1511,6 +1511,11 @@ fn a_reopened_task_is_refused_for_its_own_head_and_nobody_is_asked() {
     }
     let world = Lineage::new(merges_in(Mode::Log));
     let task = world.dispatches("add the parser");
+    // Not committed, so its folder is kept as its chat closes: one that holds nothing goes then, on a
+    // thread nobody waits for, and the reopen below would race it.
+    let its = world.held.chats().recorded_chat(task);
+    let folder = its.and_then(|chat| chat.cwd).expect("its folder");
+    std::fs::write(folder.join("notes.txt"), "not committed\n").expect("its work");
     ends_at_report::reports_and_ends(&world.held, &world.id, task);
     let row = ends_at_report::finished_under(&world.held, world.steward)
         .remove(0)

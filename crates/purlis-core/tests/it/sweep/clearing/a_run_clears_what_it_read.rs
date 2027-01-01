@@ -50,6 +50,8 @@ pub struct Pass {
     /// The folders the run was for because their chat ended.
     pub asked: Vec<Folder>,
     pub elsewhere: Vec<Found>,
+    /// Whether the sweeper is being stopped.
+    pub stopped: bool,
     /// The projects whose caches went after it, with nobody open in any.
     pub caches_went: RefCell<Vec<PathBuf>>,
 }
@@ -69,6 +71,7 @@ impl Pass {
             whole: true,
             asked: Vec::new(),
             elsewhere: Vec::new(),
+            stopped: false,
             caches_went: RefCell::default(),
         }
     }
@@ -89,7 +92,7 @@ impl Pass {
         self.on(&volumes, bench, read, now)
     }
 
-    fn volumes(&self) -> Volumes {
+    pub fn volumes(&self) -> Volumes {
         self.disks
             .iter()
             .fold(Volumes::new(), |all, (at, free, size)| {
@@ -99,6 +102,35 @@ impl Pass {
 
     /// [`Pass::told`], on the disks `volumes`.
     fn on(&self, volumes: &Volumes, bench: &Bench, read: &Swept, now: jiff::Timestamp) -> Did {
+        let (ran, did, told) = self.over(volumes, bench, read, |clears| {
+            let ran = run(clears, now);
+            caches_after(
+                clears,
+                &OfCaches {
+                    data: &bench.data,
+                    nobody: &|_| Ok(Box::new(())),
+                    heard: &|went| self.caches_went.borrow_mut().push(went.project.clone()),
+                },
+                now,
+            );
+            ran
+        });
+        let again = ran
+            .again
+            .into_iter()
+            .map(|(folder, wait)| (folder.piece, wait))
+            .collect();
+        (did, told, again)
+    }
+
+    /// `go` with what this pass over `read` is given, and what it heard and told meanwhile.
+    pub fn over<T>(
+        &self,
+        volumes: &Volumes,
+        bench: &Bench,
+        read: &Swept,
+        go: impl FnOnce(&Clears<'_>) -> T,
+    ) -> (T, Heard, Told) {
         let asked = Cell::new(0);
         let did = RefCell::new(Vec::new());
         let told = RefCell::new(Vec::new());
@@ -108,7 +140,7 @@ impl Pass {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let clears = Clears {
+        let came = go(&Clears {
             plane: &bench.plane,
             folders: &read.clearable,
             asked: &self.asked,
@@ -140,7 +172,7 @@ impl Pass {
             stuck: &|_| false,
             sizes: &self.sizes,
             isolation: &Isolated::default(),
-            stopped: &|| false,
+            stopped: &|| self.stopped,
             heard: &|folder: &Folder, because, _| {
                 did.borrow_mut().push((folder.piece.clone(), because));
             },
@@ -148,31 +180,16 @@ impl Pass {
                 let ids = standing_in(&bench.plane, folder, open);
                 told.borrow_mut().push((folder.piece.clone(), ids));
             },
-        };
-        let ran = run(&clears, now);
-        caches_after(
-            &clears,
-            &OfCaches {
-                data: &bench.data,
-                nobody: &|_| Ok(Box::new(())),
-                heard: &|went| self.caches_went.borrow_mut().push(went.project.clone()),
-            },
-            now,
-        );
-        let again = ran
-            .again
-            .into_iter()
-            .map(|(folder, wait)| (folder.piece, wait))
-            .collect();
-        (did.into_inner(), told.into_inner(), again)
+        });
+        (came, did.into_inner(), told.into_inner())
     }
 }
 
-type Did = (
-    Vec<(String, ClearedBecause)>,
-    Vec<(String, Vec<String>)>,
-    Vec<(String, Again)>,
-);
+/// Each folder that lost something, with its reason.
+type Heard = Vec<(String, ClearedBecause)>;
+/// The chats told of each folder.
+type Told = Vec<(String, Vec<String>)>;
+type Did = (Heard, Told, Vec<(String, Again)>);
 
 /// What a propose run reads of the bench's workspace.
 pub fn reads(bench: &Bench) -> Swept {

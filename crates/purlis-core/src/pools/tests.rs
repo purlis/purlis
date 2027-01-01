@@ -3945,6 +3945,7 @@ mod cluster {
             .to_string()
         };
         cluster.write("context.yaml", &naming(&plugin));
+        cluster.write("minify.json", &signing_in("ada", &naming(&plugin)));
         let claim = claim_name(OURS, "team");
         cluster.vouch("ada", &claim, &claim, cluster.runner.key);
         let why = add_cluster(
@@ -3964,6 +3965,7 @@ mod cluster {
         assert!(!cluster.calls().contains("create --filename"));
 
         std::fs::set_permissions(open.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        say_yes(config.path(), &cluster);
         add_cluster(
             config.path(),
             &cluster.kubectl(),
@@ -3990,13 +3992,13 @@ mod cluster {
         let plugin = cluster.dir.path().join("bin").join("auth-plugin");
         std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        cluster.write(
-            "context.yaml",
-            &serde_json::json!({"apiVersion": "v1", "kind": "Config", "users": [
-                {"name": "ada", "user": {"exec": {"command": "auth-plugin", "args": ["token"]}}}
-            ]})
-            .to_string(),
-        );
+        let context = serde_json::json!({"apiVersion": "v1", "kind": "Config", "users": [
+            {"name": "ada", "user": {"exec": {"command": "auth-plugin", "args": ["token"]}}}
+        ]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        say_yes(config.path(), &cluster);
         let claim = claim_name(OURS, "team");
         cluster.vouch("ada", &claim, &claim, cluster.runner.key);
         add_cluster(
@@ -4021,6 +4023,237 @@ mod cluster {
             kept.pointer("/users/0/user/exec/args"),
             Some(&serde_json::json!(["token"]))
         );
+    }
+
+    /// `context`, as `kubectl config view --minify` shows it, in `namespace`.
+    fn signing_in(namespace: &str, context: &str) -> String {
+        let mut view: serde_json::Value = serde_json::from_str(context).unwrap();
+        view["contexts"] =
+            serde_json::json!([{"name": "team", "context": {"namespace": namespace}}]);
+        view.to_string()
+    }
+
+    /// What the context `team` of the person's own kubeconfig signs in with, as the fake cluster's
+    /// kubectl shows it now.
+    fn signs_in(cluster: &FakeCluster, kubeconfig: &Path) -> crate::poolsetup::signin::SignsIn {
+        let kubectl = cluster.kubectl();
+        let wanted = crate::poolsetup::cluster::wanted_by(&kubectl, "team")
+            .unwrap()
+            .unwrap();
+        crate::poolsetup::signin::SignsIn {
+            kubeconfig: kubeconfig.to_path_buf(),
+            context: "team".into(),
+            program: kubectl.plugin_at(&wanted.command).unwrap(),
+            wanted,
+        }
+    }
+
+    /// The person says yes to it.
+    fn say_yes(config: &Path, cluster: &FakeCluster) {
+        say_yes_in(config, cluster, Path::new("/home/ada/.kube/config"));
+    }
+
+    fn say_yes_in(config: &Path, cluster: &FakeCluster, kubeconfig: &Path) {
+        use crate::poolsetup::signin;
+        let signs_in = signs_in(cluster, kubeconfig);
+        let id = signin::asked(config, &signs_in).unwrap().unwrap().id;
+        signin::confirm(config, &signs_in, signin::Yes::Shown(&id)).unwrap();
+    }
+
+    /// A context whose program the person hasn't said yes to starts nothing on the cluster, whoever
+    /// asks for the add; once they have, the pool's own copy isn't asked about again.
+    #[test]
+    fn a_pool_is_added_only_once_the_person_said_yes_to_the_program_its_context_signs_in_with() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let plugin = cluster.dir.path().join("bin").join("auth-plugin");
+        std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ca = config.path().join("ca.pem");
+        std::fs::write(&ca, "ABC").unwrap();
+        let naming = |arg: &str| {
+            serde_json::json!({"apiVersion": "v1", "kind": "Config",
+                "clusters": [{"name": "c", "cluster": {
+                    "server": "https://10.0.0.1", "certificate-authority": ca.display().to_string(),
+                    "extensions": [{"name": crate::poolsetup::plugin::EXEC_EXTENSION,
+                        "extension": {"audience": "team"}}]
+                }}],
+                "users": [{"name": "ada", "user": {"exec": {
+                    "command": "auth-plugin", "args": [arg], "provideClusterInfo": true
+                }}}]
+            })
+        };
+        // As kubectl flattens it: the certificate itself, in place of its file.
+        let flattened = |arg: &str| {
+            let mut kept = naming(arg);
+            let reached = kept["clusters"][0]["cluster"].as_object_mut().unwrap();
+            reached.remove("certificate-authority");
+            reached.insert("certificate-authority-data".into(), "QUJD".into());
+            kept.to_string()
+        };
+        cluster.write("context.yaml", &flattened("token"));
+        cluster.write(
+            "minify.json",
+            &signing_in("ada", &naming("token").to_string()),
+        );
+        let claim = claim_name(OURS, "team");
+        cluster.vouch("ada", &claim, &claim, cluster.runner.key);
+        let add = || {
+            add_cluster(
+                config.path(),
+                &cluster.kubectl(),
+                &team(&cluster),
+                Some(&cluster.pin().key.spelled()),
+                &desktop(),
+                Duration::ZERO,
+            )
+        };
+
+        let why = add().unwrap_err().to_string();
+        assert!(why.contains("haven't said purlis may run"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls.lines().all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert!(runners::pool_names(config.path()).unwrap().is_empty());
+
+        // A yes to what the file said before it changed is no yes to what would be kept.
+        say_yes(config.path(), &cluster);
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        let refused = |kept: String, what: &str| {
+            cluster.write("context.yaml", &kept);
+            let why = add().unwrap_err().to_string();
+            assert!(why.contains("changed since"), "{what}: {why}");
+            assert!(runners::pool_names(config.path()).unwrap().is_empty());
+            assert!(!copy.exists(), "{what}");
+        };
+        refused(flattened("another"), "an argument");
+        let changed = |at: &str, to: &str| {
+            let mut kept: serde_json::Value = serde_json::from_str(&flattened("token")).unwrap();
+            *kept.pointer_mut(at).unwrap() = to.into();
+            kept.to_string()
+        };
+        // Another program, which is there and nobody else can change.
+        let other = cluster.kubectl().program().display().to_string();
+        refused(changed("/users/0/user/exec/command", &other), "the program");
+        let data = "/clusters/0/cluster/certificate-authority-data";
+        refused(changed(data, "QUJE"), "the certificate");
+        let server = "/clusters/0/cluster/server";
+        refused(changed(server, "https://10.0.0.2"), "the server");
+        let audience = "/clusters/0/cluster/extensions/0/extension/audience";
+        refused(changed(audience, "another"), "what the program is handed");
+
+        cluster.write("context.yaml", &flattened("token"));
+        add().unwrap();
+        // The copy, as kubectl shows it: its program by its whole path, and no certificate file.
+        let kept = std::fs::read_to_string(&copy).unwrap();
+        cluster.write("minify.json", &signing_in("ada", &kept));
+        assert!(crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+    }
+
+    /// Another context of a pool already made is asked about too, before its cluster is reached.
+    #[test]
+    fn a_pool_is_given_a_context_only_once_the_person_said_yes_to_its_program() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        let was = file(config.path());
+        let plugin = cluster.kubectl().program().display().to_string();
+        let context = serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+            "command": plugin
+        }}}]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        let kubeconfig = Path::new("/home/ada/new.yaml");
+        let reach = || {
+            reach_cluster_by(
+                config.path(),
+                &cluster.kubectl(),
+                "team",
+                kubeconfig,
+                "team",
+            )
+        };
+        let before = cluster.calls().lines().count();
+
+        let why = reach().unwrap_err().to_string();
+        assert!(why.contains("haven't said purlis may run"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls
+                .lines()
+                .skip(before)
+                .all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert_eq!(file(config.path()), was);
+
+        say_yes_in(config.path(), &cluster, kubeconfig);
+        reach().unwrap();
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        assert!(crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+    }
+
+    /// The old way to sign in is refused by the add itself, whoever asks for it.
+    #[test]
+    fn a_context_that_signs_in_the_old_way_is_never_added() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        cluster.write(
+            "context.yaml",
+            &serde_json::json!({"users": [{"name": "ada", "user": {"auth-provider": {
+                "name": "gcp", "config": {"cmd-path": "/opt/gcloud"}
+            }}}]})
+            .to_string(),
+        );
+        let why = add_cluster(
+            config.path(),
+            &cluster.kubectl(),
+            &team(&cluster),
+            Some(&cluster.pin().key.spelled()),
+            &desktop(),
+            Duration::ZERO,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(why.contains("old way to sign in"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls.lines().all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert!(!runners::kubeconfig_kept_at(config.path(), "team").exists());
+    }
+
+    /// A pool made before the person was asked goes on linking: only its setup and settings ask.
+    #[test]
+    fn a_pool_whose_program_was_never_said_yes_to_still_links() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        cluster.write("paired.txt", &crate::runnerlink::to_line(&cluster.runner));
+        let plugin = cluster.dir.path().join("bin").join("kubectl");
+        cluster.write(
+            "minify.json",
+            &signing_in(
+                "ada",
+                &serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+                    "command": plugin.display().to_string()
+                }}}]})
+                .to_string(),
+            ),
+        );
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        assert!(!crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+        before_cluster_link(config.path(), &cluster.kubectl(), "team", runners::now()).unwrap();
     }
 
     #[test]
@@ -5707,6 +5940,284 @@ fn a_held_runner_goes_once_its_conversations_are_all_brought_back() {
     let brought = bring_back(config.path(), &fake.docker(), "first", None).unwrap();
     assert!(brought.removed.is_some_and(|removed| removed.forgotten));
     assert!(runners::named(config.path(), "first").unwrap().is_none());
+}
+
+/// A pool `first` with two older runners, both stopped in Docker, and a home for each of its three:
+/// `first`, the newer older one and the pool's runner now. The one chat, [`THE_CHAT`], is in the
+/// first's home with one turn, and in the newer one's with the turns `newer_holds`.
+#[cfg(unix)]
+struct TwoOlder {
+    config: tempfile::TempDir,
+    fake: FakeDocker,
+    newer: String,
+    homes: [tempfile::TempDir; 3],
+}
+
+#[cfg(unix)]
+const THE_CHAT: &str =
+    ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e.jsonl";
+
+/// The id of the newer older runner's container: what was carried is kept by it.
+#[cfg(unix)]
+const NEWER_ID: &str = "2eee0000000000000000000000000000000000000000000000000000000000bb";
+
+#[cfg(unix)]
+impl TwoOlder {
+    fn new(newer_holds: Option<&str>) -> TwoOlder {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        let newer = a_pool_draining_since_the_mark(config.path(), &fake);
+        let newest = NEW.replace("fedcba98", "aaaaaaaa");
+        let image = crate::dockerpool::Image::pinned(&newest).unwrap();
+        let now = crate::dockerpool::successor_name("first", &image);
+        let answers = Pinned {
+            device: "01JB0RUNNER0000000000000002".into(),
+            ..successor_answers()
+        };
+        makes(&fake, &now, &newest, &answers);
+        follow(config.path(), &fake.docker(), "first", &image, &desktop()).unwrap();
+        // Made since the mark: a look carries from no other.
+        runners::note_locked(
+            config.path(),
+            &newer,
+            |kept| {
+                kept.made.container = crate::dockerpool::ContainerId::new(NEWER_ID).unwrap();
+                kept.engine = Some("engine-a".to_owned());
+                kept.home_created = Some(HOME_CREATED.to_owned());
+            },
+            &runners::lock(config.path()),
+        )
+        .unwrap();
+        hold(config.path(), "first").unwrap();
+        let homes = [0, 1, 2].map(|_| tempfile::tempdir().unwrap());
+        // Each runner keeps the chat's profile, so its conversation has a place on each.
+        for home in &homes {
+            let profile = home.path().join(".local/share/purlis/profiles/work/config");
+            std::fs::create_dir_all(profile).unwrap();
+        }
+        for (home, turns) in homes.iter().zip([Some("one\n"), newer_holds]) {
+            let Some(turns) = turns else { continue };
+            let at = home.path().join(THE_CHAT);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, turns).unwrap();
+        }
+        let volumes =
+            ["first", &newer, &now].map(|name| format!("purlis-runner-{name}-19f34e7e-home"));
+        fake.has_homes(&[0, 1, 2].map(|at| (volumes[at].as_str(), homes[at].path())));
+        TwoOlder {
+            config,
+            fake,
+            newer,
+            homes,
+        }
+    }
+
+    /// Docker answers for the older runner `name`, stopped, from now on, and its log is emptied.
+    fn answers_for(&self, name: &str) {
+        let (image, id) = if name == "first" {
+            (IMAGE_OF_FIRST, ID)
+        } else {
+            (NEW, NEWER_ID)
+        };
+        makes(&self.fake, name, image, &successor_answers());
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["Id"] = id.into();
+        inspect[0]["State"]["Running"] = false.into();
+        inspect[0]["State"]["FinishedAt"] = "2026-11-01T00:00:00Z".into();
+        self.fake.set("inspect", &inspect.to_string());
+        self.fake.set("containers", &format!("{id}\n"));
+        self.fake.set("log", "");
+    }
+
+    /// **Bring back conversations** pressed on the older runner `name`.
+    fn pressed(&self, name: &str) -> Result<BroughtBack, Refused> {
+        self.answers_for(name);
+        bring_back(self.config.path(), &self.fake.docker(), name, None)
+    }
+
+    /// What a look carries of the older runner `name`.
+    fn looked(&self, name: &str) -> Carry {
+        self.answers_for(name);
+        carry_conversations(self.config.path(), &self.fake.docker(), name, &AS_A_LOOK).unwrap()
+    }
+
+    /// The newer older runner's state in Docker is `state` from now on.
+    fn newer_is(&self, state: serde_json::Value) {
+        self.answers_for(&self.newer);
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["State"] = state;
+        self.fake.set("inspect", &inspect.to_string());
+    }
+
+    /// The press on the earlier runner is refused for the newer one, and nothing is copied.
+    fn waits_for_the_newer(&self) {
+        let before = self.turns_now();
+        let refused = self.pressed("first").unwrap_err().to_string();
+        assert!(refused.contains(&self.newer), "{refused}");
+        assert_eq!(self.turns_now(), before);
+    }
+
+    /// The chat's turns on the pool's runner.
+    fn turns_now(&self) -> Option<String> {
+        std::fs::read_to_string(self.homes[2].path().join(THE_CHAT)).ok()
+    }
+}
+
+/// **Bring back on an earlier older runner never puts an old copy of a chat first** (#10831): with
+/// the same chat on two older runners of a pool, the press on the earlier is refused, naming the
+/// newer, by the rule a look waits by, and nothing is stopped or copied. Once the newer one's
+/// conversations are back, the earlier one's come too, and the chat's later turns are still there.
+#[cfg(unix)]
+#[test]
+fn bringing_back_from_an_earlier_runner_waits_for_a_newer_ones_later_turns() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    hold(two.config.path(), &two.newer).unwrap();
+
+    let pressed = two.pressed("first");
+
+    assert_eq!(two.turns_now(), None, "the old copy is not put first");
+    let refused = pressed.unwrap_err().to_string();
+    assert!(refused.contains(&two.newer), "{refused}");
+    let log = two.fake.file("log");
+    for never in ["container stop", "target=/to", "container rm", "volume rm"] {
+        assert!(!log.contains(never), "{never} in {log}");
+    }
+    assert!(first_kept(two.config.path()).held);
+    let look = two.looked("first");
+    assert!(
+        matches!(&look, Carry::Waits(why) if *why == refused),
+        "one rule: {look:?}, {refused}"
+    );
+
+    for name in [two.newer.as_str(), "first"] {
+        let brought = two.pressed(name).unwrap();
+        assert_eq!((brought.found, brought.left), (1, 0), "{name}");
+        assert_eq!(two.turns_now().as_deref(), Some("one\ntwo\n"), "{name}");
+        assert!(
+            runners::named(two.config.path(), name).unwrap().is_none(),
+            "{name}"
+        );
+    }
+}
+
+/// **The refusal says what the person can do with the newer runner** (#10831), as it may be stuck
+/// itself: one held is brought back or discarded, and one not held, which may not answer or may not
+/// be checked, is let go or removed.
+#[cfg(unix)]
+#[test]
+fn a_press_refused_for_a_newer_runner_says_what_to_do_with_that_one() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+
+    let not_held = two.pressed("first").unwrap_err().to_string();
+    hold(two.config.path(), &two.newer).unwrap();
+    let held = two.pressed("first").unwrap_err().to_string();
+
+    assert!(
+        not_held.contains("let it go in Devices") && not_held.contains("Settings › Pools"),
+        "{not_held}"
+    );
+    assert!(
+        held.contains("bring them back or discard them in Devices"),
+        "{held}"
+    );
+}
+
+/// **A newer runner with nothing left to carry keeps no earlier one waiting** (#10831), though it is
+/// still there, as one kept for work no fetch brings or not checked is: a look carried its
+/// conversations, or found none.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_whose_conversations_are_carried_blocks_no_press_and_no_look() {
+    for (newer_holds, found, then) in [(Some("one\ntwo\n"), 1, "one\ntwo\n"), (None, 0, "one\n")] {
+        for press in [true, false] {
+            let two = TwoOlder::new(newer_holds);
+            assert!(two.pressed("first").is_err(), "not looked at yet");
+            assert_eq!(two.looked(&two.newer), Carry::All { found });
+
+            if press {
+                assert_eq!(two.pressed("first").unwrap().left, 0);
+            } else {
+                assert_eq!(two.looked("first"), Carry::All { found: 1 });
+            }
+
+            assert_eq!(two.turns_now().as_deref(), Some(then));
+            assert!(
+                runners::named(two.config.path(), &two.newer)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+}
+
+/// **A newer older runner of another pool keeps no press waiting** (#10831): a chat's later turns
+/// are only ever on a runner of its own pool.
+#[cfg(unix)]
+#[test]
+fn bringing_back_waits_for_no_runner_of_another_pool() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    runners::note_locked(
+        two.config.path(),
+        &two.newer,
+        |kept| kept.of = Some("other".to_owned()),
+        &runners::lock(two.config.path()),
+    )
+    .unwrap();
+
+    assert_eq!(two.pressed("first").unwrap().left, 0);
+
+    assert_eq!(two.turns_now().as_deref(), Some("one\n"));
+}
+
+/// **A newer runner carried once goes first again when it is held, or when a later carry leaves
+/// something** (#10831): what was noted of it then no longer says that nothing is only there.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_carried_once_goes_first_again_when_held_or_when_some_is_left() {
+    let held = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(held.looked(&held.newer), Carry::All { found: 1 });
+    hold(held.config.path(), &held.newer).unwrap();
+    held.waits_for_the_newer();
+
+    let left = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(left.looked(&left.newer), Carry::All { found: 1 });
+    // It ran again since, and its chat's file went on.
+    std::fs::write(left.homes[1].path().join(THE_CHAT), "one\ntwo\nthree\n").unwrap();
+    left.newer_is(serde_json::json!({ "Running": false, "FinishedAt": "2026-11-02T00:00:00Z" }));
+    let not_held = Carrying {
+        hold: false,
+        ..AS_A_LOOK
+    };
+    let carry = carry_conversations(
+        left.config.path(),
+        &left.fake.docker(),
+        &left.newer,
+        &not_held,
+    )
+    .unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    left.waits_for_the_newer();
+}
+
+/// **An empty home of a newer runner that runs is not taken as carried** (#10831): a chat on it may
+/// not have written its first turn yet.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_that_runs_with_an_empty_home_is_not_taken_as_carried() {
+    let two = TwoOlder::new(None);
+    two.newer_is(serde_json::json!({ "Running": true }));
+    let carry = carry_conversations(
+        two.config.path(),
+        &two.fake.docker(),
+        &two.newer,
+        &AS_A_LOOK,
+    )
+    .unwrap();
+    assert_eq!(carry, Carry::All { found: 0 });
+
+    two.waits_for_the_newer();
 }
 
 /// **Nothing is brought back from or to a runner a chat ran on without the sandbox**, as no

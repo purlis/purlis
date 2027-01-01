@@ -135,13 +135,21 @@ pub enum PoolCommand {
         /// The profile, by name, as `purlis pool setup` shows it.
         profile: String,
     },
-    /// Pool setup: each step's state and what to do next, for a pool or a new one. It only reads.
+    /// Pool setup: each step's state and what to do next, for a pool or a new one. It only reads,
+    /// but for --run-program.
     Setup {
         /// The pool. Without it, a new Docker pool.
         name: Option<String>,
         /// One JSON object for a script.
         #[arg(long)]
         json: bool,
+        /// Let purlis run the program your kubeconfig's context signs in with, named by its whole
+        /// path. Setup shows the program first; if any of it changes, purlis asks again.
+        #[arg(long, value_name = "PATH")]
+        run_program: Option<std::path::PathBuf>,
+        /// The code Setup showed with the program, so your yes is to exactly what you read.
+        #[arg(long, value_name = "CODE", requires = "run_program")]
+        as_shown: Option<String>,
     },
     /// Where a pool's link stands: its state, why its last try failed, which try it is on and
     /// when the next is, the last link's step times and the measured round trip.
@@ -240,6 +248,14 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
         in_a_chat
     };
     match command {
+        PoolCommand::Setup {
+            run_program: Some(_),
+            ..
+        } if in_a_chat => Err(format!(
+            "Whether purlis may run your kubeconfig's sign-in program is the person's choice, \
+             which a chat doesn't make. {} Or answer it in Pool setup in the window.",
+            outside_purlis()
+        )),
         // A chat doesn't reach this machine's Docker or a runner, so it asks nothing of them.
         PoolCommand::Setup { .. } if in_a_chat => Err(format!(
             "Pool setup reads this machine's Docker and pools, which a chat doesn't reach. {}",
@@ -361,7 +377,16 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             left_behind(&config()?, *remove)?;
             Ok(0)
         }
-        PoolCommand::Setup { name, json } => {
+        PoolCommand::Setup {
+            name,
+            json,
+            run_program,
+            as_shown,
+        } => {
+            if let Some(program) = run_program {
+                let code = as_shown.as_deref();
+                crate::poolsetup::run_program(&config()?, name.as_deref(), program, code)?;
+            }
             crate::poolsetup::answered(name.as_deref(), *json)?;
             Ok(0)
         }
@@ -515,12 +540,12 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::RemoveProfile { .. }
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
+        PoolCommand::Setup { run_program, .. } => run_program.is_some(),
         // Whatever follows the pool's name changes its code settings.
         PoolCommand::Code { reset, rest, .. } => !asks_help(rest) && (*reset || !rest.is_empty()),
-        PoolCommand::Limits { .. }
-        | PoolCommand::Setup { .. }
-        | PoolCommand::Doctor { .. }
-        | PoolCommand::Status { .. } => false,
+        PoolCommand::Limits { .. } | PoolCommand::Doctor { .. } | PoolCommand::Status { .. } => {
+            false
+        }
     }
 }
 

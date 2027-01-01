@@ -37,6 +37,7 @@ use crate::runners::{self, Refused};
 pub mod admin;
 pub mod asked;
 pub mod cluster;
+pub mod clusterlook;
 pub mod codesize;
 pub mod connecting;
 pub mod declined;
@@ -46,9 +47,13 @@ pub mod install;
 pub mod native;
 pub mod pinchange;
 pub mod plugin;
+pub mod signin;
 pub mod signins;
 pub mod timing;
 pub mod trying;
+
+/// The question about a context's program and the answers to it, for whoever asks the person.
+pub use signin::{Part, Question, Shown, Yes};
 
 /// The file a person's choices are kept in, in this machine's folder.
 const CHOICES_FILE: &str = "pool-setup.json";
@@ -393,6 +398,10 @@ pub struct Contexts {
     /// The one kubeconfig file the contexts are read from (#7192): the one chosen, else the
     /// home's `.kube/config` where it exists. Its path, nothing of what is in it.
     pub kubeconfig: Option<String>,
+    /// **The program the chosen context signs in with, where the person hasn't said yes to it**
+    /// ([`signin`]): nothing is asked of the cluster until they do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<signin::Question>,
 }
 
 impl Setup {
@@ -1453,6 +1462,7 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             }),
             pools: facts.cluster.pools.clone().unwrap_or_default(),
             kubeconfig: facts.cluster.kubeconfig.clone(),
+            asks: facts.cluster.asks.clone(),
         },
         pool_state: declined::status_of(choices.declined.as_ref(), &place_chosen(choices)),
     }
@@ -1841,16 +1851,26 @@ pub fn read_pressed(
             let context = way
                 .context
                 .filter(|context| contexts.contexts.iter().any(|one| one == context));
-            cluster::reaching(kubectl, cluster::Way { context, ..way }, home.as_deref())
+            cluster::reaching(
+                here.config,
+                kubectl,
+                cluster::Way { context, ..way },
+                home.as_deref(),
+            )
         });
         let plugin = reaching
             .as_ref()
             .ok()
             .and_then(|reaching| reaching.plugin.clone().ok().flatten());
         // Nothing is asked of a cluster that can't be signed in to, nor through a program someone
-        // else can change (#11088).
+        // else can change (#11088), nor before the person said yes to the program it signs in with.
         let held_back = match (&reaching, way.context) {
             (Ok(reaching), Some(context)) => reaching.on(context).err(),
+            _ => None,
+        };
+        let never = reaching.as_ref().ok().and_then(|reaching| reaching.never);
+        let asks = match (&reaching, way.context) {
+            (Ok(reaching), Some(context)) if held_back.is_some() => reaching.asks(context),
             _ => None,
         };
         let mut deep = cluster::read(
@@ -1866,6 +1886,8 @@ pub fn read_pressed(
         );
         deep.plugin = plugin;
         deep.held_back = held_back.map(|why| why.to_string());
+        deep.asks = asks;
+        deep.never = never;
         deep.kubeconfig.clone_from(&contexts.kubeconfig);
         deep
     } else {
@@ -2833,6 +2855,128 @@ pub fn choose_plugin_folder_typed(
     choose_plugin_folder(config, &plugin_folder_typed(typed, home)?)
 }
 
+/// **A context to reach a cluster by, held whole**: the setup's under way, a pool's own copy, or
+/// one the person named. What [`signs_in_asked`] and the two beside it are asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub kubeconfig: Option<PathBuf>,
+    pub context: String,
+    pub plugin_dir: Option<PathBuf>,
+}
+
+impl Named {
+    /// `context` of `kubeconfig`, with the folder the person named for its program in Pool setup.
+    pub fn of(config: &Path, kubeconfig: Option<PathBuf>, context: &str) -> Result<Named, Refused> {
+        if !crate::clusterpool::is_context(context) {
+            return Err(Refused::Other(format!(
+                "\"{}\" is not a kubeconfig context purlis can name",
+                crate::shown::short(context)
+            )));
+        }
+        Ok(Named {
+            kubeconfig,
+            context: context.to_owned(),
+            plugin_dir: read_choices(config)?.plugin_dir,
+        })
+    }
+
+    /// The one the cluster pool `pool` signs in with, or, with no pool, the setup's under way.
+    pub fn kept(config: &Path, pool: Option<&str>) -> Result<Named, Refused> {
+        let choices = read_choices(config)?;
+        let Some(name) = pool else {
+            let (Some(Kind::Cluster), Some(context)) = (choices.kind, &choices.context) else {
+                return Err(Refused::Other(
+                    "choose your team's cluster on Where first".to_owned(),
+                ));
+            };
+            return Named::of(config, choices.kubeconfig.clone(), context);
+        };
+        let pool = runners::cluster_pools(config)?
+            .into_iter()
+            .find(|one| one.name() == name)
+            .ok_or_else(|| {
+                Refused::Other(format!("no cluster pool named {name} is on this machine"))
+            })?;
+        Named::of(
+            config,
+            Some(pool.kubeconfig().to_path_buf()),
+            pool.context(),
+        )
+    }
+
+    fn reaching(&self, config: &Path, kubectl: &crate::clusterpool::Kubectl) -> cluster::Reaching {
+        let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+        let way = cluster::Way {
+            kubeconfig: self.kubeconfig.as_deref(),
+            context: Some(&self.context),
+            plugin_dir: self.plugin_dir.as_deref(),
+        };
+        cluster::reaching(config, kubectl, way, home.as_deref())
+    }
+}
+
+/// **The question about the program `at` signs in with** ([`signin`]), or none where the person
+/// said yes to it, or it signs in without one. Nothing runs on the cluster.
+#[must_use]
+pub fn signs_in_asked(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+) -> Option<signin::Question> {
+    at.reaching(config, kubectl).asks(&at.context)
+}
+
+/// **Keeps the person's yes to the program `at` signs in with**, as they were shown it or as they
+/// named it. Refused where that isn't what the kubeconfig says now.
+pub fn signs_in_confirmed(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+    yes: signin::Yes<'_>,
+) -> Result<(), Refused> {
+    let reaching = at.reaching(config, kubectl);
+    match reaching.unasked(&at.context) {
+        Some(signs_in) => signin::confirm(config, &signs_in, yes).map_err(|why| not_kept(&why)),
+        // Said yes to already, or refused for another reason, which says what to do.
+        None => reaching.on(&at.context).map(drop),
+    }
+}
+
+/// **One value the question `id` about `at` didn't show** ([`signin::value`]). It is for the
+/// person's eyes alone: the caller never logs or keeps it.
+pub fn signs_in_value(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+    id: &str,
+    which: signin::Which,
+) -> Result<signin::Shown, Refused> {
+    let signs_in = at
+        .reaching(config, kubectl)
+        .unasked(&at.context)
+        .ok_or_else(|| not_kept(&signin::Not::Changed))?;
+    signin::value(config, &signs_in, id, which).map_err(|why| not_kept(&why))
+}
+
+/// Why a yes wasn't kept, or a value not shown.
+fn not_kept(why: &signin::Not) -> Refused {
+    Refused::Other(match why {
+        signin::Not::Changed => {
+            "the kubeconfig changed since you were shown this, so nothing ran: look at it again"
+                .to_owned()
+        }
+        signin::Not::AnotherProgram => {
+            "that isn't the whole path of the program this context signs in with, so nothing \
+             was kept"
+                .to_owned()
+        }
+        signin::Not::NoValue => "there is no such value in this kubeconfig".to_owned(),
+        signin::Not::Unkept(why) => {
+            format!("purlis couldn't keep your answer on this machine: {why}")
+        }
+    })
+}
+
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
 /// person's own sign-in through `kubectl`, on Install's own button. Refused where no cluster was
 /// chosen, so nothing is applied to a context the person didn't pick.
@@ -2848,7 +2992,7 @@ pub fn install_part(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
     let on = reaching.on(context)?.within(reaching.within());
     // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
     // in this cluster only. Kept before the key is made, and left there where making it fails: the
@@ -2957,7 +3101,7 @@ pub fn create_cluster_pool(
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
+    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
     let on = reaching.on(context)?.within(reaching.within());
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(

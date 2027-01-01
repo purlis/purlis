@@ -320,10 +320,46 @@ fn a_record_that_does_not_read_on_the_way_up_leaves_a_waiting_task_undecided() {
     std::fs::create_dir(&unopenable).unwrap();
     assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
     std::fs::remove_dir(&unopenable).unwrap();
-    // One that names nobody on the way up is no doubt about it.
+    // One cut short before it names the chat it was worked by may be of a chat on the way up.
     std::fs::write(&unopenable, "{ \"torn").unwrap();
+    assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
+    // One that names another chat there is no doubt about it.
+    std::fs::write(&unopenable, worked_elsewhere()).unwrap();
     assert_eq!(nobody_and_told(waited_for(&root, 2, &[])), Some(None));
     assert_eq!(waited_for(&root, 9, &[]), WaitsFor::NotKnown, "no record");
+}
+
+/// A record cut short after it says it was worked by a chat of no path here.
+fn worked_elsewhere() -> String {
+    format!("{{\"v\":1,\"worker\":{{\"id\":\"{}\"}},\"task\":", id(77))
+}
+
+/// #11212: a file that names only the chat that merges, cut short before the chat it was worked by,
+/// holds a merge of that chat's own task and a push to its branch, and is said as a record that does
+/// not read.
+#[test]
+fn a_record_cut_short_naming_only_the_chat_that_merges_holds_its_merge_at_every_distance() {
+    let (_d, root) = an_ended_path(2);
+    let _key = WithTheKey::at(&root);
+    let file = dir(&root).join(format!("{}.json", mint()));
+    let takes_up = || lineage_allows(&root, &id(0), &id(1), "task/work-1");
+    std::fs::write(&file, worked_elsewhere()).unwrap();
+    for worker in [1, 2] {
+        assert_eq!(from_the_top(&root, worker), Link::Task(TaskOn::Ended));
+    }
+    assert!(takes_up());
+
+    let cut = format!(
+        "{{\"v\":1,\"mode\":\"handoff\",\"asker\":{{\"id\":\"{}\"}},",
+        id(0)
+    );
+    std::fs::write(&file, cut).unwrap();
+    for worker in [1, 2] {
+        let link = from_the_top(&root, worker);
+        assert!(matches!(link, Link::Unread { .. }), "{worker}: {link:?}");
+    }
+    assert!(!takes_up());
+    assert!(!lineage_of(&root, &id(0), 1).started_by_no_dispatch());
 }
 
 /// How chat 0 stands to chat `worker` on the branch purlis cut for it, with the project's
