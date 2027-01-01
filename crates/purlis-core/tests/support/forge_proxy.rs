@@ -190,6 +190,11 @@ impl ObjectRepo for ObjectsWithHeads {
         };
         self.ci.get(&format!("{repo}:{object}")).cloned()
     }
+
+    /// GitLab says each of these projects has no merge train (#10669).
+    fn has_merge_train(&self, _: Kind, _: &str, _: u16, _: &str) -> Option<bool> {
+        Some(false)
+    }
 }
 
 /// The branch each request of [`kept_pulls`] is from, which every [`Scene`]'s chat-a pushed

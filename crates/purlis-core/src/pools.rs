@@ -86,12 +86,26 @@ fn add_with(
     runners::record_pool_locked(config_root, pool, &locked)?;
     let made = docker
         .declared(pool.image())
-        .and_then(|(user, home)| Runner::new(name, pool.image().clone(), user, &home))
-        .map(|runner| runner.of_desktop(&desktop.device))
-        .map(|runner| {
-            runner
-                .limited(pool.limits())
-                .suspending_after(pool.suspend_after())
+        .and_then(|(user, home)| {
+            let named = |name: &str| {
+                Runner::new(name, pool.image().clone(), user, &home).map(|runner| {
+                    runner
+                        .of_desktop(&desktop.device)
+                        .limited(pool.limits())
+                        .suspending_after(pool.suspend_after())
+                })
+            };
+            let runner = named(name)?;
+            // An add that was stopped, or a pool forgotten here, left a runner of this name there
+            // (D8). Its home may hold conversations, so it is left as it is, and this one is
+            // named otherwise.
+            match docker.name_taken(&runner)? {
+                None => Ok(runner),
+                Some(why) => {
+                    tracing::warn!("purlis: the runner of {name} is given another name: {why}");
+                    named(&draw(pool.name())?)
+                }
+            }
         })
         .and_then(|runner| docker.make_for(&runner, Some(&runners::desktop_label(config_root))));
     let made = match made {
@@ -2152,15 +2166,37 @@ fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
     }
 }
 
-/// The newest runner of `kept`'s pool that drains and was made after it, where there is one: the
-/// rows are in the order the runners were made.
-fn newer_draining(config_root: &Path, kept: &Kept) -> Result<Option<String>, Refused> {
-    Ok(runners::draining(config_root)?
+/// **Why `kept`'s conversations wait for a newer older runner's of its pool** (#10753, #10831), and
+/// what the person can do with that one, or `None` where none has to go first. A chat that moved on
+/// with its pool has its later turns on the newer one, and an older copy would stand in their place.
+/// A look and the person's Bring back both ask this, before anything is copied.
+///
+/// One whose conversations are all on the pool's runner now blocks nothing, though it may stay for
+/// work no fetch brings or unchecked ([`carried_homes`]). The newest that may still hold some is
+/// named: the rows are in the order the runners were made.
+fn newer_goes_first(config_root: &Path, kept: &Kept, to: &Kept) -> Result<Option<String>, Refused> {
+    let draining = runners::draining(config_root)?;
+    let carried = carried_homes();
+    let newer = draining
         .iter()
         .rev()
         .take_while(|one| one.name() != kept.name())
-        .find(|one| one.pool() == kept.pool())
-        .map(|one| one.name().to_owned()))
+        .filter(|one| one.pool() == kept.pool())
+        .find(|one| one.held || !carried.contains_key(&carried_between(config_root, one, to)));
+    Ok(newer.map(|newer| {
+        let next = if newer.held {
+            "bring them back or discard them in Devices first"
+        } else {
+            "it goes by itself once its chats have ended and its work is fetched, and if it stays, \
+             let it go in Devices or remove it in Settings › Pools"
+        };
+        format!(
+            "runner {} of pool {} is newer and may hold later turns of the same chats, so its \
+             conversations go first: {next}",
+            newer.name(),
+            newer.pool()
+        )
+    }))
 }
 
 /// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks. A carry no
@@ -2252,22 +2288,21 @@ pub fn carry_conversations(
         return Ok(Carry::Waits(why));
     }
     let still = stands_still(docker, &before)?;
-    let carried_at = (whose.clone(), to.made.container.as_str().to_owned());
+    let carried_at = carried_between(config_root, &before, &to);
     if !before.held && still.is_some() && carried_homes().get(&carried_at) == Some(&still) {
         return Ok(Carry::All { found: 0 });
     }
     // One held is not read by this: its copy finds what it holds.
     if !look_in_its_home(config_root, docker, name, false)? {
+        // One that runs may have a chat yet to write its first turn.
+        if still.is_some() {
+            carried_homes().insert(carried_at, still);
+        }
         return Ok(Carry::All { found: 0 });
     }
-    // **The newest older runner goes first**: a chat that moved on with its pool has its later turns
-    // there, and a copy of an earlier runner's would stand in their place.
-    if let Some(newer) = newer_draining(config_root, &before)? {
-        return Ok(Carry::Waits(format!(
-            "newer runner {newer} of pool {} may hold later turns of the same chats, so its \
-             conversations go first",
-            before.pool()
-        )));
+    // **The newest older runner goes first.**
+    if let Some(why) = newer_goes_first(config_root, &before, &to)? {
+        return Ok(Carry::Waits(why));
     }
     // A held one may have no home left, and a mount would make one.
     let gone = docker.gone(&before.made).map_err(other)?;
@@ -2331,13 +2366,13 @@ pub fn carry_conversations(
     if copied.left == 0 && rule.is_none() && (copied.found > 0 || !now.held) {
         conversation_carries().cleared(&whose);
         released(config_root, docker, &now, &locked)?;
-        if still.is_some() {
-            carried_homes().insert(carried_at, still);
-        }
+        // One that ran had no chat as it was copied, and a draining runner takes none.
+        carried_homes().insert(carried_at, still);
         return Ok(Carry::All {
             found: copied.found,
         });
     }
+    carried_homes().remove(&carried_at);
     if how.hold && !now.held {
         runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     }
@@ -2409,9 +2444,22 @@ fn stands_still(docker: &Docker, kept: &Kept) -> Result<Option<u64>, Refused> {
         .and_then(|ran| ran.finished))
 }
 
-/// The homes whose conversations were carried, each to one runner, and since when each stands
-/// still ([`stands_still`]). In memory: a restart looks at each again.
+/// The homes with no conversation left to carry, each to one runner, and since when each stands
+/// still ([`stands_still`]), `None` for one that ran as it was carried. In memory: a restart looks
+/// at each again.
 type CarriedHomes = std::collections::HashMap<(Whose, String), Option<u64>>;
+
+/// Where [`carried_homes`] keeps what was carried from `from`'s home to `to`: by their containers'
+/// ids, which no other runner ever has.
+fn carried_between(config_root: &Path, from: &Kept, to: &Kept) -> (Whose, String) {
+    (
+        (
+            config_root.to_path_buf(),
+            from.made.container.as_str().to_owned(),
+        ),
+        to.made.container.as_str().to_owned(),
+    )
+}
 
 fn carried_homes() -> std::sync::MutexGuard<'static, CarriedHomes> {
     static CARRIED: std::sync::LazyLock<std::sync::Mutex<CarriedHomes>> =
@@ -2564,7 +2612,8 @@ pub struct BroughtBack {
 /// again, as a link can start it, is stopped first, so nothing changes under the copy: no chat
 /// starts on a draining runner, so a stop ends none. Refused for a runner not held, and, as a carry
 /// of sign-ins is ([`carry_sign_ins`]), where a chat ran on either runner without the sandbox or
-/// they run as different users.
+/// they run as different users. **Refused too while a newer older runner of its pool may hold later
+/// turns of the same chats** ([`newer_goes_first`], #10831), before anything is stopped or copied.
 pub fn bring_back(
     config_root: &Path,
     docker: &Docker,
@@ -2605,6 +2654,9 @@ pub fn bring_back(
             to.name(),
             to.made.runner.user().spelled()
         )));
+    }
+    if let Some(why) = newer_goes_first(config_root, &kept, &to)? {
+        return Err(Refused::Other(why));
     }
     let gone = docker
         .gone(&kept.made)
@@ -3367,8 +3419,8 @@ pub const ASKED_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 /// **The programs a pool's kubectl runs, as they are found now** (#3292): kubectl itself and each
 /// credential plugin `context` (the pool's context as JSON) names, each both as it is named (a
 /// link on the way among them) and by its real path, links followed. Refused, with a sentence,
-/// for a plugin purlis does not find, and for a program it cannot hold for no chat to write
-/// ([`holdable`]).
+/// for a plugin purlis does not find, and for a program someone else can change
+/// ([`crate::programtrust`], #11088).
 fn programs_run(
     kubectl: &crate::clusterpool::Kubectl,
     context: &str,
@@ -3402,9 +3454,11 @@ fn programs_run(
             }
         }
     }
-    for program in &programs {
-        holdable(program)?;
-    }
+    kubectl
+        .clone()
+        .holding(programs.iter().cloned())
+        .trusted()
+        .map_err(said)?;
     Ok(programs)
 }
 
@@ -3451,42 +3505,89 @@ fn package_holdable(real: &Path, home: Option<&Path>) -> Result<(), Refused> {
     Ok(())
 }
 
-/// **Whether `program` can be held for no chat to write** (#3292): a file, where it and the
-/// folder it is in belong to this user or the system and nobody else may write either.
-fn holdable(program: &Path) -> Result<(), Refused> {
-    let cannot = |why: &str| {
-        Err(Refused::Other(format!(
-            "{} {why}, so purlis cannot keep it from being changed and nothing was added; \
-             install it where only you or the system can write",
-            program.display()
-        )))
+/// **What the pool's own copy `kept` of a context signs in with**, once the person said yes to the
+/// program the context itself names ([`crate::poolsetup::signin`]), asked again here so no caller
+/// starts a program unasked. None where it signs in without one, and refused where it signs in in a
+/// way purlis never runs. Asked before `kept` is written, so a refusal leaves no copy.
+/// `taken_from` is pointed at `context` of `kubeconfig`, and `copy` is where the pool keeps `kept`.
+fn said_yes_to(
+    config_root: &Path,
+    taken_from: &crate::clusterpool::Kubectl,
+    (kubeconfig, context): (&Path, &str),
+    kept: &str,
+    copy: &Path,
+) -> Result<Option<SaidYes>, Refused> {
+    use crate::poolsetup::{
+        cluster::{Unread, wanted_by},
+        plugin,
+        signin::SignsIn,
     };
-    let Ok(file) = std::fs::metadata(program) else {
-        return cannot("could not be read");
+    let ask_first = || {
+        Refused::Other(format!(
+            "context {} signs in with a program you haven't said purlis may run, or that changed \
+             since, so nothing was changed; look at what it is and say yes to it if you expected \
+             it, then try again",
+            crate::shown::short(context)
+        ))
     };
-    if !file.is_file() {
-        return cannot("is not a program's file");
+    let named =
+        crate::clusterpool::plugins_named(kept).map_err(|why| Refused::Other(why.to_string()))?;
+    let written: serde_json::Value = serde_json::from_str(kept).map_err(|_| ask_first())?;
+    let copied =
+        plugin::wanted(&written).map_err(|why| Refused::Other(Unread::Never(why).said()))?;
+    // More programs than the one asked about is a copy no yes was given to.
+    if named.len() != usize::from(copied.is_some()) {
+        return Err(ask_first());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let me = purlis_same_user::Uid::effective().as_raw();
-        let Some(folder) = program
-            .parent()
-            .and_then(|folder| std::fs::metadata(folder).ok())
-        else {
-            return cannot("is in a folder that could not be read");
-        };
-        for (what, held) in [("it", &file), ("its folder", &folder)] {
-            if held.uid() != me && held.uid() != 0 {
-                return cannot(&format!("is held by someone else ({what})"));
-            }
-            if held.mode() & 0o022 != 0 {
-                return cannot(&format!("can be written by others ({what})"));
-            }
+    let Some(copied) = copied else {
+        return Ok(None);
+    };
+    let wanted = wanted_by(taken_from, context)
+        .map_err(|why| Refused::Other(why.said()))?
+        .ok_or_else(ask_first)?;
+    let program = taken_from
+        .plugin_at(&wanted.command)
+        .ok_or_else(|| Refused::Other(plugin::needs(&wanted.command)))?;
+    // Every part as the copy has it written is the part the person said yes to, or the file changed
+    // between the two reads. A copy names the program by the path it was found at, and holds the
+    // certificate itself, never its file.
+    let agreed = plugin::Wanted {
+        command: program.display().to_string(),
+        certificate_file: None,
+        ..wanted.clone()
+    };
+    let from = SignsIn {
+        kubeconfig: kubeconfig.to_path_buf(),
+        context: context.to_owned(),
+        program: program.clone(),
+        wanted,
+    };
+    if copied != agreed || !crate::poolsetup::signin::confirmed(config_root, &from) {
+        return Err(ask_first());
+    }
+    let copy = SignsIn {
+        kubeconfig: copy.to_path_buf(),
+        context: context.to_owned(),
+        program,
+        wanted: copied,
+    };
+    Ok(Some(SaidYes { from, copy }))
+}
+
+/// A yes given to a context's program, and the pool's own copy it holds for too.
+struct SaidYes {
+    from: crate::poolsetup::signin::SignsIn,
+    copy: crate::poolsetup::signin::SignsIn,
+}
+
+impl SaidYes {
+    /// Keeps the yes for the copy. One that can't be kept is asked for again, and stops nothing.
+    fn carry(said: Option<&SaidYes>, config_root: &Path) {
+        let Some(said) = said else { return };
+        if let Err(why) = crate::poolsetup::signin::carry(config_root, &said.from, &said.copy) {
+            tracing::warn!("purlis: a yes to a sign-in program wasn't kept for its pool: {why:?}");
         }
     }
-    Ok(())
 }
 
 /// **Adds the cluster pool `pool` on this machine** (#3292), through `kubectl` (found on this
@@ -3518,6 +3619,27 @@ pub fn add_cluster(
     let _adding = adding(config_root, pool.name());
     let taken_from = pool.kubectl(kubectl);
     let pin = pool.pin()?;
+    // Before the cluster is reached (#11088): these only read the kubeconfig.
+    let context = taken_from
+        .context_kept()
+        .map_err(|why| Refused::Other(why.to_string()))?;
+    // Each plugin by the path it is found at now, so no later run looks it up on `PATH`.
+    let context = crate::clusterpool::plugins_pinned(&context, &taken_from)
+        .map_err(|why| Refused::Other(why.to_string()))?;
+    let held = programs_run(
+        &taken_from,
+        &context,
+        crate::profiles::home()
+            .map(|home| crate::sandbox::real(&home))
+            .as_deref(),
+    )?;
+    let said_yes = said_yes_to(
+        config_root,
+        &taken_from,
+        (pool.kubeconfig(), pool.context()),
+        &context,
+        &runners::kubeconfig_kept_at(config_root, pool.name()),
+    )?;
     // One read of the Pool, so the pin checked and the opt-in recorded are of one version of it.
     let seen = taken_from
         .pool(pool.pool())
@@ -3533,19 +3655,6 @@ pub fn add_cluster(
     }
     let confirmed = crate::poolsetup::confirm_key(config_root, pool.context(), &named, pasted)?;
     let pool = &pool.clone().confirmed_by(confirmed);
-    let context = taken_from
-        .context_kept()
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    // Each plugin by the path it is found at now, so no later run looks it up on `PATH`.
-    let context = crate::clusterpool::plugins_pinned(&context, &taken_from)
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    let held = programs_run(
-        &taken_from,
-        &context,
-        crate::profiles::home()
-            .map(|home| crate::sandbox::real(&home))
-            .as_deref(),
-    )?;
     // Recorded pointing at its own copy, which is kept only once its name is the pool's.
     let pool = &pool
         .kept_at(&runners::kubeconfig_kept_at(config_root, pool.name()))
@@ -3556,6 +3665,7 @@ pub fn add_cluster(
     if let Err(why) = runners::keep_kubeconfig(config_root, pool.name(), &context) {
         return Err(forgotten_cluster(config_root, pool.name(), why));
     }
+    SaidYes::carry(said_yes.as_ref(), config_root);
     let kubectl = pool.kubectl(kubectl);
     let name = claim_name(&desktop.device, pool.name());
     let label = crate::clusterpool::desktop_label(&desktop.device);
@@ -3626,8 +3736,7 @@ pub fn reach_cluster_by(
             Refused::Other(format!("no cluster pool named {name} is on this machine"))
         })?;
     let taken_from = kubectl.clone().pointed_at(kubeconfig, context);
-    let seen = taken_from.pool(pool.pool()).map_err(said)?;
-    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
+    // Before the cluster is reached (#11088): these only read the kubeconfig.
     let kept = taken_from.context_kept().map_err(said)?;
     let kept = crate::clusterpool::plugins_pinned(&kept, &taken_from).map_err(said)?;
     let holds = programs_run(
@@ -3637,7 +3746,18 @@ pub fn reach_cluster_by(
             .map(|home| crate::sandbox::real(&home))
             .as_deref(),
     )?;
-    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
+    let said_yes = said_yes_to(
+        config_root,
+        &taken_from,
+        (kubeconfig, context),
+        &kept,
+        &runners::kubeconfig_kept_at(config_root, name),
+    )?;
+    let seen = taken_from.pool(pool.pool()).map_err(said)?;
+    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
+    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)?;
+    SaidYes::carry(said_yes.as_ref(), config_root);
+    Ok(())
 }
 
 /// `why`, once the cluster pool `name`'s record and its copy of the context are forgotten. The

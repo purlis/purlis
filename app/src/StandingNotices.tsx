@@ -11,6 +11,7 @@ import { StaleCloneNotices, type useStaleClones } from "./StaleCloneNotices";
 import { LowDiskNotices, type LowDiskLines } from "./LowDiskNotices";
 import { CloneVouchNotices } from "./CloneVouchNotice";
 import { ForgeReplacedNotice } from "./ForgeReplacedNotice";
+import { HomeWaitsNotice } from "./HomeWaitsNotice";
 import { BrowsersAtQuitNotice } from "./BrowsersAtQuitNotice";
 import { OfferNotices, type OfferOpening, OfferOpeningContext } from "./ViewOpen";
 import { AwaySummary, type useAwaySummary } from "./AwaySummary";
@@ -312,6 +313,9 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **A runner's link that stays down past a blip** (#7134): said once for each pool, with
           why, Try now and Check pool, while its chats' panes say Reconnecting…. */}
       <RunnerLinkDownNotice plane={plane} onCheckPool={(pool) => void checkPool(pool, plane)} />
+      {/* **The project's session host has not said yet what it masks** (#10619): why a paired phone
+          shows none of its chats meanwhile. */}
+      <HomeWaitsNotice plane={plane} />
       {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with
           Fetch again and Discard. */}
       <FreshRunnerKeptNotice plane={plane} />

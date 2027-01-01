@@ -39,6 +39,7 @@ import {
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
+  type SignInProgram,
 } from "./bindings";
 import { listen, thisWindow, untilStopped } from "./here";
 import { POOL_SETUP_STARTED, POOL_TRIED } from "./poolSetupAsked";
@@ -624,10 +625,13 @@ export async function addClusterPool(adding: ClusterPoolAdding): Promise<LimitRe
   return undefined;
 }
 
-/** **The host key the machine at `on` shows** (#10266), for the person to check there, or why it
- *  could not be read. Nothing is kept. */
-export async function readNativeHostKey(on: string): Promise<NativeHostKey | { trouble: string }> {
-  const said = await caught(commands.nativeHostKey(on));
+/** **The host key the machine at `on` shows** (#10266), for the person to check there for a pool
+ *  named `name`, or why it could not be read or the name not used. Nothing is kept. */
+export async function readNativeHostKey(
+  name: string,
+  on: string,
+): Promise<NativeHostKey | { trouble: string }> {
+  const said = await caught(commands.nativeHostKey(name, on));
   return said.status === "error" ? { trouble: said.error } : said.data;
 }
 
@@ -809,6 +813,26 @@ export async function setPoolImageKind(
   const said = await caught(commands.setDockerPoolImageKind(name, kind));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
+}
+
+/** Whose sign-in is asked about: a cluster pool's, by its name, else a kubeconfig's context. */
+export type SignInOf = { pool: string | null; kubeconfig: string | null; context: string };
+
+/** The context `context` of the kubeconfig typed, empty for kubectl's own. */
+export const signInOf = (kubeconfig: string, context: string): SignInOf => ({
+  pool: null,
+  kubeconfig: kubeconfig.trim() === "" ? null : kubeconfig.trim(),
+  context,
+});
+
+/** The program `of` signs in with, where the person hasn't said yes to it, or why the kubeconfig
+ *  could not be read. Nothing runs on the cluster. */
+export async function askedSignIn(
+  of: SignInOf,
+): Promise<{ asks: SignInProgram | undefined } | { trouble: string }> {
+  const said = await caught(commands.signInProgram(of.pool, of.kubeconfig, of.context));
+  if (said.status === "error") return { trouble: said.error };
+  return { asks: said.data?.asks ?? undefined };
 }
 
 /** Gives cluster pool `name` a changed kubeconfig, or another context of it (#10265): kept only

@@ -145,6 +145,38 @@ impl HeldSinks for OverAFake {
         merge_waits_in(&*self.planes()?, project, host, port, repo, number)
     }
 
+    fn head_waits(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        super::head_waits_in(&*self.planes()?, project, host, port, repo, oid)
+    }
+
+    fn on_its_way(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
+        super::on_its_way_in(&*self.planes()?, project, host, port, repo, oid)
+    }
+
+    fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {
+        super::queue_list_in(&*self.planes()?, project)
+    }
+
+    fn said_not_ready(&self, project: &Path, host: &str, repo: &str, request: u64, head: &str) {
+        if let Some(held) = self.planes().and_then(|planes| planes.held_at(project)) {
+            crate::carriedmerges::said_not_ready(&held, host, repo, request, head);
+        }
+    }
+
     fn push_gate(
         &self,
         project: &Path,

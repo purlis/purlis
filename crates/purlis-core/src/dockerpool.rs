@@ -1793,11 +1793,12 @@ pub fn stopped(inspected: &serde_json::Value) -> Option<Stopped> {
 /// in the app's log.
 const MOST_OF_A_LINE: usize = 300;
 
-/// **`text`'s last line with something on it**, without what a terminal reads as a control,
-/// and cut to [`MOST_OF_A_LINE`] characters.
+/// **`text`'s last line with something on it**, without what a terminal reads as a control or an
+/// address's user and password, and then cut to [`MOST_OF_A_LINE`] characters.
 fn last_line(text: &str) -> Option<String> {
     let line = text.lines().map(str::trim).rfind(|line| !line.is_empty())?;
     let plain: String = line.chars().filter(|c| !c.is_control()).collect();
+    let plain = crate::shown::without_userinfo(&plain);
     Some(match plain.char_indices().nth(MOST_OF_A_LINE) {
         Some((at, _)) => format!("{}…", &plain[..at]),
         None => plain,
@@ -3031,7 +3032,7 @@ pub fn engine_id_in(printed: &str) -> Result<String, Refused> {
             errors
                 .iter()
                 .filter_map(serde_json::Value::as_str)
-                .map(crate::shown::short)
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said)))
                 .collect()
         })
         .unwrap_or_default();
@@ -3317,6 +3318,16 @@ pub mod settings;
 enum Failed {
     Late(Refused),
     Refused(Refused),
+}
+
+/// **Why this `docker` doesn't answer** ([`Docker::answers_or_why`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unanswering {
+    /// purlis ran no `docker`: what a run is given couldn't be made, as where the engine's socket
+    /// isn't one purlis uses ([`settings::trusted`]).
+    NotRun(Refused),
+    /// It ran, and failed or did not answer in its time.
+    Ran(Refused),
 }
 
 /// **Why a runner image's download gave no image** (#8489): it did not finish in its time, the
@@ -3663,11 +3674,22 @@ impl Docker {
     /// machine** (#2050, [`settings::engine_on_this_machine`]): read as a run reads it, from
     /// this process's `DOCKER_HOST`, else the system's or an installer's socket.
     pub fn engine_on_this_machine() -> Result<std::path::PathBuf, String> {
+        Docker::looking_here(settings::engine_on_this_machine)
+    }
+
+    /// **The Docker socket of this machine passed over for the one at `used`**
+    /// ([`settings::passed_over`]), where one was.
+    pub fn passed_over_for(used: &std::path::Path) -> Option<std::path::PathBuf> {
+        Docker::looking_here(|window, places| settings::passed_over(window, places, used))
+    }
+
+    /// What `look` finds with this process's `DOCKER_HOST` and the places its sockets are.
+    fn looking_here<T>(look: impl FnOnce(Option<&str>, &settings::Places<'_>) -> T) -> T {
         let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
         let docker_host = crate::envvar::var("DOCKER_HOST");
         let tmp = crate::envvar::var_os("TMPDIR").map(std::path::PathBuf::from);
         let runtime = crate::envvar::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
-        settings::engine_on_this_machine(
+        look(
             docker_host.as_deref(),
             &settings::Places {
                 home: home.as_deref(),
@@ -4042,9 +4064,9 @@ impl Docker {
         self.make_for(runner, None)
     }
 
-    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
-    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
-        self.check_daemon()?;
+    /// **Why no runner can be made under `runner`'s name**: a volume of its home's name, or a
+    /// container of its own, is there. `None` where neither is.
+    pub fn name_taken(&self, runner: &Runner) -> Result<Option<String>, Refused> {
         let volume = runner.volume();
         let listed = self.read(
             &[
@@ -4057,13 +4079,11 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if listed.lines().any(|line| line.trim() == volume) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a volume named {volume} is already there, and a runner's home is a volume made \
                  for it alone; remove that volume, or name the runner otherwise"
             )));
         }
-        // Nor where a container of its name is: one a run that failed can leave is then
-        // this runner's alone, and removed with its volume.
         let container = runner.container();
         let named = self.read(
             &[
@@ -4078,11 +4098,23 @@ impl Docker {
             MOST_INSPECTED,
         )?;
         if named.lines().any(|line| line.trim() == container) {
-            return Err(refused(format!(
+            return Ok(Some(format!(
                 "a container named {container} is already there; remove it, or name the runner \
                  otherwise"
             )));
         }
+        Ok(None)
+    }
+
+    /// [`Docker::make`], the container labelled as made by `desktop` where one is named (#2869).
+    pub fn make_for(&self, runner: &Runner, desktop: Option<&str>) -> Result<Made, Refused> {
+        self.check_daemon()?;
+        // What a run that fails leaves under this name is then this runner's alone, and is
+        // removed with the refusal.
+        if let Some(why) = self.name_taken(runner)? {
+            return Err(refused(why));
+        }
+        let (volume, container) = (runner.volume(), runner.container());
         // Docker makes the container and its volume before it starts it, so a run that fails
         // can leave both: they are removed with the refusal.
         // The runner's seccomp profile, in the run's own folder, read by `docker` as it runs.
@@ -5021,7 +5053,16 @@ impl Docker {
     /// **Whether an engine answers this `docker` at all** (#4478): a listing Docker and Podman
     /// both answer, and fail where nothing is behind them. It changes nothing.
     pub fn answers(&self) -> Result<(), Refused> {
-        self.read(
+        self.answers_or_why().map_err(|why| match why {
+            Unanswering::NotRun(why) | Unanswering::Ran(why) => why,
+        })
+    }
+
+    /// [`Docker::answers`], saying apart a `docker` purlis did not run.
+    pub fn answers_or_why(&self) -> Result<(), Unanswering> {
+        let prepared = self.prepared().map_err(Unanswering::NotRun)?;
+        self.ran_prepared(
+            &prepared,
             &[
                 "container".into(),
                 "ls".into(),
@@ -5030,9 +5071,12 @@ impl Docker {
                 "--filter".into(),
                 "id=0".into(),
             ],
+            None,
             MOST_INSPECTED,
+            Some(&self.reads_within),
         )
         .map(|_| ())
+        .map_err(|why| Unanswering::Ran(why.into()))
     }
 
     /// **Which engine this `docker` reaches** (#4166), by the id `docker info` prints for it.

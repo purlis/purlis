@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { commands, type ForgeAccountRow, type ForgeRow } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { DoorPage } from "./DoorPage";
 import { ForgeBrowserSignIn } from "./ForgeBrowserSignIn";
 import { forgeAccountsChanged } from "./ForgeSignInEnded";
@@ -82,7 +83,13 @@ export function ForgeSignIn({
   }, []);
 
   return (
-    <DoorPage title="Sign in to GitHub or GitLab" className="forge-sign-in" onBack={onBack}>
+    <DoorPage
+      title="Sign in to GitHub or GitLab"
+      className="forge-sign-in"
+      screen="setup"
+      done={signedIn !== undefined}
+      onBack={onBack}
+    >
       <p className="welcome-lede">
         Sign in to github.com or gitlab.com through your browser, or with a token on either or on a
         forge your team hosts. purlis keeps the sign-in in your system keychain, uses it for the
@@ -116,16 +123,18 @@ export function ForgeSignIn({
           onSignedIn?.();
         }}
       />
-      {withToken && (
-        <ForgeTokenSignIn
-          onCancel={() => setWithToken(false)}
-          onSignedIn={(account) => {
-            setWithToken(false);
-            setSignedIn(account);
-            onSignedIn?.();
-          }}
-        />
-      )}
+      <DialogEdges>
+        {withToken && (
+          <ForgeTokenSignIn
+            onCancel={() => setWithToken(false)}
+            onSignedIn={(account) => {
+              setWithToken(false);
+              setSignedIn(account);
+              onSignedIn?.();
+            }}
+          />
+        )}
+      </DialogEdges>
 
       <p>
         Without a purlis sign-in, purlis works with GitHub and GitLab through their own command-line

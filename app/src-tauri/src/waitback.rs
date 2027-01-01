@@ -103,6 +103,14 @@ pub(crate) fn request_ended_unsaid(held: &Held, record: &Record, task: &str, pat
     }]);
 }
 
+/// How the request that dispatch `id` waited on ended is written on its record, which is about to
+/// end for it (#11059): a launch that finds nobody was told says it from there.
+pub(crate) fn ended_as(held: &Held, id: &str, path: &str, how: How) {
+    if let Err(why) = dispatchrecord::request_ended_as(held.root(), id, path, how) {
+        tracing::warn!("purlis: how a task's request ended was not written down ({why})");
+    }
+}
+
 /// **The wait of dispatch `record` ended**, `request_ended` where its request merged or closed:
 /// kept until [`write_told`]. Under the hold it ended under, by what ends its record, so nobody
 /// who ends a task has to remember it.
@@ -220,6 +228,7 @@ pub(crate) fn let_go_unopened(held: &Held, chat: &purlis_core::reopen::Chat) -> 
     {
         let _deciding = held.chats().deciding();
         let Some(record) = dispatchrecord::running_for(held.root(), closed.me()) else {
+            what_waited_for_it_goes(held, chat);
             return false;
         };
         if !end_unopened(held, chat, &record) {
@@ -233,6 +242,12 @@ pub(crate) fn let_go_unopened(held: &Held, chat: &purlis_core::reopen::Chat) -> 
     }
     crate::dispatched::waiting_task_closed(held, Some(closed));
     true
+}
+
+/// Whether the dispatch of `chat`, which a launch could not start, has a record that still runs.
+pub(crate) fn has_a_running_record(held: &Held, chat: &purlis_core::reopen::Chat) -> bool {
+    let id = chat.identity.id.as_deref();
+    id.is_some_and(|id| dispatchrecord::running_for(held.root(), &by_id(id)).is_some())
 }
 
 /// **`launch`'s waiting tasks are back, or are not** (#10653): called once every chat it brings
@@ -332,7 +347,11 @@ pub(crate) fn ended_unsaid(launch: &AtLaunch, records: &[Record]) -> Vec<Unsaid>
             } else {
                 Became::EndedUntold
             },
-            request_ended: None,
+            request_ended: record
+                .waits
+                .as_ref()
+                .and_then(|waits| waits.ended_as.as_ref())
+                .map(|ended| (ended.repo.clone(), ended.how)),
         })
         .collect()
 }
@@ -441,7 +460,9 @@ fn left_open<'a>(records: &'a [Record], asker: &str) -> Vec<&'a Record> {
         })
         .filter(|record| {
             record.waits.as_ref().is_some_and(|waits| {
-                !waits.request_ended && seen.insert((repo_of(record), waits.request))
+                !waits.request_ended
+                    && waits.ended_as.is_none()
+                    && seen.insert((repo_of(record), waits.request))
             })
         })
         .take(MOST_TOLD)

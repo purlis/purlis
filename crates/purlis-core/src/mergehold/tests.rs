@@ -414,6 +414,59 @@ fn a_slow_checks_read_is_unknown_and_the_ask_is_still_raised() {
     );
 }
 
+/// Request 12's read off the hook, where each call of the lock whose path holds `slow` takes
+/// longer than the wait, and GitHub says at once that `gate` is required of `main`. The wait is
+/// this test's own, just past the hook's, so it takes seconds and not the app's ten.
+fn read_with_a_slow_lock(slow: &'static str, lock: TheLock) -> Facts {
+    use serde_json::json;
+    let mut exchanges = main_locked();
+    exchanges.push(answered(
+        "repos/o/r/rules/branches/main?per_page=100",
+        json!([{"type": "required_status_checks", "parameters":
+            {"required_status_checks": [{"context": "gate", "integration_id": 7}]}}]),
+    ));
+    exchanges.push(answered("repos/o/r/branches/main", json!({"name": "main"})));
+    let within = THE_FORGE_IS_READ_WITHIN + std::time::Duration::from_millis(800);
+    let backend = github_over(std::sync::Arc::new(Slow {
+        recorded: recorded(request_12(exchanges)),
+        slow,
+        late: within * 2,
+    }));
+    read_with(std::sync::Arc::from(backend), "o/r", 12, within, 40, lock)
+        .expect("the head was read")
+        .facts
+}
+
+/// #11078: a lock that takes longer than the wait each time does not keep the required checks
+/// from a read that asks for them on their own, and the lock is late as before.
+#[test]
+fn the_required_checks_asked_for_apart_do_not_wait_for_a_slow_lock() {
+    use crate::forge::checks::Required;
+    let facts = read_with_a_slow_lock("o/r/rulesets", TheLock::ReadApart);
+
+    let Required::Named(named) = &facts.required else {
+        panic!("{:?}", facts.required);
+    };
+    let named: Vec<&str> = named.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(named, ["gate"]);
+    assert_eq!(facts.ruleset, Ruleset::Unknown(LATE.to_owned()));
+}
+
+/// #11078: a read of the required checks that did not finish is unread, never none required,
+/// whether they come with the lock or are asked for on their own.
+#[test]
+fn required_checks_that_come_too_late_are_unread_and_never_none() {
+    use crate::forge::checks::Required;
+    for (slow, lock) in [
+        ("o/r/rulesets", TheLock::Read),
+        ("o/r/rules", TheLock::ReadApart),
+    ] {
+        let facts = read_with_a_slow_lock(slow, lock);
+        assert_eq!(facts.required, Required::Unread, "{lock:?}");
+        assert!(facts.still_to_read(), "{lock:?}");
+    }
+}
+
 /// #9317: a head the forge gives later than the hook's wait, as GitHub's pull request read does
 /// on a cold connection, is read where no hook waits: a merge the route hands over, and the
 /// window's re-reads. Red where they were read within the hook's [`THE_FORGE_IS_READ_WITHIN`].

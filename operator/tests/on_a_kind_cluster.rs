@@ -310,6 +310,19 @@ async fn a_runners_link_key_is_vouched_for_with_the_key_its_pool_names() {
     let list = pods_selected(&client, &runner_selector(&client, "ada-1").await).await;
     assert_eq!(list.len(), 1);
     let pod = &list[0];
+    // The runner vouched for carries its node's region and zone (#11092): kind.sh labels the
+    // node, and Kubernetes copies the two onto each pod as it is bound.
+    for (label, value) in [
+        ("topology.kubernetes.io/region", "eu-e2e-1"),
+        ("topology.kubernetes.io/zone", "eu-e2e-1-AD-1"),
+    ] {
+        assert_eq!(
+            pod.labels().get(label).map(String::as_str),
+            Some(value),
+            "the cluster put no {label} on the pod, so this run proves nothing of it: {:?}",
+            pod.labels()
+        );
+    }
     let published = pod
         .status
         .as_ref()

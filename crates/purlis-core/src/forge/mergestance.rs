@@ -84,6 +84,12 @@ pub trait MergeStance: Send + Sync {
         false
     }
 
+    /// **Whether the project's committed `[merge_lineage]` waits for this person's Accept**
+    /// (R-241): with [`MergeHeldBy::is_the_key_alone`], that is all a held merge is missing.
+    fn key_unaccepted(&self) -> bool {
+        false
+    }
+
     /// **Whether the chat runs on a runner or a native host** (#10651): no merge of its is carried
     /// without the person, whatever [`Self::mode`] answers, and it is told that is why.
     fn away(&self) -> bool {
@@ -129,10 +135,26 @@ pub trait MergeTeller: Send + Sync {
 
     /// Tells of `merge`, which the chat of lasting id `chat` merged. Answers whether the person
     /// will see it.
-    ///
-    /// **One the forge queued is watched from here** (#10664), so it is told of once more as it
-    /// merges or leaves the queue.
     fn tell(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding) -> bool;
+
+    /// **Lists `merge`, which the chat of lasting id `chat` asks a merge queue to take, as queued**
+    /// (#11202), before it is sent: a push to its head is refused from here on, whatever becomes of
+    /// the answer. Where it can't be listed, the merge is not sent.
+    fn will_queue(&self, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), Unlisted>;
+
+    /// **The forge answered a merge [`Self::will_queue`] listed**, or it was not sent: one the forge
+    /// refused is listed no more, and any other is watched (#10664), so it is told of once more as
+    /// it merges or leaves the queue.
+    fn queue_answered(&self, chat: &str, merge: &CarriedMerge<'_>, ending: &MergeEnding);
+}
+
+/// **Why a request could not be listed as in a merge queue** ([`MergeTeller::will_queue`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unlisted {
+    /// The list was not written: the file it is kept in, where it has one.
+    Unkept { list: Option<std::path::PathBuf> },
+    /// A write that moves the request's head is on its way to the forge (#11212).
+    HeadMoving,
 }
 
 /// A teller that can tell nobody, so no merge is carried: for a route with no Inbox behind it, and
@@ -147,6 +169,12 @@ impl MergeTeller for TellsNobody {
     fn tell(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) -> bool {
         false
     }
+
+    fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+        Err(Unlisted::Unkept { list: None })
+    }
+
+    fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, _: &MergeEnding) {}
 }
 
 /// How a request that undoes a merge is recorded: the chat, and the repo as `host/owner/repo`.
@@ -179,6 +207,7 @@ pub struct PolicyMergeStance {
     mode: Box<dyn Fn() -> Mode + Send + Sync>,
     records: Records,
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
+    key_unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
     away: bool,
 }
 
@@ -297,6 +326,7 @@ impl PolicyMergeStance {
     pub fn for_chat(root: &Path, floors: ChatFloors) -> Self {
         let for_mode: PathBuf = root.to_path_buf();
         let for_unaccepted = for_mode.clone();
+        let for_the_key = for_mode.clone();
         let records = logging_to(root, &floors);
         let started = match &floors.started {
             // As its hook reads it from `PURLIS_POLICY`: what it does not spell is enforced.
@@ -329,6 +359,10 @@ impl PolicyMergeStance {
                         (unaccepted_floors.chain)().as_deref(),
                     )
             }),
+            // The project's, for every chat of it but one that runs elsewhere.
+            key_unaccepted: Box::new(move || {
+                !away && enforcement::merge_lineage_waiting(&for_the_key)
+            }),
         }
     }
 
@@ -352,6 +386,7 @@ impl PolicyMergeStance {
                 teller: None,
             },
             unaccepted: Box::new(|| false),
+            key_unaccepted: Box::new(|| false),
             away: false,
         }
     }
@@ -398,6 +433,13 @@ impl Records {
     fn id_of<'a>(&'a self, chat: &'a str) -> &'a str {
         self.lasting.as_deref().unwrap_or(chat)
     }
+
+    /// Who lists `merging` as in a merge queue (#11202), where it asks for a place in one.
+    fn lists(&self, merging: &Merging) -> Option<&dyn MergeTeller> {
+        matches!(merging, Merging::Carried { queues: true, .. })
+            .then_some(self.teller.as_deref())
+            .flatten()
+    }
 }
 
 /// `merging` as its line names it, of the repo `repo`; `None` for what is not carried.
@@ -408,6 +450,7 @@ fn carried_of<'a>(repo: &'a str, merging: &'a Merging) -> Option<CarriedMerge<'a
         voucher,
         pushed_by,
         base,
+        ..
     } = merging
     else {
         return None;
@@ -447,11 +490,28 @@ impl MergeStance for PolicyMergeStance {
         {
             return Err(MergeHeldBy::UpdateUnkept);
         }
-        (self.records.carried)(chat, &merge).map_err(|why| match why {
-            enforcement::NotLogged::Full => MergeHeldBy::LogFull,
-            enforcement::NotLogged::Unwritten { log } => MergeHeldBy::LogUnwritten {
-                log: log.display().to_string(),
-            },
+        let lists = self.records.lists(merging);
+        if let Some(teller) = lists {
+            teller
+                .will_queue(chat, &merge)
+                .map_err(|unlisted| match unlisted {
+                    Unlisted::Unkept { list } => MergeHeldBy::QueueListUnkept {
+                        list: list.map(|list| list.display().to_string()),
+                    },
+                    Unlisted::HeadMoving => MergeHeldBy::HeadMoving,
+                })?;
+        }
+        (self.records.carried)(chat, &merge).map_err(|why| {
+            if let Some(teller) = lists {
+                let unsent = MergeEnding::Refused("not sent".to_owned());
+                teller.queue_answered(chat, &merge, &unsent);
+            }
+            match why {
+                enforcement::NotLogged::Full => MergeHeldBy::LogFull,
+                enforcement::NotLogged::Unwritten { log } => MergeHeldBy::LogUnwritten {
+                    log: log.display().to_string(),
+                },
+            }
         })
     }
 
@@ -472,15 +532,21 @@ impl MergeStance for PolicyMergeStance {
             && !teller.tell(chat, &merge, ending)
         {
             tracing::warn!("purlis: a carried merge's Inbox update was not kept");
-            return;
-        }
-        if let Err(why) = (self.records.ending)(chat, &merge, ending) {
+        } else if let Err(why) = (self.records.ending)(chat, &merge, ending) {
             tracing::warn!("purlis: what became of a carried merge was not written ({why:?})");
+        }
+        // Last, so the watch ends a queued one only once its line says it is queued.
+        if let Some(teller) = self.records.lists(merging) {
+            teller.queue_answered(chat, &merge, ending);
         }
     }
 
     fn unaccepted(&self) -> bool {
         (self.unaccepted)()
+    }
+
+    fn key_unaccepted(&self) -> bool {
+        (self.key_unaccepted)()
     }
 
     fn away(&self) -> bool {
@@ -490,6 +556,9 @@ impl MergeStance for PolicyMergeStance {
 
 #[cfg(test)]
 mod carried_tests;
+
+#[cfg(test)]
+mod reach_tests;
 
 #[cfg(test)]
 mod refusal_tests;
@@ -532,6 +601,7 @@ mod tests {
             voucher: "01JB0000000000000000000009".to_owned(),
             pushed_by: None,
             base: "main".to_owned(),
+            queues: false,
         };
         assert_eq!(
             stance.forwarded("chat-a", "github.com", "acme/app", &carried),

@@ -29,6 +29,9 @@ impl Held {
     }
 }
 
+/// How soon what could not be kept of a chat is written again, and the longest it waits after that.
+const WRITES_AGAIN_AFTER: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
+
 /// How often a host asks whether it is the home, or is a runner's now: nothing tells it that
 /// another version's host ended, or that this machine was paired.
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
@@ -451,20 +454,82 @@ impl Hosting {
         .await
     }
 
-    /// The chat `id` kept at `home` runs now, in its run `run`. Where that cannot be written it runs all the same:
-    /// it is on the record, and whoever reads that asks this host what runs.
-    pub(super) async fn its_chat_began(&self, home: &HeldAt, id: &str, run: Option<&str>) {
-        let (path, chat) = (home.path.clone(), id.to_owned());
-        let run = run.map(str::to_owned);
-        if let Err(why) = self
-            .of_its_numbers(move |homes| homes.began(&path, &chat, run.as_deref()))
-            .await
-        {
-            crate::say(&format!(
-                "chat {id} runs, and that is not kept: {}",
-                why.why
-            ));
+    /// The chat `id` kept at `home` runs now, in its run `run`, as `process`. Where that cannot be
+    /// written it runs all the same, and it is written again for as long as it runs.
+    pub(super) async fn its_chat_began(
+        &self,
+        home: &HeldAt,
+        id: &str,
+        run: Option<&str>,
+        process: Option<u32>,
+    ) {
+        let began = Began {
+            path: home.path.clone(),
+            chat: id.to_owned(),
+            run: run.map(str::to_owned),
+            process,
+        };
+        if let Err(why) = self.keeps_that_it_began(began.clone()).await {
+            self.writes_again(began, &why.why);
         }
+    }
+
+    /// The program `id` at `at`, taken back from the last host as `process`: where its project's home
+    /// keeps it, that is written, as the last host may not have come to it. It blocks.
+    #[cfg(target_os = "linux")]
+    pub(super) fn its_chat_goes_on(&self, at: &HeldAt, id: &str, run: Option<&str>, process: u32) {
+        let Some(homes) = self.inner.homes.get() else {
+            return;
+        };
+        if let Err(why) = homes.began(&at.path, id, run, Some(process)) {
+            let began = Began {
+                path: at.path.clone(),
+                chat: id.to_owned(),
+                run: run.map(str::to_owned),
+                process: Some(process),
+            };
+            self.writes_again(began, &why);
+        }
+    }
+
+    async fn keeps_that_it_began(&self, one: Began) -> Result<(), Refusal> {
+        self.of_its_numbers(move |homes| {
+            homes.began(&one.path, &one.chat, one.run.as_deref(), one.process)
+        })
+        .await
+    }
+
+    /// Says that `one` could not be kept, for `why`, and writes it again until it is, or its program
+    /// runs here no more.
+    fn writes_again(&self, one: Began, why: &str) {
+        crate::say(&format!(
+            "chat {} runs, and that is not kept, so it is tried again: {why}",
+            one.chat
+        ));
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let host = Arc::downgrade(&self.inner);
+        runtime.spawn(async move {
+            let (mut after, longest) = WRITES_AGAIN_AFTER;
+            loop {
+                tokio::time::sleep(after).await;
+                // It ends with its host.
+                let Some(inner) = host.upgrade() else {
+                    return;
+                };
+                let hosting = Hosting { inner };
+                let runs = hosting
+                    .state()
+                    .programs
+                    .get(&one.chat)
+                    .is_some_and(|hosted| hosted.run == one.run && !hosted.ended);
+                if !runs || hosting.keeps_that_it_began(one.clone()).await.is_ok() {
+                    return;
+                }
+                after = (after * 2).min(longest);
+            }
+        });
     }
 
     /// **What a close found is over**: its project's home keeps that run no more.
@@ -561,6 +626,15 @@ pub(super) fn is_taken(state: &State, at: &HeldAt, number: u32) -> bool {
     let listed = |hosted: &super::Hosted| hosted.at == *at && hosted.number == number;
     state.programs.values().any(listed)
         || state.numbers_starting.contains_key(&(at.clone(), number))
+}
+
+/// A chat that runs, as its project's home is to keep it: its run, and the process it runs as.
+#[derive(Clone)]
+struct Began {
+    path: PathBuf,
+    chat: String,
+    run: Option<String>,
+    process: Option<u32>,
 }
 
 /// The run a close found and ended.

@@ -8,7 +8,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetPools } from "../pools";
 import { NativeHost } from "./NativeHost";
 
-const KEY = { fingerprint: "SHA256:abc", algorithm: "ssh-ed25519" };
+const KEY = {
+  fingerprint: "SHA256:abc",
+  algorithm: "ecdsa-sha2-nistp256",
+  file: "/etc/ssh/ssh_host_ecdsa_key.pub",
+  says: "This is the key build-box shows, and your SSH already knows it for build-box.",
+};
 const ROW = { name: "box", route: "ssh://ada@build-box:2222", fingerprint: KEY.fingerprint };
 
 /** The core, answering what `more` says over a machine that shows {@link KEY} and is added. */
@@ -46,9 +51,15 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     render(<NativeHost />);
     await connect();
     await screen.findByText(KEY.fingerprint);
+    // What the person's SSH knows of it, and the check in the file of its own type.
+    expect(screen.getByText(KEY.says)).toBeVisible();
+    expect(screen.getByText(`ssh-keygen -lf ${KEY.file}`)).toBeVisible();
     // The button pressed is gone: the keyboard is on what came of it.
     expect(screen.getByRole("heading", { name: "Check it's the right machine" })).toHaveFocus();
-    expect(sent("native_host_key")[0]?.args).toEqual({ on: "ssh://ada@build-box:2222" });
+    expect(sent("native_host_key")[0]?.args).toEqual({
+      name: "box",
+      on: "ssh://ada@build-box:2222",
+    });
     expect(sent("add_native_host")).toEqual([]);
   });
 
@@ -66,6 +77,8 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     const start = vi.fn();
     render(<NativeHost onStartChat={start} />);
     await connect();
+    // The check on the machine reads the file of the key it showed.
+    expect(await screen.findByText(`ssh-keygen -lf ${KEY.file}`)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Trust and add" }));
     await screen.findByText("Pool box is ready");
     expect(sent("add_native_host")[0]?.args).toEqual({
@@ -87,6 +100,15 @@ describe("a Linux machine without Docker, added in Pool setup (#10266)", () => {
     answer();
     await screen.findByText("Pool box is ready");
     expect(adding.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("counts the seconds of an install, and says a sign-in may wait on the person", async () => {
+    core({ add_native_host: () => new Promise(() => undefined) });
+    render(<NativeHost />);
+    await connect();
+    await userEvent.click(await screen.findByRole("button", { name: "Trust and add" }));
+    expect(await screen.findByText(/approve a sign-in, approve it there/)).toBeInTheDocument();
+    expect(await screen.findByText("1 s", undefined, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("says why a machine could not be met, and keeps what was typed", async () => {

@@ -7,6 +7,7 @@
  */
 
 import { fireEvent } from "@testing-library/react";
+import { vi } from "vitest";
 
 /** The words an element shows, without what it only keeps room for (`Reserved.tsx`). */
 export function shownWords(element: Element): string {
@@ -68,3 +69,21 @@ export function pressTab(shift = false, by: TabTakenBy = "the dialog family"): v
   if (reached !== (by === "the focus scope"))
     throw new Error(`Tab from "${named}" was taken, but not by ${by}`);
 }
+
+/**
+ * **Lays out what `scrolls` picks as taller than its room, and everything else as fitting it**, as
+ * jsdom lays nothing out: 800 px of content in a box of 200. Asked at each reading, so a test may
+ * change its answer. Undone by `vi.restoreAllMocks()`.
+ */
+export function layOut(scrolls: (element: HTMLElement) => boolean): void {
+  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return scrolls(this) ? 800 : 200;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+}
+
+/** Whether `element` is a dialog's body, for `layOut`. */
+export const isTheBody = (element: HTMLElement): boolean =>
+  element.dataset.scope === "dialog" && element.dataset.part === "body";

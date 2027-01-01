@@ -155,6 +155,13 @@ pub trait Decider: Send + Sync + 'static {
     fn starts_nothing(&self, _number: u32) -> Option<String> {
         Some(NOT_KNOWN_TO_START.to_owned())
     }
+    /// **This host started `program`, chat `number`, for chat `asker`**, which could start one as it was
+    /// asked ([`Self::starts_nothing`]). Why it ends at once, in a sentence, where `asker`, or one it is
+    /// below, came under a stop meanwhile; none where it stays, and then a stop of `asker` that a window
+    /// presses before it knows of this chat ends it too. Asked with nothing held.
+    fn started_for(&self, _asker: u32, _number: u32, _program: &str) -> Option<String> {
+        Some(NOT_KNOWN_TO_START.to_owned())
+    }
     /// What the next host's decider needs to go on with the stop of chat `number`, kept with the rest of
     /// the chat, in memory alone; none where it is not being stopped here. Asked with nothing of the
     /// decider's held.

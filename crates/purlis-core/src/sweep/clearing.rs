@@ -43,10 +43,11 @@ use crate::worktree::{self, Located, confine, git};
 
 use super::removed::Clocks;
 use super::{
-    BranchFate, ClearedBecause, ClearingLine, FailWhy, Folder, LastCommit, Limits, Mark, PlaceRoot,
-    Records, RemovedLine, RemovedWhy, Step, StepKind, TrashPath, Trigger, said, trash,
+    BranchFate, Clearable, ClearedBecause, ClearingLine, FailWhy, Folder, LastCommit, Limits, Mark,
+    PlaceRoot, Records, RemovedLine, RemovedWhy, Step, StepKind, TrashPath, Trigger, said, trash,
 };
 
+pub mod chosen;
 pub mod disk;
 pub mod run;
 
@@ -129,6 +130,8 @@ pub struct Cleared {
     pub bytes: u64,
     /// Each path that stays, and why.
     pub refused: Vec<(PathBuf, NotCleared)>,
+    /// The id of its Removed line, once that is written.
+    pub line: Option<ulid::Ulid>,
 }
 
 /// **Why a build output stays.**
@@ -336,7 +339,7 @@ pub(super) fn committed_on(
 }
 
 /// `after` before `now`, in nanoseconds since the epoch: what changed later than this is used.
-fn before(now: Timestamp, after: Duration) -> i128 {
+pub(super) fn before(now: Timestamp, after: Duration) -> i128 {
     now.as_nanosecond()
         .saturating_sub(i128::try_from(after.as_nanos()).unwrap_or(i128::MAX))
 }
@@ -433,6 +436,7 @@ pub fn clear(plane: &Path, asked: &Clearing<'_>, paths: &[PathBuf], now: Timesta
             tracing::warn!("purlis: a clearing's Removed line waits for recovery: {why}");
             return cleared;
         }
+        cleared.line = Some(mark.id);
     }
     drop(held);
     hand_on(records, asked.limits, asked.trash, &mark, now);
@@ -610,11 +614,7 @@ fn output(
             )));
         }
     }
-    if asked
-        .keep
-        .iter()
-        .any(|keep| keep.starts_with(&at) || at.starts_with(keep))
-    {
+    if linked(asked.keep, &at) {
         return Err(NotCleared::LinkedInto);
     }
     Ok(Output {
@@ -624,6 +624,13 @@ fn output(
         id: (reached.stat.dev, reached.stat.ino),
         _locks: Vec::new(),
     })
+}
+
+/// Whether another folder links into the output `at`, or to a folder it is in: `keep` is what the
+/// links resolve to, and `at` has its own resolved.
+fn linked(keep: &[PathBuf], at: &Path) -> bool {
+    keep.iter()
+        .any(|keep| keep.starts_with(at) || at.starts_with(keep))
 }
 
 /// A folder of a branch folder, reached by a held walk from its workspace.
@@ -745,6 +752,22 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
         Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
     }
+}
+
+/// **Whether no build holds Cargo's locks in the output of `kind` at `path`** in `folder`, which
+/// is at `root`: each is taken and let go of at once. What cannot be read is in use.
+pub(super) fn nobody_builds(
+    plane: &Path,
+    folder: &Folder,
+    root: &Path,
+    (path, kind): (&Path, Kind),
+) -> Result<(), NotCleared> {
+    let below = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(NotCleared::Outside)?;
+    quiet(&reach(plane, folder, below)?, kind, i128::MAX).map(drop)
 }
 
 /// **How many folders below an output what a build of its writes is looked for.** A build that

@@ -33,7 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
-use purlis_core::usagedata::{Fact, Milestone};
+use purlis_core::usagedata::{Fact, Milestone, Screen, Stuck};
 use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
@@ -439,6 +439,45 @@ pub(crate) mod tests_pause {
         hold(&CLOSING, root)
     }
 
+    /// The gates in a follow-up to a task, past every check of whether it may be sent.
+    static TELLING: Gates = Mutex::new(Vec::new());
+
+    /// The next follow-up in the project at `root` waits, let through by every check and not left
+    /// yet, until the answer is opened (#11059).
+    pub(crate) fn hold_a_tell_once_it_is_checked(root: &Path) -> Arc<Gate> {
+        hold(&TELLING, root)
+    }
+
+    /// The gates before it is asked whether there is room to wake the task a follow-up is for.
+    static ROOM: Gates = Mutex::new(Vec::new());
+
+    /// The next follow-up to a sleeping task in the project at `root` waits, left for it and not
+    /// let through yet, until the answer is opened (#11059).
+    pub(crate) fn hold_a_tell_before_it_is_let_through(root: &Path) -> Arc<Gate> {
+        hold(&ROOM, root)
+    }
+
+    /// The gates before an act of hibernation reads the chat's facts.
+    static HIBERNATING: Gates = Mutex::new(Vec::new());
+
+    /// The next hibernation of a chat in the project at `root` waits, its facts not read yet, until
+    /// the answer is opened (#11132).
+    pub(crate) fn hold_a_hibernation_before_it_reads(root: &Path) -> Arc<Gate> {
+        hold(&HIBERNATING, root)
+    }
+
+    pub(crate) fn before_a_hibernation_reads(root: &Path) {
+        wait_once(&HIBERNATING, root);
+    }
+
+    pub(crate) fn a_tell_is_checked(root: &Path) {
+        wait_once(&TELLING, root);
+    }
+
+    pub(crate) fn before_a_tell_is_let_through(root: &Path) {
+        wait_once(&ROOM, root);
+    }
+
     pub(crate) fn before_a_look_closes(root: &Path) {
         wait_once(&CLOSING, root);
     }
@@ -689,6 +728,9 @@ pub struct Held {
     /// sweeper starts, for a chat's prune the app runs to read again at each check. `None`
     /// while it has no sweeper, and such a prune keeps every folder.
     app_clock: Mutex<Option<Arc<dyn purlis_core::forge::budget::Time>>>,
+    /// Where its chats' turns stand, as the event log says ([`Self::turns_now`]).
+    #[cfg(unix)]
+    chats_turns: Mutex<purlis_core::eventlog::turns::Turns>,
     /// What the merge watch was last told waits on a request here (#10650).
     requests_told: crate::requestends::Told,
     /// What follows its Repos view's model to the window (V2.5, design §7.2): told by its
@@ -2479,7 +2521,7 @@ impl Held {
         // app still knows the chat and its tasks; what cannot be is kept on the dispatch record
         // it is about, and the spool clears its folder as it ends. A chat started again in its
         // own place (`in_its_place`) goes on, and keeps its queue.
-        crate::dispatched::sender_ending(self, session);
+        crate::dispatched::sender_ending(self, session, deciding);
         let (closed, after) = self.end_chat_held(session);
         // **Its files are seen to once the lock is let go** (#8558), by whoever held it
         // ([`Self::stops_carry_on`]): a close answered its asker only after them, and the
@@ -2958,6 +3000,17 @@ impl Held {
         self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
+    /// **Puts task `session`, waiting on its request, to sleep as it comes to rest** (#11132):
+    /// [`Self::hibernate_chat`]'s act, refused by [`purlis_core::rested::waiting_at_rest`]. The act
+    /// itself reads the task's facts, so nothing that held it awake can clear between the decision
+    /// and the sleep and leave a lasting reason unsaid.
+    pub(crate) fn hibernate_waiting_at_rest(
+        &self,
+        session: u32,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.hibernate_in_turn(session, Asked::AtRest)
+    }
+
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
     /// (#10641): [`Self::hibernate_chat`]'s act, whatever its turn was at, so its conversation is
     /// kept and a tell wakes it. Its stop is let go of only once this has ended it, and the
@@ -3012,6 +3065,8 @@ impl Held {
                 .to_owned()
                 .into());
         }
+        #[cfg(test)]
+        tests_pause::before_a_hibernation_reads(self.root());
         self.may_hibernate(session, asked)?;
         // Step 1: the latch. A second caller finds it taken and does nothing.
         if !self.hibernated.latch(session, asked.by()) {
@@ -3104,6 +3159,11 @@ impl Held {
             Asked::Operator(named) => named,
             Asked::Idle(over) => return self.may_hibernate_idle(session, over),
             Asked::Stopped => return Ok(()),
+            Asked::AtRest => {
+                let facts = crate::hibernation::facts_of(self, session, false);
+                return purlis_core::rested::waiting_at_rest(&facts)
+                    .map_err(crate::hibernation::Refused::Not);
+            }
         };
         // The looked-at clock holds back only the app's own hibernation.
         let facts = crate::hibernation::facts_of(self, session, false);
@@ -3364,7 +3424,7 @@ impl Held {
         // A chat the person is stopping is not started again (#1448): it is ended, as the stop
         // would have ended it.
         if self.stopping.is_stopping(session) {
-            crate::dispatched::sender_ending(self, session);
+            crate::dispatched::sender_ending(self, session, &self.chats.deciding());
             if let Err(ended) = self.end_chat(session) {
                 tracing::warn!("purlis: chat {session} did not end cleanly ({ended})");
             }
@@ -3400,7 +3460,7 @@ impl Held {
                 // Kept with why among the chats that would not start, so a window that opens
                 // later still says so.
                 self.chats.keep_aside(session, &said);
-                crate::dispatched::sender_ending(self, session);
+                crate::dispatched::sender_ending(self, session, &self.chats.deciding());
                 if let Err(ended) = self.end_chat(session) {
                     tracing::warn!("purlis: chat {session} did not end cleanly ({ended})");
                 }
@@ -3998,6 +4058,21 @@ impl Held {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// **Where its chats' turns stand now**, from the event log: read whole once, and after that
+    /// what was written since. What a clearing of build outputs, and the list for one, judge a
+    /// chat's last turn by.
+    #[cfg(unix)]
+    pub(crate) fn turns_now(&self) -> std::io::Result<Vec<purlis_core::eventlog::Event>> {
+        let logs = self
+            .hooks()
+            .event_log_dir()
+            .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
+        self.chats_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .now(&logs)
     }
 
     /// What the merge watch was last told waits on a request here ([`crate::requestends`]).
@@ -4732,6 +4807,9 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// What this process does not know of the values each project's chats read, kept across its holds
+    /// (#10619).
+    not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -5267,6 +5345,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -5758,6 +5837,11 @@ impl Planes {
     /// machine's first is the listener's to know.
     pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
         (self.usage_data)(Fact::milestone(milestone));
+    }
+
+    /// The person got stuck on `screen` (#10805). No project's: setting up has none yet.
+    pub(crate) fn tell_got_stuck(&self, screen: Screen, stuck: Stuck) {
+        (self.usage_data)(Fact::Stuck(screen, stuck));
     }
 
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
@@ -6255,6 +6339,8 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether it has moved to another conversation (#10619).
+                    held.chats().heard_conversation(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
                     if held.chats().is_a_persons(report.chat) {
@@ -7935,13 +8021,15 @@ impl Planes {
                 let root = root.clone();
                 move |session, harness, conversation, graded| {
                     let stamp = Stamp::of(&root);
-                    {
+                    let now = {
                         let mut board = hooks::held_board(&board);
                         if !board.chats().any(|chat| chat == session) {
                             board.opened_as(session, harness, conversation, graded);
                         }
-                    }
+                        board.conversation(session).map(str::to_owned)
+                    };
                     lock_started(&started_on).insert(session, stamp);
+                    now
                 }
             }));
             // And taken back if the program then fails to start: the announcement has to come
@@ -8455,6 +8543,15 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        // As its last hold left it, and before a chat of it is started or read.
+        let not_known = Arc::clone(
+            self.not_known
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default(),
+        );
+        chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
         // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
         // first by their watch, off this thread: the project's open.
@@ -8527,6 +8624,8 @@ impl Planes {
             requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),
             app_clock: Mutex::new(None),
+            #[cfg(unix)]
+            chats_turns: Mutex::default(),
             repos_events: Mutex::new(None),
             folders_told: Mutex::new(None),
             marks_told: Mutex::new(None),
@@ -8584,7 +8683,7 @@ impl Planes {
             hibernated,
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
-            values_told: crate::vaults::ValuesTold::default(),
+            values_told: crate::vaults::ValuesTold::of(not_known),
             hibernation_told: {
                 let told = Arc::clone(&self.hibernation_told);
                 Arc::new(move |changed| {
@@ -8907,18 +9006,20 @@ impl Planes {
 /// **Who asks for a chat's hibernation** (SC-4g, #7636): the person, having been asked about
 /// the pieces of its own work `named` where they were, or the app's gate, while `over` says
 /// the device is over its hot target; or the person's Stop of a task waiting on its request
-/// (#10641), which no turn or work of its own holds back.
+/// (#10641), which no turn or work of its own holds back; or purlis, as such a task comes to rest
+/// (#11132).
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     Operator(Option<&'a [String]>),
     Idle(&'a dyn Fn() -> bool),
     Stopped,
+    AtRest,
 }
 
 impl Asked<'_> {
     fn by(self) -> crate::hibernation::By {
         match self {
-            Self::Operator(_) | Self::Stopped => crate::hibernation::By::Operator,
+            Self::Operator(_) | Self::Stopped | Self::AtRest => crate::hibernation::By::Operator,
             Self::Idle(_) => crate::hibernation::By::Idle,
         }
     }

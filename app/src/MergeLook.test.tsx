@@ -49,7 +49,9 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
   pushes_unread: null,
@@ -210,6 +212,20 @@ describe("who looked at a held merge's head (T1-41)", () => {
     expect(notice().textContent).toContain(
       "Held only because this project's policy isn't accepted on this machine, and that policy lets merges through. Accept it in Settings › Project › Policy to stop holding them.",
     );
+  });
+
+  it("says a merge was held only because the Accept for [merge_lineage] is still waiting (R-241)", () => {
+    core();
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ key_only: false })]} />,
+    );
+    expect(notice().textContent).not.toContain("is still waiting in Settings");
+
+    rerender(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold({ key_only: true })]} />);
+    expect(notice().textContent).toContain(
+      "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+    );
+    expect(notice().textContent).not.toContain("this project's policy isn't accepted");
   });
 
   it("a head that moves redraws the merge row: its SHA, what was looked at, and the settle guard (R-125)", async () => {

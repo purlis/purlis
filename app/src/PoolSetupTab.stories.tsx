@@ -56,6 +56,7 @@ const WHERE = (where: Partial<PoolSetupStep>, state: string): PoolSetupShown => 
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [step("where", "Where chats run", state, where), step("pool", "Pool", "later"), ...LATER],
@@ -87,6 +88,7 @@ const POOL_FORM: PoolSetupShown = {
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [
@@ -454,6 +456,7 @@ export const MadeByHand: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -492,6 +495,7 @@ export const ThePoolIsMade: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -530,6 +534,7 @@ const MADE = (kind: string, machine: string): PoolSetupShown => ({
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   machine,
@@ -599,6 +604,7 @@ export const TheRunnerWasRemoved: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
@@ -684,13 +690,14 @@ export const ARunnerBeingMade: Story = {
       joining: false,
       pinned: null,
       key_changed: false,
+      signs_in: null,
       kubeconfig: null,
     },
     steps: [
       DONE_WHERE,
       step("pool", "Pool", "attention", {
         findings: [
-          "Pool dev-box has no runner yet. If it is being made, this clears by itself. If not, remove the pool in Settings › Pools and add it again.",
+          "Pool dev-box has no runner yet. If it is being made, this clears by itself. If purlis was closed while it was being made, nothing makes it now: remove the pool in Settings › Pools and add it again.",
         ],
         next: {
           id: "check-again",

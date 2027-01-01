@@ -7,10 +7,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use purlis_session_protocol::session::{ProgramKind, StartProgram};
+use purlis_session_protocol::session::{
+    Answer, FetchedFolder, FolderCameTo, Peer, ProgramKind, Refusal, StartProgram,
+};
 
 use super::{HeldAt, Hosting, is_a_probe};
-use crate::clearing::{ChatsHere, Clears, Hold, KnownChat, KnownChats, Looking, OpenHere};
+use crate::clearing::{ChatsHere, Clears, Hold, KnownChat, KnownChats, Leaves, Looking, OpenHere};
 
 impl Hosting {
     /// **A host that clears its chats' build outputs by itself, with `clears`** (#10748), in the
@@ -35,8 +37,66 @@ impl Hosting {
         }))
     }
 
+    /// **A branch folder whose work `peer`'s desktop has fetched** (1.141, #10328): what became of
+    /// it, as the binary judged it ([`Clears::fetched`]). A host that clears nothing keeps it. It
+    /// goes on where the link ends: what it began it finishes.
+    pub(super) async fn let_folder_go(
+        &self,
+        project: &str,
+        fetched: FetchedFolder,
+        peer: &Peer,
+    ) -> Result<Answer, Refusal> {
+        let at = self.kept_project_held(project, peer)?;
+        let Some(clears) = self.inner.clears.get().map(Arc::clone) else {
+            return Ok(Answer::FolderLetGo {
+                came_to: FolderCameTo::Kept {
+                    folder: fetched.folder.unwrap_or_default(),
+                    why: "this runner removes no folders".into(),
+                },
+            });
+        };
+        let host = self.clone();
+        let came_to = tokio::task::spawn_blocking(move || clears.fetched(&host, &at, &fetched))
+            .await
+            .map_err(|why| {
+                super::not_started(format!("what became of the folder is not known: {why}"))
+            })?;
+        Ok(Answer::FolderLetGo { came_to })
+    }
+
+    /// What clears its chats' build outputs, where something does.
+    pub(crate) fn clears(&self) -> Option<Arc<dyn Clears>> {
+        self.inner.clears.get().cloned()
+    }
+
+    /// The clearing that runs for a send or a start (#10752).
+    pub(crate) fn making(&self) -> &Arc<crate::makingroom::Making> {
+        &self.inner.making
+    }
+
+    /// The sends that wait for room now (#10752).
+    pub(crate) fn waiting_for_room(&self) -> &crate::makingroom::Waiting {
+        &self.inner.waiting_for_room
+    }
+
+    /// How long a send or a start waits for room.
+    pub(crate) fn making_room_within(&self) -> std::time::Duration {
+        self.inner
+            .making_room_within
+            .get()
+            .copied()
+            .unwrap_or(crate::makingroom::MAKING_ROOM_WITHIN)
+    }
+
+    /// A host that waits `within` for room: a test's, which cannot wait as long.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_room_at_most(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.making_room_within.set(within);
+        self
+    }
+
     /// Whether the project at `path` is one this host keeps for its desktop.
-    fn keeps(&self, path: &Path) -> bool {
+    pub(crate) fn keeps(&self, path: &Path) -> bool {
         self.inner.projects.get().is_some_and(|projects| {
             std::fs::canonicalize(projects).is_ok_and(|projects| path.starts_with(projects))
         })
@@ -57,6 +117,27 @@ impl Hosting {
         Some(self.inner.holds.starting(&at.path, cwd.as_deref()).await)
     }
 
+    /// **`start` waits for room at `at`** (#10752): the folder it is to stand in is not cleared
+    /// for it until this is dropped. That is its launch's, else the one this host composes it in,
+    /// the branch folder or workspace it names.
+    pub(super) fn is_to_stand(&self, at: &HeldAt, start: &StartProgram) -> Option<Hold> {
+        if !self.keeps(&at.path) {
+            return None;
+        }
+        let launched = start.launch.as_ref().and_then(|launch| launch.cwd.as_ref());
+        let cwd = launched.map(PathBuf::from).unwrap_or_else(|| {
+            let mut cwd = at.path.clone();
+            if let Some(workspace) = &start.workspace {
+                cwd.extend(["workspaces", workspace.as_str()]);
+                if let Some(folder) = &start.branch_folder {
+                    cwd.extend([".worktrees", folder.repo.as_str(), folder.piece.as_str()]);
+                }
+            }
+            cwd
+        });
+        self.inner.holds.waiting(&cwd)
+    }
+
     /// Notes that the chat `program` stands in `cwd`, open.
     pub(super) fn note_open(
         &self,
@@ -71,6 +152,20 @@ impl Hosting {
         {
             known.started(program, &at.path, cwd);
         }
+    }
+
+    /// `hosted` is closed and its program not gone yet: listed so until this is dropped.
+    pub(super) fn is_leaving(&self, hosted: &super::Hosted) -> Leaves {
+        self.inner.leaving.leaves(
+            &hosted.at.path,
+            OpenHere {
+                id: None,
+                number: hosted.number,
+                cwd: hosted.cwd.clone(),
+                builds: false,
+                open_for: hosted.since.elapsed(),
+            },
+        )
     }
 
     /// Notes that its desktop closed the chat `program`, whichever host ran it last.
@@ -123,6 +218,19 @@ impl ChatsHere for Hosting {
                 open_for: hosted.since.elapsed(),
             })
             .collect()
+    }
+
+    fn leaving(&self, project: &Path) -> Vec<OpenHere> {
+        let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+        self.inner.leaving.of(&real)
+    }
+
+    /// Asked on a thread that may block, which [`Clears::fetched`] is given.
+    fn wait_for_the_leaving(&self, project: &Path) {
+        let real = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_owned());
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.block_on(self.inner.leaving.all_gone(&real, super::ENDS_WITHIN));
+        }
     }
 
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>> {

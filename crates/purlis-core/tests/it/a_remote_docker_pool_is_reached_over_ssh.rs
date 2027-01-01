@@ -71,7 +71,7 @@ fn a_machine_is_met_and_signed_in_to_from_a_settings_folder_whose_path_has_a_spa
         "spaced",
         &key,
         &settings_in,
-        "pool",
+        &connect::resolve(&fixture.ssh, &fixture.route).expect("resolved"),
     )
     .expect("signed in against the pinned key");
     assert_eq!(found.socket(), Some("/var/run/docker.sock"));
@@ -199,7 +199,7 @@ fn an_account_that_may_not_use_docker_there_is_told_so() {
             "outsider",
             &key,
             &fixture.settings_in(),
-            "outsider"
+            &connect::resolve(&fixture.ssh, &route).expect("resolved")
         ),
         Err(Finding::NotAllowed { .. })
     ));
@@ -456,7 +456,7 @@ fn trust_found(fixture: &Fixture, pool: &str) -> Result<EnginePin, Finding> {
         pool,
         &key,
         &fixture.settings_in(),
-        "pool",
+        &connect::resolve(&fixture.ssh, &fixture.route)?,
     )?;
     connect::engine_pin(
         &fixture.docker,

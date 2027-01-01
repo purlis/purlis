@@ -642,6 +642,19 @@ pub trait SessionHost: Send + Sync {
         self.fetch_back(workspace, pool)
     }
 
+    /// **Asks the runner of `pool` to let go of the folders of `workspace` whose work this machine
+    /// has fetched** (#10328), after a fetch that settled. It decides on its own disk, and one from
+    /// before that request keeps them. Nothing, where chats run elsewhere.
+    fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+        let _ = (workspace, pool);
+    }
+
+    /// **A chat that ran on `pool` has ended for good, its close said** (#10328): what it committed
+    /// comes back now, and the folder it leaves is asked for with it. Returns at once.
+    fn chat_ended_on(&self, pool: &str) {
+        let _ = pool;
+    }
+
     /// **Everything a chat's fresh runner `runner` (`<pool>/fresh-…`) has of `workspace` comes
     /// back to stay** (#4569): each clone it holds, one made there among them, each clone's
     /// branches kept under `refs/remotes/<runner>/`, as the runner is about to go. Answers what
@@ -1696,6 +1709,11 @@ pub(crate) mod pretend {
         fetched: Mutex<Vec<(String, String)>>,
         /// Each chat whose commits it was asked to bring home while it runs (#9796).
         home_asked: Mutex<Vec<(u32, String)>>,
+        /// Each time it was asked for the folders whose work is fetched, by workspace and pool
+        /// (#10328).
+        folders_asked: Mutex<Vec<(String, String)>>,
+        /// Each pool a chat was said to have ended on (#10328).
+        ended_on: Mutex<Vec<String>>,
         /// Whether it says a fetch has finished since a chat's commit (#9796).
         has_fetched: AtomicBool,
         /// Why a fetch back fails, while a test says one does: a fresh runner's whole fetch too.
@@ -1829,6 +1847,16 @@ pub(crate) mod pretend {
         /// Each chat, and its workspace, whose commits it was asked to bring home (#9796).
         pub fn home_asked(&self) -> Vec<(u32, String)> {
             lock(&self.seen.home_asked).clone()
+        }
+
+        /// Each workspace and pool it was asked for the fetched folders of (#10328).
+        pub fn folders_asked(&self) -> Vec<(String, String)> {
+            lock(&self.seen.folders_asked).clone()
+        }
+
+        /// Each pool a chat was said to have ended on (#10328).
+        pub fn ended_on(&self) -> Vec<String> {
+            lock(&self.seen.ended_on).clone()
         }
 
         /// Each fetch back fails with `why` from now on, or none where it is `None`.
@@ -2573,6 +2601,12 @@ pub(crate) mod pretend {
         }
         fn let_go_of_its_link(&self) {
             *lock(&self.seen.links_let_go) += 1;
+        }
+        fn let_fetched_folders_go(&self, workspace: &str, pool: &str) {
+            lock(&self.seen.folders_asked).push((workspace.to_owned(), pool.to_owned()));
+        }
+        fn chat_ended_on(&self, pool: &str) {
+            lock(&self.seen.ended_on).push(pool.to_owned());
         }
         fn bring_home_soon(&self, id: u32, workspace: &str) {
             lock(&self.seen.home_asked).push((id, workspace.to_owned()));

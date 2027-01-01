@@ -258,6 +258,8 @@ mod planes;
 mod planewatch;
 mod poolchange;
 mod poolconnection;
+#[cfg(unix)]
+mod pooldisks;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
@@ -1643,6 +1645,7 @@ async fn resume_ended_chat(
 fn resumed_ended(held: &planes::Held, session: u32, size: Size) -> Result<OpenChat, String> {
     prerequisites::hold_a_start(held, &purlis_core::sandbox::Made::Window)?;
     let started = held.chats().resume_ended(session, size)?;
+    finished::resumed_by_the_person(held, started);
     if let Some(id) = held.chats().id_of(started) {
         waitback::resumed(held, started, &id);
     }
@@ -4231,6 +4234,10 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_NETWORK_CHECKED", clusterpools::POOL_NETWORK_CHECKED)
         // The event a pool's pin found changed, or holding again, raises its Notice on (#6270).
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
+        // The event a pool's runner found with no room moves its Notice on (#10752).
+        .constant("POOL_NO_ROOM", dockerpools::POOL_NO_ROOM)
+        // A pool's disk, looked at anew (#10756).
+        .constant("POOL_DISK", dockerpools::POOL_DISK)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
         // The event something of the paired phones changed on.
@@ -5184,6 +5191,24 @@ pub fn run() {
                     let _ = window.emit(dockerpools::POOL_PIN_CHANGED, ());
                 }));
             }
+            // A pool's runner found with no room, or with room again, raises or puts away its
+            // Notice (#10752).
+            {
+                let window = app.handle().clone();
+                purlis_core::poolroom::telling(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_NO_ROOM, ());
+                    // A low disk has no Notice beside this one (#10756).
+                    let _ = window.emit(dockerpools::POOL_DISK, ());
+                }));
+            }
+            // A pool's disk looked at anew moves its page, its row and a low disk's Notice (#10756).
+            #[cfg(unix)]
+            {
+                let window = app.handle().clone();
+                purlis_core::pooldisk::telling(Box::new(move || {
+                    let _ = window.emit(dockerpools::POOL_DISK, ());
+                }));
+            }
             // A runner that took another's place names the profiles to sign in again, and a sign-in
             // or a carry puts its Notice away (#10174).
             {
@@ -6090,6 +6115,9 @@ pub fn run() {
             overlimit::keep_looking(app.handle().clone());
             // The disks its running tasks work on, told of when almost full (#9010).
             taskdisk::keep_looking(app.handle().clone());
+            // Each pool's disk, for its page and the Notice of a low one (#10756).
+            #[cfg(unix)]
+            pooldisks::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

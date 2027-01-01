@@ -23,9 +23,9 @@
 //! again, and one another process holds is asked for in a file beside it ([`WANTED`]), at which
 //! its holder's [`watch`] lets go.
 //!
-//! **It ends with the process holding it**: the window ends every forward as it quits
-//! ([`let_go_of_all`]), and a process that goes any other way closes the pipe its forward's
-//! session waits on, which ends the whole connection there ([`super::HELD_BY`]).
+//! **It ends with the process holding it**: the window ends every forward as it quits, one still
+//! being opened too ([`let_go_of_all`]), and a process that goes any other way closes the pipe its
+//! forward's session waits on, which ends the whole connection there ([`super::HELD_BY`]).
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Seek as _, Write as _};
@@ -215,18 +215,50 @@ impl Drop for Forward {
     }
 }
 
+/// **Every ssh this process forwards with, from its first moment**: what [`let_go_of_all`] ends
+/// without waiting for a forward that is still being opened, whose pool's slot is held until then.
+struct Running {
+    /// How many times every forward was let go of. An opening begun before the last of them starts
+    /// no ssh after it.
+    ended: u64,
+    leases: Vec<std::sync::Weak<Mutex<Lease>>>,
+}
+
+static RUNNING: Mutex<Running> = Mutex::new(Running {
+    ended: 0,
+    leases: Vec::new(),
+});
+
+fn running() -> std::sync::MutexGuard<'static, Running> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// How many times every forward was let go of. The lock is let go of as it answers: [`opened`] takes
+/// it again.
+fn times_ended() -> u64 {
+    running().ended
+}
+
 /// **Opens pool `pool`'s forward**, or answers the one another process holds. Refused, with what
 /// ssh said, where ssh ends before its socket is made: a machine that presents another key than
 /// the pinned one is refused by ssh itself.
 pub fn open(from: &Opening<'_>) -> Result<Held, String> {
+    let begun = times_ended();
+    open_begun(from, begun)
+}
+
+/// [`open`], begun when every forward had been let go of `begun` times.
+fn open_begun(from: &Opening<'_>, begun: u64) -> Result<Held, String> {
     purlis_session_protocol::steps::begin_in(
         purlis_session_protocol::steps::Name::SshForwardOpen,
         from.pool,
     )
-    .ended(opened(from))
+    .ended(opened(from, begun))
 }
 
-fn opened(from: &Opening<'_>) -> Result<Held, String> {
+fn opened(from: &Opening<'_>, begun: u64) -> Result<Held, String> {
     let socket = super::socket_of(from.engine_links, from.pool)?;
     let folder = socket
         .parent()
@@ -266,10 +298,27 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    // Started and listed under one lock, so none starts unseen as every forward is let go of.
+    let mut listed = running();
+    if listed.ended != begun {
+        return Err("purlis let go of its connections as this one was being opened".to_owned());
+    }
     let mut child = crate::forklock::spawn(&mut command)
         .map_err(|why| format!("{} could not be run: {why}", from.ssh.display()))?;
+    let held_by = child.stdin.take();
+    let its_words = child.stderr.take();
+    let pid = child.id();
+    let lease = Arc::new(Mutex::new(Lease {
+        child,
+        socket: socket.clone(),
+        held: Some(held),
+        way,
+    }));
+    listed.leases.retain(|one| one.strong_count() > 0);
+    listed.leases.push(Arc::downgrade(&lease));
+    drop(listed);
     let said = Arc::new(Mutex::new(String::new()));
-    if let Some(mut stderr) = child.stderr.take() {
+    if let Some(mut stderr) = its_words {
         let said = Arc::clone(&said);
         std::thread::spawn(move || {
             let mut buffer = [0u8; 1024];
@@ -285,15 +334,8 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
             }
         });
     }
-    let held_by = child.stdin.take();
-    let pid = child.id();
     let forward = Forward {
-        lease: Arc::new(Mutex::new(Lease {
-            child,
-            socket: socket.clone(),
-            held: Some(held),
-            way,
-        })),
+        lease,
         pid,
         _held_by: held_by,
         socket: socket.clone(),
@@ -315,7 +357,7 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
             let said = forward
                 .said
                 .lock()
-                .map(|said| crate::shown::short(said.trim()))
+                .map(|said| crate::shown::short(&crate::shown::without_userinfo(said.trim())))
                 .unwrap_or_default();
             Err(if said.is_empty() {
                 why
@@ -343,8 +385,9 @@ fn wait_for(
         }
         if Instant::now() >= until {
             return Err(format!(
-                "the forward didn't open within {} seconds",
-                within.as_secs()
+                "the forward didn't open within {} seconds. {}",
+                within.as_secs(),
+                super::APPROVE_IT
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -483,6 +526,9 @@ pub fn hold(from: &Opening<'_>) -> Result<PathBuf, String> {
 
 /// [`hold`], and whether it opened the forward now (it was not held, or it had dropped).
 pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
+    // Before the slot is waited for: one that waits behind an opening every forward was let go of in
+    // starts no ssh after it.
+    let begun = times_ended();
     let slot = slot_of(from.pool);
     let mut held = locked(&slot);
     if let Some(kept) = held.as_mut() {
@@ -501,7 +547,7 @@ pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
         }
         *held = None;
     }
-    let opened = open(from)?;
+    let opened = open_begun(from, begun)?;
     let socket = opened.socket().to_path_buf();
     *held = Some(opened);
     OPENINGS
@@ -586,7 +632,16 @@ pub fn ssh_of(pool: &str) -> Option<u32> {
 /// **Ends every forward this process holds**, at once: what the window does as it quits, so none
 /// is left to its session's own ending ([`super::HELD_BY`]). Held in a static, a forward is
 /// otherwise never dropped.
+///
+/// **It waits for none that is still being opened**, which may be waiting on the person to approve
+/// a sign-in ([`FORWARD_WITHIN`]): its ssh is ended all the same, and one not started yet never
+/// starts.
 pub fn let_go_of_all() {
+    let leases = {
+        let mut running = running();
+        running.ended += 1;
+        std::mem::take(&mut running.leases)
+    };
     let all: Vec<Slot> = HELD_HERE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -594,8 +649,19 @@ pub fn let_go_of_all() {
         .cloned()
         .collect();
     for slot in all {
-        let gone = locked(&slot).take();
+        // Held by an opening, or for a moment by a look at it: its ssh is ended below.
+        let gone = match slot.try_lock() {
+            Ok(mut held) => held.take(),
+            Err(std::sync::TryLockError::Poisoned(held)) => held.into_inner().take(),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        };
         drop(gone);
+    }
+    for lease in leases.iter().filter_map(std::sync::Weak::upgrade) {
+        lease
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .let_go();
     }
 }
 

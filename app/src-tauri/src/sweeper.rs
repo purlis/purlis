@@ -493,19 +493,14 @@ fn starting(
 fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep::sweeper::Clearer {
     let (who, open) = (held.clone(), Arc::clone(open));
     let (events, told) = (held.clone(), held.clone());
-    // The whole log is read once, and after that what was written since.
-    let turns = std::sync::Mutex::new(purlis_core::eventlog::turns::Turns::default());
+    let caches_went = held.clone();
     purlis_core::sweep::sweeper::Clearer {
         who: Arc::new(move || open_now(&who, &*open)),
         events: Arc::new(move || {
-            let logs = events
+            events
                 .upgrade()
-                .and_then(|held| held.hooks().event_log_dir())
-                .ok_or_else(|| std::io::Error::other("this machine has no event log open"))?;
-            turns
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .now(&logs)
+                .ok_or_else(|| std::io::Error::other("the project is gone"))?
+                .turns_now()
         }),
         told: Arc::new(move |cleared| {
             let Some(held) = told.upgrade() else {
@@ -513,6 +508,14 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
             };
             if let Err(why) = held.hooks().record_outputs_cleared(held.root(), cleared) {
                 tracing::warn!("purlis: a chat is not told its build outputs were cleared: {why}");
+            }
+        }),
+        caches_went: Arc::new(move |went| {
+            let Some(held) = caches_went.upgrade() else {
+                return;
+            };
+            if let Err(why) = held.hooks().record_caches_cleared(went) {
+                tracing::warn!("purlis: a clearing of caches is not in the event log: {why}");
             }
         }),
     }
@@ -986,6 +989,26 @@ impl Steps for Telling {
         purlis_core::sweep::sweeper::Again,
     )> {
         self.inner.clear(pending, swept, clocks_agree, stopped)
+    }
+
+    fn outputs(
+        &self,
+        swept: &purlis_core::sweep::Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Found>
+    {
+        self.inner.outputs(swept, stopped)
+    }
+
+    fn clear_chosen(
+        &self,
+        chosen: &[purlis_core::sweep::Folder],
+        swept: &purlis_core::sweep::Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(purlis_core::sweep::Folder, purlis_core::reposmodel::Went)> {
+        self.inner
+            .clear_chosen(chosen, swept, clocks_agree, stopped)
     }
 
     fn clears_under(&self, pressure: &purlis_core::reposmodel::Pressure) -> bool {

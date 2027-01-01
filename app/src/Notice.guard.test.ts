@@ -175,6 +175,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: ACTION,
   },
+  "ApprovePlane.tsx": {
+    count: 1,
+    why:
+      "a project's approval question, saying that its yes was pressed before it had stood " +
+      "(#11035): its own answers are the way out",
+  },
   "BlockWaysOut.tsx": {
     count: 2,
     why:
@@ -264,8 +270,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "DeleteWorkspace.tsx": {
-    count: 2,
-    why: ACTION,
+    count: 3,
+    why:
+      `${ACTION}; and, for a screen reader alone, how much git found that would be discarded, ` +
+      "which lands after the question opened: part of the question, answered by it (#11105)",
   },
   "DrawingBoundary.tsx": {
     count: 1,
@@ -608,11 +616,16 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
   },
   "SandboxOffer.tsx": { count: 1, why: "the answer's refusal, inside the sandbox offer's Notice" },
   "PlaneView.tsx": {
-    count: 2,
+    count: 1,
     why:
-      "a screen reader's one polite line about a pane the keyboard did not ask for (#4767), and " +
-      "the one about a new Blocking ask (ADR 0121 decision 25): heard, never drawn; the ask is " +
-      "answered in Asks, where the ✋ leads",
+      "a screen reader's one polite line about a pane the keyboard did not ask for (#4767): " +
+      "heard, never drawn",
+  },
+  "AsksRead.tsx": {
+    count: 1,
+    why:
+      "a screen reader's one polite line about a new Blocking ask (ADR 0121 decision 25): " +
+      "heard, never drawn; the ask is answered in Asks, where the ✋ leads",
   },
   "PoolSetup.tsx": {
     count: 2,
@@ -921,11 +934,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "ended, so it is read on the computer",
   },
   "phone/Reading.tsx": {
-    count: 4,
+    count: 5,
     why:
-      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
-      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
-      "is read on the computer",
+      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, or " +
+      "not shown yet (#10619), each with its Try again, or holding what could not be masked or " +
+      "too large to send (#9913), which is read on the computer",
   },
   "phone/ScreenPage.tsx": {
     count: 6,

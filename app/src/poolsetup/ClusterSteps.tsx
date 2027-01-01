@@ -190,6 +190,7 @@ export function CheckStep({
   pool,
   onNext,
   onRecheck,
+  checking = false,
 }: {
   step: PoolSetupStep;
   /** The project the tab is in: where the ready entry is listed. */
@@ -198,6 +199,8 @@ export function CheckStep({
   pool?: string | null;
   onNext: () => void;
   onRecheck: () => void;
+  /** The check asked for is running: a cluster far away can take a minute or more. */
+  checking?: boolean;
 }) {
   const [refused, setRefused] = useState<string>();
   const [folder, setFolder] = useState("");
@@ -296,6 +299,7 @@ export function CheckStep({
           does={also?.does ?? step.next.does}
           main={step.next.label}
           lacks={needsPlugin && folder.trim() === ""}
+          pressing={checking}
           onMain={needsPlugin ? keepFolder : onRecheck}
         >
           {also && (also.id === "send-to-admin" || also.id === "stop-waiting") && (
@@ -390,10 +394,15 @@ export function InstallStep({
   step,
   onNext,
   changed,
+  onRecheck = changed,
+  checking = false,
 }: {
   step: PoolSetupStep;
   onNext: () => void;
   changed: () => void;
+  onRecheck?: () => void;
+  /** The check asked for is running. */
+  checking?: boolean;
 }) {
   const [applying, setApplying] = useState<string>();
   const [failed, setFailed] = useState<{ part: PoolSetupPart; why: string }>();
@@ -438,7 +447,7 @@ export function InstallStep({
       {failed && (
         <Say
           tone="trouble"
-          title={`${failed.part.name} wasn't installed`}
+          title={`${failed.part.name}: this didn't finish`}
           actions={
             <>
               <Button variant="secondary" onPress={() => apply(failed.part)}>
@@ -451,7 +460,7 @@ export function InstallStep({
           {failed.why}
         </Say>
       )}
-      {step.state !== "done" && <OperatorImage open={naming} changed={changed} />}
+      {step.parts.length > 0 && <OperatorImage open={naming} changed={changed} />}
       {step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
       {step.undo && (
         <Disclosure label="Uninstalling" level={5} className="pool-setup-fold">
@@ -462,7 +471,12 @@ export function InstallStep({
         </Disclosure>
       )}
       {step.next?.id === "check-again" ? (
-        <Action does={step.next.does} main={step.next.label} onMain={changed} />
+        <Action
+          does={step.next.does}
+          main={step.next.label}
+          onMain={onRecheck}
+          pressing={checking}
+        />
       ) : (
         step.state === "done" && <Action main="Continue" onMain={onNext} />
       )}
@@ -556,6 +570,7 @@ export function ClusterPoolStep({
   pool: kept,
   onNext,
   onOpenPools,
+  onOpenInstall,
   changed,
   onRecheck,
 }: {
@@ -567,6 +582,8 @@ export function ClusterPoolStep({
   pool?: string | null;
   onNext: () => void;
   onOpenPools?: () => void;
+  /** Goes to Install, where another operator runs than this purlis installs. */
+  onOpenInstall?: () => void;
   /** The step is over, or another is due: what is shown moves on. */
   changed: () => void;
   /** Only what is drawn may have moved: read it again, and stay here. */
@@ -710,6 +727,19 @@ export function ClusterPoolStep({
             {finding}
           </p>
         ))
+      )}
+      {step.also?.id === "open-install" && (
+        <Say
+          tone="news"
+          title="The cluster operator can be updated"
+          actions={
+            <Button variant="secondary" onPress={onOpenInstall}>
+              {step.also.label}
+            </Button>
+          }
+        >
+          {step.also.does}
+        </Say>
       )}
       {step.state === "done" && contexts.pinned !== null && (
         <>

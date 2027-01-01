@@ -74,6 +74,12 @@
 //! retry is rare, and a pipeline's ref never moves, but a branch's owner does); fail closed as a
 //! tip is.
 //!
+//! **Whether a GitLab project has a merge train** (#10669), for a merge by a chat above the one
+//! that pushed the head: REST's `projects/<path>`, whose answer must be the recorded project's,
+//! and `metadata` only where that answer leaves `merge_trains_enabled` out, since a Community
+//! Edition instance has no trains. Neither answer is kept: a project's record may hold a secret.
+//! Fail closed: a train nobody could rule out answers `None`, and the core holds the merge.
+//!
 //! **Tier** (ADR 0069): nothing is stored. The cache is this run's memory.
 
 use std::collections::{HashMap, VecDeque};
@@ -81,6 +87,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::forge::accounts::over_https;
+use crate::forge::gitlab::train_in;
 use crate::forge::http::TokenSource;
 use crate::forge::pr::{HeadAt, Pr};
 use crate::forge::proxy::{
@@ -264,6 +271,23 @@ pub trait NodeRepos: Send + Sync {
     ) -> Result<Option<CiRef>, String> {
         Err("this lookup does not read a job's or a pipeline's ref".to_owned())
     }
+
+    /// `Ok(Some(_))` where GitLab says whether `request`'s project has a merge train (#10669),
+    /// `Ok(None)` where its answers do not say, `Err` when it could not be asked. The default
+    /// cannot ask.
+    fn has_merge_train(&self, _request: &CredentialRequest) -> Result<Option<bool>, String> {
+        Err("this lookup does not read whether a project has a merge train".to_owned())
+    }
+
+    /// Whether a request is open from `branch` of `request`'s repo into that repo (#10670), `Err`
+    /// when the forge could not be asked or its answer does not say. The default cannot ask.
+    fn has_open_request(
+        &self,
+        _request: &CredentialRequest,
+        _branch: &str,
+    ) -> Result<bool, String> {
+        Err("this lookup does not read whether a branch has an open request".to_owned())
+    }
 }
 
 /// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
@@ -367,6 +391,21 @@ impl ForgeLookup {
         } else {
             Err(reply.said(kind))
         }
+    }
+
+    /// One REST `GET` of `path` as the run's credential, its answer kept nowhere: for a record
+    /// that may hold a secret. Any refusal is an error.
+    fn read_never_kept(
+        &self,
+        request: &CredentialRequest,
+        path: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, kind) = self.send(request, &Call::get(path, LOOKUP_TIMEOUT).never_kept())?;
+        if !reply.ok() {
+            return Err(reply.said(kind));
+        }
+        serde_json::from_str(&reply.out)
+            .map_err(|e| format!("the forge's answer was not JSON: {e}"))
     }
 
     /// The GitLab object `id` names: where it is, from GitLab's own read of it. A milestone is
@@ -586,6 +625,80 @@ impl NodeRepos for ForgeLookup {
             None => Ok(None),
         }
     }
+
+    fn has_merge_train(&self, request: &CredentialRequest) -> Result<Option<bool>, String> {
+        if request.kind != crate::forge::proxy::Kind::GitLab {
+            return Ok(None);
+        }
+        // One recorded with no id can't be told from another that took its path since.
+        let Some(recorded) = request.repo_id else {
+            return Ok(None);
+        };
+        let path = gitlab_path_in(&request.repo)?;
+        let project = self.read_never_kept(request, &format!("projects/{}", quote(&path)))?;
+        // A project that took the recorded one's path since is not the one merged into.
+        if project["id"].as_u64() != Some(recorded) {
+            return Ok(None);
+        }
+        if let Some(train) = train_in(&project, None) {
+            return Ok(Some(train));
+        }
+        let instance = self.read_never_kept(request, "metadata")?;
+        Ok(train_in(&project, Some(&instance)))
+    }
+
+    fn has_open_request(&self, request: &CredentialRequest, branch: &str) -> Result<bool, String> {
+        let path = match request.kind {
+            crate::forge::proxy::Kind::GitHub => {
+                let (owner, name) = request
+                    .repo
+                    .split_once('/')
+                    .ok_or_else(|| "the repo is not owner/name".to_owned())?;
+                format!(
+                    "repos/{0}/{1}/pulls?state=open&head={0}:{2}&per_page={A_PAGE}",
+                    quote(owner),
+                    quote(name),
+                    quote(branch)
+                )
+            }
+            crate::forge::proxy::Kind::GitLab => format!(
+                "projects/{}/merge_requests?state=opened&source_branch={}&per_page={A_PAGE}",
+                quote(&gitlab_path_in(&request.repo)?),
+                quote(branch)
+            ),
+        };
+        let answer = self
+            .read(request, &path)?
+            .ok_or_else(|| "the forge knows no such repo".to_owned())?;
+        open_request_in(&answer, &request.repo, branch)
+    }
+}
+
+/// The most requests one page of a forge's list holds.
+const A_PAGE: usize = 100;
+
+/// Whether `answer`, a page of the open requests from a branch named `branch`, holds one from
+/// `repo`'s own. A fork's branch may have the same name, and a full page of those does not say.
+fn open_request_in(answer: &str, repo: &str, branch: &str) -> Result<bool, String> {
+    let listed: Vec<serde_json::Value> = serde_json::from_str(answer)
+        .map_err(|e| format!("the forge's answer was not a list: {e}"))?;
+    let own = |one: &serde_json::Value| {
+        let github = one["head"]["ref"] == branch
+            && one["head"]["repo"]["full_name"]
+                .as_str()
+                .is_some_and(|from| from.eq_ignore_ascii_case(repo));
+        let gitlab = one["source_branch"] == branch
+            && one["source_project_id"].is_u64()
+            && one["source_project_id"] == one["target_project_id"];
+        github || gitlab
+    };
+    if listed.iter().any(own) {
+        return Ok(true);
+    }
+    if listed.len() >= A_PAGE {
+        return Err("the forge has more open requests than one page holds".to_owned());
+    }
+    Ok(false)
 }
 
 /// The ref GitLab's answer for one job or pipeline names (G9b-D): its `ref`, whether it is a
@@ -1153,6 +1266,40 @@ impl ObjectRepo for RunObjects {
             .ci_ref(&self.request_for(recorded), object)
             .ok()
             .flatten()
+    }
+
+    fn has_merge_train(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_merge_train(&self.request_for(recorded))
+            .ok()
+            .flatten()
+    }
+
+    fn has_open_request(
+        &self,
+        kind: crate::forge::proxy::Kind,
+        host: &str,
+        port: u16,
+        repo: &str,
+        branch: &str,
+    ) -> Option<bool> {
+        let recorded = self
+            .repos
+            .iter()
+            .find(|r| on(r, kind, host, port) && r.path().eq_ignore_ascii_case(repo))?;
+        self.lookup
+            .has_open_request(&self.request_for(recorded), branch)
+            .ok()
     }
 }
 

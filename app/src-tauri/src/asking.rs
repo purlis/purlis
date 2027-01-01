@@ -334,6 +334,9 @@ pub struct MergeShown {
     /// **The repo's lock has other gaps than the first read this ask showed** (#9491): the base
     /// may be covered as before, so the row says the lock changed and where to see how.
     pub lock_changed: bool,
+    /// **Merge is offered while the lock is still to be read** (#11125): the forge has not
+    /// given it, so the press may do nothing yet, and the row says so.
+    pub lock_late: bool,
     /// What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
     /// forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
     pub look: LookShown,
@@ -353,6 +356,9 @@ pub struct MergeShown {
     /// the committed policy lets the chat's merges through, and the row says Accept is what lets
     /// them through here.
     pub unaccepted: bool,
+    /// **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+    /// nothing else holds it, and the row says the Accept is what is missing.
+    pub key_only: bool,
     /// **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
     /// first. None where `guards.merge` alone holds it.
     pub reason: Option<String>,
@@ -490,12 +496,14 @@ impl MergeShown {
                 Ruleset::Protects | Ruleset::None => None,
             },
             lock_changed,
+            lock_late: false,
             look,
             approved_by,
             since_viewed,
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+            key_only: false,
             reason: None,
             owner: None,
             pushes_unread: None,
@@ -507,9 +515,11 @@ impl MergeShown {
     pub fn of_ask(waits: &purlis_core::mergehold::Waits) -> Self {
         Self {
             required_unread: waits.required_unread(),
+            lock_late: waits.lock_late(),
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
+            key_only: waits.key_only,
             reason: waits.reason().as_deref().map(said_in_full),
             owner: waits.recorded.owner.as_deref().map(|id| waits.named(id)),
             pushes_unread: waits

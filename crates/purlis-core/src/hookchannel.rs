@@ -226,10 +226,15 @@ impl EventLog {
 fn into_the_log<'a>(
     log: &'a Mutex<Recorder>,
     root: &'a Path,
+    missed: &'a dyn Fn(u32),
     late: &'a dyn Fn(PromptHeardLate),
 ) -> impl FnMut(crate::hookwire::spool::Drained) -> std::io::Result<()> + 'a {
     use crate::hookwire::spool::{Drained, Spooled};
     move |item| {
+        // Before its file goes: until then a look at the spool finds it.
+        if item.may_be_missed() {
+            missed(item.chat());
+        }
         let prompt = match &item {
             Drained::Line {
                 line: Spooled::Report(report),
@@ -254,7 +259,7 @@ fn into_the_log<'a>(
 /// whichever writes the event log. With no log, the keys of the chats the reopen record does not
 /// bring back are dropped, unless their spools still hold a line.
 pub fn drain_at_open(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>) {
-    drain_at_open_beside(socket, root, log, &[]);
+    drain_at_open_beside(socket, root, log, &[], &|_| {});
 }
 
 /// A chat that ran on while no host was there (#10269).
@@ -268,6 +273,8 @@ struct RanOn {
     folder: Option<PathBuf>,
     process: u32,
     sandboxed: bool,
+    /// What its prompt was known to hold, and the key that proves it (#10601).
+    prompt: Option<(purlis_host::HandedPrompt, Option<session::PromptKey>)>,
 }
 
 impl RanOn {
@@ -312,12 +319,14 @@ fn shares_memory(sharing: Option<&(crate::runnermemory::Sharing, u64)>, number: 
 }
 
 /// [`drain_at_open`], where each of `ran_on` still runs: what they spooled is recorded under the
-/// runs they are in, and they keep their keys.
+/// runs they are in, and they keep their keys. `missed` is told the chat of each thing found, before
+/// its file goes.
 fn drain_at_open_beside(
     socket: &Path,
     root: &Path,
     log: Option<&Mutex<Recorder>>,
     ran_on: &[RanOn],
+    missed: &dyn Fn(u32),
 ) {
     let dir = crate::hookwire::spool::dir_for(socket);
     let record = crate::reopen::path(root)
@@ -325,10 +334,22 @@ fn drain_at_open_beside(
         .then(|| crate::reopen::read_or_refusal(root).ok())
         .flatten();
     let chats = record.map(|record| record.chats).unwrap_or_default();
+    // The chats the project's home started, which may run on (#10618): where they cannot be read, no
+    // key is known to be an ended chat's.
+    let homes = match crate::homechats::open_at_home(root) {
+        Ok(homes) => homes,
+        Err(why) => {
+            tracing::warn!(
+                "purlis: {why}, so the hook spool was not drained; it is drained at the next start"
+            );
+            return;
+        }
+    };
     // The numbers of the chats this open brings back.
     let back: Vec<u32> = chats
         .iter()
         .filter_map(|chat| chat.number)
+        .chain(homes.iter().map(|chat| chat.number))
         .chain(ran_on.iter().map(|chat| chat.number))
         .collect();
     let Some(log) = log else {
@@ -355,6 +376,12 @@ fn drain_at_open_beside(
             );
         }
     }
+    for home in &homes {
+        if let Some(run) = &home.run {
+            let chat = &home.id;
+            log.knows(root, home.number, crate::eventlog::RunOf { chat, run });
+        }
+    }
     for one in ran_on {
         if let Some(run) = &one.run {
             let chat = &one.chat;
@@ -363,6 +390,9 @@ fn drain_at_open_beside(
     }
     let durable = log.durable();
     let drained = crate::hookwire::spool::drain_at_open(&dir, &back, &mut |item| {
+        if item.may_be_missed() {
+            missed(item.chat());
+        }
         let event = log.spooled(root, item)?;
         durable.through(event.seq)
     });
@@ -380,7 +410,7 @@ pub fn spool_ended(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>, ch
     use crate::hookwire::spool;
     let dir = spool::dir_for(socket);
     let ended = match log {
-        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root, &|_| {})),
+        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root, &|_| {}, &|_| {})),
         None => spool::forget_chat(&dir, chat),
     };
     if let Err(why) = ended {
@@ -480,11 +510,24 @@ pub fn drain_while_running(
     chat: u32,
     late: &dyn Fn(PromptHeardLate),
 ) {
+    drain_telling_of_each(dir, root, log, chat, &|_| {}, late);
+}
+
+/// [`drain_while_running`], where `missed` is told the chat of each thing found that may be of a line
+/// no host heard ([`crate::hookwire::spool::Drained::may_be_missed`]), before its file goes.
+fn drain_telling_of_each(
+    dir: &Path,
+    root: &Path,
+    log: &Mutex<Recorder>,
+    chat: u32,
+    missed: &dyn Fn(u32),
+    late: &dyn Fn(PromptHeardLate),
+) {
     use crate::hookwire::spool;
     if !spool::holds_lines(dir, chat) {
         return;
     }
-    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root, late)) {
+    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root, missed, late)) {
         tracing::warn!(
             "purlis: chat {chat}'s hook spool was not drained while it runs ({why}); it is \
              drained at the next look, at its end or at the next open"
@@ -1068,6 +1111,9 @@ impl purlis_host::Hear for HookChannels {
                 folder: one.folder.map(Path::to_path_buf),
                 process: one.process,
                 sandboxed: !matches!(one.started.sandbox, None | Some(session::RunSandbox::Off)),
+                prompt: one
+                    .prompt
+                    .map(|handed| (handed.clone(), one.prompt_key.cloned())),
             })
             .collect();
         self.ran_on
@@ -1122,7 +1168,28 @@ impl HookChannels {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(path)
             .unwrap_or_default();
-        drain_at_open_beside(&socket, path, log.recorder().as_deref(), &ran_on);
+        // Before the drain: a line of a chat's says it did something while no host heard it, so what
+        // the last host said of its prompt may not be so (#10601).
+        let spool = crate::hookwire::spool::dir_for(&socket);
+        let prompts = Arc::new(prompts::Prompts::beside(spool.clone(), listener.tokens()));
+        for one in &ran_on {
+            if let Some((handed, key)) = &one.prompt
+                && !crate::hookwire::spool::may_hold_lines(&spool, one.number)
+            {
+                let key = key.as_ref();
+                let key = key.and_then(|key| crate::skillspan::PromptSalt::of_key(key.expose()));
+                prompts.goes_on(one.number, handed, key);
+                // Its hooks run in its sandbox, which denies them the spool, so a line no host took is
+                // lost: an empty spool does not show that there was none.
+                if one.sandboxed {
+                    prompts.a_line_was_missed(one.number);
+                }
+            }
+        }
+        // One kept since that look is told of here.
+        drain_at_open_beside(&socket, path, log.recorder().as_deref(), &ran_on, &|chat| {
+            prompts.a_line_was_missed(chat)
+        });
         let tokens = listener.tokens();
         let board = KeptBoard::of_project_at(path);
         // Before anything is read: a line of a chat not known yet is refused, and its hook
@@ -1131,7 +1198,6 @@ impl HookChannels {
         for one in &ran_on {
             one.reports_again(path, &tokens, &board);
         }
-        let prompts = Arc::new(prompts::Prompts::default());
         // Where the window is told of a prompt heard late, once the relay is there (#10601).
         let tells: Arc<std::sync::OnceLock<std::sync::Weak<Relaying>>> = Arc::default();
         // A chat's spool drained while it runs (#952), set off by its lines.
@@ -1144,7 +1210,8 @@ impl HookChannels {
             );
             watching_spools(self.spools_after, move |chat| {
                 if let Some(recorder) = log.recorder() {
-                    drain_while_running(&dir, &root, &recorder, chat, &|late| {
+                    let missed = |chat| prompts.a_line_was_missed(chat);
+                    drain_telling_of_each(&dir, &root, &recorder, chat, &missed, &|late| {
                         prompts.heard_late(&late, std::time::Instant::now(), &board.board());
                         if let Some(relaying) = tells.get().and_then(std::sync::Weak::upgrade) {
                             relaying.tell_prompt_late(late);
@@ -1182,8 +1249,9 @@ impl HookChannels {
                 }
             })
         });
+        let hands_on = handing_on_what_prompts_hear(&board, Arc::clone(&prompts), hand_on);
         let relaying = Relaying::keeping(
-            board.handing_on(hand_on),
+            hands_on,
             Keeping {
                 record: hook_lines_recorded(log.clone(), path),
                 heard_from: {
@@ -1198,7 +1266,13 @@ impl HookChannels {
                         }
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
-                        prompts.heard(chat, heard, std::time::Instant::now(), &board.board());
+                        // Its files are read before the board is held.
+                        let look = prompts.looks(chat);
+                        let now = std::time::Instant::now();
+                        prompts.heard_after(look.as_ref(), chat, heard, now, &board.board());
+                        // Only now: until what the line says is taken in, a copy of it still tells of
+                        // something the prompt was not followed by, and must count as missed.
+                        crate::hookwire::this_line_is_heard();
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }
@@ -1228,6 +1302,7 @@ impl HookChannels {
                 let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
                 Box::new(move |asked| {
                     prompts.asks(asked.chat);
+                    prompts.was_heard(asked.chat);
                     holds.hold(asked)
                 })
             },
@@ -1235,6 +1310,7 @@ impl HookChannels {
                 let (holds, prompts) = (Arc::clone(&holds), Arc::clone(&prompts));
                 Box::new(move |asked| {
                     prompts.asks(asked.chat);
+                    prompts.was_heard(asked.chat);
                     holds.a_window_took(asked);
                 })
             },
@@ -1302,6 +1378,30 @@ impl HookChannels {
             reading: Mutex::new(Some(reading)),
         })
     }
+}
+
+/// What hands each line of a chat's on through `hand_on`, as [`KeptBoard::handing_on`] does. **Every
+/// line passes here, whatever its kind, before its hook is answered**, and `prompts` is told of it.
+fn handing_on_what_prompts_hear(
+    board: &KeptBoard,
+    prompts: Arc<prompts::Prompts>,
+    hand_on: purlis_host::HandOn,
+) -> crate::hookwire::relay::HandOn {
+    let hands_on = board.handing_on(hand_on);
+    let board = board.clone();
+    Box::new(move |id, heard| {
+        // What a chat's tool does is heard here alone (#11120), before the line moves a board.
+        if let crate::hookwire::relay::Heard::Doing(said) = heard {
+            let look = prompts.looks(said.chat);
+            let now = std::time::Instant::now();
+            prompts.heard_after(look.as_ref(), said.chat, heard, now, &board.board());
+        }
+        let told = hands_on(id, heard);
+        if let Some(chat) = heard.chat() {
+            prompts.was_heard(chat);
+        }
+        told
+    })
 }
 
 /// What records, in `log`, what the window sends back of each hook line this channel heard: under
@@ -1609,6 +1709,18 @@ impl purlis_host::Channel for HookChannel {
         self.prompts.holds(number, board_says)
     }
 
+    fn prompt_to_keep(
+        &self,
+        number: u32,
+        heard: purlis_host::WhenHeard,
+    ) -> Option<purlis_host::HandedPrompt> {
+        // First, so nothing is heard between the look and this.
+        self.prompts.tells_when_heard(number, heard);
+        let board_says = prompts::chat_is(&self.board.board(), number);
+        self.prompts
+            .to_keep(number, std::time::Instant::now(), board_says)
+    }
+
     fn ended(&self, number: u32, pid: u32) {
         // A token the operator minted for it goes as it ends, window or no window (#4207, #3808):
         // not where the chat has started again under this number since.
@@ -1668,7 +1780,8 @@ impl purlis_host::Channel for HookChannel {
         let Some(log) = self.log.recorder() else {
             return false;
         };
-        record::what_it_spooled_is_recorded(&log, &self.root, number);
+        let missed = |chat| self.prompts.a_line_was_missed(chat);
+        record::what_it_spooled_is_recorded(&log, &self.root, number, &missed);
         log.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .session_is_over(&self.root, number)
@@ -1752,6 +1865,13 @@ impl purlis_host::Channel for HookChannel {
     fn starts_nothing(&self, number: u32) -> Option<String> {
         match self.decider.get() {
             Some(decider) => decider.starts_nothing(number),
+            None => Some(purlis_host::NOT_KNOWN_TO_START.to_owned()),
+        }
+    }
+
+    fn started_for(&self, asker: u32, number: u32, program: &str) -> Option<String> {
+        match self.decider.get() {
+            Some(decider) => decider.started_for(asker, number, program),
             None => Some(purlis_host::NOT_KNOWN_TO_START.to_owned()),
         }
     }

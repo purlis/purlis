@@ -47,6 +47,10 @@ const RULESETS_PER_PAGE: usize = 100;
 /// Pages of rulesets read before the list counts as unreadable: more than GitHub allows.
 const RULESET_PAGES: usize = 3;
 
+/// Ruleset details read at once (#11078): a repo with many is read in a fraction of the time, and
+/// GitHub, which slows a sign-in that asks for much at once, is asked for few.
+const RULESETS_AT_ONCE: usize = 4;
+
 /// Deploy keys listed a page at a time.
 const KEYS_PER_PAGE: usize = 100;
 
@@ -161,13 +165,10 @@ fn protection(
     let mut checks_bypassed: Vec<String> = Vec::new();
     let mut checks_bypass_unsaid: Vec<String> = Vec::new();
     let mut rules = Some(Vec::new());
-    for id in ruleset_ids(asker, caller, &repo, path)? {
-        let api = format!("{repo}/rulesets/{id}?includes_parents=true");
-        let doing = format!("reading ruleset {id} of {path}");
-        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
-        let Some((ruleset, can_bypass)) = ruleset_of(&detail, who, is_admin)
-            .map_err(|why| ForgeError::new(format!("{doing}: {why}")))?
-        else {
+    let known = |detail: &Value| ruleset_of(detail, who, is_admin);
+    for read in ruleset_details(asker, caller, &repo, path, &known)? {
+        let (detail, ruleset) = read?;
+        let Some((ruleset, can_bypass)) = ruleset else {
             continue;
         };
         if ruleset.rules.restricts_some_ref(ruleset.target)
@@ -291,6 +292,83 @@ fn with_write_keys<E>(
         }
     }
     Ok(())
+}
+
+/// A ruleset as [`ruleset_of`] reads its detail.
+type Known = Option<(Ruleset, Option<bool>)>;
+
+/// A ruleset's detail and what purlis reads in it, or why it was not read.
+type RulesetRead = Result<(Value, Known), ForgeError>;
+
+/// **Every ruleset that applies to the repo, read by `known`, in the order GitHub lists them**
+/// (#11078): [`RULESETS_AT_ONCE`] are asked for side by side, and the next ones once those are in.
+/// After one that GitHub did not give, or whose words purlis does not know, no later ones are asked
+/// for (#11125); those beside it were asked for already. Each says for itself how its read went, so
+/// the lock is unread for the first in that order that cannot be read.
+fn ruleset_details(
+    asker: &Asker,
+    caller: &Caller,
+    repo: &str,
+    path: &str,
+    known: &(dyn Fn(&Value) -> Result<Known, String> + Sync),
+) -> Result<Vec<RulesetRead>, ForgeError> {
+    let detail = |id: u64| {
+        let api = format!("{repo}/rulesets/{id}?includes_parents=true");
+        let doing = format!("reading ruleset {id} of {path}");
+        let detail = asker.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let ruleset = known(&detail).map_err(|why| ForgeError::new(format!("{doing}: {why}")))?;
+        Ok((detail, ruleset))
+    };
+    // What each thread starts counts where this one does (#7892).
+    let counting = crate::forklock::counting::carried();
+    let mut details = Vec::new();
+    for together in ruleset_ids(asker, caller, repo, path)?.chunks(RULESETS_AT_ONCE) {
+        let read = side_by_side(together, std::thread::Builder::new, |id| {
+            counting.within(|| detail(*id))
+        });
+        let unread = read.iter().any(Result::is_err);
+        details.extend(read);
+        if unread {
+            break;
+        }
+    }
+    Ok(details)
+}
+
+/// `read` of each of `items`, side by side on threads `thread` makes, in the order of `items`. One
+/// alone is read on this thread. **One whose thread cannot be started is not read** (#11125), in a
+/// way that may pass by itself, as a merge ask's read that cannot start reads as late.
+fn side_by_side<I: Sync, T: Send>(
+    items: &[I],
+    thread: impl Fn() -> std::thread::Builder,
+    read: impl Fn(&I) -> Result<T, ForgeError> + Sync,
+) -> Vec<Result<T, ForgeError>> {
+    if let [alone] = items {
+        return vec![read(alone)];
+    }
+    let read = &read;
+    std::thread::scope(|scope| {
+        let reading: Vec<_> = items
+            .iter()
+            .map(|item| {
+                thread()
+                    .spawn_scoped(scope, move || read(item))
+                    .map_err(|why| {
+                        tracing::warn!("purlis: a read of a ruleset could not start: {why}");
+                        let said = format!("purlis could not start the read of a ruleset: {why}");
+                        ForgeError::of(crate::forge::Failure::Transport, said)
+                    })
+            })
+            .collect();
+        reading
+            .into_iter()
+            .map(|thread| {
+                thread?
+                    .join()
+                    .unwrap_or_else(|panicked| std::panic::resume_unwind(panicked))
+            })
+            .collect()
+    })
 }
 
 /// The id of every ruleset that applies to the repo, its organization's included. A list that
@@ -1014,6 +1092,189 @@ mod tests {
             .lock_facts(&Caller::command(), "acme/api", &["nightly".to_owned()]);
         assert_eq!(recorded.unspent(), Vec::new(), "recorded and never asked");
         facts
+    }
+
+    /// The API's answers to the lock of `acme/api`, whose rulesets are 101 and on: each requires
+    /// `ci` of `main`, but those `refused`, and `unknown`, set at a level purlis does not know. It counts the ruleset details
+    /// asked for at once: each waits a moment for as many as the reader may ask for.
+    struct Together {
+        rulesets: u64,
+        refused: &'static [u64],
+        unknown: Option<u64>,
+        /// How many details are being answered now, the most there were, and every one asked for.
+        seen: std::sync::Mutex<(usize, usize, Vec<u64>)>,
+        came: std::sync::Condvar,
+    }
+
+    impl Together {
+        fn of(rulesets: u64, refused: &'static [u64], unknown: Option<u64>) -> Arc<Self> {
+            Arc::new(Self {
+                rulesets,
+                refused,
+                unknown,
+                seen: std::sync::Mutex::default(),
+                came: std::sync::Condvar::new(),
+            })
+        }
+
+        fn detail(&self, id: u64) -> (u16, Value) {
+            use std::time::Duration;
+            let mut seen = self.seen.lock().unwrap();
+            seen.0 += 1;
+            seen.1 = seen.1.max(seen.0);
+            seen.2.push(id);
+            self.came.notify_all();
+            let (seen, _) = self
+                .came
+                .wait_timeout_while(seen, Duration::from_millis(500), |seen| {
+                    seen.1 < RULESETS_AT_ONCE
+                })
+                .unwrap();
+            drop(seen);
+            // Long enough for one more than the limit to come, were there no limit.
+            std::thread::sleep(Duration::from_millis(100));
+            self.seen.lock().unwrap().0 -= 1;
+            if self.refused.contains(&id) {
+                return (403, json!({"message": format!("no to {id}")}));
+            }
+            let mut detail = checks_ruleset(id, json!("never"));
+            if self.unknown == Some(id) {
+                detail["source_type"] = json!("Galaxy");
+            }
+            (200, detail)
+        }
+    }
+
+    impl crate::forge::transport::Transport for Together {
+        fn send(
+            &self,
+            _forge: &Forge,
+            call: &Call,
+        ) -> Result<crate::forge::transport::Reply, crate::forge::transport::NoAnswer> {
+            let call = serde_json::to_value(call).unwrap();
+            let path = call["endpoint"]["rest"]["path"].as_str().unwrap();
+            let id = path
+                .strip_prefix("repos/acme/api/rulesets/")
+                .and_then(|rest| rest.split('?').next()?.parse().ok());
+            let (status, out) = match (path, id) {
+                (_, Some(id)) => self.detail(id),
+                ("user", _) => (200, json!({"login": "octo-person", "id": 1000001})),
+                ("repos/acme/api", _) => (
+                    200,
+                    json!({"id": 2000001, "default_branch": "main",
+                           "permissions": {"admin": true}}),
+                ),
+                (path, _) if path.contains("/rulesets?") => {
+                    let ids = 101..101 + self.rulesets;
+                    (200, ids.map(|id| json!({"id": id})).collect())
+                }
+                (path, _) if path.contains("/rules/branches/") => (
+                    200,
+                    json!([checks_ruleset(101, json!("never"))["rules"][0]]),
+                ),
+                ("repos/acme/api/branches/main", _) => (200, json!({"name": "main"})),
+                _ => (404, json!({"message": "Branch not protected"})),
+            };
+            let said = out["message"].as_str().unwrap_or_default();
+            let reply = json!({"code": i32::from(status != 200), "out": out.to_string(),
+                               "err": format!("gh: {said} (HTTP {status})"), "status": status});
+            Ok(serde_json::from_value(reply).unwrap())
+        }
+
+        fn check_auth(&self, _forge: &Forge) -> Result<(), ForgeError> {
+            Ok(())
+        }
+    }
+
+    /// The rules of `main` in one read, over `forge`.
+    fn main_rules(forge: &Arc<Together>) -> crate::forge::backend::BaseRules {
+        Forge::default_of(Kind::GitHub)
+            .backend_over(forge.clone())
+            .base_rules(&Caller::command(), "acme/api", "main")
+    }
+
+    /// #11078: the calls that grow with the repo, one per ruleset, are made side by side, never
+    /// more than the limit at once, and what they say stays in the order GitHub lists them.
+    #[test]
+    fn the_rulesets_are_read_side_by_side_and_no_more_than_the_limit_at_once() {
+        let forge = Together::of(9, &[], None);
+        let read = main_rules(&forge);
+
+        let ids: Vec<RulesetId> = read
+            .lock
+            .read
+            .expect("the lock was read")
+            .rulesets
+            .into_iter()
+            .map(|ruleset| ruleset.id)
+            .collect();
+        assert_eq!(ids, (101..110).map(RulesetId::Id).collect::<Vec<_>>());
+        let seen = forge.seen.lock().unwrap();
+        assert_eq!(seen.1, RULESETS_AT_ONCE, "the most asked for at once");
+        assert_eq!(seen.2.len(), 9, "each asked for once: {:?}", seen.2);
+    }
+
+    /// #11078: a ruleset refused among those read beside it leaves the lock unread, in the words
+    /// of the first refused in GitHub's order, asks for none of the later ones, and the required
+    /// checks are GitHub's own answer, never none.
+    #[test]
+    fn a_ruleset_refused_beside_others_leaves_the_lock_unread_and_the_checks_asked_for() {
+        use crate::forge::checks::Required;
+        let forge = Together::of(9, &[102, 104], None);
+        let read = main_rules(&forge);
+
+        let why = read.lock.read.expect_err("a ruleset was refused");
+        assert!(why.contains("no to 102"), "{why}");
+        let asked = forge.seen.lock().unwrap().2.clone();
+        assert!(asked.iter().all(|id| *id <= 104), "{asked:?}");
+        let Ok(Required::Named(named)) = read.required else {
+            panic!("{:?}", read.required);
+        };
+        assert_eq!(named.len(), 1, "{named:?}");
+    }
+
+    /// #11078: a ruleset purlis cannot read is why the lock is unread, as where each is read in
+    /// turn, though the forge did not give a later one read beside it.
+    #[test]
+    fn a_ruleset_purlis_does_not_know_is_said_before_a_later_one_the_forge_refused() {
+        let read = main_rules(&Together::of(2, &[102], Some(101)));
+
+        let why = read.lock.read.expect_err("neither was read");
+        assert!(
+            why.contains("ruleset 101") && why.contains("Galaxy"),
+            "{why}"
+        );
+    }
+
+    /// #11125: nor are the rulesets after one purlis does not know asked for, once those it was
+    /// read with are in: the lock is unread whatever they say.
+    #[test]
+    fn no_later_ruleset_is_asked_for_after_one_purlis_does_not_know() {
+        let forge = Together::of(9, &[], Some(102));
+        let why = main_rules(&forge).lock.read.expect_err("one is not known");
+        assert!(why.contains("ruleset 102"), "{why}");
+        let asked = forge.seen.lock().unwrap().2.clone();
+        assert!(asked.iter().all(|id| *id <= 104), "{asked:?}");
+    }
+
+    /// #11125: a read whose thread cannot be started is a failure that may pass by itself, never a
+    /// panic, and the reads beside it answer for themselves. One read alone starts no thread.
+    #[test]
+    fn a_read_whose_thread_cannot_start_is_unread_and_one_alone_starts_none() {
+        // A stack larger than any address space: the system refuses the thread.
+        let none = || std::thread::Builder::new().stack_size(1 << 50);
+        let read = |id: &u64| Ok::<_, ForgeError>(*id);
+
+        let refused = side_by_side(&[1, 2], none, read);
+        assert_eq!(refused.len(), 2);
+        for one in refused {
+            let why = one.expect_err("no thread");
+            assert!(why.passing(), "{why}");
+        }
+        let alone = side_by_side(&[1], none, read);
+        assert!(matches!(alone[..], [Ok(1)]), "{alone:?}");
+        let both = side_by_side(&[1, 2], std::thread::Builder::new, read);
+        assert!(matches!(both[..], [Ok(1), Ok(2)]), "{both:?}");
     }
 
     /// A ruleset that only requires checks of `main`, which GitHub says the sign-in can bypass as

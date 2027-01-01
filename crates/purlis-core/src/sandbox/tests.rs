@@ -336,8 +336,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".purlis/skills-deleted"),
         plane.path().join(".purlis/skills-deleting"),
-        // Every report a chat is handed: the app's alone to write.
-        plane.path().join(".purlis/handbacks"),
         plane.path().join(".purlis/harness-profiles-launched.json"),
         plane
             .path()
@@ -350,7 +348,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".charter/skills-deleted"),
         plane.path().join(".charter/skills-deleting"),
-        plane.path().join(".charter/handbacks"),
         plane.path().join(".charter/harness-profiles-launched.json"),
         plane
             .path()
@@ -374,6 +371,12 @@ fn a_chat_never_writes_charters_integrity_state() {
         held.extend(SKILL_STUDIO_RECORDS.map(|record| plane.path().join(state).join(record)));
     }
     assert_eq!(paths(&denied, Class::Integrity, Access::Write), held);
+    // Every report a chat is handed: the app's alone to write, and to read (#10619).
+    let neither = paths(&denied, Class::Integrity, Access::ReadWrite);
+    for state in [".purlis", ".charter"] {
+        let reports = plane.path().join(state).join("handbacks");
+        assert!(neither.contains(&reports), "{neither:?}");
+    }
 }
 
 /// #1458: the persona MCP approvals are read where `$PURLIS_HOME` puts the state folder, so
@@ -1657,7 +1660,7 @@ fn every_row_purlis_holds_for_its_own_state_is_held_in_every_case_on_macos() {
         }
         for os in [Os::MacOs, Os::Linux] {
             let machine = machine_with_state(os, purlis_home);
-            let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+            let denied = Denied::of(plane.path(), &machine);
             let held: Vec<&Denial> = denied
                 .paths
                 .iter()
@@ -1767,7 +1770,7 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         );
                     }
                     // What waits for a chat's next turn is kept from its reads too, in either
-                    // case: its hooks run outside its sandbox.
+                    // case.
                     let deny_read: Vec<&str> = settings.sandbox["filesystem"]["denyRead"]
                         .as_array()
                         .expect("a list")
@@ -1829,6 +1832,28 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                             );
                         }
                     }
+                    // What waits for a chat's next turn is neither read nor listed: the reports,
+                    // and the messages beside them. Its hooks run inside, and ask the app.
+                    for state in [".charter", ".purlis"] {
+                        let store = super::real(&plane.path().join(state).join("handbacks"));
+                        let folders = [
+                            store.clone(),
+                            store.join("chat-3"),
+                            store.join("workspace-alpha"),
+                            store.join("said-3"),
+                        ];
+                        for folder in &folders {
+                            let file = folder.join("01JZ0000000000000000000000.json");
+                            for (path, kind) in [(folder, Kind::Directory), (&file, Kind::Regular)]
+                            {
+                                assert!(
+                                    !done(FileOp::ReadData, path, kind),
+                                    "{harness:?} on {os:?}: read {}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
                     // The app's own records, which it reads back as its own, under another
                     // spelling of the app's folder on macOS.
                     let app = super::real(&plane.path().join(".purlis")).join("app");
@@ -1857,34 +1882,16 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
 }
 
 /// D-T59-19: what waits to be told to a chat on its next turn (a task's report, purlis's word
-/// on a held dispatch) is left by the app and taken by purlis's hooks. **Denied for reading
-/// and writing where the harness's hooks run outside its sandbox, and left as it was where
-/// they run inside it**: there the hook that delivers is held to the same sandbox, and a
-/// denial would cut every report off.
+/// on a held dispatch) is left by the app and handed over by purlis's hooks. **Denied for reading
+/// and writing on every harness**, wherever its hooks run: one inside the sandbox asks the app for
+/// it (#10619).
 #[test]
-fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_the_sandbox() {
+fn what_waits_for_a_chat_s_next_turn_is_denied_to_a_chat_of_every_harness() {
     let plane = tempfile::tempdir().expect("a plane");
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
         .collect();
-    // Every harness is denied writing it: the app alone writes what a chat is handed. Reading
-    // it is denied per harness.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    for store in &stores {
-        assert!(
-            classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::Write)
-        );
-        assert!(
-            !classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::ReadWrite)
-        );
-    }
     let mut kinds = (0, 0);
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -1906,27 +1913,11 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
         };
         if harness.adapter().sandbox_holds_what_it_starts() {
             kinds.1 += 1;
-            for store in &stores {
-                assert!(
-                    !denies(store),
-                    "{harness:?} runs its hooks inside its sandbox, and they read from {}",
-                    store.display()
-                );
-                // Read, never written: the app takes what they read.
-                assert!(
-                    applied
-                        .denied
-                        .iter()
-                        .any(|it| it.path == *store && it.access == Access::Write),
-                    "{harness:?}: {} is not denied to writes",
-                    store.display()
-                );
-            }
         } else {
             kinds.0 += 1;
-            for store in &stores {
-                assert!(denies(store), "{harness:?}: {} not denied", store.display());
-            }
+        }
+        for store in &stores {
+            assert!(denies(store), "{harness:?}: {} not denied", store.display());
         }
     }
     assert!(
@@ -1937,8 +1928,7 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
 
 /// The messages between an asking chat and its tasks (#1442) wait in that same store, in
 /// `said-<chat>/` beside the reports, so the one rule holds them too: denied with the reports
-/// where the hooks run outside the sandbox, and reachable by the hook that takes them where
-/// they run inside it (D-T59-19, D-T59-j14).
+/// (D-T59-19, D-T59-j14).
 #[test]
 fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
     let plane = tempfile::tempdir().expect("a plane");
@@ -1955,25 +1945,11 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
         "{}",
         file.display()
     );
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let held = paths(&denied, Class::Integrity, Access::ReadWrite);
     assert!(
         held.iter().any(|store| file.starts_with(store)),
         "{} is under none of {held:?}",
-        file.display()
-    );
-    // And without that rule, as on a harness whose hooks run inside its sandbox, it is denied
-    // to writes alone: the hook that reads the message there can still read it, and the app
-    // takes it.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    assert!(
-        !classes.paths.iter().any(|it| {
-            it.reach == Reach::AndBelow
-                && it.access == Access::ReadWrite
-                && file.starts_with(&it.path)
-        }),
-        "{}",
         file.display()
     );
 }
@@ -1983,8 +1959,7 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
 #[test]
 fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_writing() {
     let plane = tempfile::tempdir().expect("a plane");
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
@@ -2169,6 +2144,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/network-checks.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.key"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
@@ -2202,6 +2179,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/network-checks.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.key"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-clearings.json"),
@@ -8038,7 +8017,7 @@ fn no_chat_sandbox_writes_the_browser_engines_beside_the_cache_homes_it_may_writ
 fn what_the_window_keeps_from_its_file_reads_is_every_path_no_chat_reads() {
     let plane = tempfile::tempdir().expect("a plane");
     let machine = machine(Os::MacOs);
-    let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine);
     let unread: Vec<std::path::PathBuf> = denied
         .paths
         .iter()
@@ -11043,8 +11022,8 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
 }
 
 /// The file the chat's commands read pins sccache's config to purlis's empty file, drops every
-/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder and the
-/// socket: a command that sources it reaches no team cache and no dist scheduler.
+/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder, its size
+/// limit and the socket: a command that sources it reaches no team cache and no dist scheduler.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_variable() {
@@ -11089,6 +11068,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
                 .env("SCCACHE_REDIS_ENDPOINT", "redis://team")
                 .env("SCCACHE_DIST_SCHEDULER_URL", "https://scheduler")
                 .env("SCCACHE_CONF", "/Users/op/team.conf")
+                .env("SCCACHE_CACHE_SIZE", "900G")
                 .env("RUSTC_WRAPPER", "/Users/op/project/evil"),
         )
         .expect("ran");
@@ -11101,6 +11081,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
         assert_eq!(
             sccache_vars,
             [
+                format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB),
                 format!("SCCACHE_CONF={}", declared.conf.display()),
                 format!("SCCACHE_DIR={}", declared.dir.display()),
                 format!("SCCACHE_SERVER_UDS={}", socket.display()),
@@ -11312,6 +11293,47 @@ fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_te
     );
     // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
     const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
+}
+
+/// **#10751's first box**: each command of a chat has the size limit purlis set for its project's
+/// compile caches in its environment, and so has the chat's own server, which is what keeps to it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chats_commands_see_the_size_limit_purlis_set() {
+    use std::os::unix::fs::PermissionsExt;
+    let limit = format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB);
+    for inside in [Sourced::Inside, Sourced::Outside] {
+        let tmp = tempfile::tempdir().expect("a chat's temp folder");
+        let record = tmp.path().join("started");
+        let (_dir, sccache) = program_outside_temp("bin/sccache");
+        let mode = |mode| {
+            std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(mode))
+                .expect("its mode");
+        };
+        mode(0o755);
+        std::fs::write(
+            &sccache,
+            format!(
+                "#!/bin/sh\necho \"SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE\" >> '{}'\n",
+                record.display()
+            ),
+        )
+        .expect("the program");
+        mode(0o555);
+
+        let (_, env) = sourced_in("/bin/sh", &sccache, tmp.path(), inside);
+
+        if inside == Sourced::Inside {
+            assert!(env.lines().any(|line| line == limit), "{env}");
+            assert_eq!(
+                std::fs::read_to_string(&record).expect("the server was started"),
+                format!("{limit}\n")
+            );
+        } else {
+            // The person's own command there uses no compile cache of the chat's.
+            assert!(!record.exists(), "a server outside the sandbox");
+        }
+    }
 }
 
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.

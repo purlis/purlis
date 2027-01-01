@@ -19,6 +19,8 @@ const A_BEARER: &str = concat!(
 fn stuck_on_check(holds: Vec<String>) -> Setup {
     let facts = Facts {
         engine: Engine::Missing,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -42,6 +44,7 @@ fn stuck_on_check(holds: Vec<String>) -> Setup {
                 operator: cluster::Operator::Absent,
                 claims: Some((0, 0)),
                 claims_in_force_in: None,
+                found: None,
             })),
             ..cluster::ClusterFacts::default()
         },

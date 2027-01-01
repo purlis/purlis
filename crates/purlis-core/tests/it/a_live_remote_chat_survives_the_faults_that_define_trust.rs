@@ -967,8 +967,15 @@ fn a_registry_that_is_down_fails_the_check_within_its_budget_as_image_unreachabl
         &settings,
     )
     .expect("met");
-    let found = connect::probe(&ssh, &route, "regdown", &key, &settings, "pool")
-        .expect("its socket is found");
+    let found = connect::probe(
+        &ssh,
+        &route,
+        "regdown",
+        &key,
+        &settings,
+        &connect::resolve(&ssh, &route).expect("resolved"),
+    )
+    .expect("its socket is found");
     let engine_links = folders.path().join(sshroute::DIR);
     let opening = forward::Opening {
         ssh: &ssh,
@@ -1047,6 +1054,7 @@ fn a_pools_state_is_named_from_what_its_check_found_as_the_window_words_it() {
             Finding::ImageUnreachable {
                 host: host(),
                 registry: "registry.invalid".into(),
+                said: String::new(),
             },
             "Unreachable",
         ),

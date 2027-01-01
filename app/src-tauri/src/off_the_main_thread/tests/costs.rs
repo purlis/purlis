@@ -423,6 +423,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // That the person looks at changes (#10711): a project held in memory, a digest of a
             // name, and two facts put on a channel nothing waits on.
             "changes_looked_at",
+            // That the person got stuck on a screen (#10805): one fact put on that channel.
+            "got_stuck",
             // An artifact's link followed as a press would, and what the run opened in place
             // of the browser (ADR 0122, the `e2e` build only): the served page's snapshot and
             // the opened list, in memory; a link to a place is read off this thread.
@@ -502,6 +504,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // and a `link_now` handed to an open link's runtime, never waited for.
             "runner_links_down",
             "runner_link_now",
+            // Whether a project's home was not heard yet (#10619): in memory.
+            "home_waits",
             // A task's fresh runners kept (#4569): in memory.
             "fresh_runners_kept",
             // The queued merges the forge does not say of (#9491): in memory.

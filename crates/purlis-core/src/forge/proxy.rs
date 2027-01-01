@@ -89,10 +89,10 @@ pub use merging::{MergeHeldBy, Merging};
 pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeadPusher,
-    HeldHeads, HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours, ObjectRepo,
-    PullHead, PullRef, RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo,
-    Unanswered, WaitingMerges, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
-    is_gitlab_ci_storage,
+    HeadWaits, HeldHeads, HeldNames, MergeStanding, MergeWaits, NoObjects, Node, NotYours,
+    ObjectRepo, OnItsWay, PullHead, PullRef, QueuedHeads, RecordedBranches, Refusal, RetryRef,
+    SearchRef, TipSource, TouchedRepo, Unanswered, WaitingMerges, follows_gitlab_ci_storage,
+    is_ci_storage_host, is_download_host, is_gitlab_ci_storage,
 };
 pub use repo::{AddressError, AllowedRepo, ForgeRepoId, Kind};
 pub use request::RequestHead;
@@ -322,7 +322,7 @@ pub struct Forwarded {
     pub kind: Option<Kind>,
 }
 
-/// The credential a request was given, and what it was given for.
+/// The credential a request was given, what it was given for, and what is held while it is sent.
 struct Given {
     /// What the credential source was asked.
     asked: CredentialRequest,
@@ -332,6 +332,9 @@ struct Given {
     /// What the request came to as a merge: [`Merging::Carried`] for one that goes without the
     /// person, whose answer is its ending ([`ForgeProxy::merge_answered`], #10662).
     merging: Merging,
+    /// The heads the request moves, which no enqueue is listed at until the forge has answered it
+    /// (#11212): held for as long as the request is, and read by nobody.
+    _on_its_way: Vec<policy::OnItsWay>,
 }
 
 impl Forwarded {
@@ -501,6 +504,8 @@ pub struct ForgeProxy {
     ci_storage: Option<CiStorageHosts>,
     /// Where each chat's policy asks whether a merge ask waits on a request it retargets (#9444).
     waiting_merges: Option<WaitingMerges>,
+    /// Where each chat's policy asks whether a write starts from a queued head (#10670).
+    queued_heads: Option<Arc<dyn QueuedHeads>>,
     /// Told each refusal of a chat that proved itself, of the two kinds a forge refusal is
     /// ([`Refused`]): what Settings › Project › Policy counts under "Would have blocked".
     refusals: Option<RefusalSink>,
@@ -546,6 +551,7 @@ impl ForgeProxy {
             recorded: None,
             held_heads: None,
             waiting_merges: None,
+            queued_heads: None,
             held_names: None,
             forge_rules: None,
             standing: None,
@@ -602,6 +608,19 @@ impl ForgeProxy {
         // Why there was no sign-in travels with the request (#9840): `no_sign_in_said`.
         if refusal == Refusal::NoCredential {
             return None;
+        }
+        let unread_list: Option<fn(&std::path::Path) -> String> = match refusal {
+            Refusal::QueueListUnread => Some(said::queue_list_unread),
+            Refusal::RetargetWhileListUnread => Some(said::retarget_list_unread),
+            _ => None,
+        };
+        if let Some(says) = unread_list {
+            let list = self.queued_heads.as_ref()?.list()?;
+            return Some(if self.sentinels.proves(chat, headers) {
+                says(&list)
+            } else {
+                said::UNPROVEN.to_owned()
+            });
         }
         if !said::is_said(refusal) {
             return None;
@@ -810,6 +829,14 @@ impl ForgeProxy {
         self
     }
 
+    /// Where each chat's policy asks whether a write to a branch starts from the head of a request
+    /// in a merge queue ([`QueuedHeads`], #10670): asked at every such write.
+    #[must_use]
+    pub fn with_queued_heads(mut self, queued: Arc<dyn QueuedHeads>) -> Self {
+        self.queued_heads = Some(queued);
+        self
+    }
+
     /// Where a recorded branch the forge no longer lists is told, so its record ends.
     #[must_use]
     pub fn with_gone(mut self, sink: GoneSink) -> Self {
@@ -930,6 +957,9 @@ impl ForgeProxy {
         }
         if let Some(waiting) = &self.waiting_merges {
             policy = policy.with_waiting_merges(waiting.clone());
+        }
+        if let Some(queued) = &self.queued_heads {
+            policy = policy.with_queued_heads(queued.clone());
         }
         self.policies
             .lock()
@@ -1243,7 +1273,9 @@ impl ForgeProxy {
         let mut merging = Merging::NotAMerge;
         let mut decision = policy.decide(&head, inbound.body, objects);
         if sentinel.is_ok() && decision == Decision::Refuse(Refusal::Merge) {
-            match self.merges.mode() {
+            // One resolution of the policy for the mode, lineage and the key: a merge is decided by
+            // one policy, and the key costs it no read of its own.
+            crate::enforcement::resolved_once(|| match self.merges.mode() {
                 _ if self.merges.away() => {
                     merging = policy.held_elsewhere(&head, inbound.body, objects);
                 }
@@ -1256,7 +1288,7 @@ impl ForgeProxy {
                     }
                 }
                 _ => {}
-            }
+            });
         }
         let mut allowed = match decision {
             Decision::Allow(allowed) => allowed,
@@ -1397,6 +1429,7 @@ impl ForgeProxy {
                 asked: credential_asked,
                 sent,
                 merging,
+                _on_its_way: allowed.on_its_way,
             })),
         })
     }

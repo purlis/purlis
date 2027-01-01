@@ -4138,7 +4138,8 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(!running_child_branch(&records, PARENT, CHILD, "task/other"));
     // Only while lineage is allowed, and where no torn record names the child.
     let torn = [("01K6TORN".to_owned(), format!("{{\"id\":\"{CHILD}"))];
-    let other = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
+    let other = [("01K6TORN".to_owned(), WORKED_BY_ANOTHER.to_owned())];
+    let nameless = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
     let under = |allowed, unread: &[(String, String)]| {
         lineage_merges_under(allowed, &records, unread, PARENT, CHILD, CUT)
     };
@@ -4146,6 +4147,7 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     assert!(under(true, &other));
     assert!(!under(false, &[]));
     assert!(!under(true, &torn));
+    assert!(!under(true, &nameless), "it may name the child");
     let changed = |change: &dyn Fn(&mut Record)| {
         let mut record = records[0].clone();
         change(&mut record);
@@ -4214,12 +4216,20 @@ fn a_torn_record_that_names_the_child_is_no_lineage() {
     // One that names someone else leaves the child's lineage as it was.
     let other = vec![(
         "01K6TORN000000000000000001".to_owned(),
-        "{\"v\":".to_owned(),
+        WORKED_BY_ANOTHER.to_owned(),
     )];
     assert!(lineage_allows_under(
         true, &records, &other, PARENT, CHILD, CUT
     ));
+    // One cut short before it says whom it names may name the child.
+    let nameless = vec![("01K6TORN2".to_owned(), "{\"v\":".to_owned())];
+    assert!(!lineage_allows_under(
+        true, &records, &nameless, PARENT, CHILD, CUT
+    ));
 }
+
+/// A record cut short after it says it was worked by a chat no test here names.
+const WORKED_BY_ANOTHER: &str = r#"{"v":1,"worker":{"id":"01K6AB0VE00000000000000077"},"task":"#;
 
 #[test]
 fn a_task_with_no_workspace_on_either_side_is_no_lineage() {
@@ -4570,4 +4580,105 @@ fn a_task_cancelled_before_its_start_has_a_record_that_ended_cancelled() {
         ))
     );
     assert!(running(&root).is_empty(), "nothing is left to settle");
+}
+
+/// A task's record that ended with a report that came out as `outcome`.
+fn a_task_that_reported(root: &Path, outcome: Outcome, by: Option<EndedBy>) -> String {
+    let task = open(
+        root,
+        Opening {
+            mode: Mode::Task,
+            ..a_handoff()
+        },
+        at("2026-12-27T11:00:00Z"),
+    )
+    .unwrap();
+    let ending = Ending {
+        report: Some(Report {
+            outcome,
+            ..done("Which form?")
+        }),
+        usage: None,
+    };
+    let now = at("2026-12-27T12:00:00Z");
+    assert!(close_as(root, &task.id, ending, by, None, now).unwrap());
+    task.id
+}
+
+/// #11059: its dispatch goes on, with the blocked report among its earlier ones.
+#[test]
+fn a_record_that_ended_blocked_is_open_again_as_its_task_starts_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+
+    assert!(starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(record.running());
+    assert_eq!(record.report, None);
+    assert_eq!(record.waits.as_ref().map(|waits| waits.request), Some(12));
+    assert_eq!(record.earlier.len(), 1);
+    assert_eq!(record.earlier[0].at, "2026-12-27T12:00:00+00:00");
+    assert_eq!(record.earlier[0].report.outcome, Outcome::Blocked);
+    assert!(sound(&record));
+
+    // Its wait over, it is not open again.
+    assert!(wait_over(&root, &id, "It merged.", None, at("2026-12-27T13:00:00Z")).unwrap());
+    assert!(!starts_waiting(&root, &id, 13).unwrap());
+    assert!(!read(&root, &id).unwrap().running());
+}
+
+#[test]
+fn a_record_that_ended_any_other_way_is_not_open_again_for_a_wait() {
+    let (_dir, root) = project();
+    for (outcome, by) in [
+        (Outcome::Done, None),
+        (Outcome::Failed, None),
+        (Outcome::LastMessage, None),
+        (Outcome::Blocked, Some(EndedBy::Person)),
+        (Outcome::Blocked, Some(EndedBy::Unreported)),
+    ] {
+        let id = a_task_that_reported(&root, outcome, by);
+        assert!(
+            !starts_waiting(&root, &id, 12).unwrap(),
+            "{outcome:?} {by:?}"
+        );
+        assert!(!read(&root, &id).unwrap().running(), "{outcome:?} {by:?}");
+    }
+}
+
+/// #11132: the person is driving it, so its later `done` report ends it.
+#[test]
+fn a_blocked_task_the_person_took_over_does_not_start_to_wait() {
+    let (_dir, root) = project();
+    let id = a_task_that_reported(&root, Outcome::Blocked, None);
+    assert!(read(&root, &id).unwrap().ended_blocked(), "precondition");
+    assert!(kept_open(&root, &id).unwrap());
+
+    assert!(!read(&root, &id).unwrap().ended_blocked());
+    assert!(!starts_waiting(&root, &id, 12).unwrap());
+
+    let record = read(&root, &id).unwrap();
+    assert!(!record.running());
+    assert_eq!(record.waits, None);
+}
+
+/// #11132.
+#[test]
+fn how_a_request_ended_keeps_every_field_a_newer_build_put_there() {
+    use crate::requestended::How;
+    let (_dir, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    assert!(request_ended_as(&root, &id, "acme/app", How::Closed).unwrap());
+    let file = path_of(&root, &id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    assert!(request_ended_as(&root, &id, "acme/app", How::Merged).unwrap());
+
+    newer["waits"]["ended_as"]["how"] = "merged".into();
+    assert_eq!(stored(), newer);
 }

@@ -650,9 +650,10 @@ fn a_request_that_ends_as_the_person_closes_its_task_is_not_said_to_be_still_ope
     }
 }
 
-/// The merge rule is one step (`dispatchrecord::link_on`), whatever `[merge_lineage]` says.
+/// Who can still merge is the merge rule's to say (`dispatchrecord::link_on`): with
+/// `[merge_lineage]` a chat two steps above can, and without it only the person.
 #[test]
-fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_request() {
+fn a_chat_two_steps_above_a_waiting_task_can_merge_its_request_only_with_merge_lineage() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, held, _updates) = a_project(&host, dir.path());
@@ -660,13 +661,14 @@ fn a_chat_two_steps_above_a_waiting_task_is_told_only_the_person_can_merge_its_r
     let asker = a_working_task(&held, dir.path(), top);
     let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
     closes(&held, asker);
-    let _any_step = AnyStep::accepted(held.root());
-
-    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
-    assert_eq!(
-        (ending.can_merge, ending.any_can_merge),
-        (None, Some(false))
-    );
+    let any_step = AnyStep::accepted(held.root());
+    let who_can = || {
+        let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+        (ending.can_merge, ending.any_can_merge)
+    };
+    assert_eq!(who_can(), (Some(name(&held, top)), Some(true)));
+    any_step.taken_out();
+    assert_eq!(who_can(), (None, Some(false)));
 
     // Told on this thread, where the setting is in force.
     let closing = crate::waitends::Closing::of(&held, task).expect("it waits");
@@ -695,8 +697,7 @@ fn a_waiting_task_waits_on_after_the_project_takes_merge_lineage_out() {
     crate::waitends::look(&held, true);
     assert!(sleeps(&host, &held, task), "it waits with the key");
 
-    drop(any_step);
-    assert!(!purlis_core::enforcement::Settings::read(held.root()).merge_lineage);
+    any_step.taken_out();
     crate::waitends::look(&held, true);
 
     assert!(sleeps(&host, &held, task), "it waits on without it");
@@ -1196,4 +1197,188 @@ fn a_waiting_task_a_launch_could_not_start_ends_with_its_report_as_the_person_le
     let to_it = purlis_core::handback::For::Chat(asker);
     let reports = purlis_core::handback::take(held.root(), to_it);
     assert!(reports.is_empty(), "told of no failure: {reports:?}");
+}
+
+/// `task`, open, is among the chats a launch could not start too.
+fn is_kept_waiting_to_start(held: &Held, task: u32) -> String {
+    let chat = held.chats().recorded_chat(task).expect("it is open");
+    held.chats().keep_waiting(crate::chats::WaitingChat {
+        chat,
+        why: "it is the person's to start".to_owned(),
+        approval: None,
+        told: None,
+    });
+    the_id_of(held, task)
+}
+
+/// #11059: End task on its row, as the person letting go of it.
+#[test]
+fn a_waiting_task_a_launch_could_not_start_is_closed_and_not_failed_by_end_task_on_its_row() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+    let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+    crate::dispatches::reported_while_waiting(&held, task, Outcome::Done, "Built.", None);
+    let id = is_kept_waiting_to_start(&held, task);
+
+    crate::unstarted::end(&held, &id).expect("it ends");
+    crate::dispatched::woke_later::settled();
+
+    is_kept_no_more(&held);
+    let record = its_record(&held, &me);
+    let report = record.report.expect("its last report");
+    assert_eq!((report.outcome, &*report.text), (Outcome::Done, "Built."));
+    assert!(record.waits.expect("it waited").end_told);
+    let told = told_once(&held, asker);
+    assert!(told.contains("the person closed"), "{told}");
+    let to_it = purlis_core::handback::For::Chat(asker);
+    let reports = purlis_core::handback::take(held.root(), to_it);
+    assert!(reports.is_empty(), "told of no failure: {reports:?}");
+}
+
+/// #11059: the asking chat has not started yet as the request merges, so it is told as it does, and
+/// how the request ended is still known where the app quit before that.
+#[test]
+fn a_chat_that_starts_after_its_tasks_request_ended_is_told_how_even_past_a_second_quit() {
+    for quits_again in [false, true] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, held, _updates) = a_project(&host, dir.path());
+        let asker = a_chat(&held, dir.path());
+        let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+        let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+        // The number its task knows it by is not dealt yet.
+        let from = held.chats().handed_from(task).expect("a task");
+        let not_started = purlis_core::reopen::HandedFrom {
+            chat: 990,
+            id: Some(the_id_of(&held, asker)),
+            ..from
+        };
+        held.chats().handed_from_for_tests(task, not_started);
+        is_kept_waiting_to_start(&held, asker);
+
+        its_request_merged(&held, task);
+
+        let record = its_record(&held, &me);
+        assert!(!record.running(), "its task ended");
+        assert!(
+            !record.waits.expect("it waited").end_told,
+            "nobody was told"
+        );
+        assert_eq!(words_for(&held, asker), Vec::<String>::new());
+
+        let kept = held.tasks().take_unsaid();
+        let unsaid = if quits_again {
+            let nothing_was_open = purlis_core::reopen::Record::default();
+            let root = held.root();
+            let launch = purlis_core::dispatchrestart::at_launch(root, &nothing_was_open, &[]);
+            crate::waitback::ended_unsaid(&launch, &dispatchrecord::list(root))
+        } else {
+            kept
+        };
+        crate::waitback::tell_what_ended(&held, unsaid);
+        crate::dispatched::woke_later::settled();
+
+        let told = told_once(&held, asker);
+        assert!(told.contains("request 12 of `acme/app` merged"), "{told}");
+        let waits = its_record(&held, &me).waits.expect("it waited");
+        assert!(waits.end_told && waits.request_ended);
+    }
+}
+
+/// #11059: closed and opened again while a stop has the task, the request is open as it closes.
+#[test]
+fn a_request_opened_again_during_a_stop_is_said_to_be_open_as_its_task_closes() {
+    use crate::requestends::{OfAProject, Waiting as _, Waits};
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let one = Waits {
+        ws: "alpha".to_owned(),
+        repo: "app".to_owned(),
+        task,
+        request: 12,
+    };
+    a_stop_begins(&held, task);
+    let project = OfAProject(Arc::downgrade(&held));
+    let closed = purlis_core::requestended::How::Closed;
+    project.ended(&one, "acme/app", closed);
+    let id = the_id_of(&held, task);
+    assert!(held.tasks().ended_in_a_stop(&id).is_some(), "precondition");
+
+    project.still_open(&one);
+    held.close_chat_by_the_person(task).expect("it closes");
+    crate::dispatched::woke_later::settled();
+
+    let told = told_once(&held, asker);
+    assert!(told.contains("still open"), "{told}");
+    assert!(!told.contains("closed without merging"), "{told}");
+}
+
+/// No chat is left waiting to start, and none is left asleep.
+fn is_kept_no_more(held: &Held) {
+    let waiting = held.chats().waiting_to_start();
+    assert!(waiting.is_empty(), "{waiting:?}");
+    assert!(held.hibernated().now().is_empty(), "something sleeps");
+}
+
+/// #11132: with no running record there is nothing to end, and the task is let go all the same.
+#[test]
+fn end_task_lets_go_of_a_waiting_task_that_has_no_running_record() {
+    for gone in [false, true] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let host = Pretend::default();
+        let (_planes, held, _updates) = a_project(&host, dir.path());
+        let asker = a_chat(&held, dir.path());
+        let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+        let me = crate::dispatches::chat_ref(&held, task).expect("its chat");
+        let (root, record) = (held.root(), its_record(&held, &me).id);
+        if gone {
+            let file = dispatchrecord::dir(root).join(format!("{record}.json"));
+            std::fs::remove_file(file).expect("its record is removed");
+        } else {
+            let now = jiff::Timestamp::now();
+            assert!(dispatchrecord::wait_over(root, &record, "Built.", None, now).expect("ended"));
+        }
+        let id = is_kept_waiting_to_start(&held, task);
+
+        crate::unstarted::end(&held, &id).expect("it is let go");
+        crate::dispatched::woke_later::settled();
+
+        is_kept_no_more(&held);
+        let to_it = purlis_core::handback::For::Chat(asker);
+        let reports = purlis_core::handback::take(held.root(), to_it);
+        assert!(reports.is_empty(), "told of no failure: {reports:?}");
+    }
+}
+
+/// #11132: one whose running record could not be written is not let go of.
+#[cfg(unix)]
+#[test]
+fn end_task_keeps_a_waiting_task_whose_running_record_does_not_end() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_waiting_task_that_cannot_sleep(&host, &held, dir.path(), asker);
+    let id = is_kept_waiting_to_start(&held, task);
+    let records = dispatchrecord::dir(held.root());
+    let may = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&records, mode).expect("its permissions");
+    };
+
+    may(0o500);
+    let said = crate::unstarted::end(&held, &id);
+    may(0o700);
+
+    let said = said.expect_err("it did not end");
+    assert!(said.contains("could not be ended"), "{said}");
+    let waiting = held.chats().waiting_to_start();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
 }

@@ -555,21 +555,22 @@ export function PoolStep({
 export function MakingLine({
   pool,
   readStep,
+  says = "Making the pool and its runner. The first time, this downloads the runner.",
 }: {
   /** The pool being made, by the name it is given. */
   pool: string;
   readStep: () => Promise<StartStep | null>;
+  /** What the make does as a whole, said while no step of it is named. */
+  says?: string;
 }) {
   const { step, seconds } = useStepUnderWay(true, readStep, false);
   return (
     <p className="pool-setup-busy">
       <Loader2 aria-hidden size={18} className="spinning" />
       <span role="status">
-        {step?.name === "image_pull"
-          ? `${stepSaid(step.name, pool)}…`
-          : "Making the pool and its runner. The first time, this downloads the runner."}
+        {step?.name === "image_pull" ? `${stepSaid(step.name, pool)}…` : says}
       </span>{" "}
-      <span>{seconds ?? 0} s</span>
+      <span className="pool-setup-seconds">{seconds ?? 0} s</span>
     </p>
   );
 }
@@ -641,6 +642,12 @@ function NewPool({
             : "Pick any short name you'll recognise. The rest is already set to what we recommend."
         }
       />
+      {/* The first says there is no pool yet, which this page is for. */}
+      {step.findings.slice(1).map((finding) => (
+        <p key={finding} className="pool-setup-p">
+          {finding}
+        </p>
+      ))}
       {adding.making ? (
         <MakingLine pool={name.trim() === "" ? recommended : name.trim()} readStep={readStep} />
       ) : (

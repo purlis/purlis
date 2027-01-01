@@ -1,5 +1,6 @@
 {
   "list": {
+    "action": "remove",
     "goes": [
       {
         "id": "branch 3:api/done",
@@ -41,6 +42,7 @@
   "refusal": {
     "kind": {
       "list_changed": {
+        "action": "remove",
         "goes": [],
         "stays": [],
         "bytes": 0.0,

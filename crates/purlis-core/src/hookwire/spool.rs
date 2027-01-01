@@ -828,6 +828,22 @@ pub fn append(
     append_within(dir, chat, token, what, Bounds::A_HOOKS)
 }
 
+/// [`append`], for a test of what is done with the line once it is there: it waits out a loaded
+/// machine's disk, which can take longer than a hook gives it.
+#[cfg(test)]
+pub(crate) fn append_patiently(
+    dir: &Path,
+    chat: u32,
+    token: &ChatToken,
+    what: &impl serde::Serialize,
+) -> io::Result<u64> {
+    let patient = Bounds {
+        wait: Duration::from_secs(60),
+        ..Bounds::A_HOOKS
+    };
+    append_within(dir, chat, token, what, patient)
+}
+
 /// [`append`], within `bounds`.
 fn append_within(
     dir: &Path,
@@ -1304,6 +1320,18 @@ impl Spooled {
     }
 }
 
+/// The line `text` is, and the id it was delivered under, where chat `chat`'s spool may hold it.
+fn spooled_of(text: &str, chat: u32) -> Option<(Spooled, Option<Delivery>)> {
+    let read = super::read_delivered(text)?;
+    let line = match read.line {
+        Line::Report(report) if report.chat == chat => Spooled::Report(report),
+        Line::Tool(call) if call.chat == chat => Spooled::Tool(call),
+        Line::Refused(refused) if refused.chat == chat => Spooled::Refused(refused),
+        _ => return None,
+    };
+    Some((line, read.delivery))
+}
+
 /// What a drain found, one item at a time, in each chat's order.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(
@@ -1312,8 +1340,14 @@ impl Spooled {
               line for the sake of a gap or a refusal that comes rarely"
 )]
 pub enum Drained {
-    /// A line that checked: number `seq` in chat `chat`'s spool.
-    Line { chat: u32, seq: u64, line: Spooled },
+    /// A line that checked: number `seq` in chat `chat`'s spool. `heard` where it is a copy of one
+    /// this host heard live ([`super::Deliveries::has_heard`]).
+    Line {
+        chat: u32,
+        seq: u64,
+        line: Spooled,
+        heard: bool,
+    },
     /// Numbers `from` to `to` of one of chat `chat`'s sequences are not in its spool.
     Gap { chat: u32, from: u64, to: u64 },
     /// A line in chat `chat`'s spool that did not check, or a number a hook took and has no
@@ -1337,6 +1371,17 @@ impl Drained {
             | Self::Gap { chat, .. }
             | Self::Rejected { chat, .. }
             | Self::Spool { chat, .. } => *chat,
+        }
+    }
+
+    /// **Whether it tells of a line that no host may have heard** (#11121): a line that is no copy of
+    /// one heard here, a number that is missing, and what did not check. That a sequence was drained
+    /// tells of none.
+    pub fn may_be_missed(&self) -> bool {
+        match self {
+            Self::Line { heard, .. } => !heard,
+            Self::Gap { .. } | Self::Rejected { .. } => true,
+            Self::Spool { .. } => false,
         }
     }
 }
@@ -1611,6 +1656,135 @@ pub fn holds_lines(dir: &Path, chat: u32) -> bool {
         || file_for(dir, chat)
             .symlink_metadata()
             .is_ok_and(|file| file.len() > 0)
+}
+
+/// **Whether a hook of chat `chat` may have spooled anything**, one still being written included. A
+/// folder that is there and does not list may hold a line too.
+pub fn may_hold_lines(dir: &Path, chat: u32) -> bool {
+    let is_missing = |why: &io::Error| why.kind() == io::ErrorKind::NotFound;
+    let in_folder = match std::fs::read_dir(folder_for(dir, chat)) {
+        Ok(mut names) => names.next().is_some(),
+        Err(why) => !is_missing(&why),
+    };
+    in_folder
+        || match file_for(dir, chat).symlink_metadata() {
+            Ok(file) => file.len() > 0,
+            Err(why) => !is_missing(&why),
+        }
+}
+
+/// The most files one look reads ([`look`]): it is made for each key typed. The drain empties a spool
+/// within seconds, so more than these is a spool nobody drains, and counts as missed.
+const A_LOOK_READS_AT_MOST: usize = 64;
+
+/// What a look at a chat's spool found ([`look`]).
+#[derive(Debug)]
+pub struct Look {
+    /// The names there, where each is of a copy of a line this host heard. None where one is not, or
+    /// can't be told.
+    copies: Option<Vec<CString>>,
+}
+
+/// **Looks whether each line in chat `chat`'s spool is a copy of one this host heard** (#11121). A copy
+/// is known by its id and all it says, and only where it checks under `key`, the chat's own: with no
+/// key, each line counts as missed. So does one that is still being written, or heard. Reads, and
+/// takes nothing away. What it found counts only once [`Look::none_missed`] says that it still stands.
+pub fn look(dir: &Path, chat: u32, key: Option<&SpoolKey>) -> Look {
+    let copies = Listed::of(dir, chat).filter(|listed| listed.is_all_copies(chat, key));
+    Look {
+        copies: copies.map(|listed| listed.names),
+    }
+}
+
+impl Look {
+    /// **Whether chat `chat`'s spool in `dir` holds no line that no host may have heard**: each name
+    /// was a copy's, and the same names are there now. So a line that comes or goes while the host
+    /// looks is never passed over. One listing, and nothing is read.
+    pub fn none_missed(&self, dir: &Path, chat: u32) -> bool {
+        self.copies
+            .as_ref()
+            .is_some_and(|copies| Listed::of(dir, chat).is_some_and(|now| now.names == *copies))
+    }
+}
+
+/// The names in a chat's spool at one time, in order.
+struct Listed {
+    /// None where there is no folder.
+    folder: Option<Folder>,
+    names: Vec<CString>,
+}
+
+impl Listed {
+    /// None where a line may be there that no list tells of: one an older hook kept, more than
+    /// [`A_LOOK_READS_AT_MOST`], or a folder that does not list.
+    fn of(dir: &Path, chat: u32) -> Option<Self> {
+        let is_missing = |why: &io::Error| why.kind() == io::ErrorKind::NotFound;
+        match file_for(dir, chat).symlink_metadata() {
+            Ok(file) if file.len() == 0 => {}
+            Err(why) if is_missing(&why) => {}
+            _ => return None,
+        }
+        match Folder::open(dir, chat) {
+            Ok(folder) => Some(Self {
+                names: folder.names(A_LOOK_READS_AT_MOST).ok()?,
+                folder: Some(folder),
+            }),
+            Err(why) if is_missing(&why) => Some(Self {
+                folder: None,
+                names: Vec::new(),
+            }),
+            Err(_) => None,
+        }
+    }
+
+    /// Whether each name is of a copy of a line this host heard.
+    fn is_all_copies(&self, chat: u32, key: Option<&SpoolKey>) -> bool {
+        self.names
+            .iter()
+            .all(|name| self.is_a_copy(name, chat, key))
+    }
+
+    fn is_a_copy(&self, name: &CStr, chat: u32, key: Option<&SpoolKey>) -> bool {
+        let (Some(folder), Some(key), Some(Named { key: id, seq, kind })) =
+            (&self.folder, key, named(name))
+        else {
+            return false;
+        };
+        match kind {
+            // Its line has its own name too, which is looked at: in this list, as nobody reads one
+            // that came since.
+            Kind::Part => {
+                let line = name_of(id, seq, Kind::Line);
+                self.names
+                    .iter()
+                    .any(|other| other.to_bytes() == line.as_bytes())
+            }
+            Kind::Line => folder
+                .read(name)
+                .is_ok_and(|bytes| holds_a_copy(&bytes, chat, key, id, seq)),
+        }
+    }
+}
+
+/// Whether `bytes`, of the file of chat `chat`'s number `seq` under key `id`, are a copy of a line this
+/// host heard ([`look`]).
+fn holds_a_copy(bytes: &[u8], chat: u32, key: &SpoolKey, id: &str, seq: u64) -> bool {
+    let mut lines = lines_of(bytes);
+    let (Some(Ok(raw)), None) = (lines.next(), lines.next()) else {
+        return false;
+    };
+    let Ok(disk) = serde_json::from_str::<LineFile>(raw) else {
+        return false;
+    };
+    let checks = disk.key == id
+        && disk.seq == seq
+        && key.id() == id
+        && key.checks(chat, seq, id, &disk.line, &disk.mac);
+    let line = checks.then(|| spooled_of(&disk.line, chat)).flatten();
+    let Some((line, Some(delivery))) = line else {
+        return false;
+    };
+    super::deliveries().has_heard(chat, &delivery, &line.content())
 }
 
 /// [`end_chat`] for a host that has nowhere to record a line: chat `chat`'s keys are dropped
@@ -1933,18 +2107,8 @@ impl<'a> Checked<'a> {
         if self.already.contains(&this) {
             return self.reject(Some(disk.seq), Why::Repeated);
         }
-        let read = super::read_delivered(&disk.line).map(|read| (read.line, read.delivery));
-        let (line, delivery) = match read {
-            Some((Line::Report(report), delivery)) if report.chat == chat => {
-                (Spooled::Report(report), delivery)
-            }
-            Some((Line::Tool(call), delivery)) if call.chat == chat => {
-                (Spooled::Tool(call), delivery)
-            }
-            Some((Line::Refused(refused), delivery)) if refused.chat == chat => {
-                (Spooled::Refused(refused), delivery)
-            }
-            _ => return self.reject(Some(disk.seq), Why::NotThisChats),
+        let Some((line, delivery)) = spooled_of(&disk.line, chat) else {
+            return self.reject(Some(disk.seq), Why::NotThisChats);
         };
         // A number the sequence has, here or at a drain before this one (V99i), or a line in
         // a store its key's hooks never write.
@@ -2042,7 +2206,15 @@ impl<'a> Checked<'a> {
                     );
                     continue;
                 }
-                let handed = each(Drained::Line { chat, seq, line });
+                let heard = delivery.as_ref().is_some_and(|delivery| {
+                    super::deliveries().has_heard(chat, delivery, &content)
+                });
+                let handed = each(Drained::Line {
+                    chat,
+                    seq,
+                    line,
+                    heard,
+                });
                 if let Some(delivery) = &delivery {
                     super::deliveries().finish(chat, delivery, &content, handed.is_ok());
                 }

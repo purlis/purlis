@@ -7,6 +7,8 @@ use crate::dockerpool::tests::{FakeDocker, inspected};
 fn facts(engine: Engine) -> Facts {
     Facts {
         engine,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -636,6 +638,96 @@ fn read_tells_docker_missing_from_docker_not_answering_from_docker_ready() {
         let setup = read(&here, None).unwrap();
         assert_eq!(next(&setup, StepId::Where), expected);
         assert_eq!(setup.pool, None);
+    }
+}
+
+/// **What stopped Docker is said in its own words**, and a socket purlis won't use is never called
+/// a Docker that isn't running: opening the Docker app would mend nothing.
+#[test]
+fn read_says_why_docker_is_not_used() {
+    let config = tempfile::tempdir().unwrap();
+    let scripts = tempfile::tempdir().unwrap();
+    let silent = a_docker_that_does_not_answer(scripts.path());
+    let where_step = |docker: &Docker, engine: Result<PathBuf, String>| {
+        let here = Here {
+            config: config.path(),
+            plane: None,
+            docker: Some(docker),
+            engine,
+            kubectl: Err(NO_KUBECTL),
+        };
+        read(&here, None)
+            .unwrap()
+            .step(StepId::Where)
+            .unwrap()
+            .clone()
+    };
+    // Docker ran and failed, whatever the look at its socket said: in the very same words even.
+    let words = silent.answers().unwrap_err().0;
+    for looked in [Ok("/var/run/docker.sock".into()), Err(words)] {
+        let stopped = where_step(&silent, looked);
+        assert!(
+            stopped.findings[0].contains("isn't answering"),
+            "{:?}",
+            stopped.findings
+        );
+        assert_eq!(stopped.findings[1], "Docker said: Cannot connect");
+        assert_eq!(stopped.next.unwrap().id, ActionId::StartDocker);
+    }
+    // purlis ran none: what a run is given can't be made where a file stands in its folder's place.
+    let in_the_way = scripts.path().join("a-file");
+    std::fs::write(&in_the_way, "").unwrap();
+    let not_run = silent.clone().with_settings_in(in_the_way);
+    let why = not_run.answers().unwrap_err().0;
+    let refused = where_step(&not_run, Ok("/var/run/docker.sock".into()));
+    assert_eq!(refused.findings.len(), 1, "{:?}", refused.findings);
+    assert!(refused.findings[0].contains(&why), "{:?}", refused.findings);
+    assert!(
+        !refused.findings[0].contains("isn't answering"),
+        "{:?}",
+        refused.findings
+    );
+    assert_eq!(refused.next.unwrap().id, ActionId::CheckAgain);
+}
+
+/// **A Docker used in place of the first one there is said, naming both sockets**, before a pool is
+/// made on it: on Where, and on Pool where the kind is chosen already. A pool that is made has its
+/// own engine, and is told nothing of it.
+#[test]
+fn a_docker_used_in_place_of_the_first_is_said_before_a_pool_is_made_on_it() {
+    let (first, used) = (
+        "/var/run/docker.sock",
+        "/home/me/.colima/default/docker.sock",
+    );
+    let facts = Facts {
+        passed_over: Some((first.into(), used.into())),
+        ..facts(Engine::Ready)
+    };
+    let chose = Choices {
+        kind: Some(Kind::Docker),
+        ..Choices::default()
+    };
+    for (id, choices) in [(StepId::Where, Choices::default()), (StepId::Pool, chose)] {
+        let setup = of(Kind::Docker, &facts, &choices);
+        let findings = &setup.step(id).unwrap().findings;
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(
+            findings[1].contains(first) && findings[1].contains(used),
+            "{findings:?}"
+        );
+        // Its path is the one listed, not where it leads, so nothing is said of its folder.
+        assert!(!findings[1].contains("folder"), "{findings:?}");
+    }
+    let made = Facts {
+        passed_over: facts.passed_over.clone(),
+        ..on_a_pool(Runner::None, SignIns::NotAsked)
+    };
+    let setup = answer(&made);
+    for step in &setup.steps {
+        assert!(
+            !step.findings.iter().any(|one| one.contains(used)),
+            "{step:?}"
+        );
     }
 }
 

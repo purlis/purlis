@@ -1228,6 +1228,45 @@ impl FakeDocker {
     pub(crate) fn set(&self, name: &str, text: &str) {
         std::fs::write(self.dir.path().join(name), text).unwrap();
     }
+
+    /// Each read or copy of conversations runs [`CONVERSATIONS`] itself from now on, over the
+    /// folders `homes` names for the volumes it mounts, and prints what that says.
+    #[cfg(unix)]
+    pub(crate) fn has_homes(&self, homes: &[(&str, &std::path::Path)]) {
+        self.set("script", CONVERSATIONS);
+        self.set("script-files", CONVERSATION_FILES);
+        let at = |name: &str| self.file_path(name).display().to_string();
+        let mounted = |target: &str| {
+            homes
+                .iter()
+                .map(|(volume, home)| {
+                    let home = home.canonicalize().unwrap();
+                    format!(
+                        "case \"$ran\" in *'source={volume},target={target}'*) echo '{}' ;; esac\n",
+                        home.display()
+                    )
+                })
+                .collect::<String>()
+        };
+        let places = CONVERSATIONS_IN_A_RUNNER_HOME
+            .map(|place| format!("'{place}'"))
+            .join(" ");
+        let run = format!(
+            "ran=$(grep '^run --rm ' '{log}' | tail -n 1)\n\
+             from=$(\n{from})\n\
+             to=$(\n{to})\n\
+             mode=bring\n\
+             [ -n \"$to\" ] || {{ mode=seen; to=-; }}\n\
+             /bin/sh -c \"$(cat '{script}')\" sh \"$(cat '{script}-files')\" \
+             \"$mode\" \"$from\" \"$to\" {places} > '{said}'\n",
+            log = at("log"),
+            from = mounted("/from"),
+            to = mounted("/to"),
+            script = at("script"),
+            said = at("conversations"),
+        );
+        self.set("during-run", &run);
+    }
 }
 
 /// **A Podman on another machine reads the runner's profile there** (#6269): Podman's client
@@ -1242,7 +1281,8 @@ fn a_podman_on_another_machine_is_given_the_runners_profile_there() {
     let at = |name: &str| ssh_dir.path().join(name).display().to_string();
     let script = format!(
         "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in *mktemp*) cat > '{given}'; \
-         echo '{there}/{SECCOMP_FILE}' ;; esac\n",
+         echo '{answers}{there}/{SECCOMP_FILE}' ;; esac\n",
+        answers = crate::sshroute::ANSWERS,
         log = at("log"),
         given = at("given"),
     );

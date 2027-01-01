@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use purlis_session_protocol::session::{DiskHeld, FetchedFolder, FolderCameTo, Holder};
+
+use crate::makingroom::Short;
+
 /// The file of the chats this host knows, in its own folder.
 pub const KNOWN_CHATS: &str = "chats.jsonl";
 
@@ -30,10 +34,50 @@ pub const KNOWN_CHATS: &str = "chats.jsonl";
 pub trait Clears: Send + Sync + 'static {
     /// One look, on a thread of its own: what may go now goes. Answers how long until the next.
     fn look(&self, host: &dyn ChatsHere) -> Duration;
+
+    /// **What becomes of the branch folder `asked` names in the project at `project`**, whose work
+    /// its desktop says it has fetched (1.141, #10328): the binary judges it, on its own disk, and
+    /// removes it or says what keeps it. One that removes none keeps every folder.
+    fn fetched(&self, host: &dyn ChatsHere, project: &Path, asked: &FetchedFolder) -> FolderCameTo {
+        let _ = (host, project);
+        FolderCameTo::Kept {
+            folder: asked.folder.clone().unwrap_or_default(),
+            why: "this runner removes no folders".into(),
+        }
+    }
+
+    /// **Whether the disk that holds `projects` is short of room** for `needs` more bytes (#10752):
+    /// below its floor, or with fewer free. `None` where it is not, or its free space cannot be
+    /// read.
+    fn short(&self, projects: &Path, needs: u64) -> Option<Short> {
+        let _ = (projects, needs);
+        None
+    }
+
+    /// **Clears what may go to make room for `needs` bytes**, by the same rule as a look and never
+    /// beside one, then waits at most `within` for that space to come free.
+    fn make_room(&self, host: &dyn ChatsHere, needs: u64, within: Duration) {
+        let _ = (host, needs, within);
+    }
+
+    /// **What holds the disk of `projects`**, by kind and size, each kind that could be measured.
+    /// It answers at once: `None` while that is being measured, which this starts.
+    fn holders(&self, projects: &Path) -> Option<Vec<Holder>> {
+        let _ = projects;
+        Some(Vec::new())
+    }
+
+    /// **How full the disk of `projects` is, and what holds it** (#10756), its build outputs beside
+    /// the branch folders they are in. It answers at once, whatever is not known left out, and
+    /// starts measuring what holds it only where `measure` says so and it was not measured lately.
+    fn disk_held(&self, projects: &Path, measure: bool) -> DiskHeld {
+        let _ = (projects, measure);
+        DiskHeld::default()
+    }
 }
 
 /// **What a clearing asks of the host.**
-pub trait ChatsHere {
+pub trait ChatsHere: Sync {
     /// Where the host keeps its desktop's projects, each in a folder named by its id; `None`
     /// where it keeps none, and nothing is cleared.
     fn projects(&self) -> Option<PathBuf>;
@@ -41,6 +85,18 @@ pub trait ChatsHere {
     fn known(&self) -> Vec<KnownChat>;
     /// Who is open in the project at `project` now.
     fn open(&self, project: &Path) -> Vec<OpenHere>;
+    /// **Who was closed there and may still write** (#10328): a chat leaves [`ChatsHere::open`] as
+    /// it is closed, before its program has gone. Asked after `open`, so one closed between the
+    /// two is in one of them.
+    fn leaving(&self, project: &Path) -> Vec<OpenHere> {
+        let _ = project;
+        Vec::new()
+    }
+    /// **Waits for those of [`ChatsHere::leaving`] in the project to go**, for as long as this host
+    /// gives a program to end. One that has not by then is still listed.
+    fn wait_for_the_leaving(&self, project: &Path) {
+        let _ = project;
+    }
     /// **Keeps a chat from starting in `folder`** until what it answers is dropped. `None` where
     /// a chat is starting there, or may be, or the host is ending: nothing is cleared.
     fn hold(&self, folder: &Path) -> Option<Box<dyn Send>>;
@@ -285,6 +341,8 @@ struct Now {
     /// Where each chat that is starting will stand, or somewhere below it.
     starting: Vec<(u64, PathBuf)>,
     clearing: Vec<(u64, PathBuf)>,
+    /// Where each chat whose start waits for room is to stand.
+    waiting: Vec<(u64, PathBuf)>,
 }
 
 impl Now {
@@ -305,8 +363,67 @@ impl Drop for Hold {
         let mut now = lock(&self.of.now);
         now.starting.retain(|(id, _)| *id != self.id);
         now.clearing.retain(|(id, _)| *id != self.id);
+        now.waiting.retain(|(id, _)| *id != self.id);
         drop(now);
         self.of.let_go.notify_waiters();
+    }
+}
+
+/// **The programs closed and not gone yet** (#10328), each with the project it runs in.
+#[derive(Default)]
+pub(crate) struct Leaving {
+    now: Mutex<Vec<(Arc<()>, PathBuf, OpenHere)>>,
+    /// Told as one has gone.
+    gone: tokio::sync::Notify,
+}
+
+/// A program that is ending, listed until this is dropped.
+pub(crate) struct Leaves {
+    of: Arc<Leaving>,
+    id: Arc<()>,
+}
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        lock(&self.of.now).retain(|(id, ..)| !Arc::ptr_eq(id, &self.id));
+        self.of.gone.notify_waiters();
+    }
+}
+
+impl Leaving {
+    /// `one`, of the project at `project`, is ending. Said before it is no longer listed as open.
+    pub(crate) fn leaves(self: &Arc<Self>, project: &Path, one: OpenHere) -> Leaves {
+        let id = Arc::new(());
+        lock(&self.now).push((Arc::clone(&id), project.to_owned(), one));
+        Leaves {
+            of: Arc::clone(self),
+            id,
+        }
+    }
+
+    pub(crate) fn of(&self, project: &Path) -> Vec<OpenHere> {
+        lock(&self.now)
+            .iter()
+            .filter(|(_, at, _)| at == project)
+            .map(|(.., one)| one.clone())
+            .collect()
+    }
+
+    /// Waits until none of `project` is ending, at most `within`.
+    pub(crate) async fn all_gone(&self, project: &Path, within: Duration) {
+        let _ = tokio::time::timeout(within, async {
+            loop {
+                let gone = self.gone.notified();
+                tokio::pin!(gone);
+                // From here on a going is heard, so none between the look and the wait is lost.
+                gone.as_mut().enable();
+                if self.of(project).is_empty() {
+                    return;
+                }
+                gone.await;
+            }
+        })
+        .await;
     }
 }
 
@@ -343,11 +460,28 @@ impl Holds {
         }
     }
 
+    /// **A chat is to stand in `cwd`, once there is room for its start** (#10752): that folder is
+    /// not cleared to make the room, and whatever else is below it may be, so a start in a
+    /// workspace's folder does not keep every branch folder of that workspace. `None` where
+    /// `cwd` is not there, so holds nothing to clear.
+    pub(crate) fn waiting(self: &Arc<Self>, cwd: &Path) -> Option<Hold> {
+        let cwd = std::fs::canonicalize(cwd).ok()?;
+        let mut now = lock(&self.now);
+        let id = now.next();
+        now.waiting.push((id, cwd));
+        Some(Hold {
+            of: Arc::clone(self),
+            id,
+        })
+    }
+
     /// **`folder` is being cleared**, or `None` where a chat is starting there.
     pub(crate) fn clearing(self: &Arc<Self>, folder: &Path) -> Option<Hold> {
         let folder = std::fs::canonicalize(folder).ok()?;
         let mut now = lock(&self.now);
-        if now.starting.iter().any(|(_, at)| meet(&folder, at)) {
+        if now.starting.iter().any(|(_, at)| meet(&folder, at))
+            || now.waiting.iter().any(|(_, at)| at.starts_with(&folder))
+        {
             return None;
         }
         let id = now.next();

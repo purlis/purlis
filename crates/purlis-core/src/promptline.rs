@@ -6,7 +6,8 @@
 //! what a smart-close pass is issued on: a `UserPromptSubmit` report comes from inside the chat,
 //! where anything can send one, and the person's keys never do.
 //!
-//! **Known, or not.** Printable keys, a paste and Backspace are followed; Ctrl+C empties the
+//! **Known, or not.** Printable keys, a paste and Backspace are followed, and a paste that has begun
+//! counts as words until it has ended; Ctrl+C empties the
 //! line, as the harnesses' own prompts do. Anything else — an arrow, Tab, a history key, the
 //! harness's newline (`ESC CR`, Shift+Enter and Option+Enter), a backslash before Enter, a line
 //! longer than [`LONGEST`] — leaves the line unknown until the next Enter. An unknown line is
@@ -60,7 +61,7 @@ use crate::dispatched::InPrompt;
 mod orders;
 mod proof;
 mod unsure;
-pub use proof::{WholePrompt, key_of};
+pub use proof::{WholePrompt, is_measured, key_of};
 pub use unsure::Unsure;
 
 /// The longest line followed, as a bound on what is held per chat. Words after the command
@@ -235,6 +236,9 @@ pub struct Followed {
     /// Whether the line holds more than its words say: a paste, or characters whose words were not
     /// kept.
     not_whole: bool,
+    /// How many bytes of its end marker came last in a paste that has begun and not ended
+    /// ([`Self::pasted`]). None outside one.
+    pasting: Option<usize>,
 }
 
 /// **Which of a chat's own turns ended with no beginning heard**, which is what a prompt heard late
@@ -294,6 +298,38 @@ impl Followed {
             may_read_commands: true,
             ..Self::default()
         }
+    }
+
+    /// **The line in a chat taken over with its prompt known to be empty** (#10601), at its harness's
+    /// own prompt: every key before was seen by who handed it over, which said no more than that. So
+    /// an Escape may have been typed before, and work of its own may have been out.
+    pub fn taken_over() -> Self {
+        Self {
+            work_was_out: true,
+            may_read_commands: true,
+            ..Self::default()
+        }
+    }
+
+    /// **Whether who takes the chat over may be told what its prompt holds**, in a chat at rest at
+    /// `at`. That is all they are told, so nothing else may bear on it: every key was followed, no
+    /// words are put aside, no paste goes on, no turn runs or goes on, the next one is not one that no
+    /// line began, no line waits for one or for its report, and its harness is at its own
+    /// prompt.
+    pub fn may_be_handed_over(&self, at: Instant, within: Duration) -> bool {
+        let is_over = !self.turns.may_go_on || self.quiet(at, within);
+        is_over
+            && !self.missed_a_key
+            && self.lost.is_none()
+            && self.put_aside == 0
+            && self.sent == 0
+            && self.purlis_sent == 0
+            && !self.may_take_no_line
+            && self.pasting.is_none()
+            && !self.turns.running
+            && self.turns.let_go == 0
+            && !self.asked
+            && self.proof.as_ref().is_none_or(proof::Proof::is_settled)
     }
 
     /// **Follows the keys without keeping what they typed**, for who never asks which words were
@@ -467,6 +503,7 @@ impl Followed {
         self.missed_a_key = true;
         self.lose(Unsure::NotDelivered);
         self.put_there = false;
+        self.pasting = None;
         self.line = Line::default();
     }
 
@@ -478,6 +515,9 @@ impl Followed {
         }
         self.missed_a_key = true;
         self.may_read_commands |= bytes.contains(&0x1b);
+        if find(bytes, PASTE_ENDS).is_some() {
+            self.pasting = None;
+        }
         if bytes.contains(&PUTS_ASIDE) {
             self.puts_aside();
         }
@@ -816,7 +856,10 @@ impl Followed {
         at: Instant,
         within: Duration,
     ) -> Option<Line> {
-        if chat_is == ChatIs::ShowingAPrompt && matches!(bytes, [b'0'..=b'9']) {
+        if chat_is == ChatIs::ShowingAPrompt
+            && self.pasting.is_none()
+            && matches!(bytes, [b'0'..=b'9'])
+        {
             self.touched();
             self.forgets_words();
             return None;
@@ -863,27 +906,24 @@ impl Followed {
         while let Some(&byte) = rest.first() {
             self.touched();
             // Where a question is shown, only a character may be in the chat's own prompt.
-            let is_text = (byte >= 0x20 && byte != 0x7f) || rest.starts_with(PASTE_STARTS);
+            let is_pasted = self.pasting.is_some() || rest.starts_with(PASTE_STARTS);
+            let is_text = is_pasted || (byte >= 0x20 && byte != 0x7f);
             if self.put_aside > 0
-                && byte != b'\r'
+                && (is_pasted || byte != b'\r')
                 && (is_text || !at_a_question)
                 && !self.the_first_is_over(chat_is)
             {
                 self.begun_too_soon = true;
             }
+            if let Some(ends) = self.pasting {
+                self.not_whole = self.proof.is_some();
+                rest = self.pasted(ends, rest, at_a_question);
+                continue;
+            }
             if let Some(body) = rest.strip_prefix(PASTE_STARTS) {
                 self.not_whole = self.proof.is_some();
-                let end = find(body, PASTE_ENDS).unwrap_or(body.len());
-                for &pasted in &body[..end] {
-                    // A newline in a paste is a newline in the prompt, never an Enter.
-                    if matches!(pasted, b'\r' | b'\n') || pasted < 0x20 {
-                        self.lose(Unsure::NotFollowed);
-                        self.line = Line::Unknown;
-                    } else {
-                        self.push(pasted, at_a_question);
-                    }
-                }
-                rest = body.get(end + PASTE_ENDS.len()..).unwrap_or_default();
+                self.pasting = Some(0);
+                rest = body;
                 continue;
             }
             rest = &rest[1..];
@@ -993,6 +1033,54 @@ impl Followed {
         submitted
     }
 
+    /// Follows `bytes`, which go on a paste, up to its end marker where that is among them, and
+    /// answers what comes after it. The marker may come over several writes: its first `ends` bytes
+    /// were the last ones before these.
+    fn pasted<'a>(&mut self, ends: usize, bytes: &'a [u8], at_a_question: bool) -> &'a [u8] {
+        if ends > 0 {
+            let marker = &PASTE_ENDS[ends..];
+            if let Some(after) = bytes.strip_prefix(marker) {
+                self.pasting = None;
+                return after;
+            }
+            if marker.starts_with(bytes) {
+                self.pasting = Some(ends + bytes.len());
+                return &[];
+            }
+            // They were no marker, so they were pasted, an escape first.
+            self.lose(Unsure::NotFollowed);
+            self.line = Line::Unknown;
+        }
+        let end = find(bytes, PASTE_ENDS);
+        let begun = (1..PASTE_ENDS.len())
+            .rev()
+            .find(|&long| bytes.ends_with(&PASTE_ENDS[..long]))
+            .filter(|_| end.is_none())
+            .unwrap_or(0);
+        let pasted = &bytes[..end.unwrap_or(bytes.len() - begun)];
+        for (at, &byte) in pasted.iter().enumerate() {
+            // A newline in a paste is a newline in the prompt, never an Enter.
+            if byte < 0x20 {
+                let rest = &pasted[at + 1..];
+                let key = &rest[..rest.len() - past_escape(rest).len()];
+                // A Ctrl+S inside a paste counts as words put aside too.
+                if byte == PUTS_ASIDE || (byte == 0x1b && spells_ctrl_s(key)) {
+                    self.puts_aside();
+                    self.not_whole = self.proof.is_some();
+                }
+                self.lose(Unsure::NotFollowed);
+                self.line = Line::Unknown;
+            } else {
+                self.push(byte, at_a_question);
+            }
+        }
+        self.pasting = end.is_none().then_some(begun);
+        match end {
+            Some(end) => &bytes[end + PASTE_ENDS.len()..],
+            None => &[],
+        }
+    }
+
     /// A key that cannot be followed. Where the harness shows a prompt it goes to that prompt, so
     /// a line known to be empty before it still is once an option is picked there.
     fn not_followed(&mut self, chat_is: ChatIs) {
@@ -1035,6 +1123,9 @@ impl Followed {
 
     /// What is left in the prompt, as far as it could be followed.
     pub fn left(&self) -> InPrompt {
+        if self.pasting.is_some() {
+            return InPrompt::Words;
+        }
         let missed_a_key = |proof: &proof::Proof| !proof.saw_every_key();
         match &self.line {
             // A key that was not seen may have put words aside.
@@ -1214,6 +1305,78 @@ mod tests {
             &[b"\x1b[200~/purlis-smart-close\nx\x1b[201~\r"],
         ] {
             assert!(!is_smart_close(keys), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_paste_that_has_begun_counts_as_words_until_it_has_ended() {
+        let rows: [(&[&[u8]], InPrompt); 7] = [
+            // Its start marker in a write of its own, with nothing pasted yet.
+            (&[b"\x1b[200~"], InPrompt::Words),
+            (&[b"\x1b[200~", b"pasted"], InPrompt::Words),
+            // A newline or a Ctrl+C that is pasted sends nothing and clears nothing.
+            (&[b"\x1b[200~", b"one\r", b"\x03"], InPrompt::Words),
+            (&[b"\x1b[200~pasted\x1b[20"], InPrompt::Words),
+            // Once it has ended it is followed as one that came in one write.
+            (&[b"\x1b[200~", b"pasted", b"\x1b[201~"], InPrompt::Words),
+            (&[b"\x1b[200~", b"\x1b[201~"], InPrompt::Nothing),
+            (
+                &[b"\x1b[200~", b"one\r", b"two\x1b[201~"],
+                InPrompt::NotKnown,
+            ),
+        ];
+        for (keys, left) in rows {
+            let mut line = Followed::default();
+            for key in keys {
+                assert_eq!(line.follow(key), None, "{keys:?}: nothing was sent");
+            }
+            assert_eq!(line.left(), left, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn a_ctrl_s_inside_a_paste_counts_as_words_put_aside_too() {
+        let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+        for pasted in [
+            &b"one\x13two"[..],
+            b"\x13",
+            b"one\x1b[115;5u",
+            b"\x1b[27;5;115~two",
+        ] {
+            for start in [
+                Followed::default(),
+                Followed::default().proving(key.clone()),
+            ] {
+                let mut line = start;
+                line.session_started();
+                line.follow(PASTE_STARTS);
+                line.follow(pasted);
+                assert_eq!(line.left(), InPrompt::Words, "{pasted:?}: it has not ended");
+                line.follow(PASTE_ENDS);
+                line.follow(b"\r");
+                line.own_turn_began();
+                line.own_turn_ended();
+                assert_eq!(line.left(), InPrompt::NotKnown, "{pasted:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_paste_is_followed_the_same_wherever_its_bytes_are_cut() {
+        for pasted in [
+            &b"\x1b[200~/purlis-smart-close\x1b[201~\r"[..],
+            b"\x1b[200~\x1b[20x\x1b[201~\r",
+            b"\x1b[200~one\rtwo\x1b[201~\r",
+        ] {
+            let mut whole = Followed::default();
+            let sent = whole.follow(pasted);
+            assert!(sent.is_some(), "{pasted:?}");
+            for cut in PASTE_STARTS.len()..pasted.len() {
+                let mut line = Followed::default();
+                assert_eq!(line.follow(&pasted[..cut]), None, "{pasted:?} at {cut}");
+                assert_eq!(line.follow(&pasted[cut..]), sent, "{pasted:?} at {cut}");
+                assert_eq!(line, whole, "{pasted:?} at {cut}");
+            }
         }
     }
 
@@ -1405,7 +1568,7 @@ mod tests {
     }
 
     /// What a chat hears, for [`after`].
-    #[derive(Clone, Copy)]
+    #[derive(Debug, Clone, Copy)]
     enum Hears {
         /// The person's keys, typed where it reads as at rest.
         Keys(&'static [u8]),
@@ -1421,6 +1584,8 @@ mod tests {
         Idle,
         /// The time a line is taken within passes.
         Quiet,
+        /// The window makes up the prompt of a turn that a tool began, just before it hears the tool.
+        MadeUp,
     }
     use Hears::{AnotherEnd, End, Idle, Keys, LatePrompt, Prompt, PurlisSends, Quiet, Tool};
 
@@ -1451,6 +1616,10 @@ mod tests {
                 PurlisSends => line.purlis_sent(),
                 Prompt => line.own_turn_began(),
                 Tool => line.own_tool_began(),
+                Hears::MadeUp => {
+                    line.next_prompt_is_made_up();
+                    line.own_turn_began();
+                }
                 LatePrompt => line.prompt_heard_late(),
                 AnotherEnd => {
                     line.next_end_is_another();
@@ -1467,6 +1636,27 @@ mod tests {
 
     const HALF: Hears = Keys(b"half a thought\x03");
     const GO: Hears = Keys(b"go on\r");
+
+    /// #11120: the window makes up the prompt of a turn that a tool began, and the session host does
+    /// not. Whatever came before that turn and comes after its tool, they say the same of the prompt.
+    #[test]
+    fn a_turn_a_tool_began_reads_the_same_with_its_prompt_made_up_and_without() {
+        let all = [GO, HALF, Prompt, Tool, End, LatePrompt, Quiet];
+        let says = |heard: &[Hears]| {
+            let line = after(heard);
+            (line.left(), line.is_empty_for_another())
+        };
+        let mut known = 0;
+        for before in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+            for then in all.iter().flat_map(|a| all.iter().map(move |b| [*a, *b])) {
+                let host = [&before[..], &[Tool], &then[..]].concat();
+                let window = [&before[..], &[Hears::MadeUp, Tool], &then[..]].concat();
+                assert_eq!(says(&host), says(&window), "{before:?}, {then:?}");
+                known += usize::from(says(&host).1);
+            }
+        }
+        assert!(known > 0, "some of them are known to be empty");
+    }
 
     #[test]
     fn ctrl_c_empties_the_prompt_only_once_the_last_turn_can_no_longer_go_on() {

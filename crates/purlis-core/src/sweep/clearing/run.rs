@@ -9,8 +9,9 @@
 //!   be read is not one ([`Clearable`]), and one a chat uses is not either ([`unused`]).
 //! - **An ended chat's outputs** (D-DISK-4, #10749) are those of a folder [`OnAComputer`] names,
 //!   judged again just before they move. They go an hour after their last use, and at the floor at
-//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One that is not due yet, or that something keeps for now, is answered with when it is
-//!   worth reading again ([`Ran::again`]).
+//!   once: `target/` whatever the free space, the other kinds only while the disk is low. One
+//!   that is not due yet, or that something keeps for now, is answered with when it is worth
+//!   reading again ([`Ran::again`]).
 //! - **Nothing is asked for nothing**: where no filesystem may lose anything, who is open is not
 //!   asked.
 //! - **While the clocks disagree nothing goes** (R-529): no age can be told.
@@ -30,6 +31,7 @@ use super::{
     last_used, takes, unused,
 };
 use crate::measure::{self, Kind, Mount, Volume};
+use crate::sweep::caches;
 use crate::sweep::child::Found;
 use crate::sweep::ended::OnAComputer;
 use crate::sweep::intent::StateRecords;
@@ -283,6 +285,61 @@ fn over(with: &Clears<'_>, now: Timestamp) -> Ran {
     ran
 }
 
+/// **What clears caches once the build outputs went** ([`caches_after`]).
+pub struct OfCaches<'a> {
+    /// purlis's data home.
+    pub data: &'a Path,
+    /// [`caches::Clears::nobody`].
+    pub nobody: &'a dyn Fn(&Path) -> Result<caches::Closed, String>,
+    pub heard: &'a dyn Fn(&caches::Went),
+}
+
+/// **The caches of idle projects, cleared where the disk that holds them is still low** once
+/// [`run`] cleared the build outputs on it (D-DISK-12, #10751). Only after a run that read every
+/// folder of the project on that disk: one of some folders cannot say that no build output is left.
+pub fn caches_after(with: &Clears<'_>, of: &OfCaches<'_>, now: Timestamp) -> Vec<caches::Went> {
+    if with.clocks != Clocks::Agree {
+        return Vec::new();
+    }
+    let homes = caches::homes_in(of.data);
+    if homes.symlink_metadata().is_err() {
+        return Vec::new();
+    }
+    let read = with
+        .volume
+        .mount(&homes)
+        .and_then(|mount| Ok((with.volume.free(&mount.name)?, mount)));
+    let ((free, size), mount) = match read {
+        Ok(read) => read,
+        Err(why) => {
+            tracing::warn!("purlis: no caches go: the disk they are on was not read: {why}");
+            return Vec::new();
+        }
+    };
+    if size == 0 || !(with.whole)(mount.device) {
+        return Vec::new();
+    }
+    let pressure = Pressure::next(free, size, &(with.was)(mount.device), with.limits);
+    let mut waits = Waits::default();
+    caches::clear(
+        &caches::Clears {
+            data: of.data,
+            now,
+            limits: with.limits,
+            nobody: of.nobody,
+            stopped: with.stopped,
+            heard: of.heard,
+        },
+        &pressure,
+        &mut || {
+            // The trash first, as a pass reads it.
+            let coming = waits.on(with, mount.device)?;
+            let (free, size) = with.volume.free(&mount.name)?;
+            Ok(Room { free, coming, size })
+        },
+    )
+}
+
 /// How long outputs last used at `since` wait until they are unused for long enough; as long
 /// again where they were already and stayed for another reason.
 fn waits_for(since: Timestamp, limits: &Limits, now: Timestamp) -> Duration {
@@ -493,17 +550,7 @@ fn clear_one(
         },
         ..with.limits.clone()
     };
-    let branch = one.branch.clone().unwrap_or_default();
-    let base = worktree::clone_dir(with.plane, &folder.ws, &folder.repo)
-        .ok()
-        .filter(|_| !branch.is_empty())
-        .and_then(|clone| worktree::recorded_base(&clone, &branch))
-        .unwrap_or_default();
-    let last_commit = LastCommit {
-        sha: one.tip.clone().unwrap_or_default(),
-        subject: String::new(),
-        at: String::new(),
-    };
+    let (branch, base, last_commit) = about(with.plane, one);
     // Who `clear` itself was told is open: the chats standing there as it went.
     let open = RefCell::new(None);
     let who = || {
@@ -563,6 +610,22 @@ fn clear_one(
         (with.told)(folder, &open, cleared.bytes);
     }
     (Some(cleared.bytes), for_good)
+}
+
+/// What a clearing's lines say of the folder `one`: its branch, that branch's base and its commit.
+pub(super) fn about(plane: &Path, one: &Clearable) -> (String, String, LastCommit) {
+    let branch = one.branch.clone().unwrap_or_default();
+    let base = worktree::clone_dir(plane, &one.folder.ws, &one.folder.repo)
+        .ok()
+        .filter(|_| !branch.is_empty())
+        .and_then(|clone| worktree::recorded_base(&clone, &branch))
+        .unwrap_or_default();
+    let last_commit = LastCommit {
+        sha: one.tip.clone().unwrap_or_default(),
+        subject: String::new(),
+        at: String::new(),
+    };
+    (branch, base, last_commit)
 }
 
 /// Whether what kept a build output may be over an hour later, with nobody doing anything of it.

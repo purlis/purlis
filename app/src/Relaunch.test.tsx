@@ -214,8 +214,12 @@ describe("a question that could not be drawn (#11011)", () => {
     fault.asking = true;
     const calls = core(TWO_PROJECTS);
     render(<App />);
-    await screen.findByRole("dialog", { name: "This dialog hit an error" });
+    const broke = await screen.findByRole("dialog", { name: "This dialog hit an error" });
     expect(calls.sent("relaunch")).toEqual([]);
+    // Said before it is pressed, and read out as the dialog opens (#11035).
+    expect(broke).toHaveAccessibleDescription(
+      "purlis could not draw it. The rest of the window goes on. Close reopens all sessions.",
+    );
 
     await userEvent.click(screen.getByRole("button", { name: "Close" }));
 

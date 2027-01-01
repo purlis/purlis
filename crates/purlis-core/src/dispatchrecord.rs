@@ -402,6 +402,21 @@ pub struct Waits {
     /// Its request merged or closed, so nothing of it is left to merge.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub request_ended: bool,
+    /// How its request ended, written before its record ends for it, so a launch that finds
+    /// nobody was told still says how (#11059).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_as: Option<EndedAs>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
+}
+
+/// How the request a task waited on ended ([`Waits::ended_as`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndedAs {
+    /// The request's repo, by its path on the forge.
+    pub repo: String,
+    pub how: crate::requestended::How,
     /// The keys a newer build put here ([`Unknown`]).
     #[serde(flatten)]
     pub rest: Unknown,
@@ -543,9 +558,10 @@ pub struct Record {
     /// task the person ended that names no way is read as closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_way: Option<EndedWay>,
-    /// The person took the task's chat over after it reported (#1485): they typed in it, or
-    /// began a Smart close of it. purlis does not end such a chat, at its report or at the
-    /// next launch. It is a finished row once it is closed.
+    /// The person took the task's chat over after it reported (#1485): they typed in it, began a
+    /// Smart close of it, or resumed it once it had ended (#11132). purlis does
+    /// not end such a chat, at its report or at the next launch. It is a finished row once it is
+    /// closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept_open: bool,
     /// Whether the task did not start (#1497): it was let through and no program was started
@@ -781,6 +797,22 @@ impl Record {
     /// Whether the dispatch is still running.
     pub fn running(&self) -> bool {
         self.ended.is_none()
+    }
+
+    /// **Whether its task's report came out blocked and ended it**, so that task may still report
+    /// `done` and wait on its request (#11059): never one whose wait on a request is over, never
+    /// one the person or purlis ended, and never one the person took over, who is driving it
+    /// ([`Self::kept_open`], #11132).
+    pub fn ended_blocked(&self) -> bool {
+        self.mode == Mode::Task
+            && self.ended.is_some()
+            && self.ended_by.is_none()
+            && !self.kept_open
+            && self.waits.is_none()
+            && self
+                .report
+                .as_ref()
+                .is_some_and(|report| report.outcome == Outcome::Blocked)
     }
 
     /// **Whether it ended with a pool's runner gone for good** (#4420), so its conversation went
@@ -1498,23 +1530,62 @@ fn once_more(record: &mut Record, ending: Ending, now: jiff::Timestamp) -> bool 
 }
 
 /// **Task `id` waits on request `request` from now on** (#10653): its record says so before
-/// anything else of the wait is written. `false` for a record that is not there, has ended, is
-/// not a task's, or says it already.
+/// anything else of the wait is written. One that ended as its task reported blocked
+/// ([`Record::ended_blocked`]) goes on from here, and keeps that report in [`Record::earlier`]
+/// (#11059). `false` for a record that is not there, ended any other way, is not a task's, or says
+/// it already.
 pub fn starts_waiting(root: &Path, id: &str, request: u64) -> io::Result<bool> {
     change(root, id, |record| {
         let says_it = record
             .waits
             .as_ref()
             .is_some_and(|waits| waits.request == request);
-        if record.mode != Mode::Task || !record.running() || says_it {
+        let blocked = record.ended_blocked();
+        if record.mode != Mode::Task || !(record.running() || blocked) || says_it {
             return false;
+        }
+        if let (Some(at), Some(report)) = (record.ended.take(), record.report.take()) {
+            keep_earlier(
+                record,
+                Earlier {
+                    at,
+                    report,
+                    rest: Default::default(),
+                },
+            );
         }
         record.waits = Some(Waits {
             request,
             fix_owed: false,
             end_told: false,
             request_ended: false,
+            ended_as: None,
             rest: Default::default(),
+        });
+        true
+    })
+}
+
+/// **The request task `id` waits on, in the repo at `repo`, ended as `how`** (#11059): written
+/// before the record ends for it. `false` for a record that is not there, has ended or never waited.
+pub fn request_ended_as(
+    root: &Path,
+    id: &str,
+    repo: &str,
+    how: crate::requestended::How,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if !record.running() {
+            return false;
+        }
+        let Some(waits) = record.waits.as_mut() else {
+            return false;
+        };
+        let said = waits.ended_as.take();
+        waits.ended_as = Some(EndedAs {
+            repo: repo.to_owned(),
+            how,
+            rest: said.map(|said| said.rest).unwrap_or_default(),
         });
         true
     })
@@ -2532,6 +2603,43 @@ pub fn unread(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// **Whether a file that does not read as a record, holding `text`, may be of a dispatch chat `chat`
+/// worked** (#11212): it names that chat, or it does not say which chat worked it. One cut short
+/// before then may be a second record of any chat, whoever else it names.
+fn may_be_worked_by(text: &str, chat: &str) -> bool {
+    text.contains(chat) || worker_in(text).is_none_or(|worker| worker == chat)
+}
+
+/// The ULID of the chat `text`, which does not read as a record, says worked it: read as far as the
+/// text goes, and only where that part of it is whole.
+fn worker_in(text: &str) -> Option<String> {
+    use serde::de::{Deserializer as _, IgnoredAny, MapAccess, Visitor};
+    struct Worked<'a>(&'a mut Option<String>);
+    impl<'de> Visitor<'de> for Worked<'_> {
+        type Value = ();
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a record")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "worker" {
+                    // One said twice is known only where its last is whole.
+                    *self.0 = None;
+                    let worker: serde_json::Value = map.next_value()?;
+                    *self.0 = worker["id"].as_str().map(str::to_owned);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut worker = None;
+    // It fails where the text is cut short, with what was read before then kept.
+    let _ = serde_json::Deserializer::from_str(text).deserialize_map(Worked(&mut worker));
+    worker.filter(|id| an_id(id))
+}
+
 /// **Every record, and the text of each file of the store that does not read as one**
 /// ([`unread`]), from one read of each: `None` where the store does not list whole, or a file
 /// named as a record could not be opened at all.
@@ -2946,6 +3054,11 @@ pub fn sound(record: &Record) -> bool {
             .as_ref()
             .is_none_or(|settled| an_id(&settled.id))
         && record.report.as_ref().is_none_or(a_report)
+        && record
+            .waits
+            .as_ref()
+            .and_then(|waits| waits.ended_as.as_ref())
+            .is_none_or(|ended| path(&ended.repo))
         && record.earlier.len() <= MOST_EARLIER
         && record
             .earlier
@@ -3053,7 +3166,8 @@ pub const ABOVE_MAX_HOPS: usize = 8;
 ///   path;
 /// - the asking chat gave the task itself, and not the person from that chat's tab
 ///   ([`Asker::by_person`]);
-/// - no file of `unread` names it;
+/// - no file of `unread` names it, and each says it was worked by another chat: one cut short before
+///   that may be a second record of any chat (#11212);
 /// - the workspace and the persona are those of every other step, so a chat that changed either
 ///   between being asked and asking joins nobody;
 /// - the path comes back to no chat of its own, below `a` or by way of the chats above it.
@@ -3099,7 +3213,7 @@ fn above_by(
     let mut place = None;
     for _ in 0..hops.min(ABOVE_MAX_HOPS) {
         let at = path[path.len() - 1];
-        if unread.iter().any(|(_, text)| text.contains(at)) {
+        if unread.iter().any(|(_, text)| may_be_worked_by(text, at)) {
             return false;
         }
         let worked: Vec<&Record> = worked_in(records, at).collect();
@@ -3174,7 +3288,7 @@ pub fn lineage_merges_under(
     branch: &str,
 ) -> bool {
     allowed
-        && !unread.iter().any(|(_, text)| text.contains(child))
+        && !unread.iter().any(|(_, text)| may_be_worked_by(text, child))
         && running_child_branch(records, parent, child, branch)
 }
 
@@ -3182,9 +3296,10 @@ pub fn lineage_merges_under(
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
 /// dispatch records, where `parent` is above `child` ([`above`]: never a task the person gave from
 /// its tab), and only while lineage is allowed ([`task_on`]). **A record file that does
-/// not read as a record and names the child counts as the child still running** ([`unread`]), and
-/// so does one that cannot be opened, whatever it would have named. The production callers are the
-/// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.
+/// not read as a record and may be the child's counts as the child still running** ([`unread`]):
+/// one that names it, or that does not say which chat worked it. So does one that cannot be opened,
+/// whatever it would have named. The production callers are the route's tip closure (`forgeroute`'s
+/// `own_tip`) and its `name_hold`.
 pub fn lineage_allows(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
     task_on(project, parent, child, branch) == Some(TaskOn::Ended)
 }
@@ -3202,7 +3317,7 @@ pub fn lineage_allows_under(
     branch: &str,
 ) -> bool {
     allowed
-        && !unread.iter().any(|(_, text)| text.contains(child))
+        && !unread.iter().any(|(_, text)| may_be_worked_by(text, child))
         && ended_child_branch(records, parent, child, branch)
 }
 
@@ -3779,8 +3894,8 @@ pub const A_FOLDER_TIME_SETTLES: std::time::Duration = std::time::Duration::from
 /// and after a record is written, here or by another process.
 ///
 /// **Slim, and cheap to read again.** Each record is kept without its brief and its talk,
-/// which nothing here reads. A record once read as ended is not read again: a dispatch ends
-/// once, and never runs again ([`close`]).
+/// which nothing here reads. A record once read as ended is not read again, unless it is one that
+/// goes on ([`ended::goes_on`]): any other dispatch ends once, and never runs again ([`close`]).
 #[derive(Debug, Default)]
 pub struct Running {
     seen: Option<Seen>,
@@ -3835,7 +3950,9 @@ impl Running {
         }
         // A set, so a long history costs one pass and not one per ended record (#5502).
         let present: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-        self.ended.retain(|id| present.contains(id.as_str()));
+        let going_on = ended::going_on(root);
+        self.ended
+            .retain(|id| present.contains(id.as_str()) && !going_on.contains(id));
         self.running.clear();
         let unread: Vec<&String> = ids.iter().filter(|id| !self.ended.contains(*id)).collect();
         for id in unread {
@@ -3867,10 +3984,18 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
     let Some(mut record) = read(root, id) else {
         return Ok(false);
     };
+    let ran = record.running();
     if !edit(&mut record) {
         return Ok(false);
     }
-    write(root, &record).map(|()| true)
+    if !ran && record.running() {
+        ended::goes_on(root, id)?;
+    }
+    write(root, &record)?;
+    if ran && !record.running() {
+        ended::goes_on_no_more(root, id);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -151,6 +151,9 @@ pub struct Known {
     pub record: Option<String>,
     /// Whether the person typed in its pane, and only the fact (#1442).
     pub stepped_in: bool,
+    /// Whether the report before this one came out blocked, by its dispatch's record: a `done` one
+    /// after it is as good as a first (#11059).
+    pub came_out_blocked: bool,
     /// **The branch cut for it** (#1453), from the dispatch's own record and never from what it
     /// says: a chat cannot report another branch as its own.
     pub branch: Option<Branch>,
@@ -200,11 +203,17 @@ pub fn goes_on_waiting(from: &HandedFrom, cancelling: bool) -> bool {
 
 /// **Whether a report of the task dispatched as `from` that came out as `outcome` may start it
 /// waiting on its request** (#10659): its first report, `done`, with nobody stopping or cancelling
-/// it. Never a second one: a task that reported before, blocked or by purlis from its last message,
-/// has a dispatch record that ended then, and one whose wait is over does not wait again.
-pub fn may_start_waiting(from: &HandedFrom, outcome: dispatchrecord::Outcome, stop: Stop) -> bool {
+/// it, or the first `done` one after it `came_out_blocked` (#11059,
+/// [`dispatchrecord::Record::ended_blocked`]). Never one after a report purlis made from its last
+/// message, and one whose wait is over does not wait again.
+pub fn may_start_waiting(
+    from: &HandedFrom,
+    came_out_blocked: bool,
+    outcome: dispatchrecord::Outcome,
+    stop: Stop,
+) -> bool {
     from.mode == Mode::Task
-        && from.report == Owed::Due
+        && (from.report == Owed::Due || (from.report == Owed::Again && came_out_blocked))
         && outcome == dispatchrecord::Outcome::Done
         && !(stop.stopping || stop.cancelling || stop.asked_for_it)
 }

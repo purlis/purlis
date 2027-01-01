@@ -12,9 +12,15 @@
  *
  * **No row moves while the pointer or the keyboard is in the list** ({@link inPlace}), so a press lands
  * on the chat it was aimed at. A row that was pressed stays in its place too.
+ *
+ * **A press is acted on once**: a row's two presses stand in one place, so one that comes within
+ * {@link SETTLE_MS} of the row changing from the one to the other does nothing, and the line under
+ * the list says so, and names the press the row has now.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands, type ChatFromBefore } from "../bindings";
+import { placedAt } from "../inboxRowParts";
+import { SETTLE_MS } from "../noticeSettle";
 import { Button } from "../ui/button/Button";
 import {
   ControlBody,
@@ -47,6 +53,18 @@ function inPlace(
   return [...kept, ...left.values()];
 }
 
+/** What phones are shown of the chat `name`. */
+const shownSaid = (name: string, whole: boolean) =>
+  whole ? `Phones now show all of ${name}.` : `Phones now show only the conversation of ${name}.`;
+
+/** What a row's press reads, by whether phones are shown its chat whole. */
+const pressSays = (shown: boolean) => (shown ? "Stop showing" : "Show on phones");
+
+/** What is said of a press that came as its row had just changed: how it stands, and what to do. */
+const heldSaid = ({ name, shown }: ChatFromBefore) =>
+  `${shownSaid(name, shown)} The button had just changed, so your last press did nothing. ` +
+  `Press ${pressSays(shown)} to ${shown ? "take it back" : "show all of it"}.`;
+
 const failed = (err: unknown) => ({ status: "error" as const, error: String(err) });
 
 export const olderChats: LiveSetting = {
@@ -57,10 +75,12 @@ export const olderChats: LiveSetting = {
   useControl: function useOlderChats() {
     const [chats, setChats] = useState<readonly ChatFromBefore[]>();
     const [trouble, setTrouble] = useState<string>();
-    /** Why the last press was refused. */
-    const [refused, setRefused] = useState<string>();
-    /** What the last press did. */
-    const [done, setDone] = useState<string>();
+    /** Why the last press was refused, and the row it was on. */
+    const [refused, setRefused] = useState<{ row: string; why: string }>();
+    /** What the last press did, with a count, so the same words said twice are a new node, heard
+     *  again. */
+    const [done, setDone] = useState({ said: "", count: 0 });
+    const say = (said: string) => setDone((was) => ({ said, count: was.count + 1 }));
     /** The newest read out: an answer to an older one is dropped. */
     const reading = useRef(0);
     const group = useRef<HTMLDivElement>(null);
@@ -88,21 +108,21 @@ export const olderChats: LiveSetting = {
     }, [reread]);
     const press = async (one: ChatFromBefore) => {
       setRefused(undefined);
-      setDone(undefined);
+      say("");
       const whole = !one.shown;
       const said = await commands
         .showChatOnPhones(one.plane, one.session, one.chat, whole)
         .catch(failed);
-      if (said.status === "error") setRefused(said.error);
-      else
-        setDone(
-          whole
-            ? `Phones now show all of ${one.name}.`
-            : `Phones now show only the conversation of ${one.name}.`,
-        );
+      if (said.status === "error") setRefused({ row: keyOf(one), why: said.error });
+      else say(shownSaid(one.name, whole));
       await reread();
     };
-    const why = refused ?? trouble;
+    const pressedTooSoon = (one: ChatFromBefore) => {
+      // Why a press on another row was refused still stands.
+      setRefused((was) => (was?.row === keyOf(one) ? undefined : was));
+      say(heldSaid(one));
+    };
+    const why = refused?.why ?? trouble;
     return {
       grouped: true,
       error: why === undefined ? undefined : [why],
@@ -126,10 +146,10 @@ export const olderChats: LiveSetting = {
             <p className="ui-setting-help ui-text-secondary">No open chat is an older one.</p>
           )}
           {chats !== undefined && chats.length > 0 && (
-            <OlderChatsTable chats={chats} onPress={press} />
+            <OlderChatsTable chats={chats} onPress={press} onTooSoon={pressedTooSoon} />
           )}
           <p className="ui-setting-help ui-text-secondary" role="status">
-            {done}
+            {done.said === "" ? null : <span key={done.count}>{done.said}</span>}
           </p>
         </div>
       ),
@@ -137,13 +157,13 @@ export const olderChats: LiveSetting = {
   },
 };
 
-function OlderChatsTable({
-  chats,
-  onPress,
-}: {
-  chats: readonly ChatFromBefore[];
+interface Presses {
   onPress: (one: ChatFromBefore) => Promise<void>;
-}) {
+  /** A press that did nothing, as its row had just changed. */
+  onTooSoon: (one: ChatFromBefore) => void;
+}
+
+function OlderChatsTable({ chats, ...presses }: Presses & { chats: readonly ChatFromBefore[] }) {
   return (
     <ControlTable className="ui-record-table" stacks aria-label="Older chats">
       <ControlHead>
@@ -155,25 +175,36 @@ function OlderChatsTable({
       </ControlHead>
       <ControlBody>
         {chats.map((one) => (
-          <ControlRow key={keyOf(one)}>
-            <ControlRowHeading>
-              <bdi>{one.name}</bdi>
-            </ControlRowHeading>
-            <ControlCell heading="Project">
-              <bdi>{one.project}</bdi>
-            </ControlCell>
-            <ControlCell actions>
-              <Button
-                variant={one.shown ? "secondary" : "grants"}
-                aria-label={`${one.shown ? "Stop showing" : "Show on phones"}: ${one.name}`}
-                onPress={() => onPress(one)}
-              >
-                {one.shown ? "Stop showing" : "Show on phones"}
-              </Button>
-            </ControlCell>
-          </ControlRow>
+          <OlderChatRow key={keyOf(one)} one={one} {...presses} />
         ))}
       </ControlBody>
     </ControlTable>
+  );
+}
+
+function OlderChatRow({ one, onPress, onTooSoon }: Presses & { one: ChatFromBefore }) {
+  // When the row changed to the press it has now, taken in the render that draws it. The one it was
+  // first drawn with took no other's place.
+  const [drawn, setDrawn] = useState({ shown: one.shown, at: -Infinity });
+  if (drawn.shown !== one.shown) setDrawn({ shown: one.shown, at: placedAt() });
+  const says = pressSays(one.shown);
+  return (
+    <ControlRow>
+      <ControlRowHeading>
+        <bdi>{one.name}</bdi>
+      </ControlRowHeading>
+      <ControlCell heading="Project">
+        <bdi>{one.project}</bdi>
+      </ControlCell>
+      <ControlCell actions>
+        <Button
+          variant={one.shown ? "secondary" : "grants"}
+          aria-label={`${says}: ${one.name}`}
+          onPress={() => (placedAt() - drawn.at < SETTLE_MS ? onTooSoon(one) : onPress(one))}
+        >
+          {says}
+        </Button>
+      </ControlCell>
+    </ControlRow>
   );
 }

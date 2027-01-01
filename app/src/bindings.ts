@@ -457,7 +457,9 @@ export const commands = {
 	/**
 	 *  **Carries out `list`, as it was shown** (F2.2, R-191): answered at once. Every folder is
 	 *  judged again first: one that changed is kept with its reason, and where something would go
-	 *  that `list` did not show going, nothing is removed and the new list comes back.
+	 *  that `list` did not show going, nothing is removed and the new list comes back. A list for
+	 *  Clear build outputs removes no folder: only those it showed going lose their outputs, and one
+	 *  of a single row is that row's own Clear, refused in words where nothing went (#10750).
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
@@ -735,6 +737,11 @@ export const commands = {
 	 *  itself as the branch moves. The window's alone.
 	 */
 	changesLookedAt: (plane: PlaneId, what: string) => typedError<null, string>(__TAURI_INVOKE("changes_looked_at", { plane, what })),
+	/**
+	 *  **The person got stuck** on `screen`, in the way `stuck` says (#10805). The window says no more
+	 *  than those two words: not which control, what was typed or what was refused. The window's alone.
+	 */
+	gotStuck: (screen: UsageDataScreen, stuck: UsageDataStuck) => __TAURI_INVOKE<void>("got_stuck", { screen, stuck }),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */
@@ -1539,6 +1546,13 @@ export const commands = {
 	 *  on `chats-reconnecting`.
 	 */
 	runnerLinkNow: (plane: PlaneId, pool: string) => typedError<null, string>(__TAURI_INVOKE("runner_link_now", { plane, pool })),
+	/**  Whether `plane`'s home was not heard yet, since when and why (#10619). */
+	homeWaits: (plane: PlaneId) => typedError<{
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+} | null, string>(__TAURI_INVOKE("home_waits", { plane })),
 	/**  The fresh runners of `plane` kept now: what the window's Notice starts from. */
 	freshRunnersKept: (plane: PlaneId) => typedError<FreshKept[], string>(__TAURI_INVOKE("fresh_runners_kept", { plane })),
 	/**
@@ -4404,11 +4418,12 @@ export const commands = {
 	/**
 	 *  Delete a workspace and its clones: `charter workspace remove <name> [--force]`.
 	 * 
-	 *  **This is the one delete, and the guard is inside it.** See this module's header. `force` is
-	 *  the operator saying to discard work the core found — it is never passed on their behalf, and
-	 *  the window asks for it only after showing them the refusal the core gave.
+	 *  **This is the one delete, and the guard is inside it.** See this module's header. `discard` is
+	 *  the lines the operator was shown and said to discard: it is never passed on their behalf, the
+	 *  window sends it only after showing them the refusal the core gave, and work that is not in it
+	 *  is refused over again.
 	 */
-	workspaceRemove: (plane: PlaneId, workspace: string, force: boolean) => typedError<string[], Refused>(__TAURI_INVOKE("workspace_remove", { plane, workspace, force })),
+	workspaceRemove: (plane: PlaneId, workspace: string, discard: string[] | null) => typedError<string[], Refused>(__TAURI_INVOKE("workspace_remove", { plane, workspace, discard })),
 	/**
 	 *  Rename a workspace: `charter workspace rename <workspace> <name>` (charter#367).
 	 * 
@@ -4909,9 +4924,11 @@ export const commands = {
 	 *  Pool in one press. The machine Connect read is trusted at `fingerprint`, which the person saw;
 	 *  every check of the pool's image is asked of its engine, so a full disk or a missing image is a
 	 *  finding before the machine is called connected; `owned` is who can sign in there; and the pool
-	 *  is made. A refused add keeps the pool, Refused, with its reason.
+	 *  is made. A refused add keeps the pool, Refused, with its reason. `start` is the id the window
+	 *  named as it was pressed, as [`pool_setup_create`]'s is: the window reads the step under way by
+	 *  it, the runner image's download among them.
 	 */
-	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding })),
+	poolSetupTrustAndCreate: (plane: PlaneId, fingerprint: string, owned: boolean, adding: PoolAdding, start: string | null) => typedError<PoolSetupTrustedAndCreated, string>(__TAURI_INVOKE("pool_setup_trust_and_create", { plane, fingerprint, owned, adding, start })),
 	/**  **Keeps that the person chose Docker on Where.** Nothing else changes. */
 	poolSetupChooseDocker: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_choose_docker")),
 	/**
@@ -5172,10 +5189,11 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
-	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing, for a
+	 *  pool named `name`: a name no new pool may have is refused before the machine is met. The
 	 *  window's alone, as a pool's add is.
 	 */
-	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	nativeHostKey: (name: string, on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { name, on })),
 	/**
 	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
 	 *  installed there, paired with this desktop and kept by the machine's service manager.
@@ -5229,6 +5247,16 @@ export const commands = {
 	 *  (`ui::WINDOW_ONLY`).
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
+	/**
+	 *  **The pools that had no room at the last send or start there** (#10752), each as its Notice
+	 *  says it. No runner is asked. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	poolsNoRoom: () => typedError<PoolNoRoom[], string>(__TAURI_INVOKE("pools_no_room")),
+	/**
+	 *  **Each pool's disk as it was looked at last** (#10756, [`crate::pooldisks`]). No runner and no
+	 *  engine is asked. The window's alone (`ui::WINDOW_ONLY`).
+	 */
+	poolsDisk: () => typedError<PoolsDisk, string>(__TAURI_INVOKE("pools_disk")),
 	/**
 	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
 	 *  (#10174), as this machine keeps them, or since a sign-in there ended
@@ -5339,6 +5367,17 @@ export const commands = {
 	 *  runner doesn't pass a link's own check. The window's alone (`ui::WINDOW_ONLY`).
 	 */
 	checkClusterPoolNetwork: (name: string) => typedError<null, string>(__TAURI_INVOKE("check_cluster_pool_network", { name })),
+	/**
+	 *  **The program a context signs in with, where the person hasn't said yes to it**: the cluster
+	 *  pool `pool`'s, else `context` of `kubeconfig`. It reads the kubeconfig, and runs nothing on the
+	 *  cluster.
+	 */
+	signInProgram: (pool: string | null, kubeconfig: string | null, context: string) => typedError<SignInProgramAsked, string>(__TAURI_INVOKE("sign_in_program", { pool, kubeconfig, context })),
+	/**
+	 *  **The person's yes to the program a context signs in with**, on their own press, to the
+	 *  question `id` they were shown. The window's alone (`ui::WINDOW_ONLY`): no chat says it for them.
+	 */
+	signInProgramConfirm: (pool: string | null, kubeconfig: string | null, context: string, id: string) => typedError<null, string>(__TAURI_INVOKE("sign_in_program_confirm", { pool, kubeconfig, context, id })),
 	/**
 	 *  **The person marks the cluster pool `name` as their own, or takes the mark back** (#4071, the
 	 *  person's ruling of 2026-10-30). The window's alone (`ui::WINDOW_ONLY`): no chat, Pool or
@@ -6947,6 +6986,13 @@ export const commands = {
 	 */
 	vaultSecretCopy: (plane: PlaneId, vault: string, key: string) => typedError<null, string>(__TAURI_INVOKE("vault_secret_copy", { plane, vault, key })),
 	/**
+	 *  **One value the question `id` didn't show**, on the person's press of Show beside it: the
+	 *  one at `at` of its `place`. It is whole: only an address has its user name and password left
+	 *  out, and says so. The window's alone, and its answer is
+	 *  never logged or kept.
+	 */
+	signInProgramValue: (pool: string | null, kubeconfig: string | null, context: string, id: string, place: SignInProgramPlace, at: number) => typedError<SignInProgramText, string>(__TAURI_INVOKE("sign_in_program_value", { pool, kubeconfig, context, id, place, at })),
+	/**
 	 *  The accounts the 1Password app on this machine lists, for a vault that signs in through it
 	 *  ([`setup_accounts`]). No credential is involved and no value crosses.
 	 */
@@ -7025,9 +7071,12 @@ export const PERSONA_SCOPE_KEY = "persona/" as const;
 
 export const PHONES_CHANGED = "phones-changed" as const;
 
+export const POOL_DISK = "pool-disk" as const;
+
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_NETWORK_CHECKED = "pool-network-checked" as const;
+export const POOL_NO_ROOM = "pool-no-room" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
 
@@ -7067,7 +7116,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait","making_room"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -7631,13 +7680,17 @@ export type AnswerSpread = {
 /**
  *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
  *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
- *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing. A Clear build
+ *  outputs removes no row: those that lost some are `cleared`, and one that lost some and kept
+ *  others is in `kept` or `failed` too.
  */
 export type Applied = {
 	removed: InWorkspace[],
 	kept: ([InWorkspace, Reason])[],
 	lines: InWorkspace[],
 	failed: ([InWorkspace, FailWhy])[],
+	/**  The rows whose build outputs went (#10750). Each folder stays. */
+	cleared: InWorkspace[],
 };
 
 /**
@@ -8312,7 +8365,7 @@ export type AtLimit = {
 export type AtRisk = {
 	/**  What to look at: a clone's name, or `<repo>/<piece>` for a worktree. */
 	what: string,
-	/**  charter's own sentence about it, name included: `svc: 2 unpushed commit(s)`. */
+	/**  charter's own sentence about it, name included: `svc: 2 stashes`. */
 	said: string,
 };
 
@@ -10216,15 +10269,19 @@ export type Commit = {
 };
 
 /**
- *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
- *  until its own ticket.
+ *  **What a list is asked for** (R-311). `Remove` and `ClearBuildOutputs` are built; each other
+ *  is refused by name until its own ticket.
  */
 export type ConfirmAction = 
 /**  Finished folders alone. */
-"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+"remove" | "put_away" | 
+/**  The build outputs of any folder, which stays. */
+"clear_build_outputs" | "mark_done" | "can_go";
 
 /**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
 export type ConfirmList = {
+	/**  What it is a list for: the act does this and nothing else. */
+	action: ConfirmAction,
 	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
 	goes: Going[],
 	/**  By workspace, in the order they were asked. */
@@ -13213,6 +13270,17 @@ export type Hibernation =
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
 
+/**
+ *  **That a paired phone shows none of a project's chats, until its home was heard** (#10619): what the
+ *  window says where that takes a while.
+ */
+export type HomeWaits = {
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+};
+
 /**  What came of giving a machine a token. */
 export type HostForgeGiven = {
 	rows: HostForgeRow[],
@@ -14605,6 +14673,11 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge has not
+	 *  given it, so the press may do nothing yet, and the row says so.
+	 */
+	lock_late: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
@@ -14635,6 +14708,11 @@ export type MergeShown = {
 	 *  them through here.
 	 */
 	unaccepted: boolean,
+	/**
+	 *  **Held only because the project's `[merge_lineage]` waits for the person's Accept** (R-241):
+	 *  nothing else holds it, and the row says the Accept is what is missing.
+	 */
+	key_only: boolean,
 	/**
 	 *  **The rule that held it, in one sentence** (#10656), written out inertly: what the row says
 	 *  first. None where `guards.merge` alone holds it.
@@ -14887,6 +14965,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */
@@ -17276,6 +17358,50 @@ export type PoolDisk = {
 	size_not_known: number,
 };
 
+/**
+ *  **A low disk, as its one Notice says it** (#10756): one for each disk, whatever number of pools
+ *  are on it.
+ */
+export type PoolDiskLow = {
+	/**  Every pool on it. */
+	pools: string[],
+	said: string,
+	almost_full: boolean,
+	/**  Its older runners hold the most, so its way out is where each can be removed. */
+	older: boolean,
+	/**  The pool its way out leads to. */
+	pool: string,
+	/**  Which fall it is: one put away is drawn again only for a later one. */
+	fall: number,
+	/**  When what is free was read, where no runner on that disk says it now. */
+	at: string | null,
+};
+
+/**  One kind of what holds a pool's disk. */
+export type PoolDiskRow = {
+	label: string,
+	/**  Its size, or that it is being measured or was not read. */
+	said: string,
+	/**  When that was read, where the page's other numbers are newer. */
+	at: string | null,
+};
+
+/**  **A pool's disk, as its page says it** (#10756), in the core's words. */
+export type PoolDiskShown = {
+	pool: string,
+	/**  What is free of how much, and whether that is low, or that it was not read. */
+	free: string,
+	/**  What holds the rest: the largest first, then what is not known. */
+	rows: PoolDiskRow[],
+	/**  Why its runner's half is missing, or is from before. */
+	why: string | null,
+	/**  When its runner last said its half, where it did. */
+	at: string | null,
+	/**  A few words for the pool's line in the list, while its disk is low. */
+	low: string | null,
+	almost_full: boolean,
+};
+
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
 export type PoolImageKind = 
 /**  purlis's runner image: it runs chats. */
@@ -17440,9 +17566,10 @@ export type PoolLink =
 export type PoolMet = 
 /**
  *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
- *  machine: `None` where it knows none.
+ *  machine: `None` where it knows none. `known_by_another_type` where all it knows is a key of
+ *  another type, which is no mismatch. `revoked` where it marks this very key as revoked.
  */
-{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null; known_by_another_type: boolean; revoked: boolean } | 
 /**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
 { state: "ca"; fingerprint: string; subject: string | null; file: string } | 
 /**  It was not met, `why`. */
@@ -17461,6 +17588,17 @@ export type PoolNamedBy = {
 	project: boolean,
 	/**  The workspaces of it that name the pool, by name. */
 	workspaces: string[],
+};
+
+/**
+ *  **A pool whose runner had no room for a send of code or a chat's start** (#10752): what the
+ *  window's Notice (cause `pool-no-room`) says, in the core's words, the same as why it failed.
+ */
+export type PoolNoRoom = {
+	pool: string,
+	said: string,
+	/**  Which refusal it was: one put away is drawn again only for a later one. */
+	refusal: number,
 };
 
 /**
@@ -17770,6 +17908,11 @@ export type PoolSetupContexts = {
 	 *  isn't sent: it is shown only once the key pasted from the admin matched it.
 	 */
 	key_changed: boolean,
+	/**
+	 *  The program the chosen context signs in with, where the person hasn't said yes to it:
+	 *  nothing is asked of the cluster until they do.
+	 */
+	signs_in: SignInProgram | null,
 };
 
 /**
@@ -18256,6 +18399,17 @@ export type PoolVersion = {
 	 *  engine could not be asked.
 	 */
 	other_desktops?: string | null,
+};
+
+/**  **The disks of this machine's pools** (#10756). */
+export type PoolsDisk = {
+	/**  Every pool that was looked at. */
+	pools: PoolDiskShown[],
+	/**
+	 *  Each low disk to give a Notice of: none where a pool on it had no room, whose own Notice
+	 *  ([`pools_no_room`]) says so.
+	 */
+	low: PoolDiskLow[],
 };
 
 /**  What the Pools group draws: the pools, and the limits a new pool gets by default. */
@@ -19410,6 +19564,8 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
 export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  A runner removed it once its desktop had fetched its work (#10328). */
+{ kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
 { kind: "build_outputs_cleared"; because: ClearedBecause };
 
@@ -22134,6 +22290,84 @@ export type SidebarWorkspace = {
 export type SignInNeeded = {
 	host: string,
 	ended: boolean,
+};
+
+/**
+ *  **The program a context signs in with, as the person is asked about it**: nothing runs on the
+ *  context until they say yes. Values that may be a credential aren't in it.
+ */
+export type SignInProgram = {
+	/**  Names exactly this question, for the yes to it. */
+	id: string,
+	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
+	/**  The program's whole path. */
+	program: string,
+	arguments: SignInProgramText[],
+	variables: SignInProgramVariable[],
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
+	certificate: string | null,
+	/**  The name the server's certificate is checked for, where it isn't the server's own. */
+	certificate_name: string | null,
+	/**  Whether the server's certificate isn't checked. */
+	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
+	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
+	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
+	 */
+	changed: string[],
+};
+
+/**  What [`sign_in_program`] answers. */
+export type SignInProgramAsked = {
+	/**  None where there is nothing to ask. */
+	asks: SignInProgram | null,
+};
+
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
+/**  Text of a sign-in program, and what of it isn't sent. */
+export type SignInProgramText = {
+	text: string,
+	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
+	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
+};
+
+/**  A variable a sign-in program is handed. */
+export type SignInProgramVariable = {
+	name: string,
+	value: SignInProgramText,
 };
 
 /**  A forge account setup adds the key to. */
@@ -25233,6 +25467,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -25273,6 +25510,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,

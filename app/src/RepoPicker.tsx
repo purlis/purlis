@@ -7,6 +7,7 @@ import { commands, type PlaneId, type ReachableRepos } from "./bindings";
 import { hides } from "./invisible";
 import { Choice, Field } from "./settings/components";
 import { Button } from "./ui/button/Button";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 
 /**
  * **The repos this operator can reach on the plane's forges, to tick** (ADR 0055).
@@ -165,7 +166,7 @@ export function RepoPicker({
           <span id={listLabel} hidden>
             Repos you can reach
           </span>
-          <div className="repo-picks">
+          <ScrollBox className="repo-picks" aria-labelledby={listLabel}>
             <Choice
               ids={{ id: listId, labelledBy: listLabel }}
               kind="checks"
@@ -177,7 +178,7 @@ export function RepoPicker({
               checked={picked}
               onCheckedChange={toggle}
             />
-          </div>
+          </ScrollBox>
         </>
       )}
     </div>

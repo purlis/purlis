@@ -8,7 +8,7 @@ import { $, browser, expect } from "@wdio/globals";
 import { press, typeInto, untilSays } from "../acting.js";
 import { anAnswerIsWaiting, noAnswerWaits, theNextFolderPickAnswers } from "../dialogs.js";
 import { copyFixturePlane, THE_RUNS_HOME, THE_RUNS_TREE } from "../harness.js";
-import { closeProject } from "../opening.js";
+import { closeProject, untilTheQuestionTakesAPress } from "../opening.js";
 import {
   aGitHubListing,
   aGitHubTokenCheck,
@@ -262,6 +262,7 @@ describe("getting a project from your repos", function () {
           `${projects} holds ${holds(projects)}, ${landed} holds ${holds(landed)}, and ` +
           `~/Projects holds ${holds(join(THE_RUNS_HOME, "Projects"))}`,
       );
+    await untilTheQuestionTakesAPress();
     await gate.click();
     await untilOpen(true, "the picked project never opened");
 

@@ -9,11 +9,12 @@ shown in a local viewer and listed in the network log. All of that stands. **Usa
 name a person sees for it. The desktop app and the iPhone app send it. The command line, runners
 and the documentation site do not.
 
-It answers three questions, and an event that serves none of them is not collected:
+It answers four questions (the fourth since #10805), and an event that serves none of them is not collected:
 
 1. Do new people reach a first working chat, and where do they stop?
 2. Do they come back in later weeks?
 3. Which main features get used?
+4. Where do people get stuck in purlis's own screens?
 
 ## Who receives it
 
@@ -37,7 +38,8 @@ It answers three questions, and an event that serves none of them is not collect
 
 - **Nothing is kept or sent before the yes.** At the yes, and each time purlis starts under
   it, a milestone that may have happened unrecorded is noted on the device as passed, and is never
-  sent.
+  sent. (Since #10957 only at the yes and after a time purlis was not recording:
+  [2026-12-31](2026-12-31-a-milestone-is-told-whenever-it-first-happens.md).)
 - **It is asked once, as a choice of its own.** Someone new answers it beside the choices about
   reports. Someone who already answered those gets one Inbox Notice, and their earlier answers are
   never read as a yes to this.
@@ -74,7 +76,7 @@ setup steps and their reasons are fixed in the code, in the same one place as th
 |---|---|---|
 | Milestone | once per device | which one: first project opened, first chat started, first chat answered, first task dispatched, phone paired |
 | Setup blocked | once per device for each step | the step, and a reason from a fixed list |
-| Daily summary | once per active day | agents used (Claude Code, Codex, opencode, or *other*); for chats, tasks, browser, skills, change review, remote runners and phone, a range: 0, 1, 2–5 or 6+ |
+| Daily summary | once per active day | agents used (Claude Code, Codex, opencode, or *other*); for chats, tasks, browser, skills, change review, remote runners and phone, a range: 0, 1, 2–5 or 6+; and where the person got stuck, by [the list below](#where-a-person-gets-stuck) |
 
 - Every event also carries the ID, the event format's version, purlis's version and channel, the
   OS and its main version, computer or phone, on the team's own devices a mark that says so, and
@@ -92,6 +94,50 @@ setup steps and their reasons are fixed in the code, in the same one place as th
 - A device sends at most once a day, after a random delay. What has waited 7 days is dropped.
 - Each event asks PostHog for no person profile and no location lookup, and storing the IP address
   is turned off in the PostHog project.
+
+## Where a person gets stuck
+
+Added by #10805, for the fourth question. The daily summary says, for a screen on a fixed list, that
+the person got stuck there, in one of three ways, each as a range (1, 2–5 or 6+):
+
+| Screen | `left_unfinished` | `pressed_again` | `refused` |
+|---|---|---|---|
+| Setup: the welcome's pages and the guided steps | `setup_left_unfinished` | `setup_pressed_again` | `setup_refused` |
+| Start a chat | `start_chat_left_unfinished` | `start_chat_pressed_again` | `start_chat_refused` |
+| Dispatch a task | `dispatch_task_left_unfinished` | `dispatch_task_pressed_again` | `dispatch_task_refused` |
+| Pair a phone | `pair_phone_left_unfinished` | `pair_phone_pressed_again` | `pair_phone_refused` |
+| Change review: a branch's or a task's changes, and the question before a task's branch is merged, discarded or deleted | none | `change_review_pressed_again` | `change_review_refused` |
+| Settings | none | `settings_pressed_again` | `settings_refused` |
+
+- **Left unfinished**: a flow was opened, and closed by its way out (Cancel, Back, Not now or Esc) without
+  being finished or under way. Change review and Settings have nothing to finish, so they have no such field.
+- **Pressed again**: one button was pressed three times or more within three seconds, once for each
+  such run of presses. A double click and a held key are not it, nor is a button meant to be pressed
+  again, such as Next.
+- **Refused**: within 30 seconds of something the person did, the screen said that an input or an
+  action was refused. Once for each thing they did. What it said is not read, so a second try that
+  leaves the same refusal standing is not counted again, and a refusal that takes longer is missed.
+- **A field is there only where it happened.** A screen with none is not named.
+- **The screens and the ways are closed types** in the one crate that makes the events. A word that is
+  on neither list is dropped, and a new screen tells nothing until it is on the list and in this record.
+- **Never on the list: a screen about a vault, the sandbox or a permission.** A part of a listed screen
+  that is about one is left out, as Start a chat's sandbox choice is. So is every Settings page about
+  a vault, a sign-in, the sandbox, or what a chat, a persona or a phone may reach. Which Settings page
+  it was is never told.
+- **Never kept or sent**: what was typed, which button or item it was, any name, how many items a screen
+  held, the order, or the time. The window holds the last button pressed until the next press, to tell
+  one from another, and passes on only the screen and the way.
+- **Counted only under a standing yes**, on the device, no higher than six, and deleted with the day or
+  by a no, as the other counts are.
+- **Getting stuck makes no day active.** The [2026-12-29
+  amendment](2026-12-29-an-active-day-is-one-the-person-did-something-in.md) stands as it is, so a day
+  on which the person only got stuck sends no summary, and its counts go with it, never into a later
+  day's. *Setup blocked* covers part of that: it is an event of its own, on any day, for a sign-in, a
+  missing git, creating or getting a project, the local project, a missing agent and a chat's start
+  that were refused. It is told once per device for each of those, until the first chat is answered.
+  **What is still missed** on a day that is not active: a setup that was left unfinished, a button
+  pressed again in it, a refusal that is none of those steps or comes a second time, and all of the
+  other five screens (#11183).
 
 ## How §9's no-account rule still holds
 
@@ -120,7 +166,9 @@ setup steps and their reasons are fixed in the code, in the same one place as th
   standing yes, it notes as passed what may have happened while it was not recording, such as under
   `DO_NOT_TRACK`. It cannot always tell, and then takes it that it had. So someone who said yes on
   their first day, and reached their first answer only after opening purlis again on a later day, is
-  not counted (#10806).
+  not counted (#10806). (Replaced: since #10957 that
+  person is counted, and this is judged only after a time purlis was not recording:
+  [2026-12-31](2026-12-31-a-milestone-is-told-whenever-it-first-happens.md).)
 - **A new question needs a new event**, and so a change to this record and a release. That is the
   price of a list a person can read.
 
@@ -136,5 +184,5 @@ setup steps and their reasons are fixed in the code, in the same one place as th
   sending a short list of facts, not to taking instructions.
 - **A relay of our own.** It would be a call to a purlis server without an account, which §9
   forbids, and a service to run that sees every device's IP address.
-- **An event for every click.** It answers none of the three questions better than a daily range
+- **An event for every click.** It answers none of the four questions better than a daily range
   does, and it would show how a person's day went.

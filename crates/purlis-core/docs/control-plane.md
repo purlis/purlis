@@ -199,7 +199,8 @@ $ purlis workspace create feature-x
 
 A solo user with one repo makes a plane in a directory of its own with
 `purlis init --adopt <repo>` — the first way out of the refusal above — and works in
-`workspaces/default/<repo>/`.
+`workspaces/default/<repo>/`. That is a full copy of the repo, with no file in common with the
+folder it came from, so it takes the repo's size on disk again.
 
 **Selecting a workspace with no tree is refused**, because it would put you on the same
 files as every other workspace — the thing workspaces exist to prevent. `purlis workspace

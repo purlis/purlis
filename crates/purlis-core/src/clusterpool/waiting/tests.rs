@@ -177,7 +177,11 @@ fn a_claim_that_may_not_be_read_or_a_kubectl_that_cannot_start_ends_the_wait_at_
 #[test]
 fn a_wait_whose_reads_fail_to_its_end_says_the_last_reads_error() {
     let cluster = FakeCluster::new();
-    cluster.nth_read(1, &on_its_way("Starting", "The runner is starting."));
+    // Not counted, so the wait ends at a read that failed however slow this machine's reads are.
+    cluster.nth_read(
+        1,
+        &on_its_way("Scheduling", "The runner's pod waits for a node."),
+    );
     for at in 2..=200 {
         cluster.nth_read_fails(at, "Unable to connect to the server: i/o timeout");
     }
@@ -185,7 +189,7 @@ fn a_wait_whose_reads_fail_to_its_end_says_the_last_reads_error() {
     assert!(matches!(why, Refused::WaitRanOut(_)), "{why:?}");
     let said = why.to_string();
     assert!(said.contains("i/o timeout"), "{said}");
-    assert!(said.contains("The runner is starting"), "{said}");
+    assert!(said.contains("The runner's pod waits for a node"), "{said}");
     assert!(deleted(&cluster), "{}", cluster.calls());
 }
 
@@ -253,6 +257,29 @@ fn a_refused_runner_ends_the_wait_with_the_operators_reason() {
     assert!(began.elapsed() < Duration::from_secs(300));
     assert!(matches!(why, Refused::Other(_)), "{why:?}");
     assert!(why.to_string().contains("it differs in hostUsers"), "{why}");
+}
+
+/// **The operator's refusal is said whole** (#11092): it names every label it did not accept, past
+/// what is repeated of any other words.
+#[test]
+fn a_refusal_that_names_many_labels_is_said_whole() {
+    let names: Vec<String> = (0..8)
+        .map(|n| format!("a-long-prefix.of-a-platform.example.com/label-number-{n}"))
+        .collect();
+    let message = format!(
+        "The cluster operator vouches for no key of this claim's runner: it carries labels that \
+         are not among the labels a platform may set: {}",
+        names.join(", ")
+    );
+    assert!(message.len() > super::MOST_REPEATED);
+    let cluster = FakeCluster::new();
+    let refused = serde_json::json!({"status": {"conditions": [
+        {"type": "KeyPublished", "status": "False", "reason": "NotVouched", "message": message},
+    ]}});
+    cluster.write("claim.json", &refused.to_string());
+    let why = waited(&cluster, &waits(Duration::ZERO)).unwrap_err();
+    assert!(matches!(why, Refused::Other(_)), "{why:?}");
+    assert!(why.to_string().contains(&message), "{why}");
 }
 
 /// **Only time the operator was read to refuse it counts as a refusal's**: not that of reads that

@@ -320,8 +320,148 @@ fn a_record_that_does_not_read_on_the_way_up_leaves_a_waiting_task_undecided() {
     std::fs::create_dir(&unopenable).unwrap();
     assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
     std::fs::remove_dir(&unopenable).unwrap();
-    // One that names nobody on the way up is no doubt about it.
+    // One cut short before it names the chat it was worked by may be of a chat on the way up.
     std::fs::write(&unopenable, "{ \"torn").unwrap();
+    assert_eq!(waited_for(&root, 2, &[]), WaitsFor::NotKnown);
+    // One that names another chat there is no doubt about it.
+    std::fs::write(&unopenable, worked_elsewhere()).unwrap();
     assert_eq!(nobody_and_told(waited_for(&root, 2, &[])), Some(None));
     assert_eq!(waited_for(&root, 9, &[]), WaitsFor::NotKnown, "no record");
+}
+
+/// A record cut short after it says it was worked by a chat of no path here.
+fn worked_elsewhere() -> String {
+    format!("{{\"v\":1,\"worker\":{{\"id\":\"{}\"}},\"task\":", id(77))
+}
+
+/// #11212: a file that names only the chat that merges, cut short before the chat it was worked by,
+/// holds a merge of that chat's own task and a push to its branch, and is said as a record that does
+/// not read.
+#[test]
+fn a_record_cut_short_naming_only_the_chat_that_merges_holds_its_merge_at_every_distance() {
+    let (_d, root) = an_ended_path(2);
+    let _key = WithTheKey::at(&root);
+    let file = dir(&root).join(format!("{}.json", mint()));
+    let takes_up = || lineage_allows(&root, &id(0), &id(1), "task/work-1");
+    std::fs::write(&file, worked_elsewhere()).unwrap();
+    for worker in [1, 2] {
+        assert_eq!(from_the_top(&root, worker), Link::Task(TaskOn::Ended));
+    }
+    assert!(takes_up());
+
+    let cut = format!(
+        "{{\"v\":1,\"mode\":\"handoff\",\"asker\":{{\"id\":\"{}\"}},",
+        id(0)
+    );
+    std::fs::write(&file, cut).unwrap();
+    for worker in [1, 2] {
+        let link = from_the_top(&root, worker);
+        assert!(matches!(link, Link::Unread { .. }), "{worker}: {link:?}");
+    }
+    assert!(!takes_up());
+    assert!(!lineage_of(&root, &id(0), 1).started_by_no_dispatch());
+}
+
+/// How chat 0 stands to chat `worker` on the branch purlis cut for it, with the project's
+/// `[merge_lineage]` in force.
+fn from_the_top(root: &Path, worker: usize) -> Link {
+    link_on(root, &id(0), &id(worker), &format!("task/work-{worker}"))
+}
+
+/// The committed key, accepted and the gate lifted for the test, in the project at `root`.
+struct WithTheKey {
+    _lifted: crate::enforcement::MergeLineageLifted,
+}
+
+impl WithTheKey {
+    fn at(root: &Path) -> Self {
+        let _lifted = crate::enforcement::lift_merge_lineage_gate();
+        let key = "[merge_lineage]\nreach = \"any\"\n";
+        std::fs::write(root.join(crate::plane::MANIFEST), key).unwrap();
+        crate::enforcement::merge_lineage_accepted_on_this_thread(Some(root));
+        assert!(crate::enforcement::merge_lineage_in_force(root));
+        Self { _lifted }
+    }
+}
+
+impl Drop for WithTheKey {
+    fn drop(&mut self) {
+        crate::enforcement::merge_lineage_accepted_on_this_thread(None);
+    }
+}
+
+/// R-043: with the key a merge reaches [`ABOVE_MAX_HOPS`] steps and not one more, of a task that
+/// runs or has ended. A push reaches what it did.
+#[test]
+fn with_the_key_a_merge_reaches_eight_steps_below_and_a_push_none_of_them() {
+    for (ended, on) in [(false, TaskOn::Running), (true, TaskOn::Ended)] {
+        let (_d, root) = if ended { an_ended_path(9) } else { a_path(9) };
+        let without = from_the_top(&root, 8);
+        assert!(
+            matches!(
+                &without,
+                Link::MoreThanOneStep {
+                    the_key_alone: true,
+                    ..
+                }
+            ),
+            "{without:?}"
+        );
+        let _key = WithTheKey::at(&root);
+        for worker in 1..=8 {
+            assert_eq!(from_the_top(&root, worker), Link::Task(on), "{worker}");
+        }
+        assert!(!matches!(from_the_top(&root, 9), Link::Task(_)), "nine");
+        for worker in 2..=8 {
+            let cut = format!("task/work-{worker}");
+            assert_eq!(task_on(&root, &id(0), &id(worker), &cut), None);
+            assert!(!lineage_allows(&root, &id(0), &id(worker), &cut));
+        }
+    }
+}
+
+/// R-256: whose the head is comes first, then the branch, then whether lineage is allowed.
+#[test]
+fn a_head_further_below_is_told_the_first_thing_that_is_wrong_with_it() {
+    let deny = |root: &Path| {
+        let text = "[policy]\nlineage = \"deny\"\n[merge_lineage]\nreach = \"any\"\n";
+        std::fs::write(root.join(crate::plane::MANIFEST), text).unwrap();
+    };
+    let (_d, root) = a_path(3);
+    let _key = WithTheKey::at(&root);
+    assert_eq!(from_the_top(&root, 3), Link::Task(TaskOn::Running));
+    deny(&root);
+    assert_eq!(from_the_top(&root, 3), Link::Denied);
+    let other = link_on(&root, &id(0), &id(3), "task/other");
+    assert_eq!(other, Link::NotCut, "the branch before the denial");
+    let below = link_on(&root, &id(3), &id(0), "task/work-0");
+    assert!(
+        !matches!(below, Link::Denied | Link::NotCut),
+        "whose it is before both: {below:?}"
+    );
+}
+
+/// R-044: the branch the task found there is not one purlis cut for it.
+#[test]
+fn a_branch_that_was_there_before_the_task_is_not_cut_for_it_beyond_one_step() {
+    let (_d, root) = a_path(2);
+    let _key = WithTheKey::at(&root);
+    changed(&root, 2, |record| {
+        record.place.worktree.as_mut().unwrap().there_before = true;
+    });
+    assert_eq!(from_the_top(&root, 2), Link::NotCut);
+    let near = link_on(&root, &id(1), &id(2), "task/work-2");
+    assert_eq!(near, Link::Task(TaskOn::Running), "one step below");
+}
+
+/// R-045: a record on the way that does not read is said, wherever on the way it is.
+#[test]
+fn a_record_on_the_way_that_does_not_read_is_said_as_that() {
+    for worker in 1..=3 {
+        let (_d, root) = a_path(3);
+        let _key = WithTheKey::at(&root);
+        torn(&root, worker);
+        let link = from_the_top(&root, 3);
+        assert!(matches!(link, Link::Unread { .. }), "{worker}: {link:?}");
+    }
 }

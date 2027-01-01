@@ -3,6 +3,7 @@
 
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef } from "react";
 import { QueueRead } from "./QueueRead";
+import { PromptedRead } from "./AsksRead";
 import { closestCenter, DndContext } from "@dnd-kit/core";
 import { horizontalListSortingStrategy, SortableContext } from "@dnd-kit/sortable";
 import {
@@ -373,7 +374,13 @@ export function ChatStrip({
                             of its tasks (#5341): their counts and their menu are on the chat's
                             pane head. Beside the tab's button: a button holds no button. */}
                       <QueueRead>
-                        {(queue) => <TabNeeds needs={hiddenIn(queue, id)} onShow={showFromChip} />}
+                        {(queue) => (
+                          <PromptedRead queue={queue}>
+                            {(waiting) => (
+                              <TabNeeds needs={hiddenIn(waiting, id)} onShow={showFromChip} />
+                            )}
+                          </PromptedRead>
+                        )}
                       </QueueRead>
                       {/* **No skill run and no browsers on a tab** (#5524): a tab says which
                             chat this is and whether it needs you (#5339). What its chat uses now
@@ -443,31 +450,35 @@ export function ChatStrip({
           {(notShowing) => (
             <QueueRead>
               {(queue) => (
-                <ShowMore
-                  noun="tab"
-                  hidden={notShowing.map((id) => ({
-                    key: String(id),
-                    offer: by(`tab.select:${id}`),
-                    needs: waitingOn(queue, id),
-                    children: (
-                      <TabMarks
-                        tabs={tabs}
-                        id={id}
-                        face={faceAt(id)}
-                        personaOf={personaOf}
-                        factsOf={factsOf}
-                        updates={planeUpdates}
-                        shells={shells}
-                        wrapping={wrapping}
-                        stopping={stopping}
-                        task={taskNameOf(id)}
-                        taskOf={taskTabOf(id)}
-                        needs={hiddenIn(queue, id).map((chat) => chat.name)}
-                      />
-                    ),
-                  }))}
-                  onPress={press}
-                />
+                <PromptedRead queue={queue}>
+                  {(prompted) => (
+                    <ShowMore
+                      noun="tab"
+                      hidden={notShowing.map((id) => ({
+                        key: String(id),
+                        offer: by(`tab.select:${id}`),
+                        needs: waitingOn(queue, id),
+                        children: (
+                          <TabMarks
+                            tabs={tabs}
+                            id={id}
+                            face={faceAt(id)}
+                            personaOf={personaOf}
+                            factsOf={factsOf}
+                            updates={planeUpdates}
+                            shells={shells}
+                            wrapping={wrapping}
+                            stopping={stopping}
+                            task={taskNameOf(id)}
+                            taskOf={taskTabOf(id)}
+                            needs={hiddenIn(prompted, id).map((chat) => chat.name)}
+                          />
+                        ),
+                      }))}
+                      onPress={press}
+                    />
+                  )}
+                </PromptedRead>
               )}
             </QueueRead>
           )}

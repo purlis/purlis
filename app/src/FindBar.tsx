@@ -158,6 +158,7 @@ export function FindBar({
         size="sm"
         variant="ghost"
         aria-label="Previous match"
+        repeats
         onPress={previous}
         icon={<ChevronUp size={14} aria-hidden />}
       />
@@ -165,6 +166,7 @@ export function FindBar({
         size="sm"
         variant="ghost"
         aria-label="Next match"
+        repeats
         onPress={next}
         icon={<ChevronDown size={14} aria-hidden />}
       />

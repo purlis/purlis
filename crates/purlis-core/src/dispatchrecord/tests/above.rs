@@ -222,9 +222,43 @@ fn a_record_that_does_not_read_puts_nobody_above_the_chats_it_names() {
     };
     assert!(!naming(format!("{{\"worker\":{{\"id\":\"{}", id(1))));
     assert!(!naming(format!("{{\"worker\":{{\"id\":\"{}", id(2))));
-    // One that names no chat below the top one is no record of the path.
-    assert!(naming("{\"v\":".to_owned()));
-    assert!(naming(format!("{{\"asker\":{{\"id\":\"{}", id(0))));
+}
+
+/// #11212: a file cut short before it names the chat it was worked by may be a second record of any
+/// chat on the path, whoever else it names, at one step as at more.
+#[test]
+fn a_record_cut_short_before_the_chat_it_was_worked_by_puts_nobody_above_anybody() {
+    let (_d, root) = a_path(2);
+    let mut records = list(&root);
+    // Chat 0's second dispatch of the last chat, as a handoff: read whole, it rules the merge out.
+    let mut second = of(&mut records, 2).clone();
+    second.mode = Mode::Handoff;
+    second.asker.chat.id = Some(id(0));
+    let whole = serde_json::to_string_pretty(&second).unwrap();
+    let worker = whole.find("\"worker\"").unwrap();
+    let named = whole.find(&id(2)).unwrap();
+    for (last, hops) in [(1, 1), (2, ABOVE_MAX_HOPS)] {
+        let beside = |text: &str| {
+            let unread = [("01K6T0RN000000000000000000".to_owned(), text.to_owned())];
+            above(&records, &unread, &id(0), &id(last), hops)
+        };
+        for end in [0, 1, worker, worker + 12, named] {
+            assert!(!whole[..end].contains(&id(last)));
+            assert!(!beside(&whole[..end]), "{last} below, cut at {end}");
+        }
+        assert!(!beside("not a record"), "{last} below");
+        assert!(!beside("{\"worker\":{\"name\":\"a chat\"}}"), "no id");
+        let other = format!("{{\"worker\":{{\"id\":\"{}\"}},", id(7));
+        assert!(beside(&other), "{last} below");
+        assert!(!beside(&format!("{other}\"worker\":{{")), "said twice");
+        // The same chat, its id written with an escape.
+        let escaped = format!("\\u0030{}", &id(last)[1..]);
+        assert!(!beside(&other.replace(&id(7), &escaped)), "{last} below");
+        // One that says it was worked by a chat that is not on the path is no record of it.
+        let elsewhere = whole.replace(&id(2), &id(7));
+        let after = elsewhere.find("\"place\"").unwrap();
+        assert!(beside(&elsewhere[..after]), "{last} below");
+    }
 }
 
 /// The two reaches (R-004): one step without the widening key, `ABOVE_MAX_HOPS` with it.

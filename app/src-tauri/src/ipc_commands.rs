@@ -124,6 +124,7 @@ macro_rules! app_commands {
                 usagedata::usage_data,
                 usagedata::answer_usage_data,
                 usagedata::changes_looked_at,
+                usagedata::got_stuck,
                 detailedlog::detailed_remote_log,
                 detailedlog::set_detailed_remote_log,
                 typingtimed::time_typing,
@@ -245,6 +246,7 @@ macro_rules! app_commands {
                 reconnecting::chats_reconnecting,
                 reconnecting::runner_links_down,
                 reconnecting::runner_link_now,
+                homefacts::home_waits,
                 freshkept::fresh_runners_kept,
                 freshkept::fetch_fresh_runner_again,
                 freshkept::discard_fresh_runner,
@@ -802,6 +804,8 @@ macro_rules! app_commands {
                 dockerpools::forget_docker_pool,
                 dockerpools::docker_pool_link,
                 dockerpools::pools_pin_changed,
+                dockerpools::pools_no_room,
+                dockerpools::pools_disk,
                 dockerpools::pools_sign_in_again,
                 dockerpools::docker_pools_removed,
                 dockerpools::docker_pool_make_again,
@@ -818,6 +822,8 @@ macro_rules! app_commands {
                 clusterpools::add_cluster_pool,
                 clusterpools::set_cluster_pool_context,
                 clusterpools::check_cluster_pool_network,
+                clusterpools::sign_in_program,
+                clusterpools::sign_in_program_confirm,
                 clusterpools::set_cluster_pool_owned,
                 dockerpools::set_remote_pool_owned,
                 dockerpools::set_pool_warms_on_open,
@@ -1026,6 +1032,9 @@ macro_rules! app_commands {
             vault_values: [
                 vaults::vault_secret_reveal,
                 vaults::vault_secret_copy,
+                // One value of a kubeconfig's sign-in program, on the person's press of Show: it
+                // may be a credential (ADR 0052 amended 2026-12-31).
+                clusterpools::sign_in_program_value,
                 // A vault's sign-in, given and used (#1527, ADR 0052 amended 2026-10-09): they
                 // take a credential from the window, or use one it gave.
                 vaults::vault_setup_accounts,

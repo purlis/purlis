@@ -125,6 +125,53 @@ describe("the Notice about Usage data", () => {
     expect(core.answers).toEqual([]);
   });
 
+  describe("where a no could not be kept and the yes still stands", () => {
+    /** A no given in Settings, over a yes that sends, which the core could not keep. */
+    async function noNotKept(usage = standing("yes")) {
+      const core = await launch({ usage, fails: "the disk is full" });
+      expect(notice()).not.toBeInTheDocument();
+      await act(() => answerUsageData(false));
+      return core;
+    }
+
+    it("says that sending goes on, never that it stopped", async () => {
+      await noNotKept();
+
+      expect(notice()).toHaveTextContent(
+        "the disk is full. Usage data is still on, and purlis goes on sending it until a Don't send is kept.",
+      );
+      expect(notice()).not.toHaveTextContent("Nothing is sent");
+    });
+
+    it("stands through a later reading, until the no is kept", async () => {
+      const core = await noNotKept();
+      fireEvent.focus(window);
+      await settle();
+      expect(notice()).toBeInTheDocument();
+
+      core.fails = undefined;
+      await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+      await waitFor(() => expect(core.answers).toEqual([false]));
+      expect(await screen.findByRole("status")).toHaveAccessibleName("Usage data is off");
+    });
+
+    it("goes once the yes it was about is no longer the one that stands", async () => {
+      const core = await noNotKept();
+      core.usage = standing("yes", false, { id: "a newer one" });
+
+      fireEvent.focus(window);
+
+      await waitFor(() => expect(notice()).not.toBeInTheDocument());
+      expect(core.answers).toEqual([]);
+    });
+
+    it("asks nothing while DO_NOT_TRACK is set, since nothing is sent", async () => {
+      await noNotKept(standing("do_not_track"));
+      expect(notice()).not.toBeInTheDocument();
+    });
+  });
+
   it("goes once another window was answered, so its Dismiss never undoes that yes", async () => {
     const core = await launch();
     core.usage = standing("yes");

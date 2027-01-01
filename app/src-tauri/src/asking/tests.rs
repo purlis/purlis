@@ -1639,6 +1639,7 @@ fn a_held_merge(session: u32) -> purlis_core::mergehold::Waits {
         performing: None,
         first_gaps: String::new(),
         unaccepted: false,
+        key_only: false,
         asking: purlis_core::mergehold::Asking::default(),
         recorded: purlis_core::mergehold::Recorded::default(),
         names: std::collections::BTreeMap::new(),
@@ -1705,6 +1706,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 ruleset: RulesetShown::Protects,
                 ruleset_why: None,
                 lock_changed: false,
+                lock_late: false,
                 look: LookShown::NotViewed,
                 approved_by: None,
                 since_viewed: None,
@@ -1713,6 +1715,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                     .facts
                     .digest(purlis_core::mergehold::LandAs::Merge),
                 unaccepted: false,
+                key_only: false,
                 reason: None,
                 owner: None,
                 pushes_unread: None,

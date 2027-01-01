@@ -10,7 +10,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::super::grant::Grants;
-use super::super::{At, Decided, Form, Level, Machine, Words, claude, decide};
+use super::super::{
+    Access, At, Class, Decided, Denial, Form, Level, Machine, Reach, Words, claude, decide,
+};
 use super::{armed_with, compiled_at, glob_regex, holds, listed, machine, ruled, settings_in};
 use crate::harness::Harness;
 use crate::hoststart::read_here_in;
@@ -108,6 +110,46 @@ fn every_other_name_of_the_spool_is_refused_under_every_spelling_of_its_path() {
         written.to_uppercase(),
     ] {
         only_its_own_is_open(&after, &read_here_in(Path::new(&spelling)));
+    }
+}
+
+/// A path denied inside the chat's own folder stays denied to its Edit tool, with what is below it, in
+/// whichever case the denial spells it: its rule was left out for the whole spool's, which the folder
+/// takes out (#11065). The rest of the folder opens.
+#[test]
+fn a_path_denied_inside_the_chats_own_folder_stays_denied_to_its_edit_tool() {
+    let root = tempfile::tempdir().expect("a project");
+    let home = machine().home.expect("a home");
+    let spool = read_here_in(&home.join("Library/Application Support"));
+    let own = spool.join(PROJECT).join(OWN);
+    let capitals = PathBuf::from(own.join("shouted").display().to_string().to_uppercase());
+    let mut compiled = compiled_at(root.path(), None, &Grants::default());
+    for path in [own.join("held"), capitals] {
+        compiled.denied.paths.push(Denial {
+            class: Class::LaterCode,
+            path,
+            access: Access::Write,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        });
+    }
+    let before = claude::settings(&compiled).expect("compiles");
+    let after = before.spooling_reads_here(Some(&own));
+    for (settings, opens) in [(&before, false), (&after, true)] {
+        let read: Vec<_> = ruled(settings, "Edit")
+            .iter()
+            .map(|glob| glob_regex(glob))
+            .collect();
+        for held in ["held", "held/below", "shouted", "shouted/below"] {
+            assert!(
+                holds(&read, &own.join(held)),
+                "{held} is open, with a folder of its own: {opens}"
+            );
+        }
+        for free in ["held-beside", "00000000000000000001.json"] {
+            assert_eq!(!holds(&read, &own.join(free)), opens, "{free}");
+        }
     }
 }
 

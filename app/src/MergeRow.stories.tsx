@@ -42,7 +42,9 @@ const facts = (ruleset: RulesetShown, shown: Partial<MergeShown> = {}): MergeSho
   ruleset,
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
+  key_only: false,
   reason: null,
   owner: null,
   pushes_unread: null,
@@ -269,6 +271,23 @@ export const ARequiredCheckNotKnown: Story = {
   },
 };
 
+/** **The forge did not give the repo's lock in time** (#11125): Merge is offered, and the row says it
+ *  may not go through yet. */
+export const TheForgeIsSlow: Story = {
+  args: {
+    ruleset: "unknown",
+    shown: { by_required: true, ruleset_why: "the forge did not say in time", lock_late: true },
+  },
+  play: async ({ canvasElement }) => {
+    const row = rowOf(canvasElement);
+    await expect(row).toHaveTextContent(
+      "the forge did not say in time. Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+    );
+    await answersOf(row);
+    await expect(within(row).getByRole("button", { name: "Merge" })).toBeVisible();
+  },
+};
+
 /** The rule that held it, first, and a chat's ready vouch for the head (#10656). */
 export const VouchedReady: Story = {
   args: {
@@ -280,6 +299,25 @@ export const VouchedReady: Story = {
     },
   },
   play: says("Vouched ready by `Verify request 12`."),
+};
+
+/** Held only because the project's `[merge_lineage]` waits for its Accept: the rule that held it
+ *  comes first, and the row says what is missing (R-241). */
+export const OnlyTheAcceptForMergeLineageIsMissing: Story = {
+  args: {
+    ruleset: "protects",
+    shown: {
+      key_only: true,
+      reason:
+        "Held whatever `guards.merge` says: this chat is above `Fix the parser`, but more than one step.",
+      pushed_here: false,
+      owner: "`Fix the parser`",
+      vouch: { said: "ready", chat: "`Verify request 12`" },
+    },
+  },
+  play: says(
+    "The project's settings allow it, but the Accept for `[merge_lineage]` is still waiting in Settings.",
+  ),
 };
 
 /** A chat said not ready of the head (#10656). */

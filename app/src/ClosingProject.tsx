@@ -64,6 +64,7 @@ export function ClosingProject({
           Nothing of the project on disk goes.
         </p>
       }
+      alsoDescribedBy={[waiting > 0 && "closing-project-waiting"]}
       main={{
         children: chats.length > 0 ? `Close and end ${count}` : "Close project",
         // `danger` only where a chat may end (D-1719-3): closing a project with nothing open
@@ -72,7 +73,11 @@ export function ClosingProject({
         onPress: onClose,
       }}
     >
-      {waiting > 0 && <p className="honest">{WAITING_SAYS(waiting)}</p>}
+      {waiting > 0 && (
+        <p className="honest" id="closing-project-waiting">
+          {WAITING_SAYS(waiting)}
+        </p>
+      )}
       {/* The quit warning's rows, so the two cannot drift apart. */}
       {chats.length > 0 && <EndingList chats={chats} />}
     </AlertDialog>

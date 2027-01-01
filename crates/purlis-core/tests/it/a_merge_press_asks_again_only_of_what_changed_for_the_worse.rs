@@ -341,7 +341,8 @@ fn a_fact_the_press_could_not_read_performs_nothing_and_keeps_the_yes() {
             (
                 Err(NotMerged::Unread {
                     what,
-                    act: LandAs::Merge
+                    act: LandAs::Merge,
+                    why: (what == Unread::Lock).then(|| LATE.to_owned()),
                 }),
                 0
             )
@@ -380,6 +381,7 @@ fn a_fact_a_press_could_not_read_stays_unread_until_a_read_gives_it() {
         Err(NotMerged::Unread {
             what: Unread::Lock,
             act: LandAs::Merge,
+            why: Some(LATE.to_owned()),
         }),
         0,
     );
@@ -405,6 +407,72 @@ fn a_fact_a_press_could_not_read_stays_unread_until_a_read_gives_it() {
     assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1));
 }
 
+/// #11165: the row said purlis could not tell whether the base is protected, and the press's own read
+/// of the lock failed too, though the required checks read and passed. The press performs nothing,
+/// in the forge's own words for it, and the yes stands; a read that answers lets one press act. A
+/// lock the forge refuses for good is no such read: the row said so, and the press acts.
+#[test]
+fn a_press_whose_lock_read_failed_performs_nothing_though_the_row_never_showed_the_lock() {
+    purlis_core::unsteered!();
+    let with = |ruleset: &Ruleset, read_at| Facts {
+        ruleset: ruleset.clone(),
+        gaps: String::new(),
+        read_at,
+        ..shown()
+    };
+    let late = Ruleset::Unknown(LATE.to_owned());
+    let failed = Ruleset::NotYet("HTTP 502".to_owned());
+    let refused = Ruleset::Unknown("the sign-in may not read it".to_owned());
+    for (was, now, says) in [
+        (&failed, &failed, "HTTP 502"),
+        (&late, &failed, "HTTP 502"),
+        (&failed, &late, "HTTP 502"),
+        (&late, &late, LATE),
+        (&refused, &failed, "HTTP 502"),
+    ] {
+        let holds = asked_of(&with(was, 1_000));
+        let question = holds.every()[0].asking.question;
+        holds
+            .refresh(4, &key(), key(), with(now, 1_060), Reread::Presses)
+            .expect("the press's own read");
+
+        let (pressed, merged) = press(&holds, Seen::Unknown);
+        assert_eq!(merged, 0, "{was:?}, then {now:?}: nothing is merged");
+        let why = pressed.expect_err("nothing was done");
+        assert!(
+            matches!(
+                why,
+                NotMerged::Unread {
+                    what: Unread::Lock,
+                    ..
+                }
+            ),
+            "{why:?}"
+        );
+        let said = why.to_string();
+        assert!(said.contains(says), "{was:?}, then {now:?}: {said}");
+        assert!(said.contains("Your answer still stands"), "{said}");
+        let ask = holds.every().remove(0);
+        assert!(ask.asked, "the yes stands");
+        assert_eq!(ask.asking.question, question, "the same question");
+
+        let given = Facts {
+            read_at: 1_120,
+            ..shown()
+        };
+        holds
+            .refresh(4, &key(), key(), given, Reread::Presses)
+            .expect("the same press again");
+        assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1));
+    }
+
+    let holds = asked_of(&with(&refused, 1_000));
+    holds
+        .refresh(4, &key(), key(), with(&refused, 1_060), Reread::Presses)
+        .expect("the press's own read");
+    assert_eq!(press(&holds, Seen::Unknown), (Ok(()), 1), "as the row said");
+}
+
 /// Which checks the base requires is not known: no press is offered or performed, in words that
 /// say purlis asks again itself, and the watch's read that gives them brings the press back with
 /// the person's yes as it stood.
@@ -416,13 +484,16 @@ fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
         read_at,
         ..shown()
     };
-    let refused = (Err(NotMerged::RequiredUnread { act: LandAs::Merge }), 0);
+    let refused = |stands| {
+        let act = LandAs::Merge;
+        (Err(NotMerged::RequiredUnread { act, stands }), 0)
+    };
     let holds = asked_of(&shown());
     holds
         .refresh(4, &key(), key(), unread(1_060), Reread::Presses)
         .unwrap();
     assert!(holds.every()[0].required_unread());
-    assert_eq!(press(&holds, Seen::Protects), refused);
+    assert_eq!(press(&holds, Seen::Protects), refused(true));
 
     let given = Facts {
         read_at: 1_090,
@@ -440,12 +511,14 @@ fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
         .refresh(4, &key(), key(), unread(1_060), Reread::AsksOnceMore)
         .unwrap();
     assert!(!holds.every()[0].asked);
-    assert_eq!(press(&holds, Seen::Protects), refused);
-    let said = NotMerged::RequiredUnread {
-        act: LandAs::Enqueue,
+    assert_eq!(press(&holds, Seen::Protects), refused(false));
+    // #11125: a yes that stands is said, and only then.
+    for stands in [true, false] {
+        let act = LandAs::Enqueue;
+        let said = NotMerged::RequiredUnread { act, stands }.to_string();
+        assert!(said.contains("asks the forge again by itself"), "{said}");
+        assert_eq!(said.contains("Your answer still stands"), stands, "{said}");
     }
-    .to_string();
-    assert!(said.contains("asks the forge again by itself"), "{said}");
 }
 
 /// Which checks the base requires can't be read as things stand: no press is offered or performed,

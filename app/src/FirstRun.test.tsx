@@ -8,6 +8,7 @@ import { cleanup, render as renderBare, screen, waitFor, within } from "@testing
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
+import { questionSettles } from "./approvePlane.testkit";
 import { type Interrupts, countInterrupts, withinTheBudget } from "./interruptBudget";
 import { findStripNamed, stripNamed } from "./test-strips";
 import { findResult, theResult } from "./actionResult.testkit";
@@ -375,6 +376,7 @@ describe("the first run", () => {
     const question = await screen.findByRole("group", { name: "Which forge are its repos on?" });
     await person.click(within(question).getByRole("button", { name: "GitHub" }));
     const asking = await screen.findByRole("dialog", { name: "Open this project?" });
+    await questionSettles();
     await person.click(within(asking).getByRole("button", { name: "Open project" }));
     const picker = await screen.findByRole("dialog", { name: "Start a chat" });
     await person.click(within(picker).getByRole("button", { name: "Start chat" }));
@@ -514,6 +516,7 @@ describe("the first run", () => {
 
     const person = await openRepoByPath(REPO);
     const asking = await screen.findByRole("dialog", { name: "Open this project?" });
+    await questionSettles();
     await person.click(within(asking).getByRole("button", { name: "Open project" }));
 
     const picker = await screen.findByRole("dialog", { name: "Start a chat" });
@@ -717,6 +720,7 @@ describe("the first run", () => {
     const person = userEvent.setup();
     await person.click(await screen.findByRole("button", { name: "Sign in to GitHub" }));
     const asking = await screen.findByRole("dialog", { name: "Open this project?" });
+    await questionSettles();
     await person.click(within(asking).getByRole("button", { name: "Open project" }));
     await vi.waitFor(() => expect(calls("send_input")).toHaveLength(1));
     expect(calls("send_input")[0].args).toMatchObject({ plane: LOCAL, text: "gh auth login\n" });

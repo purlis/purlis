@@ -5,7 +5,10 @@ operator agreed the decisions in it on 2026-12-26. This text is accepted when th
 adds it is merged. Nothing here is built yet.
 
 - The decisions, and what was rejected:
-  [ADR 0143](adr/0143-a-home-can-run-on-a-server.md).
+  [ADR 0143](adr/0143-a-home-can-run-on-a-server.md), and
+  [its amendment of 2027-01-01](adr/0143/2027-01-01-how-the-seal-is-opened-and-what-stays-outside-it.md)
+  on the seal.
+- How a server home is sealed and unlocked: [the design note](server-home-seal.md).
 - What a phone may decide:
   [ADR 0134, amended 2026-12-26](adr/0134/2026-12-26-what-each-phone-preset-may-decide.md).
 - The words **server home**, **locked home**, **unlock**, **recovery code**, **full device**,
@@ -62,10 +65,17 @@ types at the pane to clear a *not known*, so the home follows the keys itself.
   host knows that something is there
   ([ADR 0139, as amended](adr/0139/2026-12-30-the-window-asks-its-session-host-whether-a-prompt-is-empty.md)).
 - **Which restarts it outlives:** the host's value stays when a window crashes or its link ends while
-  the chats run on. It does not stay when purlis quits, which ends every chat, nor when the session
-  host itself restarts: a chat the next host takes back is *not known* for the rest of its run.
-- **Planned:** the home keeps the value across its own restart. The change that writes it to disk
-  gives it a tier line in [`plane-format.md`](plane-format.md) first.
+  the chats run on, and when systemd starts the same version of the session host again. An update is no
+  such restart: the new version takes over none of the chats. The value does not stay when purlis quits,
+  which ends every chat, nor when the host crashes: a chat the next host takes back is then *not
+  known* for the rest of its run.
+- **Built: the home keeps the value across its own restart**, on Linux under systemd. As it stops it
+  takes no more keys and writes *empty* or *holds something* into the memory systemd holds for each
+  chat, and into no file. The next host uses it once
+  ([ADR 0139, as amended](adr/0139/2026-12-30-a-prompt-is-known-over-the-homes-own-restart.md)).
+- **With no window**, a message is typed only where the host knows the prompt to be empty and the chat
+  is at rest. The home never types to clear a prompt. The way out of *not known* is to end the chat and
+  start it again on its conversation.
 
 ## How a client reaches it
 
@@ -125,14 +135,19 @@ A server home starts **locked**.
 
 | | Locked | Unlocked |
 |---|---|---|
-| What it answers | *locked*, and an unlock | everything, by each device's rights |
+| What it answers | *locked*, and what an unlock needs, the server's proof included | everything, by each device's rights |
 | Secret stores and the device list | sealed | open to the home |
 | Harness and forge sign-ins | not used | used |
 | Chats | none starts | those that were open come back |
 
 - **Who unlocks it:** any full device, or a phone at Standard or Full, with Face ID.
+- **A device can tell the real server before it sends the seal's key.** The proof comes from outside
+  the disk: a key in a TPM or a Secure Enclave, or a pin the person confirms on a device. The
+  recovery code needs none, since it is typed in a shell on the server.
 - **What a phone sees at a locked home:** at Read and answer, only *locked*. At Standard or Full, an
   unlock with Face ID and nothing else.
+- **A phone does not unlock an older home**, one that is behind what the phone remembers, as after a
+  restore. A full device or the recovery code does.
 - **A frozen phone can't unlock.** Freezing takes its right to unlock, and unfreezing gives it back.
   A phone past its daily cap can.
 - **A locked home sends no notice.** The devices it would tell are in the sealed list. The window and
@@ -146,20 +161,29 @@ A server home starts **locked**.
   - It is typed at `purlis home unlock`, in a shell on the server. The command reads it from the
     terminal unseen, and never as an argument.
 - **So one lost device never locks the person out.** Setup is done only once the code exists.
+- **Every store that holds a secret is sealed**, a harness's sign-in files and a plain-file vault
+  included. [The table](server-home-seal.md#every-store-that-holds-a-secret) names each one. The
+  home's link key stays outside.
 - **What stays outside the seal** is only what a link and an unlock need:
   - the home's link key, and the route's setting, so it can listen;
   - for each paired device, its public link and device keys (ADR 0136 §6), so it can be told
     *locked*;
   - for each device that may unlock, a public key made for that, and the seal's key wrapped to it;
-  - the seal's key wrapped to the recovery code.
+  - the seal's key wrapped to the recovery code;
+  - the seal's id, the generation and the format's version;
+  - the signatures, and the handovers from each generation's signing key to the next;
+  - for each change a device ordered, that device's public device key.
 
-  These hold no name and no preset, and grant nothing else.
+  These hold no name, preset or freeze, and grant nothing else.
 - **A phone's unlocking key is one of its own**, in the Secure Enclave, usable only with Face ID. The
   approval key of #10616 signs and can't open anything. A changed face ends both. Pairing again gives
   the home a new key to wrap to, so it is done while the home is unlocked.
 - **Removing or freezing a device, or taking its right to unlock, changes the seal's key.** The home
   wraps the new one to the devices left, by their public keys, so none has to be there. A copy kept
   from before opens nothing on the server.
+- **The seal's key changes in the first step** of a freeze or a removal. The browsers' kept logins,
+  which can be large, are written again under a new key of their own in the second, and the answer
+  says which step is done.
 - **A restart, a crash or an update of the daemon does not lock it** where its chats are kept too.
   systemd holds the seal's key with the chats' terminals, in memory. A reboot or a stopped service
   locks it. So does a home that keeps crashing: when systemd gives up on it, it drops both, and the
@@ -213,14 +237,17 @@ over. Streaming a browser to a phone comes later.
 - **A backup holds** the list of projects, chat history, asks, settings, the secrets, the device list
   and the home's link key. The last three are in it only sealed.
 - **Outside the seal it carries** the seal's key wrapped to each full device and to the recovery
-  code, with those devices' public unlocking keys. It has no phone's copy. What opens a backup is a
-  full device or the code, and nothing in the file.
+  code, with those devices' public unlocking keys, and the seal's id, generation, format's version,
+  signatures and handovers, each handover with the public device key of the device that ordered the
+  change, where one did. It has no phone's copy. What opens a backup is a full device or the code,
+  and nothing in the file.
 - **A restored home starts locked**, and has no link key until it is unlocked. So its first unlock is
   by a full device over SSH, in a restore the person started there, or by the recovery code.
 - **The person then confirms the device list.** Until they do, only the device that unlocked it is
-  let in, or the shell where the code was typed. A device removed after the backup was made is in
-  the list again, and this is where it is left out. The seal's key changes then, and the phones that
-  stay reach the home without pairing.
+  let in, or the shell where the code was typed. Where a home that unlocked itself turns out to be
+  older than a full device remembers, the full device on which the person answered is let in, and no
+  other. A device removed after the backup was made is in the list again, and this is where it is
+  left out. The seal's key changes then, and the phones that stay reach the home without pairing.
 - **A removal doesn't reach a backup made before it.** The removed device's copy still opens that
   file. Removing a device says so, and names the backups to delete that the home knows of.
 - **A restore replaces the old home.** The person stops the old server first: two running copies

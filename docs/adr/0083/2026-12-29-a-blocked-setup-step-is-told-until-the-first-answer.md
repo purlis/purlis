@@ -14,4 +14,4 @@ mistyped clone among them, and would make them look new.
 - **The cost** is the one the 2026-12-27 amendment already takes for the first answer. Once a device
   is more than a day old, purlis notes at its next start that a first answer may have happened. So
   someone who is still stuck when they open purlis on a later day is told by what blocked them
-  before that, and by nothing after it.
+  before that, and by nothing after it. (Replaced by [2026-12-31](2026-12-31-a-milestone-is-told-whenever-it-first-happens.md).)

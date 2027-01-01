@@ -73,6 +73,7 @@ import { Form, TextField } from "../ui/field/Field";
 import type { PageTab } from "../ui/tabs/PageTabs";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
 import { Switch } from "../ui/choice/Switch";
+import { PoolDiskGroup, PoolDiskLowHere, usePoolDisks, withDisk } from "./PoolDisk";
 import { PoolBrowsers, PoolCluster, PoolConnection, PoolPrice } from "./PoolKept";
 import { PoolLimits, ReplaceRunner } from "./PoolLimits";
 import { NetworkPoliciesLine } from "../poolsetup/NetworkPolicies";
@@ -1027,6 +1028,7 @@ function PoolEntry({
     land(to);
     onTab(to);
   };
+  const showOn = (on: string, to: PoolTabId) => (on === pool.name ? show(to) : pickPool(on, to));
   const [askingImage, setAskingImage] = useKept(pool.name, "image.asking", false);
   const [imageRefused, setImageRefused] = useKept<ImageRefused | undefined>(
     pool.name,
@@ -1122,6 +1124,7 @@ function PoolEntry({
         <Fact label="Suspends">{suspendSaid(pool, version)}</Fact>
       </Facts>
       {said !== undefined && <p className="ui-setting-help ui-text-secondary">{said}</p>}
+      <PoolDiskGroup pool={pool.name} />
     </>
   );
   const settings = () => (
@@ -1264,6 +1267,7 @@ function PoolEntry({
           {remade !== undefined && <p className="ui-setting-help ui-text-secondary">{remade}</p>}
           {/* Its Notice says why already, where its machine didn't answer a Remove. */}
           {unreachable === undefined && <LinkWhy link={link} />}
+          <PoolDiskLowHere pool={pool.name} tab={tab} onShow={showOn} />
           {/* Its Notice, with Check and trust again, stands in the window's Notices (#6270). */}
           {typeof link === "object" && link.state === "pin_changed" && (
             <p className="ui-setting-help ui-text-secondary">{link.change.said}</p>
@@ -1570,6 +1574,7 @@ function ClusterPoolEntry({
       <CheckList aria-label={`Network policies of pool ${pool.name}`}>
         <NetworkPoliciesLine check={pool.network} pool={pool.name} />
       </CheckList>
+      <PoolDiskGroup pool={pool.name} />
     </>
   );
   const settings = () => (
@@ -1613,6 +1618,15 @@ function ClusterPoolEntry({
         <>
           <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
           <LinkWhy link={link} />
+          <PoolDiskLowHere
+            pool={pool.name}
+            tab={tab}
+            onShow={(on, to) => {
+              if (on !== pool.name) return pickPool(on, to);
+              land(to);
+              onTab(to);
+            }}
+          />
           {notHeld}
         </>
       }
@@ -1689,6 +1703,15 @@ function NativeHostEntry({
         <>
           <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
           <LinkWhy link={link} />
+          <PoolDiskLowHere
+            pool={pool.name}
+            tab={tab}
+            onShow={(on, to) => {
+              if (on !== pool.name) return pickPool(on, to);
+              land(to);
+              onTab(to);
+            }}
+          />
           {notHeld}
         </>
       }
@@ -1729,6 +1752,7 @@ function NativeHostEntry({
                 </Fact>
               ))}
             </Facts>
+            <PoolDiskGroup pool={pool.name} />
           </>
         )
       }
@@ -1798,6 +1822,13 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
         document.removeEventListener("visibilitychange", back);
       };
     }, []);
+    const disks = usePoolDisks();
+    /** What pool `name` needs, its low disk said in it. */
+    const lined = (name: string, of: Parameters<typeof stateOf>[0]) =>
+      withDisk(
+        stateOf(of),
+        disks.find((one) => one.pool === name),
+      );
     const notHeld = useProjectsNotHeld();
     // Put away until the runner says something else of the project.
     const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
@@ -1934,7 +1965,7 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
                         pool={pool}
                         plane={plane}
                         state={(change) =>
-                          stateOf({
+                          lined(pool.name, {
                             link: now.links[pool.name],
                             version: now.versions[pool.name],
                             profiles: now.answered[pool.name],
@@ -1951,7 +1982,7 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
                       <PoolInList
                         key={pool.name}
                         name={pool.name}
-                        state={stateOf({
+                        state={lined(pool.name, {
                           link: now.links[pool.name],
                           profiles: pool.owned ? now.answered[pool.name] : undefined,
                           work: runnerWorkOf(now, pool.name),
@@ -1965,7 +1996,7 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
                       <PoolInList
                         key={pool.name}
                         name={pool.name}
-                        state={stateOf({
+                        state={lined(pool.name, {
                           link: now.links[pool.name],
                           profiles: now.answered[pool.name],
                           work: runnerWorkOf(now, pool.name),
