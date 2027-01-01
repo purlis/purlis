@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798788503786,
+  "lastUpdate": 1798790449364,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95718,6 +95718,48 @@ window.BENCHMARK_DATA = {
             "value": 102.054811,
             "unit": "ms",
             "extra": "median of 5 runs: 101.325, 101.959, 102.055, 102.203, 102.391 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9601d8bfad8c5efba3a52a3dbdcbd6389083a8e7",
+          "message": "Pool setup offers to update the cluster operator, from the release's own image (#11157)\n\n* Every step of a cluster's setup uses the kubeconfig chosen on Where (#11086)\n\nCheck, each part of Install, making the pool, the add and the admin recheck\nreach the cluster through one function: the chosen file, its context and the\nfolder of its sign-in plugin. A pool already made is read by its own record.\nWhere can be opened again to see and change the file and context, and the\nlater steps are read again before any of their buttons shows.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* kubectl and the kubeconfig's sign-in program are checked before their first run (#11088)\n\nThe same check runs before the first use of a context, in every step of the\nsetup, as a pool is added, and before a link: each link followed, the real\nfile and every folder from / down to it belong to the person or the system,\nand nobody else can write them. On macOS the admin group may, and access\nlists are read too; on Linux no group may. A refusal names the place and the\ncommand that puts it right.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* The setup finds Oracle's sign-in program where its installer puts it (#11086)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* Check the cluster waits for a slow cluster, and says when it didn't answer (part of #11087)\n\nEach kubectl run has 15 seconds and the whole read 90, so a cluster that takes\nseconds to answer each of doctor's questions is read whole. A run that ran out\nof time makes the step say the cluster didn't answer in time, with Check\nagain, and none of doctor's lines. The window doesn't count these calls late,\nand Check again shows that it is running.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* Name the setup read's words apart in the cluster tests (#11088)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* The kind test installs the operator twice (red on purpose: the fault before its fix)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The cluster operator is applied once, with its image in the manifest (part of #11087)\n\nThe image is written into the operator's manifest, so one server-side apply\nsets it and installing again applies cleanly. Where kubectl set image holds\nthe image and nothing else, that one record is taken out first. A field that\nsomebody else holds is never forced: the apply is refused and says whose it is.\n\nA step that fails is said by what it was for, and the operator's image must be\na plain image name with a digest that isn't all zeros.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* The sign-in program that is checked is the one kubectl starts (#11088)\n\nThe folder it was found in comes first on the PATH of kubectl's runs, so the\nprogram shown on Check the cluster, the one checked and the one started are\nthe same.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* The signing key's public half is kept before the key is made (untested)\n\nKept before kubectl creates the Secret, so nothing in between can lose it. Where the cluster can't be told, no key is made.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The cluster operator is installed from the image the release names (untested)\n\nA build made with PURLIS_OPERATOR_IMAGE installs that digest, or a mirror's image of the same digest. A build without it takes the image the person names, as before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Pool setup offers to update an older operator, never touches a newer one, and waits until it runs (untested)\n\nItems 3 and 4 with the update offer, which share one reading of the operator that is there: its image, the purlis that applied it, and whether purlis's own install put it there. Somebody else's operator, or a newer one, is left alone and the part says why. An update is tried with a server-side dry run first, then the policies, the definitions and the operator. The wait ends once the same pod has stayed up, else it says the cluster's reason.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Docs, a story and the changelog for updating the cluster operator (untested)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The guide names the fix an older operator lacks (#11092)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The tests' cluster keeps its kubectl in the shared temporary folder (#11088)\n\nWhether a kubectl is a test's own is a fact it holds, not read from whether\nits runs have a PATH. A kubectl found on this machine is judged as before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* Pictures of Where opened again on a cluster (#11086)\n\nDrawn by this pull request's own stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* Cluster setup: longer limits, another kubectl where one can't be trusted, and an admin's image kept (#11086, #11087, #11088)\n\nA run has 15 seconds, or 30 where the context signs in with a program, a whole\nread 240, an apply 120 and the wait for a rollout 240. Install and making the\npool are held to them too. No answer in time names the sign-in.\n\nOf several kubectls the first that passes the check is used, and Check the\ncluster says which and why not an earlier one. If none passes, the refusal\nsays what is wrong with each.\n\nThe record of kubectl set image is taken out only while it names an image of\npurlis's own repository, so an admin's mirror stays.\n\nA test's own kubectl exists in test builds alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* An update that stopped on the way can be made again, and Pool leads to it (untested)\n\nThe hold of kubectl set image is released last, after a dry run and the policies, and an operator whose image nobody holds is still purlis's own. A failed update says the old operator has stopped and what it ran. Install keeps the image box, the commands by hand write the version too, and only a real version counts as one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The window's files are formatted\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The kept pool's test keeps the pool's runner with it (#11086)\n\nA pool is kept with its runner, and one without is refused before its cluster\nis read. The test wrote the pool alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB448C92Q1TJDA1SCFP3SWTX\nPurlis-Persona: steward\n\n* The operator's line ends as a sentence, and its tests pass on CI: the stand-in cluster has an operator pod, and the command by hand runs on a file of its own (#11157)\n\n* Pictures of the operator's update on Install and on Pool (#11157)\n\n* The signing key's tests write their stand-in kubectl while nothing forks (#11157)\n\n* The merge of main leaves out the block of the kind cluster's test that this branch had replaced (#11157)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6MFJME7AGW2E1T1HTN9KAE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T05:54:51Z",
+          "tree_id": "99903b544129f87ca4d15a1713483fa831d14a2d",
+          "url": "https://github.com/purlis/purlis/commit/9601d8bfad8c5efba3a52a3dbdcbd6389083a8e7"
+        },
+        "date": 1798790419951,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.337916,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.318, 0.332, 0.338, 0.339, 0.340 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.48583,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.374, 16.393, 16.486, 16.527, 16.779 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8551095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.703, 101.112, 101.855, 101.911, 102.213 ms"
           }
         ]
       }
