@@ -42,6 +42,7 @@ use crate::forge::{self, Forge};
 use crate::guest;
 use crate::rewrite::Lock;
 use crate::worktree::{confine, git};
+use crate::wscmd::lost;
 
 /// A test's stand-in forge: `-c` settings for its git, the stall limit it waits out, and a script
 /// to run in git's place, with the folder to clone into and this try's settings as `$1` and `$2`.
@@ -495,7 +496,8 @@ fn held_is_at(held: &Lock, path: &Path) -> bool {
 
 /// Whether what is at `dest` is a clone an older purlis left unfinished: a real `.git`, no HEAD
 /// that resolves, and nothing else in it but the layer purlis wired in as it listed the folder as
-/// a clone. Asked of `.git` itself, so a broken one is not answered by a repository above it.
+/// a clone; and no commit or stash beside that HEAD that only it keeps ([`crate::wscmd::lost`]).
+/// Asked of `.git` itself, so a broken one is not answered by a repository above it.
 pub(super) fn unfinished(dest: &Path) -> bool {
     let git_dir = std::fs::symlink_metadata(dest.join(".git"));
     if !git_dir.is_ok_and(|found| found.is_dir()) {
@@ -510,7 +512,10 @@ pub(super) fn unfinished(dest: &Path) -> bool {
         return false;
     }
     let own = guest::hidden_by_purlis(dest);
+    // A HEAD that names no commit is not a repository with none: a branch beside it can hold
+    // work, and this folder is about to be deleted (#11201).
     holds_only(dest, "", &own)
+        && lost::with_clone(dest, dest, lost::Proofs::New).is_ok_and(|held| held.is_empty())
 }
 
 /// Whether `folder`, `rel` below the checkout, holds nothing but `own` and folders of it.

@@ -8243,6 +8243,12 @@ nav.piece-files-head {
   min-inline-size: 0;
 }
 
+/* What holds a pool's disk (#10756): the group's whole width, since facts take their width from the
+   room they are in and have none of their own. */
+.pool-disk-facts {
+  justify-self: stretch;
+}
+
 /* Remove, apart from what the tab changes: what it deletes, then its button. */
 .pool-detail-remove {
   display: flex;

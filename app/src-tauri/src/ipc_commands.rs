@@ -805,6 +805,7 @@ macro_rules! app_commands {
                 dockerpools::docker_pool_link,
                 dockerpools::pools_pin_changed,
                 dockerpools::pools_no_room,
+                dockerpools::pools_disk,
                 dockerpools::pools_sign_in_again,
                 dockerpools::docker_pools_removed,
                 dockerpools::docker_pool_make_again,

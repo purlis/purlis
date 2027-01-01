@@ -104,6 +104,9 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::HeadQueueUnread => {
             "purlis: this branch was last seen in a merge queue, and the forge doesn't say if it still is. The person can let it go in the window."
         }
+        Refusal::HeadPressed => {
+            "purlis: the person pressed Merge for this branch's request and the forge has not answered yet. Read the request in a minute, and push again if it is still open."
+        }
         Refusal::QueueListUnread => {
             "purlis: it can't read its list of requests in a merge queue, so this push waits. Only the person can repair it; tell them so."
         }
