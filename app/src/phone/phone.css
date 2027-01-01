@@ -431,6 +431,7 @@ p.phone-title {
   block-size: 100%;
   padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
   overflow-y: auto;
+  scroll-padding-block: var(--space-5);
   overflow-wrap: anywhere;
 }
 
