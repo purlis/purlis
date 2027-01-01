@@ -5362,6 +5362,17 @@ export const commands = {
 	 */
 	setClusterPoolContext: (name: string, kubeconfig: string | null, context: string) => typedError<null, string>(__TAURI_INVOKE("set_cluster_pool_context", { name, kubeconfig, context })),
 	/**
+	 *  **The program a context signs in with, where the person hasn't said yes to it**: the cluster
+	 *  pool `pool`'s, else `context` of `kubeconfig`. It reads the kubeconfig, and runs nothing on the
+	 *  cluster.
+	 */
+	signInProgram: (pool: string | null, kubeconfig: string | null, context: string) => typedError<SignInProgramAsked, string>(__TAURI_INVOKE("sign_in_program", { pool, kubeconfig, context })),
+	/**
+	 *  **The person's yes to the program a context signs in with**, on their own press, to the
+	 *  question `id` they were shown. The window's alone (`ui::WINDOW_ONLY`): no chat says it for them.
+	 */
+	signInProgramConfirm: (pool: string | null, kubeconfig: string | null, context: string, id: string) => typedError<null, string>(__TAURI_INVOKE("sign_in_program_confirm", { pool, kubeconfig, context, id })),
+	/**
 	 *  **The person marks the cluster pool `name` as their own, or takes the mark back** (#4071, the
 	 *  person's ruling of 2026-10-30). The window's alone (`ui::WINDOW_ONLY`): no chat, Pool or
 	 *  operator reaches it. Taken back, every login opted in on the pool is forgotten, so a later
@@ -6968,6 +6979,13 @@ export const commands = {
 	 *  ([`clear_later`]). The answer is nothing: the value never comes back to the window.
 	 */
 	vaultSecretCopy: (plane: PlaneId, vault: string, key: string) => typedError<null, string>(__TAURI_INVOKE("vault_secret_copy", { plane, vault, key })),
+	/**
+	 *  **One value the question `id` didn't show**, on the person's press of Show beside it: the
+	 *  one at `at` of its `place`. It is whole: only an address has its user name and password left
+	 *  out, and says so. The window's alone, and its answer is
+	 *  never logged or kept.
+	 */
+	signInProgramValue: (pool: string | null, kubeconfig: string | null, context: string, id: string, place: SignInProgramPlace, at: number) => typedError<SignInProgramText, string>(__TAURI_INVOKE("sign_in_program_value", { pool, kubeconfig, context, id, place, at })),
 	/**
 	 *  The accounts the 1Password app on this machine lists, for a vault that signs in through it
 	 *  ([`setup_accounts`]). No credential is involved and no value crosses.
@@ -17881,6 +17899,11 @@ export type PoolSetupContexts = {
 	 *  isn't sent: it is shown only once the key pasted from the admin matched it.
 	 */
 	key_changed: boolean,
+	/**
+	 *  The program the chosen context signs in with, where the person hasn't said yes to it:
+	 *  nothing is asked of the cluster until they do.
+	 */
+	signs_in: SignInProgram | null,
 };
 
 /**
@@ -22258,6 +22281,84 @@ export type SidebarWorkspace = {
 export type SignInNeeded = {
 	host: string,
 	ended: boolean,
+};
+
+/**
+ *  **The program a context signs in with, as the person is asked about it**: nothing runs on the
+ *  context until they say yes. Values that may be a credential aren't in it.
+ */
+export type SignInProgram = {
+	/**  Names exactly this question, for the yes to it. */
+	id: string,
+	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
+	/**  The program's whole path. */
+	program: string,
+	arguments: SignInProgramText[],
+	variables: SignInProgramVariable[],
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
+	certificate: string | null,
+	/**  The name the server's certificate is checked for, where it isn't the server's own. */
+	certificate_name: string | null,
+	/**  Whether the server's certificate isn't checked. */
+	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
+	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
+	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
+	 */
+	changed: string[],
+};
+
+/**  What [`sign_in_program`] answers. */
+export type SignInProgramAsked = {
+	/**  None where there is nothing to ask. */
+	asks: SignInProgram | null,
+};
+
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
+/**  Text of a sign-in program, and what of it isn't sent. */
+export type SignInProgramText = {
+	text: string,
+	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
+	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
+};
+
+/**  A variable a sign-in program is handed. */
+export type SignInProgramVariable = {
+	name: string,
+	value: SignInProgramText,
 };
 
 /**  A forge account setup adds the key to. */
