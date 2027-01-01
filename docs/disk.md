@@ -123,8 +123,11 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   in one Notice for the pool (`poolroom.rs`), and a start's wait for its answer leaves out the time
   the runner says it makes room.
 - An older runner is removed with its home once no chat is on it, its work is fetched and its home
-  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
-  home holds a conversation waits for the person.
+  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One whose
+  home holds a conversation that could not be carried waits for the person, and so does a home left
+  by a container removed outside purlis, even with every conversation carried: nothing can say what
+  work it holds. Of several older runners of a pool, the newest one's conversations go first, for a
+  look and for Bring back (#10831).
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).
