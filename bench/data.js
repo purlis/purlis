@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798787798189,
+  "lastUpdate": 1798788503786,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95676,6 +95676,48 @@ window.BENCHMARK_DATA = {
             "value": 100.95859999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.925, 100.793, 100.959, 101.027, 101.886 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "923106a3c35900cf20c749df83ed6cf9139069e8",
+          "message": "Usage data is seen, stopped and deleted in Settings (#10708) (#11055)\n\n* Settings shows usage data, stops it and helps have it deleted (#10708)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYAT93EAKGT1XCWB8S8M8PW\nPurlis-Persona: steward\n\n* Review fixes: no false claim after a no, no lost IDs, and the lists that name each group (#10708)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYAT93EAKGT1XCWB8S8M8PW\nPurlis-Persona: steward\n\n* A no after a yes offers the ID the yes made (#10708)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAYAT93EAKGT1XCWB8S8M8PW\nPurlis-Persona: steward\n\n* Usage data in Settings stands on the one store, and says what still happens when a no is not kept (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2FF9KF04BZ5228GGZ296Z4\nPurlis-Persona: steward\n\n* Usage data in Settings claims only what it knows, and its stories walk by keyboard (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2FF9KF04BZ5228GGZ296Z4\nPurlis-Persona: steward\n\n* Usage data's dialogs keep their blocks apart, and its stories picture the state they name (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2FF9KF04BZ5228GGZ296Z4\nPurlis-Persona: steward\n\n* The story pictures of Usage data in Settings, as the stories run drew them (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2FF9KF04BZ5228GGZ296Z4\nPurlis-Persona: steward\n\n* The first story pictures of Usage data in Settings (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB2FF9KF04BZ5228GGZ296Z4\nPurlis-Persona: steward\n\n* Test: each answer is kept once, in either order (#10708)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MASZXXRBQWQJ5RPJMKWFDDA7\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T05:43:18Z",
+          "tree_id": "4a83496457fa8555b0f56f6cf552aac7c54fb479",
+          "url": "https://github.com/purlis/purlis/commit/923106a3c35900cf20c749df83ed6cf9139069e8"
+        },
+        "date": 1798788480294,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6999789999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.689, 0.697, 0.700, 0.709, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.601862,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.442, 16.586, 16.602, 16.721, 16.923 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.054811,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.325, 101.959, 102.055, 102.203, 102.391 ms"
           }
         ]
       }
