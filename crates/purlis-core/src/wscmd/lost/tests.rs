@@ -196,7 +196,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
         (
             "ahead of its upstream",
             |w| commit(&w.clone(), "a"),
-            &["svc: 1 commit on main that was never pushed"],
+            &["svc: 1 commit on main that no remote branch here has"],
         ),
         (
             "a branch with no upstream",
@@ -204,7 +204,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
                 git(&w.clone(), &["switch", "-qc", "fix-login"]);
                 commits(&w.clone(), &["a", "b", "c"]);
             },
-            &["svc: 3 commits on fix-login that were never pushed"],
+            &["svc: 3 commits on fix-login that no remote branch here has"],
         ),
         (
             "another branch than the one checked out",
@@ -213,7 +213,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
                 commits(&w.clone(), &["a", "b", "c"]);
                 git(&w.clone(), &["switch", "-q", "main"]);
             },
-            &["svc: 3 commits on fix-login that were never pushed"],
+            &["svc: 3 commits on fix-login that no remote branch here has"],
         ),
         (
             "two stashes",
@@ -231,7 +231,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
                 git(&w.clone(), &["switch", "-q", "--detach"]);
                 commit(&w.clone(), "a");
             },
-            &["svc: 1 commit on no branch that was never pushed"],
+            &["svc: 1 commit on no branch that no remote branch here has"],
         ),
         (
             "uncommitted work and a branch, both",
@@ -242,7 +242,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
             },
             &[
                 "svc: uncommitted changes",
-                "svc: 1 commit on fix-login that was never pushed",
+                "svc: 1 commit on fix-login that no remote branch here has",
             ],
         ),
         (
@@ -256,7 +256,7 @@ fn every_way_of_removing_a_clone_refuses_over_every_kind_of_work_and_names_it() 
                 commit(&folder, "a");
                 git(&w.clone(), &["worktree", "remove", named]);
             },
-            &["svc: 1 commit on task that was never pushed"],
+            &["svc: 1 commit on task that no remote branch here has"],
         ),
     ];
     let wrong = unnamed(cases);
@@ -379,7 +379,7 @@ fn work_that_is_harder_to_see_is_named_too() {
             |w| {
                 git(&w.clone(), &["remote", "remove", "origin"]);
             },
-            &["svc: 1 commit on main that was never pushed"],
+            &["svc: 1 commit on main that no remote branch here has"],
         ),
         (
             "a branch whose remote branch was deleted unmerged",
@@ -387,7 +387,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 a_sent_branch(w, &["a", "b"]);
                 gone_from_the_remote(w, "fix-login");
             },
-            &["svc: 2 commits on fix-login that were never pushed"],
+            &["svc: 2 commits on fix-login that no remote branch here has"],
         ),
         (
             "a squash-merged branch with a commit made since",
@@ -398,7 +398,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["switch", "-q", "fix-login"]);
                 commit(&w.clone(), "since");
             },
-            &["svc: 2 commits on fix-login that were never pushed"],
+            &["svc: 2 commits on fix-login that no remote branch here has"],
         ),
         (
             "work made and then reverted, which changes nothing now",
@@ -407,7 +407,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 commit(&w.clone(), "a");
                 git(&w.clone(), &["revert", "--no-edit", "HEAD"]);
             },
-            &["svc: 2 commits on fix-login that were never pushed"],
+            &["svc: 2 commits on fix-login that no remote branch here has"],
         ),
         (
             "a commit in a submodule",
@@ -418,7 +418,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["commit", "-qm", "the submodule moved"]);
                 git(&w.clone(), &["push", "-q", "origin", "main"]);
             },
-            &["svc/sub: 1 commit on main that was never pushed"],
+            &["svc/sub: 1 commit on main that no remote branch here has"],
         ),
         (
             "a changed file in a submodule",
@@ -441,7 +441,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["switch", "-q", "main"]);
                 git(&w.clone(), &["branch", "-qD", "there"]);
             },
-            &["svc: 1 commit on builds/fix that was never pushed"],
+            &["svc: 1 commit on builds/fix that no remote branch here has"],
         ),
         (
             "a branch that is here and at a runner",
@@ -453,7 +453,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                     &["update-ref", "refs/remotes/builds/fix", "HEAD"],
                 );
             },
-            &["svc: 1 commit on fix that was never pushed"],
+            &["svc: 1 commit on fix that no remote branch here has"],
         ),
         (
             "a branch kept from a runner pool forgotten since",
@@ -468,7 +468,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["switch", "-q", "main"]);
                 git(&w.clone(), &["branch", "-qD", "there"]);
             },
-            &["svc: 1 commit on builds/fix that was never pushed"],
+            &["svc: 1 commit on builds/fix that no remote branch here has"],
         ),
         (
             // `new` is on the remote whole, and it rewrote what `old` below it holds.
@@ -486,7 +486,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["fetch", "-q", "origin"]);
                 git(&w.clone(), &["remote", "set-head", "origin", "main"]);
             },
-            &["svc: 1 commit on old that was never pushed"],
+            &["svc: 1 commit on old that no remote branch here has"],
         ),
         (
             "changes a paused rebase set aside",
@@ -529,7 +529,7 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["switch", "-qc", "above"]);
                 commit(&w.clone(), "b");
             },
-            &["svc: 2 commits on above that were never pushed"],
+            &["svc: 2 commits on above that no remote branch here has"],
         ),
         (
             "more branches than a list is read through",
@@ -542,12 +542,12 @@ fn work_that_is_harder_to_see_is_named_too() {
                 git(&w.clone(), &["switch", "-q", "main"]);
             },
             &[
-                "svc: 2 commits on lane-1 that were never pushed",
-                "svc: 2 commits on lane-2 that were never pushed",
-                "svc: 2 commits on lane-3 that were never pushed",
-                "svc: 2 commits on lane-4 that were never pushed",
-                "svc: 2 commits on lane-5 that were never pushed",
-                "svc: 8 commits on 4 more branches that were never pushed",
+                "svc: 2 commits on lane-1 that no remote branch here has",
+                "svc: 2 commits on lane-2 that no remote branch here has",
+                "svc: 2 commits on lane-3 that no remote branch here has",
+                "svc: 2 commits on lane-4 that no remote branch here has",
+                "svc: 2 commits on lane-5 that no remote branch here has",
+                "svc: 8 commits on 4 more branches that no remote branch here has",
             ],
         ),
     ];
@@ -731,9 +731,9 @@ fn a_branch_open_in_a_folder_is_named_by_that_folder_and_one_on_no_branch_too() 
     assert_eq!(
         names,
         [
-            "svc/loose: 2 commits on no branch that were never pushed",
-            "svc/task: 1 commit on task that was never pushed",
-            "svc: 1 commit on no branch that was never pushed",
+            "svc/loose: 2 commits on no branch that no remote branch here has",
+            "svc/task: 1 commit on task that no remote branch here has",
+            "svc: 1 commit on no branch that no remote branch here has",
         ]
     );
 }
@@ -745,7 +745,10 @@ fn work_made_after_the_person_was_asked_stops_the_removal_they_said_yes_to() {
     commit(&world.clone(), "a");
     let (asked, _) = over(&world.root(), Discard::Nothing);
     let shown = named(&asked);
-    assert_eq!(shown, ["svc: 1 commit on main that was never pushed"]);
+    assert_eq!(
+        shown,
+        ["svc: 1 commit on main that no remote branch here has"]
+    );
 
     commit(&world.clone(), "b");
     let (again, said) = over(&world.root(), Discard::Shown(&shown));
@@ -753,7 +756,10 @@ fn work_made_after_the_person_was_asked_stops_the_removal_they_said_yes_to() {
     assert_eq!(again.code, 2, "{said:?}");
     assert!(world.clone().exists());
     let now = named(&again);
-    assert_eq!(now, ["svc: 2 commits on main that were never pushed"]);
+    assert_eq!(
+        now,
+        ["svc: 2 commits on main that no remote branch here has"]
+    );
     assert!(said[0].contains("changed after you were asked"), "{said:?}");
 
     let (gone, said) = over(&world.root(), Discard::Shown(&now));
@@ -769,6 +775,127 @@ fn a_forced_removal_names_what_goes() {
     assert_eq!(done.code, 0, "{said:?}");
     assert_eq!(
         said[0],
-        "! Discarding work with 'beta': svc: 1 commit on main that was never pushed."
+        "! Discarding work with 'beta': svc: 1 commit on main that no remote branch here has."
     );
+}
+
+/// Every line the guard says of the workspace, sorted.
+fn at_risk(world: &World) -> Vec<String> {
+    let found = wscmd::work_at_risk(&world.root(), "beta");
+    let mut said: Vec<String> = found.into_iter().map(|risk| risk.said).collect();
+    said.sort();
+    said
+}
+
+#[test]
+fn every_repository_in_the_workspace_is_read_and_not_only_its_clones() {
+    let world = World::new();
+    let beta = "project/workspaces/beta";
+    std::fs::create_dir_all(world.at(&format!("{beta}/repos"))).unwrap();
+    // The repo is `repos/svc`, which holds nothing of its own; `svc` beside it is no clone of
+    // the workspace's, and neither is a repository in `repos/` under a name purlis keeps.
+    world.cloned("remote.git", &format!("{beta}/repos/svc"));
+    world.cloned("remote.git", &format!("{beta}/repos/memory"));
+    assert_eq!(at_risk(&world), [""; 0]);
+
+    let task = world.at(&format!("{beta}/.worktrees/svc/task"));
+    let path = task.to_str().unwrap();
+    git(
+        &world.clone(),
+        &["worktree", "add", "-q", "-b", "task", path],
+    );
+    commit(&task, "a");
+    git(&world.clone(), &["switch", "-qc", "fix-login"]);
+    commit(&world.clone(), "b");
+    std::fs::write(world.clone().join("README.md"), "changed\n").unwrap();
+    commit(&world.at(&format!("{beta}/repos/memory")), "c");
+
+    let (done, said) = over(&world.root(), wscmd::remove::Discard::Nothing);
+
+    assert_eq!(done.code, 2, "{said:?}");
+    assert!(world.clone().exists());
+    let mut names = named(&done);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "repos/memory: 1 commit on main that no remote branch here has",
+            "svc beside repos/svc: 1 commit on fix-login that no remote branch here has",
+            "svc beside repos/svc: uncommitted changes",
+            "svc/task: 1 commit on task that no remote branch here has",
+        ]
+    );
+}
+
+#[test]
+fn a_folder_of_the_workspace_that_cannot_be_looked_in_is_named() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let set = |at: &Path, mode| {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for locked in ["repos", "svc"] {
+        let world = World::new();
+        let at = world.at(&format!("project/workspaces/beta/{locked}"));
+        std::fs::create_dir_all(&at).unwrap();
+        set(&at, 0o000);
+        // A person who may read anything is refused nothing, so there is nothing to ask.
+        let asks = std::fs::read_dir(&at).is_err();
+
+        let (done, said) = over(&world.root(), wscmd::remove::Discard::Nothing);
+
+        set(&at, 0o755);
+        if asks {
+            assert_eq!(done.code, 2, "{locked}: {said:?}");
+            let names = named(&done);
+            let line = format!("{locked}: could not be read");
+            assert!(
+                names.iter().any(|said| said.starts_with(&line)),
+                "{names:?}"
+            );
+            assert!(world.clone().exists());
+        }
+    }
+}
+
+#[test]
+fn a_remote_that_goes_with_the_clone_holds_nothing_for_it() {
+    for way in WAYS {
+        let world = World::new();
+        let hub = world.at("project/workspaces/beta/hub.git");
+        let (remote, to) = (world.at("remote.git"), hub.to_str().unwrap());
+        let from = remote.to_str().unwrap();
+        git(&world.root(), &["clone", "-q", "--bare", from, to]);
+        git(&world.clone(), &["remote", "set-url", "origin", to]);
+
+        let (done, said) = way.run(&world.root());
+
+        match way {
+            Way::Workspace => {
+                assert_eq!(done.code, 2, "{said:?}");
+                let line = "svc: 1 commit on main that no remote branch here has";
+                assert_eq!(named(&done), [line]);
+                assert!(world.clone().exists() && hub.exists());
+            }
+            // Only the clone goes, and the remote beside it stays.
+            Way::Repo => assert_eq!(done.code, 0, "{said:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_branch_once_shown_to_be_on_the_remote_is_not_named_by_a_slower_reading() {
+    // Else a busy machine refuses for ever: each press would find another line (#11208).
+    let world = World::new();
+    a_sent_branch(&world, &["a"]);
+    world.lands("a");
+    gone_from_the_remote(&world, "fix-login");
+    git(&world.clone(), &["remote", "set-head", "origin", "main"]);
+    let failing = a_git_that_fails(&world, "diff", "exit 128");
+    let slower = || crate::worktree::git::with_stand_in(&failing, || at_risk(&world));
+    let line = "svc: 1 commit on fix-login that no remote branch here has";
+    assert_eq!(slower(), [line], "the proof needs git's answer");
+
+    assert_eq!(at_risk(&world), [""; 0]);
+
+    assert_eq!(slower(), [""; 0]);
 }

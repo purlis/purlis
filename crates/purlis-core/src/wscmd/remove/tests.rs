@@ -366,7 +366,7 @@ fn unpushed_commits_stop_the_removal() {
     let (code, said) = run(dir.path(), "beta", false);
     assert_eq!(code, 2, "{said:?}");
     assert!(
-        said[0].contains("svc: 1 commit on main that was never pushed"),
+        said[0].contains("svc: 1 commit on main that no remote branch here has"),
         "{said:?}"
     );
     assert!(clone.exists());
@@ -398,7 +398,7 @@ fn a_branch_with_no_upstream_is_work_at_risk_only_where_it_has_commits_of_its_ow
     let (code, said) = run(dir.path(), "gamma", false);
     assert_eq!(code, 2, "{said:?}");
     assert!(
-        said[0].contains("svc: 1 commit on fresh that was never pushed"),
+        said[0].contains("svc: 1 commit on fresh that no remote branch here has"),
         "{said:?}"
     );
     assert!(clone.exists());
@@ -422,7 +422,7 @@ fn a_detached_head_with_unpushed_work_still_stops_the_removal() {
     let (code, said) = run(dir.path(), "gamma", false);
     assert_eq!(code, 2, "{said:?}");
     assert!(
-        said[0].contains("svc: 1 commit on no branch that was never pushed"),
+        said[0].contains("svc: 1 commit on no branch that no remote branch here has"),
         "{said:?}"
     );
     assert!(clone.exists());
@@ -451,7 +451,7 @@ fn a_worktree_holding_commits_that_exist_nowhere_else_stops_the_removal() {
     let (code, said) = run(dir.path(), "beta", false);
     assert_eq!(code, 2, "{said:?}");
     assert!(
-        said[0].contains("svc/task: 1 commit on task that was never pushed"),
+        said[0].contains("svc/task: 1 commit on task that no remote branch here has"),
         "{said:?}"
     );
     assert!(piece.exists());

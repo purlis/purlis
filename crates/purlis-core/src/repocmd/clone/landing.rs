@@ -514,7 +514,7 @@ pub(super) fn unfinished(dest: &Path) -> bool {
     // A HEAD that names no commit is not a repository with none: a branch beside it can hold
     // work, and this folder is about to be deleted (#11201).
     holds_only(dest, "", &own)
-        && crate::wscmd::lost::with_clone(dest).is_ok_and(|held| held.is_empty())
+        && crate::wscmd::lost::with_clone(dest, dest).is_ok_and(|held| held.is_empty())
 }
 
 /// Whether `folder`, `rel` below the checkout, holds nothing but `own` and folders of it.

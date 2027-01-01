@@ -612,13 +612,21 @@ impl std::fmt::Display for AtRisk {
 /// [`remove`] hands to a recursive delete. Reading a `git status` that FAILED as "no
 /// uncommitted changes" makes a clone charter could not look at indistinguishable from one it
 /// looked at and found empty — and then deletes it.
+///
+/// **Every repository in the folder, not only the workspace's clones.** One beside the repo of
+/// its name in `repos/`, and one in `repos/` under a name purlis keeps, are no clones
+/// ([`crate::repos::clones`]), and the delete takes them all the same.
 pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
-    let found = match crate::repos::clones(root, ws) {
-        Ok(found) => found,
+    use crate::repofolder::{self, Git, Layout, REPOS};
+    let read = crate::repos::clones(root, ws)
+        .and_then(|found| Ok((found, repofolder::holdings(root, ws)?)));
+    let (found, walked) = match read {
+        Ok(read) => read,
         // The workspace directory itself could not be read or is not contained. Nothing below
         // can be checked, so the whole workspace is at risk rather than empty.
         Err(why) => return vec![at_risk(ws, format!("could not be read — {why}"))],
     };
+    let gone = root.join("workspaces").join(ws);
     // A clone charter refused to look at is one it cannot say anything about, and `remove`
     // is about to delete it. Said, never dropped — `repos::clones`' own rule.
     let refused = found
@@ -626,8 +634,33 @@ pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
         .iter()
         .map(|(name, why)| at_risk(name, format!("could not be read — {why}")));
     let mut out: Vec<AtRisk> = refused.collect();
+    for said in &walked.unreadable {
+        let what = match (said.layout, said.name.as_str()) {
+            (_, "") => ws.to_owned(),
+            (Layout::Repos, name) => format!("{REPOS}/{name}"),
+            (Layout::Root, name) => name.to_owned(),
+        };
+        out.push(at_risk(&what, format!("could not be read — {}", said.why)));
+    }
     for repo in &found.repos {
-        out.extend(clone_at_risk(root, ws, repo));
+        out.extend(clone_at_risk(root, ws, repo, &repo.name, &gone));
+    }
+    let beside = walked.shadowed.iter().map(|row| {
+        let name = &row.repo.name;
+        (row, format!("{name} beside {REPOS}/{name}"))
+    });
+    let kept = walked
+        .others
+        .iter()
+        .filter(|row| row.layout == Layout::Repos && row.git == Git::Directory)
+        .map(|row| (row, format!("{REPOS}/{}", row.repo.name)));
+    for (row, called) in beside.chain(kept) {
+        match row.git {
+            Git::Directory => out.extend(clone_at_risk(root, ws, &row.repo, &called, &gone)),
+            Git::Link => out.push(at_risk(&called, "could not be read — its .git is a link")),
+            // A worktree of some other repository, which keeps its commits.
+            Git::File => {}
+        }
     }
     out
 }
@@ -649,11 +682,18 @@ fn at_risk(what: &str, said: impl std::fmt::Display) -> AtRisk {
 /// The commits are read once, from the clone, for its branch folders too: a linked worktree
 /// keeps its objects in the clone's store, so they go with the clone wherever the folder is. A
 /// commit is named by the folder its branch is open in, `<repo>/<piece>`, else by the clone.
-pub(crate) fn clone_at_risk(root: &Path, ws: &str, repo: &crate::repos::Repo) -> Vec<AtRisk> {
-    let name = repo.name.as_str();
+///
+/// `name` is what the clone is called in what is said, and `gone` the folder being deleted.
+pub(crate) fn clone_at_risk(
+    root: &Path,
+    ws: &str,
+    repo: &crate::repos::Repo,
+    name: &str,
+    gone: &Path,
+) -> Vec<AtRisk> {
     // First, and of its own `.git`: where that is broken, a repository above the clone answers
     // the plain questions below.
-    let held = match lost::with_clone(&repo.path) {
+    let held = match lost::with_clone(&repo.path, gone) {
         Ok(held) => held,
         Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
     };
@@ -663,7 +703,7 @@ pub(crate) fn clone_at_risk(root: &Path, ws: &str, repo: &crate::repos::Repo) ->
         Ok(state) if !state.clean() => out.push(at_risk(name, "uncommitted changes")),
         Ok(_) => {}
     }
-    let pieces = match crate::worktree::list(root, ws, name) {
+    let pieces = match crate::worktree::list_of(root, ws, &repo.name, &repo.path) {
         // A registration whose directory is gone holds nothing of its own.
         Ok(pieces) => pieces
             .into_iter()
@@ -677,14 +717,14 @@ pub(crate) fn clone_at_risk(root: &Path, ws: &str, repo: &crate::repos::Repo) ->
         }
     };
     for piece in &pieces {
-        out.extend(folder_at_risk(name, piece));
+        out.extend(folder_at_risk(&repo.name, piece));
     }
     out.extend(held.into_iter().map(|lost| {
         let piece = pieces
             .iter()
             .find(|piece| lost.folder.as_ref() == Some(&piece.path));
         match (piece, &lost.submodule) {
-            (Some(piece), _) => at_risk(&format!("{name}/{}", piece.piece), lost.said),
+            (Some(piece), _) => at_risk(&format!("{}/{}", repo.name, piece.piece), lost.said),
             (None, Some(sub)) => at_risk(&format!("{name}/{sub}"), lost.said),
             (None, None) => at_risk(name, lost.said),
         }

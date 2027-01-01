@@ -419,7 +419,7 @@ describe("deleting a workspace", () => {
     core({
       refusesOver: [
         { what: "svc", said: "svc: uncommitted changes" },
-        { what: "svc", said: "svc: 3 commits on fix-login that were never pushed" },
+        { what: "svc", said: "svc: 3 commits on fix-login that no remote branch here has" },
         { what: "lib", said: "lib: 2 stashes" },
       ],
     });
@@ -435,7 +435,7 @@ describe("deleting a workspace", () => {
         .map((row) => row.textContent),
     ).toEqual([
       "svc: uncommitted changes",
-      "svc: 3 commits on fix-login that were never pushed",
+      "svc: 3 commits on fix-login that no remote branch here has",
       "lib: 2 stashes",
     ]);
     within(dialog).getByRole("button", {

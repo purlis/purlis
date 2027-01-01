@@ -273,7 +273,7 @@ fn a_worktree_holding_commits_that_exist_nowhere_else_refuses_the_delete() {
     assert!(
         refused
             .said
-            .contains("svc/task: 1 commit on task that was never pushed"),
+            .contains("svc/task: 1 commit on task that no remote branch here has"),
         "{refused:?}"
     );
     assert!(piece.exists());
