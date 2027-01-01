@@ -14,7 +14,7 @@ import { TabPicture } from "../../src/ui/tabs/Tabs";
 import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
-import { back,
+import { atRoot, back,
   besideTab, moveTab, emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, get, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
@@ -67,7 +67,7 @@ export function Work() {
       </header>
       <div className="w-panes" ref={box} data-single={single || undefined}>
         {s.broke === "split" ? <Broke what="split" /> : tab ? <Tree node={lay(tab.tree, tab.focus, room, least)} tab={tab} inBar={inBar} /> : (
-          <div className="w-empty w-start"><p>No chat is open in {wsOf(s)}.</p><Line /><Button variant="primary" onPress={() => askFor({ is: "start" })}>Start a chat</Button></div>
+          <div className="w-empty w-start">{atRoot(s) && <p className="w-root-says">Project root: for work on the project itself, outside every workspace.</p>}<p>No chat is open{atRoot(s) ? "" : ` in ${wsOf(s)}`}.</p><Line /><Button variant="primary" onPress={() => askFor({ is: "start" })}>Start a chat</Button></div>
         )}
       </div>
     </main>

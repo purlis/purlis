@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. The pinned workspaces in the title bar, as today's app has them
 // (`TitleBarSwitch.tsx`): the one in front, if it is not pinned, is a dashed chip whose press pins it; one control after them
 // opens every workspace.
+import { projectGroups } from "./projects";
 import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -24,14 +25,19 @@ const Colour = ({ of }: { of: string }) => {
 const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
 const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
 
-/** The project itself, first in the row: a place like every workspace beside it. Its dot lies on the house, so nothing moves when it comes. */
+/** The project's name, in quiet text: a press opens the project's menu (70.5). */
+export function Title() {
+  const s = useAll(), name = PROJECTS[s.project];
+  return <More label={`More for ${name}`} className="w-title-name" icon={<span className="w-project">{name}</span>} groups={projectGroups(s, name)} />;
+}
+/** The project itself, first in the row: a place like every workspace beside it, and called the same everywhere. Under Try it has the project's name again. */
 export function Root() {
-  const s = useAll(), name = PROJECTS[s.project], n = new Map(waitingIn(s)).get(ROOT) ?? 0, says = saidOf(`${name}, ${ROOT}`, n, atWork(s, ROOT));
+  const s = useAll(), name = PROJECTS[s.project], n = new Map(waitingIn(s)).get(ROOT) ?? 0, says = saidOf(ROOT, n, atWork(s, ROOT));
   return (
     <span className="w-root-slot">
       <Tooltip tip={says}>
         <button type="button" className="w-ws w-root" aria-current={atRoot(s) || undefined} aria-label={says} onClick={() => goWs(ROOT)}>
-          <House aria-hidden="true" /><span className="w-root-dot">{n > 0 && <Shape state="needs" alone />}</span><span className="w-project">{name}</span>
+          <House aria-hidden="true" /><span className="w-root-dot">{n > 0 && <Shape state="needs" alone />}</span><span className="w-root-name">{ROOT}</span><span className="w-root-old" aria-hidden="true">{name}</span>
         </button>
       </Tooltip>
     </span>

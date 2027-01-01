@@ -1304,3 +1304,16 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 .w-window .w-away > button:hover { background: var(--step-2); color: var(--text-primary); }
 .w-away b { font-weight: var(--w6); font-variant-numeric: tabular-nums; }
 .w-away .calm-shape { inline-size: 12px !important; block-size: 12px !important; color: var(--needs-you-base) !important; }
+
+/* The project's name, quiet, before its places; then the house by the one name it has everywhere (70.5). */
+.w-title-name { flex: 0 1 auto; min-inline-size: 48px; display: flex; }
+.w-window .w-title-name > button { inline-size: auto; max-inline-size: 180px; min-inline-size: 0; block-size: 28px; padding-inline: var(--d8); border-radius: var(--radius-control); color: var(--text-secondary); font-size: var(--t13); }
+.w-title-name .w-project { flex: 0 1 auto; min-inline-size: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.w-window .w-title-name > button:is(:hover, [aria-expanded="true"]) { background: var(--step-2); color: var(--text-primary); }
+.w-root-name, .w-root-old { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root:not([data-oldhouse]) .w-root-old, :root[data-oldhouse] :is(.w-root-name, .w-title-name) { display: none; }
+.w-root-old { font-weight: var(--w6); }
+.w-root-says { color: var(--text-primary); max-inline-size: 44ch; }
+
+.w-window .w-answers button[data-holds] { block-size: auto; min-block-size: 28px; max-inline-size: 100%; flex-wrap: wrap; white-space: normal; text-align: start; padding-block: var(--d4); }
+.n-way-on { flex-basis: 100%; }

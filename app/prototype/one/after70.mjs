@@ -1,5 +1,5 @@
 // PROTOTYPE (#10909), throwaway. What the fresh tester found on 277 (after-70.md, 70.1 to 70.9 and 245). Each part has to fail on 277.
-//   node one/after70.mjs [dark|light]      ONLY=counts|stop|stopped|away|room|own|gone|form
+//   node one/after70.mjs [dark|light]      ONLY=counts|stop|stopped|away|room|own|gone|form|names
 //   PLANT=elsewhere|onlyworks|stillasks|keepsroom|ownwaits has to fail
 const { open } = await import(process.env.LOOK ?? "./look.mjs");
 const theme = process.argv[2] ?? "dark", only = process.env.ONLY, plant = process.env.PLANT ? `&plant=${process.env.PLANT}` : "", bad = [];
@@ -118,6 +118,18 @@ await part("form", async ({ page, wait }) => {
   await page.evaluate(() => window.whole.ask({ is: "workspace" })); const field = page.getByRole("dialog").locator("input").first(); await field.waitFor();
   await field.fill("zebra-stripes"); await page.keyboard.press("Enter"); await wait(600);
   ok(await page.evaluate(() => window.whole.get().ws[window.whole.get().project]) === "zebra-stripes", "245 a form sends at the first Return", await page.evaluate(() => [document.querySelector(".n-told")?.textContent, document.querySelector('[role="dialog"]')?.innerText?.slice(0, 120)]));
+});
+await part("names", async ({ page, wait }) => {
+  const bar = await page.evaluate(() => { const at = (one) => { const el = document.querySelector(one), box = el?.getBoundingClientRect(); return { says: el?.innerText.trim(), left: box?.left, weight: el && getComputedStyle(el).fontWeight }; }; return { title: at(".w-title-name .w-project"), root: at(".w-root"), first: at(".w-workspaces .w-ws") }; });
+  ok(bar.title.says === "lantern" && Number(bar.title.weight) < 500 && bar.title.left < bar.root.left && bar.root.left < bar.first.left, "70.5 the project's name stands first, quiet, then the house, then the workspaces", bar);
+  ok(bar.root.says === "Project root", "70.5 the house is called Project root in the title bar", bar);
+  await page.locator(".w-title-name button").click(); await wait(300);
+  const rows = await page.getByRole("menuitem").allInnerTexts(); ok(rows.some((one) => /^Save all/.test(one.trim())) && rows.some((one) => /^Close the project/.test(one.trim())), "70.5 a press on the name opens the project's menu", rows);
+  await page.keyboard.press("Escape"); await wait(200);
+  await page.evaluate(() => window.whole.set((s) => ({ chats: Object.fromEntries(Object.entries(s.chats).filter(([, one]) => one.ws !== "Project root")), order: s.order.filter((id) => s.chats[id]?.ws !== "Project root") })));
+  await page.locator(".w-root").click(); await wait(600);
+  const stage = await page.locator(".w-start").first().innerText().catch(() => "");
+  ok(/^Project root: for work on the project itself, outside every workspace\./.test(stage.trim()), "70.6 the empty house says first what it is", stage);
 });
 console.log(bad.length ? `FAIL after70 ${bad.length}` : "PASS after70");
 process.exit(bad.length ? 1 : 0);

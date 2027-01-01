@@ -22,7 +22,7 @@ import { Details, useNames } from "./quiet";
 import { useGlide } from "../one/glide";
 import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
-import { Root, Workspaces } from "./workspaces";
+import { Root, Title, Workspaces } from "./workspaces";
 import { useStops, useWindowKeys } from "../one/keys";
 import { Handle, Icon, upTo99, useAll, useLook, useSlot } from "./ui";
 
@@ -186,6 +186,8 @@ function menuOf(on: EventTarget | null) {
     return true;
   }
   const square = (on as Element | null)?.closest?.<HTMLElement>(".w-project-now[aria-current]");
+  const title = (on as Element | null)?.closest?.<HTMLElement>(".w-title-name");
+  if (title) { back.abort(); back = new AbortController(); title.querySelector<HTMLElement>("button")?.click(); return true; }
   if (square) { back.abort(); back = new AbortController(); square.parentElement!.querySelector<HTMLElement>(".w-project-menu button")?.click(); return true; }
   // Anywhere on a pane that has no menu of its own: the pane's. A field keeps the system's.
   const pane = !row && !icon && !chip && !(on as Element | null)?.closest?.('input, textarea, [contenteditable="true"], a, .n-line, .n-over') && (on as Element | null)?.closest?.<HTMLElement>("[data-pane]");
@@ -232,6 +234,7 @@ function TitleBar() {
   const elsewhere = s.asks.length - n;
   return (
     <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
+      <Title />
       <Root />
       <Workspaces />
       <span className="w-space" />

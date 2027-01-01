@@ -21,11 +21,10 @@ import { keyOf, useSeen } from "./sight";
 import { Changed } from "./Changed";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { Alike, likeOf, New, Often } from "../one/leaders";
-import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, resting, yes as answerYes, type Ask, isHeld } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, resting, holdsFor, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
-/** How long a wider yes holds: said in the menu, in the second question and after it (59.6). */
-const holdsFor = (says: string) => (/task/i.test(says) ? "until the task ends" : "until you take it back in Settings");
+
 /** All that tells one kind from another beside its words. */
 const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, loosen: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
 /** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
@@ -297,11 +296,11 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {(!four || ask.kind === "push") && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : ask.kind === "push" ? "View changes" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
               {ask.kind === "push" && !waits && <span className="n-noundo">No undo</span>}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
-              {ask.more?.length === 1 && riskOf(ask) === undefined && <Button data-yes="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)} onPress={() => void lasting(ask, ask.more![0], alsoOf(ask.more![0]))}>{ask.more[0]}{alsoOf(ask.more[0]).length > 0 && `, and ${alsoOf(ask.more[0]).length} waiting`}<small className="n-way-on">, {holdsFor(ask.more[0])}</small></Button>}
+              {ask.more?.length === 1 && riskOf(ask) === undefined && <Button data-yes="" data-holds={holdsFor(ask.more[0]) ? "" : undefined} variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)} onPress={() => void lasting(ask, ask.more![0], alsoOf(ask.more![0]))}>{ask.more[0]}{alsoOf(ask.more[0]).length > 0 && `, and ${alsoOf(ask.more[0]).length} waiting`}{holdsFor(ask.more[0]) && <small className="n-way-on">{holdsFor(ask.more[0])}</small>}</Button>}
               {ask.more && ask.more.length > 1 && riskOf(ask) === undefined && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
                   <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)}>{some ? "Allow for…" : "Always…"}</Button>
-                  <Menu aria-label="Other answers" onAction={(key) => { if (/everyone/i.test(String(key)) && likeOf(ask)) { hold(); setWide(String(key)); } else void lasting(ask, String(key), alsoOf(String(key))); }}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}, ${holdsFor(one)}`} textValue={one}><span className="n-way"><span>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</span><small>{holdsFor(one)}</small></span></MenuItem>; })}</Menu>
+                  <Menu aria-label="Other answers" onAction={(key) => { if (/everyone/i.test(String(key)) && likeOf(ask)) { hold(); setWide(String(key)); } else void lasting(ask, String(key), alsoOf(String(key))); }}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={[`${one}${all}`, holdsFor(one)].filter(Boolean).join(", ")} textValue={one}><span className="n-way"><span>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</span>{holdsFor(one) && <small>{holdsFor(one)}</small>}</span></MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}
             </Answers>

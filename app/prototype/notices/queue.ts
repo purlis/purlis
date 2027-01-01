@@ -196,6 +196,8 @@ export const twin = (ask: Ask) => { const own = titleOf(ask); return ask.chat !=
 export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(resting(a)) - Number(resting(b)) || Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 /** What a chat's terminal asks: its own question first, else the heaviest that waits. The ONE source for the terminal, and for the line over its pane (59.5). */
 export const askedIn = (id: string): Ask | undefined => { const mine = inOrder(state.asks.filter((one) => one.chat === id && one.kind !== "stopped")); return mine.find((one) => one.inTerminal) ?? mine[0]; };
+/** How long a wider yes holds: said in the menu, in the second question and after it (59.6). "For this chat" says it itself. */
+export const holdsFor = (says: string) => (/this chat/i.test(says) ? "" : /task/i.test(says) ? "until the task ends" : "until you take it back in Settings");
 /** The heading an ask stands under when many wait: the order, said. */
 export const groupOf = (ask: Ask) => resting(ask) ? "Stopped" : urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
@@ -467,7 +469,7 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
   if (/^Allow for (this task|you)|everyone|in this project/i.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : /^Allow for you/.test(says) ? { id: ask.id, kind: "you" as const, name: rule, what: `Every chat of yours in ${PROJECTS[ask.project]}` } : { id: ask.id, kind: "project" as const, name: rule, what: `Every chat in ${PROJECTS[ask.project]}` }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
-  tellFoot(`${ran(says)}, ${/task/i.test(says) ? "until the task ends" : "until you take it back in Settings"}`, undo, undefined, ask.chat ?? undefined);
+  tellFoot([ran(says), holdsFor(says)].filter(Boolean).join(", "), undo, undefined, ask.chat ?? undefined);
 });
 /** What was chosen, once it is done. */
 const ran = (says: string) => says.replace(/^Allow\b/, "Allowed");

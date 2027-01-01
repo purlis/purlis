@@ -77,6 +77,12 @@ await part("small", async ({ page, wait, alone, card }) => {
   await wait(1600); await card("host").getByRole("button", { name: /^Allow for…$/ }).click(); await wait(300);
   const rows = await page.getByRole("menuitem").allInnerTexts();
   ok(rows.length > 1 && rows.every((one) => /until (you take it back in Settings|the task ends)/.test(one)), "59.6 the menu says how long each holds", rows);
+  // The one wider yes stands whole in its card, so a press on it counts.
+  await page.keyboard.press("Escape"); await wait(200); await alone("permission", "one-way"); await wait(1900);
+  const wider = card("one-way").getByRole("button", { name: /^Allow for this chat/ }), at = await wider.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest("[data-ask]").getBoundingClientRect(); return { right: a.right, card: b.right, says: el.textContent }; });
+  ok(at.right <= at.card && !/Settings/.test(at.says), "59.6 a yes for this chat does not say that it holds longer, and stands in its card", at);
+  await wider.click(); await wait(500); ok(await page.evaluate(() => !window.notices.q().asks.some((one) => one.id === "one-way")), "59.6 and it counts", at);
+  await alone("reach", "host"); await wait(1900); await card("host").getByRole("button", { name: /^Allow for…$/ }).click(); await wait(300);
   // A menu that came just now takes no press either, and says so in itself.
   const told = await page.evaluate(() => { const row = document.querySelector('[role="menu"] [role="menuitem"]:last-child') ?? [...document.querySelectorAll('[role="menuitem"]')].at(-1), at = row.getBoundingClientRect(); row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: at.left + 20, clientY: at.top + 8, button: 0 })); const word = document.querySelector(".n-told"), is = word?.getBoundingClientRect(), menu = row.closest('[role="menu"]').getBoundingClientRect(); return { says: word?.textContent, inside: !!is && is.left >= menu.left && is.right <= menu.right + 1 && is.top >= menu.top && is.bottom <= menu.bottom + 1, is, menu }; });
   ok(/Too soon|Not counted/.test(told.says ?? "") && told.inside, "59.8 too soon in a menu is said in that menu", told);

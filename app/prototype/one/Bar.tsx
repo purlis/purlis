@@ -102,7 +102,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         <button type="button" onClick={after(notifyAway)}>The one notification of an absence, numbers only</button>
         <button type="button" onClick={after(ownEdits)}>A chat edits its own folder and does not ask</button></div>
       <h2>The finish</h2>
-      <div>{([["data-sheet", "Settings on the sheet"], ["data-gold", "Gold in light"], ["data-answers", "The line that answers"], ["data-turns", "Stop asks: now, or after their turn"]] as const).map(([name, says]) => <button key={name} type="button" onClick={after(() => document.documentElement.toggleAttribute(name))}>{says}, on and off</button>)}</div>
+      <div>{([["data-sheet", "Settings on the sheet"], ["data-gold", "Gold in light"], ["data-answers", "The line that answers"], ["data-turns", "Stop asks: now, or after their turn"], ["data-oldhouse", "The house with the project's name"]] as const).map(([name, says]) => <button key={name} type="button" onClick={after(() => document.documentElement.toggleAttribute(name))}>{says}, on and off</button>)}</div>
       <h2>What would be lost</h2>
       <div>{([["sample", "As it is"], ["everything", "Everything a folder can hold"], ["unread", "Part of it can't be read"], ["nothing", "Nothing"]] as const).map(([holds, says]) => <button key={holds} type="button" onClick={after(() => set({ holds }))}>{says}</button>)}
         <button type="button" onClick={after(() => set({ toSave: ["purlis.toml", "personas/builder/persona.md"] }))}>Two files of the project are not saved</button>

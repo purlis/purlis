@@ -36,6 +36,8 @@ const fillOf = (theme: Theme, at: number): CSSProperties => {
 };
 const waitsIn = (s: S, at: number) => s.asks.filter((one) => one.project === at).length + backIn(s, at).length;
 
+/** The project's own menu: under its square, and at its name in the title bar (70.5). */
+export const projectGroups = (s: S, name: string) => groupsOf("project", { name: name }).map((each) => ({ rows: each.rows.filter((row) => !/^Publish/.test(row.says) || !standOf(s).at) })).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }));
 export function ProjectIcon() {
   const s = useAll();
   const { theme } = useLook();
@@ -120,7 +122,7 @@ export function ProjectIcon() {
           {group && hand(mine)}
         </button>
         {/* Its dots stand under it while the projects are open; the second mouse button opens the same menu at any time. */}
-        <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={groupsOf("project", { name: names[s.project] }).map((each) => ({ rows: each.rows.filter((row) => !/^Publish/.test(row.says) || !standOf(s).at) })).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }))} />
+        <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={projectGroups(s, names[s.project])} />
         {group && here.map((one) => (
           <button key={one.key} type="button" className="w-project-now" aria-label={waits(one.name, one.n)} {...tell(waits(one.name, one.n))} onClick={one.go}>
             <span className="w-own" aria-hidden="true" data-hand={one.n > 0 || undefined} data-initials={initials(one.name)} style={one.style} />
