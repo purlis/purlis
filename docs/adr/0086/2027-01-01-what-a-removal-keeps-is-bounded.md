@@ -20,6 +20,6 @@ The hidden refs, `refs/purlis/removed/<id>`, are in the clones and go 30 days af
 
 **When.** Once a day at most, after a run the sweeper makes anyway, so no timer is added and V8 stands. Nothing expires until the clocks have been seen to agree, and every age is read as at the pass a day before: a clock that jumps, by any amount, has a day to be put right before anything goes.
 
-**When a folder counts as gone.** Only where the folder that held it was reached and has no such name. A disk that is not connected, or a folder above it renamed, leaves it unknown, and what is kept of it stays. Recovery asks the same before it writes `deleted`.
+**When a folder counts as gone.** Only where the folder that held it was reached and has no such name. In a trash, the whole `trash/<mark>/` gone counts too, since that folder is purlis's own for the one removal. A disk that is not connected, or a folder above it renamed, leaves it unknown, and what is kept of it stays. Recovery asks the same before it writes `deleted`.
 
 **What that costs.** The first expiry on a machine comes about two days after purlis first runs there. A project that is never open expires nothing, and nor does a runner's copy of one.

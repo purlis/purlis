@@ -1343,13 +1343,36 @@ impl Place {
     }
 
     /// **Whether this place is gone for certain** (R-166, R-169), its root being `root`: the folder
-    /// that directly held it was reached by a held walk, and has no such name. A root that is not
-    /// there (a disk not mounted now), a folder above it renamed, and anything that cannot be read
-    /// leave it unknown: `false`. What purlis deletes for good because a folder is gone asks this.
+    /// that directly held it was reached by a held walk, and has no such name. In a trash, where
+    /// that folder is `trash/<mark>`, purlis's own for the one removal, the trash that was reached
+    /// and has no such folder says so too: a person emptied it. A root or a trash that is not there
+    /// (a disk not mounted now), a folder above it renamed, and anything that cannot be read leave
+    /// it unknown: `false`. What purlis deletes for good because a folder is gone asks this.
     #[cfg(unix)]
     pub(crate) fn surely_gone(&self, root: &std::path::Path) -> bool {
-        self.open_held_parent(root).is_ok_and(|(held, name)| {
-            matches!(held.stat(&name), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+        let lacks = |place: &Place| {
+            place.open_held_parent(root).is_ok_and(|(held, name)| {
+                matches!(held.stat(&name), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+            })
+        };
+        lacks(self) || self.mark_folder().is_some_and(|folder| lacks(&folder))
+    }
+
+    /// The folder `trash/<mark>` of a place in a trash; `None` for one on the plane, and for any
+    /// path of another shape.
+    #[cfg(unix)]
+    fn mark_folder(&self) -> Option<Place> {
+        if self.at == PlaceRoot::Plane {
+            return None;
+        }
+        let parts: Vec<&str> = self.path.split('/').collect();
+        let [trash::DIR, mark, _] = parts.as_slice() else {
+            return None;
+        };
+        mark.parse::<ulid::Ulid>().ok()?;
+        Some(Place {
+            at: self.at,
+            path: format!("{}/{mark}", trash::DIR),
         })
     }
 

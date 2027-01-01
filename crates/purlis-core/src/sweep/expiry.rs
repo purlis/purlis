@@ -372,18 +372,41 @@ mod tests {
     #[test]
     fn a_set_aside_entry_is_gone_only_where_the_folder_that_held_it_was_reached() {
         let in_trash = format!("trash/{}/done", ulid::Ulid::from_parts(BORN, 1));
+        let entry_there = format!("state/{in_trash}");
+        let mark_folder = format!("state/trash/{}", ulid::Ulid::from_parts(BORN, 1));
         let keep_for = Limits::default().keep_for;
         let now = time(BORN + 40 * DAY);
-        // The place, its root below the temp folder, and what is renamed away.
-        for (at, path, root, away) in [
-            (PlaceRoot::Plane, "workspaces/alpha/done", "plane", "plane"),
+        // The place, its root below the temp folder, what is renamed away, and what is removed
+        // in the end: the entry, or the whole folder purlis made for the removal in its trash.
+        for (at, path, root, away, removed) in [
+            (
+                PlaceRoot::Plane,
+                "workspaces/alpha/done",
+                "plane",
+                "plane",
+                "plane/workspaces/alpha/done",
+            ),
             (
                 PlaceRoot::Plane,
                 "workspaces/alpha/done",
                 "plane",
                 "plane/workspaces/alpha",
+                "plane/workspaces/alpha/done",
             ),
-            (PlaceRoot::State, in_trash.as_str(), "state", "state/trash"),
+            (
+                PlaceRoot::State,
+                in_trash.as_str(),
+                "state",
+                "state/trash",
+                entry_there.as_str(),
+            ),
+            (
+                PlaceRoot::State,
+                in_trash.as_str(),
+                "state",
+                "state/trash",
+                mark_folder.as_str(),
+            ),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let top = dir.path().canonicalize().unwrap();
@@ -408,9 +431,9 @@ mod tests {
             assert!(!mark_goes(), "{away} is not there: its mark stays");
 
             std::fs::rename(&elsewhere, top.join(away)).unwrap();
-            std::fs::remove_dir(&entry).unwrap();
-            assert!(ref_goes(), "{away}: its ref, the entry removed");
-            assert!(mark_goes(), "{away}: its mark, the entry removed");
+            std::fs::remove_dir_all(top.join(removed)).unwrap();
+            assert!(ref_goes(), "{removed} removed: its ref");
+            assert!(mark_goes(), "{removed} removed: its mark");
         }
     }
 }

@@ -11400,7 +11400,7 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     settles none.
 - **Removed by:** the daily pass above (R1.2 #8161). A mark's files and its kept manifest go 30
   days after it was minted and after the time its ending line says: `deleted`, `released`, or
-  `set_aside` once its entry is gone: the folder that held it is there, and has no such name. One whose entry is there, one still under way and one that
+  `set_aside` once its entry is gone: the folder that held it is there, and has no such name (or, in a trash, the trash is there and has no `<mark>`). One whose entry is there, one still under way and one that
   cannot be read stay. They go by name, under the mark's lock and Restore's, the record next to last
   and the lock last. A `<mark>.lock` with no mark file goes 30 days after its id's time, unless it is
   held.
