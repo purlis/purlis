@@ -5,6 +5,7 @@ import { $, expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
 import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
+import { forgetWhatIsLeftOf, removeThePool } from "../poolremoval.js";
 import { DOCKER, anImageToDownload, onAnEngine } from "../poolrunner.js";
 import {
   BEING_MADE,
@@ -63,6 +64,7 @@ describe("Pool setup on Docker", () => {
   after(async () => {
     // First: the specs after this one pull from the registry too.
     download.letGo();
+    await forgetWhatIsLeftOf(POOL);
     await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
@@ -156,5 +158,9 @@ describe("Pool setup on Docker", () => {
 
   it("runs a command typed in each of two chats on it at once", async () => {
     await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
+  });
+
+  it("is removed in Settings › Pools, and nothing of it is left where it ran", async () => {
+    await removeThePool(POOL, runner);
   });
 });

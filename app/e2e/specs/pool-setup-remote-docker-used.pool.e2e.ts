@@ -5,6 +5,7 @@ import { expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
 import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
+import { forgetWhatIsLeftOf, removeThePool } from "../poolremoval.js";
 import { DOCKER_THERE, onAnEngine } from "../poolrunner.js";
 import {
   MAKING,
@@ -20,10 +21,11 @@ import { closeTheViewTabsOpenedSince, runFromThePalette } from "../reach.js";
 import { leaveSettings } from "../settings.js";
 
 /**
- * **A pool on Docker on another machine, refused first and then used, in the real window**: the
+ * **A pool on Docker on another machine, from a refusal to its removal, in the real window**: the
  * address is first typed with an account that may not use Docker there, and Connect says so and
  * makes nothing; the machine is changed on the same page and the walk goes on to a real chat. Then
- * two chats on the pool each run a command, the first of them opened by Try it's own button.
+ * two chats on the pool each run a command, the first of them opened by Try it's own button, and
+ * the pool is removed in Settings › Pools, which leaves nothing of it on the machine.
  *
  * `pool-setup-remote-docker.pool.e2e.ts` walks the two ways past Connect; this one is what comes
  * before and after. Both run on the fixture of `tests/remote-docker/up.sh`, over SSH with latency
@@ -38,16 +40,17 @@ const IMAGE = process.env.PURLIS_E2E_REMOTE_POOL_IMAGE ?? "";
 const MAY_NOT = "outsider@127.0.0.1:2222";
 const MAY = "pool@127.0.0.1:2222";
 
-describe("A pool on Docker on another machine, refused and then used", () => {
+describe("A pool on Docker on another machine, refused, used and removed", () => {
   let wereOpen: string[] | null = null;
   const runner = onAnEngine(DOCKER_THERE, POOL);
 
   after(async () => {
+    await forgetWhatIsLeftOf(POOL);
     await leaveSettings();
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
   });
 
-  it("says an account there can't use Docker, then is made and runs a command in each of two chats", async () => {
+  it("says an account there can't use Docker, then is made, runs two chats' commands, and is removed with nothing left", async () => {
     expect(IMAGE).toMatch(/@sha256:[0-9a-f]{64}$/);
     await openThroughTheTrustQuestion({ within: 5_000, ifAsked: true });
     wereOpen = await beginAWalk(wereOpen);
@@ -71,6 +74,7 @@ describe("A pool on Docker on another machine, refused and then used", () => {
       await connectAndTryARemoteDockerPool({ pool: POOL, image: IMAGE, address: MAY });
 
       await twoChatsRunACommand(POOL, runner, () => press(`Open a chat on ${POOL}`));
+      await removeThePool(POOL, runner);
     });
   });
 });

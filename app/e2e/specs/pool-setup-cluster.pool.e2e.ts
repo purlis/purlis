@@ -7,6 +7,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
 import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
+import { forgetWhatIsLeftOf, removeThePool } from "../poolremoval.js";
 import {
   MAKING,
   TRYING,
@@ -219,6 +220,7 @@ describe("Pool setup on a kind cluster", () => {
     // A walk that stopped part way leaves its setup unfinished, which the next Add a pool goes
     // on with, with Start over: pressed, so the other specs of the run begin at Where.
     if (wereOpen === null) return;
+    await forgetWhatIsLeftOf(POOL);
     await leaveSettings().catch(() => undefined);
     await closeTheViewTabsOpenedSince(wereOpen);
     if (walked) return;
@@ -305,5 +307,9 @@ describe("Pool setup on a kind cluster", () => {
 
   it("runs a command typed in each of two chats on it at once", async () => {
     await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
+  });
+
+  it("is removed in Settings › Pools, and nothing of it is left where it ran", async () => {
+    await removeThePool(POOL, runner);
   });
 });
