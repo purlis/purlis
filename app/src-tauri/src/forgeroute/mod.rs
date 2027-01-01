@@ -543,7 +543,7 @@ pub trait HeldSinks: Send + Sync {
     }
     /// **A chat's write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its
     /// way**, in project `project` (#11212), until what this answers is dropped: no chat's merge is
-    /// listed as queued there meanwhile. Nothing where the project lists none.
+    /// listed as queued there meanwhile. Here, no project lists one.
     fn on_its_way(
         &self,
         _project: &Path,
@@ -551,8 +551,8 @@ pub trait HeldSinks: Send + Sync {
         _port: u16,
         _repo: &str,
         _oid: &str,
-    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
-        None
+    ) -> purlis_core::forge::proxy::OnItsWay {
+        purlis_core::forge::proxy::OnItsWay::holding(())
     }
     /// The file project `project` keeps its queued requests in, named where it does not read.
     fn queue_list(&self, _project: &Path) -> Option<PathBuf> {
@@ -612,7 +612,7 @@ impl purlis_core::forge::proxy::QueuedHeads for QueuedIn {
         port: u16,
         repo: &str,
         oid: &str,
-    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
+    ) -> purlis_core::forge::proxy::OnItsWay {
         self.held.on_its_way(&self.project, host, port, repo, oid)
     }
 

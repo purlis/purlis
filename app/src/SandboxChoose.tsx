@@ -51,8 +51,8 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
   const [busy, setBusy] = useState(false);
   const shown = { operation: block.operation, kind: block.kind, what, target: "" } as const;
   const { plane, session, operation, kind } = block;
-  // The form stands under its Notice's line, where the guard a list of Notices provides reads
-  // nothing, so it asks on its own box. What it found draws the button.
+  // It asks on its own box, so it waits wherever its Notice stands, alone too. What it found draws
+  // the button.
   const { drawnAt, tooSoon } = useSettledPlace<HTMLDivElement>(
     `${session} ${operation} ${kind} ${listed !== undefined}`,
   );

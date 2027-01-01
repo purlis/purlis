@@ -28,6 +28,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { SETTLE_MS } from "../../noticeSettle";
+import { pressBegan } from "../../pressBegan";
 import { useProjectShown } from "../../projectShown";
 import { RaisedAlertFrame, type DialogAction, type DialogSize } from "./Dialog";
 import { useRaisedTurn } from "./raised";
@@ -123,7 +124,7 @@ function useSettledPresses(open: boolean, shows: string) {
   /** When it was last drawn anew or changed: the settle guard's start. */
   const armedAt = useRef(-Infinity);
   const saying = useRef<HTMLParagraphElement>(null);
-  const settled = () => performance.now() - armedAt.current >= SETTLE_MS;
+  const settled = () => pressBegan() - armedAt.current >= SETTLE_MS;
 
   useLayoutEffect(() => {
     if (open) armedAt.current = performance.now();
@@ -152,7 +153,7 @@ function useSettledPresses(open: boolean, shows: string) {
     if (!open) return;
     const guard = (event: KeyboardEvent) => {
       if (!ANSWER_KEYS.has(event.key) || event.isComposing) return;
-      const settledNow = performance.now() - armedAt.current >= SETTLE_MS;
+      const settledNow = pressBegan() - armedAt.current >= SETTLE_MS;
       if (event.repeat) {
         const target = event.target;
         const alert = saying.current?.closest('[role="alertdialog"]');

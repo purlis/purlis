@@ -473,12 +473,18 @@ export function PoolStep({
   // An empty box is the recommended name, one no pool here has (#6256), as an empty limit is its own.
   const recommended = shown.recommended ?? "";
   const naming = name.trim() === "" ? recommended : name;
-  // A pool on another machine is made there, with the key trusted at Connect (#6266).
+  // A pool on another machine is made there, with the key, or over TLS the authority, trusted at
+  // Connect (#6266, #6267). The machine is always named: with none the pool would be made on this
+  // one, and the core refuses one that isn't trusted.
   const machine = shown.steps.find((one) => one.id === "connect")?.machine;
   const plain = asked(naming, using, chosen);
   const wanted =
-    plain && machine?.trusted && machine.route
-      ? { ...plain, on: machine.route, trust: machine.trusted.fingerprint }
+    plain && machine?.route
+      ? {
+          ...plain,
+          on: machine.route,
+          trust: machine.trusted?.fingerprint ?? machine.trusted_ca,
+        }
       : plain;
   const wantedKey = JSON.stringify(wanted);
 

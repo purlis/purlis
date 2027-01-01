@@ -117,7 +117,13 @@ fn kept_steps(records: &Memory, keep: &[StepKind]) -> Vec<(Mark, Step)> {
         .collect()
 }
 
-fn set_aside(at: PlaceRoot, path: String, why: SetAsideWhy) -> Step {
+/// Where `folder` stands below the plane, as purlis writes the place of one set aside there.
+fn below_the_plane(f: &Fixture, folder: &Path) -> String {
+    let below = folder.strip_prefix(&f.plane).expect("below the plane");
+    below.to_str().unwrap().to_owned()
+}
+
+pub fn set_aside(at: PlaceRoot, path: String, why: SetAsideWhy) -> Step {
     Step::SetAside {
         ts: "2025-11-24T16:00:00Z".to_owned(),
         at: Place { at, path },
@@ -132,7 +138,7 @@ fn released() -> Step {
     }
 }
 
-fn delete_asked() -> Step {
+pub fn delete_asked() -> Step {
     Step::DeleteAsked {
         ts: "2025-11-24T16:00:00Z".to_owned(),
     }
@@ -464,7 +470,7 @@ fn recovery_follows_its_table_row_for_row() {
     for asked in [false, true] {
         let (f, done, records, bench) = crashed(false);
         let mark = mark_of(&records, "done");
-        let place = format!("{}/{}/done", f.ws, f.repo);
+        let place = below_the_plane(&f, &done);
         Records::step(
             &records,
             &mark,
@@ -486,7 +492,7 @@ fn recovery_follows_its_table_row_for_row() {
     for asked in [false, true] {
         let (f, done, records, bench) = crashed(false);
         let mark = mark_of(&records, "done");
-        let place = format!("{}/{}/done", f.ws, f.repo);
+        let place = below_the_plane(&f, &done);
         Records::step(
             &records,
             &mark,

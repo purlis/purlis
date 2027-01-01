@@ -46,8 +46,10 @@ import {
   readReleaseImage,
   rereadPools,
   pickPoolSetupMachine,
+  onlyAMake,
   removePool,
   startANewPoolSetup,
+  useSetupMake,
   startPoolSetupOn,
   usePools,
   usePoolSetupOpen,
@@ -507,6 +509,15 @@ export function PoolSetup(props: SetupProps) {
   );
 }
 
+/** Where `setup` makes its pool, as the person chose it: the kind, and its cluster or machine. */
+function placeOf(setup: PoolSetupShown): string {
+  const { kubeconfig, chosen } = setup.contexts;
+  const machine = setup.steps.find((one) => one.id === "connect")?.machine;
+  return JSON.stringify(
+    setup.kind === "cluster" ? ["cluster", kubeconfig, chosen] : [setup.kind, machine?.route],
+  );
+}
+
 function PoolSetupGuide({
   plane,
   workspace,
@@ -523,11 +534,10 @@ function PoolSetupGuide({
   const [trouble, setTrouble] = useState<string>();
   /** Another place or cluster is being kept: the steps read before it are not shown. */
   const [keeping, setKeeping] = useState(false);
-  const [made, setMade] = useState<{
-    making: boolean;
-    refused?: string;
-    breaks?: readonly string[];
-  }>({ making: false });
+  const [made, setMade] = useSetupMake();
+  /** Opened while the pool was being made: the page Create was pressed on is gone, and with it
+   *  the read it would have asked for once the pool was made. */
+  const cameBack = useRef(made.making);
   const [forgetting, setForgetting] = useState(false);
   const [typed, setTyped] = useState<string>();
   const [chosen, choose] = useState<Chosen>(NOTHING_CHOSEN);
@@ -553,6 +563,8 @@ function PoolSetupGuide({
   const settled = useRef(0);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
+  /** The place the last read was of: what Create said of one is no word on another. */
+  const place = useRef<string>(undefined);
   const rereadThrough = useCallback(
     (run: typeof commands.poolSetup) => {
       const mine = ++reads.current;
@@ -561,6 +573,11 @@ function PoolSetupGuide({
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
+        if (answer.status === "ok") {
+          const now = placeOf(answer.data);
+          if (place.current !== undefined && place.current !== now) setMade(onlyAMake);
+          place.current = now;
+        }
         // A refusal of a pool that stands now is over.
         if (answer.status === "ok" && answer.data.pool !== null) {
           const step = answer.data.steps.find((one) => one.id === "pool");
@@ -577,9 +594,17 @@ function PoolSetupGuide({
         );
       });
     },
-    [plane],
+    [plane, setMade],
   );
   const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
+  useEffect(() => {
+    if (!cameBack.current || made.making) return;
+    cameBack.current = false;
+    reread();
+  }, [made.making, reread]);
+  // What was said here was seen, and goes with the page. What a make says once the page is gone
+  // waits for the next one.
+  useEffect(() => () => setMade(onlyAMake), [setMade]);
   /** A read the person asked for: a cluster far away takes a while, and the button says so. */
   const [checking, setChecking] = useState(false);
   const checkAgain = () => {

@@ -5470,9 +5470,13 @@ pub(crate) fn told(held: &Held, chat: u32) -> Result<bool, NotEmpty> {
             NotTyped::Refused(why) => why,
             NotTyped::NotEmpty(not_empty) => {
                 held.tasks().ledger().not_nudged(chat, landed, begun);
+                settle(held, chat);
                 return Err(not_empty);
             }
         };
+        held.tasks().ledger().line_refused(chat);
+        // An end of turn looked at while the line was being typed was held for it.
+        settle(held, chat);
         tracing::warn!(
             "purlis: chat {chat} was not told what was left for it ({why}); it reaches its \
              next turn"

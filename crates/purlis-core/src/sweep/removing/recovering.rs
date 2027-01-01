@@ -451,9 +451,10 @@ fn unlock(plane: &Path, with: &Recovering<'_>, marked: &Marked, mark: &Mark) {
     }
 }
 
-/// Whether a `set_aside` or `delete_asked` mark's folder is at neither place: not at the place
-/// its `set_aside` line names, nor at its own place below the plane. Where either cannot be
-/// read, it is not known to be gone, and stays.
+/// Whether a `set_aside` or `delete_asked` mark's folder is at neither place: not at its own place
+/// below the plane, and gone for certain from the one its `set_aside` line names
+/// ([`Place::surely_gone`]), since `deleted` is written for it and what purlis keeps of it then
+/// expires (R-166, R-169). Where either cannot be told, as where a root is not there, it stays.
 fn at_neither_place(
     plane: &Path,
     trash: Option<&TrashPath<'_>>,
@@ -474,12 +475,13 @@ fn at_neither_place(
     match aside {
         None => true,
         Some(place) => {
-            let resolved = match (place.at, trash) {
-                (PlaceRoot::Plane, _) => Some(plane.join(&place.path)),
-                (_, Some(trash)) => place.in_places(&trash.places),
-                (_, None) => place.resolve(plane),
+            let root = match (place.at, trash) {
+                (PlaceRoot::Plane, _) => Some(plane.to_path_buf()),
+                (_, Some(trash)) => Some(place.root_in(&trash.places).to_path_buf()),
+                (PlaceRoot::State, None) => crate::appstate::dir(plane),
+                (PlaceRoot::Project, None) => Some(crate::names::state(plane)),
             };
-            resolved.is_some_and(|path| absent(&path))
+            root.is_some_and(|root| place.surely_gone(&root))
         }
     }
 }

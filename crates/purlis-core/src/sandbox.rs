@@ -3254,7 +3254,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // with, and one that read the quarantine would read what a forge credential fetched. Held
     // before its host first makes it, so a chat started first finds it held once it is there.
     // ...and what the app remembers of the values it read (#10390): it masks what a phone is
-    // shown, so no chat reads it or changes it.
+    // shown, so no chat reads it or changes it. Nor what says beside it that some of it is missing.
     for data in Homes::data_homes(machine) {
         for dir in [
             crate::forgewire::OBJECT_CACHE_DIR,
@@ -3267,6 +3267,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::change::started::DIR,
             crate::codelink::store::DIR,
             crate::secrets::seen::DIR,
+            crate::secrets::seen::LOST_BESIDE,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,
