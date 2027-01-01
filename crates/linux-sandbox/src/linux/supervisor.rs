@@ -199,6 +199,9 @@ impl Supervisor {
             }
             Answer::Connected { fd, at, cloexec } => {
                 notify::add_fd(listener, id, fd.as_fd(), Some(at), cloexec, false)?;
+                // Let go before the answer, which lets the chat run on: a server it closes at once
+                // would listen for as long as this copy of its socket is open (#11237).
+                drop(fd);
                 notify::respond(listener, id, 0, 0)
             }
             // Answered all the same: a call that is gone refuses the answer, and one that is not
