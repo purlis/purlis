@@ -393,7 +393,8 @@ mod tests {
             };
             let (records, id) = set_aside(&top.join("state"), &top.join("plane"), place);
             let entry = top.join(root).join(path);
-            std::fs::create_dir_all(&entry).unwrap();
+            // Private, as purlis makes its own: it uses no state folder others may reach.
+            drop(purlis_same_user::PrivateDirectory::open(&entry).unwrap());
             let ref_goes = || records.while_its_ref_may_go(id, || ()).unwrap().is_some();
             let mark_goes = || records.expire_mark(id, now, keep_for).unwrap();
             assert!(!ref_goes(), "{away}: its ref, the entry there");
