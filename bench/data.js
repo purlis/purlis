@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798814573467,
+  "lastUpdate": 1798815000173,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96432,6 +96432,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2578665,
             "unit": "ms",
             "extra": "median of 5 runs: 101.327, 101.501, 102.258, 103.905, 104.135 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "df3cacdfff78a0bfb28208feb4b4a2e4f946b072",
+          "message": "The weekly count has a switch in Settings (#10709) (#11244)\n\n* The weekly count has a switch in Settings (#10709)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MB80NDWVR3WCWWY6Z1V9QX8W\nPurlis-Persona: steward\n\n* Settings says DO_NOT_TRACK is set after a no, too (#11057)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB80NDWVR3WCWWY6Z1V9QX8W\nPurlis-Persona: steward\n\n* The weekly count's name stands over its reason, as Usage data's does (#10709)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB80NDWVR3WCWWY6Z1V9QX8W\nPurlis-Persona: steward\n\n* The weekly switch's own names are looked for, and the Usage data stories are pictured whole (#10709)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB80NDWVR3WCWWY6Z1V9QX8W\nPurlis-Persona: steward\n\n* The Usage data and Weekly count stories' baselines, as CI drew them (#10709)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB80NDWVR3WCWWY6Z1V9QX8W\nPurlis-Persona: steward",
+          "timestamp": "2027-01-01T13:44:47Z",
+          "tree_id": "63fa688e9fce0d180fa942976de052adc25a3e78",
+          "url": "https://github.com/purlis/purlis/commit/df3cacdfff78a0bfb28208feb4b4a2e4f946b072"
+        },
+        "date": 1798814971271,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.469433,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.439, 0.455, 0.469, 0.475, 0.485 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7603175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.291, 16.740, 16.760, 16.849, 16.885 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6918895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.622, 101.690, 101.692, 102.113, 102.744 ms"
           }
         ]
       }
