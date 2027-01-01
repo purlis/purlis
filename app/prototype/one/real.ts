@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
 import { saveSays, standOf } from "./stands";
-import { aheadOf, commitsOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
+import { hearTurns, aheadOf, commitsOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from "./loss";
@@ -173,3 +173,4 @@ export function real(one: Modal, of: Of): Modal {
   return one;
 }
 left.in = notInMain;
+hearTurns();

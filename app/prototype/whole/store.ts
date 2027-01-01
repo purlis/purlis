@@ -362,7 +362,7 @@ export function keyTo(...places: (string | (() => HTMLElement | null))[]) {
     addEventListener("pointerdown", end, { once: true, capture: true });
   });
 }
-const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex], .pg .cm-content, .pg .pg-web, .fw)", ".w-start button"];
+const FRONT = [/* A remark that was being written has the keyboard before the page it stands on (61.2). */ '.w-pane[data-front] .fw-write textarea', ".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex], .pg .cm-content, .pg .pg-web, .fw)", ".w-start button"];
 /** To type in at once: the terminal of the pane in front. */
 export const toTerminal = () => keyTo(...FRONT);
 /** The one way back after an act, a menu or a dialog: where the keyboard came from (one/wayback.ts). Never by itself to a prompt. */

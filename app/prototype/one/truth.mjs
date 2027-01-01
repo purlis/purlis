@@ -104,12 +104,15 @@ async function hands(page) {
 const ready = async (page) => { await page.evaluate((id) => { const s = window.whole.get(); window.whole.set({ fin: { ...s.fin, [id]: { on: "changes", comments: [], sent: [] } } }); window.whole.open(id); }, ID); await page.waitForTimeout(700); const row = page.locator(`[data-view="chats"] [data-row="${ID}"]`); if (!(await page.locator('[data-view="chats"]').first().isVisible())) { await page.getByRole("button", { name: /^Chats/ }).first().click(); await page.waitForTimeout(400); } const box = await page.locator('[data-view="chats"]').boundingBox(); await page.mouse.move(box.x + 100, box.y + 200); for (let n = 0; n < 14 && !(await row.count()); n += 1) { await page.mouse.wheel(0, 120); await page.waitForTimeout(80); } await page.mouse.move(Number(w) / 2, 60); };
 
 let bad = 0;
+// PART=1/3 walks a third of the pairs; PART=hands the hands and the plants. Without it, all of it.
+const PART = process.env.PART, [nth, of] = (PART ?? "1/1").split("/").map(Number), walked = PART === "hands" ? [] : [[], ...pairs].filter((_, at) => at % of === nth - 1);
 await ready(first);
-for (const facts of [[], ...pairs]) {
+for (const facts of walked) {
   const { no, now, merge, discard } = await look(first, facts);
   if (no.length) { bad += 1; console.log("BAD", facts.join(" + ") || "none", "|", no.join("; "), "|", JSON.stringify({ ...now, merge, discard }).slice(0, bad < 4 ? 1100 : 0)); }
 }
 console.log(`${pairs.length + 1} pairs looked at, ${bad} not as they should be`);
+if (PART && PART !== "hands") { console.log(bad ? `FAIL ${bad}` : `PASS part ${PART}, ${walked.length} pairs`); await browser.close(); process.exit(0); }
 for (const [n, facts] of [["1-failed-read", ["failed", "read", "unseen"]], ["2-merged-later", ["skipped", "later"]], ["3-after-loose", ["after", "loose"]]]) { await look(first, facts); await first.screenshot({ path: `shots/truth/${n}-${theme}-${w}.png` }); }
 for (const no of await hands(first)) { bad += 1; console.log("BAD", no); }
 
