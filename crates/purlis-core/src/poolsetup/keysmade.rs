@@ -29,6 +29,10 @@ struct Held {
     keys: Vec<MadeKey>,
 }
 
+/// What to do about a list that can't be read: without it no key is made.
+const WAY_ON: &str = "Move the file away to go on. A pool whose key was made here before then asks \
+                      you to paste that key.";
+
 /// **The keys made here**, oldest first: none where none was; refused where the list can't be read
 /// safely or isn't as purlis writes it.
 pub fn read(config: &Path) -> Result<Vec<MadeKey>, Refused> {
@@ -38,7 +42,7 @@ pub fn read(config: &Path) -> Result<Vec<MadeKey>, Refused> {
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(why) => {
             return Err(Refused::Other(format!(
-                "the signing keys made on this machine could not be read safely ({}): {why}",
+                "the signing keys made on this machine could not be read safely ({}): {why}. {WAY_ON}",
                 path.display()
             )));
         }
@@ -50,7 +54,7 @@ pub fn read(config: &Path) -> Result<Vec<MadeKey>, Refused> {
         .ok_or_else(|| {
             Refused::Other(format!(
                 "{} is not as purlis writes it, so purlis leaves it as it is and keeps no more \
-                 keys in it",
+                 keys in it. {WAY_ON}",
                 path.display()
             ))
         })
@@ -128,6 +132,7 @@ mod tests {
                 .unwrap();
             let why = keep(config.path(), a_key("one", 2)).unwrap_err();
             assert!(why.to_string().contains("leaves it as it is"), "{why}");
+            assert!(why.to_string().contains("Move the file away"), "{why}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
     }
