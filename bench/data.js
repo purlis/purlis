@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798816295606,
+  "lastUpdate": 1798819104370,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96516,6 +96516,48 @@ window.BENCHMARK_DATA = {
             "value": 100.2805365,
             "unit": "ms",
             "extra": "median of 5 runs: 99.981, 100.243, 100.281, 100.545, 100.847 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "82632710cfe3070fc8c21faded384c5f7c3846ca",
+          "message": "A press counts from when it was made, and answers under a Notice's line wait (#11194, #11192) (#11250)\n\n* Failing tests: a press counts from when it was made, and answers under a Notice's line wait (#11194, #11192)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8G3PX32BE304VK7QG6DY6T\nPurlis-Persona: steward\n\n* A press counts from when it was made, and answers under a Notice's line wait (#11194, #11192)\n\nEvery settle guard asks pressBegan(), which reads the event's own time. The\nNotices' guard reads every answer that grants in a Notice's box, on its line,\namong a card's ways and under it. Tests that pressed a wider scope as it opened\nnow read it first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8G3PX32BE304VK7QG6DY6T\nPurlis-Persona: steward\n\n* A press counts however far the events' clock drifts from the page's (#11194)\n\nWebKit bug 217099: event times drift from performance.now() on a page open for\nlong, which made every press too early for good. How far apart the clocks are is\nnow learnt from each event's lag: a smaller one at once, a greater one once it\nhas held still for a second, which one hold's never does.\n\nA key pressed with Command counts as let go at once, each pointer keeps its own\nstart, and a click after a release that said no time is its press's own. The\nWebKit story holds the page up during a real press.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB8G3PX32BE304VK7QG6DY6T\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T14:46:19Z",
+          "tree_id": "2084f4b5a527d1b4e7b914871afb90b13a314247",
+          "url": "https://github.com/purlis/purlis/commit/82632710cfe3070fc8c21faded384c5f7c3846ca"
+        },
+        "date": 1798819081795,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.712698,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.688, 0.712, 0.713, 0.713, 0.733 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5604845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.298, 16.393, 16.560, 16.647, 16.804 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.47480300000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.470, 101.248, 101.475, 102.647, 102.747 ms"
           }
         ]
       }
