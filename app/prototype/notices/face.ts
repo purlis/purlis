@@ -120,7 +120,7 @@ function face(ask: Ask): Face {
     case "permission": return /^Approve /.test(ask.short) ? { line: `${ask.short}: \`${raw(ask.command!)}\``, title: ask.short, what: raw(ask.command!), code: true } : ask.risk
       ? { line: `Run \`${raw(ask.command!)}\``, title: "Push to main", what: raw(ask.command!), code: true, grave: "main is protected. There is no undo" }
       : { line: long ? "Run a long command" : `Run \`${raw(ask.command!)}\``, title: "Run a command", what: long ? undefined : raw(ask.command!), code: true, fold: long ? "The whole command" : undefined, first: long ? "Read it" : undefined, ...harmIn(ask.command!) };
-    case "reach": return { line: `Reach ${raw(host)} until this chat ends`, title: `Reach ${raw(host)}`, what: "Until this chat ends", grave: hostHarm(ask) };
+    case "reach": return { line: `Reach \`${raw(host)}\``, title: `Reach ${raw(host)}`, what: undefined, grave: hostHarm(ask) };
     case "run": return { line: "Let curl use API_KEY for api.example.com", title: ask.short, what: "For api.example.com, from vault team", grave: "It is web-shop/bin/curl, not the usual curl", fold: "The whole command", first: "Read it" };
     case "login": return { line: `${raw(ask.short)} as bot`, title: raw(ask.short), what: `${raw(ask.details?.find(([one]) => one === "Address")?.[1].replace("https://", "") ?? "")}, with its password from vault team`, grave: "First time on this site", fold: "Its address" };
     case "policy": return { line: "Loosen 9 rules for every chat on this machine", title: "Loosen 9 rules", what: "On this machine, for every chat", grave: "Secrets go out without asking you", fold: "8 more to look at", first: "Read them" };

@@ -225,12 +225,12 @@ export function Pane({ id, program }: { id: string; program: Program }) {
 }
 /** What it asks, whole. At work, or refused, it says that. */
 function LineSays({ ask, work, trouble, other }: { ask: Ask; work?: Work; trouble?: string; /** What its terminal asks first. */ other?: Ask }) {
-  const phase = usePhase(work?.since);
+  const phase = usePhase(work?.since), changed = useQ().changed[ask.id] !== undefined;
   const sign = useSign(ask.id), chat = useAll().chats[ask.chat ?? ""], { theme } = useLook();
   return (
     <span className="n-line-what">
       {phase === "marked" || sign ? <Busy /> : trouble || !chat ? <Shape state={trouble ? "failed" : "needs"} alone /> : <Mark who={chat.who} state="needs" theme={theme} />}
-      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <Breaks text={ask.short} />}{other && !work && <small className="n-line-other">Its terminal asks about something else first: <Breaks text={other.command ?? other.short} /></small>}</span>
+      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <>{changed && <b>Changed: </b>}<Breaks text={ask.short} /></>}{other && !work && <small className="n-line-other">Its terminal asks about something else first: <Breaks text={other.command ?? other.short} /></small>}</span>
     </span>
   );
 }

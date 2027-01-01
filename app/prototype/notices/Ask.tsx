@@ -18,11 +18,14 @@ import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lin
 import { faceOf, isSmall, liesIn, riskOf, withheldOf } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
+import { Changed } from "./Changed";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { Alike, likeOf, New, Often } from "../one/leaders";
 import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
+/** How long a wider yes holds: said in the menu, in the second question and after it (59.6). */
+const holdsFor = (says: string) => (/task/i.test(says) ? "until the task ends" : "until you take it back in Settings");
 /** All that tells one kind from another beside its words. */
 const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: Tag, release: Package, permission: Terminal, reach: Globe, run: KeyRound, login: LogIn, question: MessageCircle, secret: KeyRound, dispatch: Send, policy: Shield, loosen: Shield, save: Save, stopped: Pause, runner: Server, settings: Shield };
 /** `look`: a, b or c for the calm shape, `last` for the card before it; the bar's switch when left out. */
@@ -148,7 +151,7 @@ function Secret({ ask }: { ask: Ask }) {
     void act(ask, "yes", "Giving", keep === "once" ? "Given once" : `Given, and kept in vault ${keep}`, () => wait(600));
   };
   return (
-    <form className="n-secret" onSubmit={(event) => { /* Return in the box gives nothing, as in today's app: the button does. */ event.preventDefault(); }}>
+    <form className="n-secret" onSubmit={(event) => { /* Return in the box gives nothing, as in today's app: the button does. Empty, it says what is missing (59.10). */ event.preventDefault(); if (!field.current?.value.trim()) give(); }}>
       <TextField type="password" label="API key" size="sm" autoComplete="off" inputRef={field} error={error} onChange={(on) => { setFilled(on); refuse(undefined); }} />
       <div className="dg-field"><span aria-hidden="true">Keep it</span><Select size="sm" aria-label="Keep it" value={keep} options={[{ value: "once", label: "No, use it once" }, { value: "team", label: "In vault team" }, { value: "mine", label: "In vault mine" }]} onValueChange={setKeep} /></div>
       <Answers ask={ask}>
@@ -225,6 +228,11 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   // One of them ends with the task, so the button does not say always.
   const some = ask.more?.every((one) => /^Allow for /.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
+  /** What is heaviest stands above the command, never under forty lines of it (59.4). */
+  const grave = <>
+    {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.one ?? `${face.more} more`}</b>}</p>}
+    {face.also?.map((one) => <p key={one} className="n-grave" data-heard=""><Warn /><span><Rich text={one} /></span></p>)}
+  </>;
   return (
     <article ref={box} className="n-ask n-one" data-look={look} data-four={four || undefined} data-kind={ask.kind} data-ask={ask.id} data-held={isHeld(ask) || undefined} data-rest="" tabIndex={-1}>
       {(look === "c" || own) && who}
@@ -234,9 +242,10 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
+      <Changed ask={ask} box={box} />
+      {face.code && grave}
       {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : ask.kind === "login" ? <Owned text={face.what} /> : <Breaks text={face.what} />}</p>}
-      {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.one ?? `${face.more} more`}</b>}</p>}
-      {face.also?.map((one) => <p key={one} className="n-grave" data-heard=""><Warn /><span><Rich text={one} /></span></p>)}
+      {!face.code && grave}
       {ask.notes?.map((one) => <p key={one} className="n-note" data-heard="">{one}</p>)}
       {never && <p className="n-never" data-heard="">{never}</p>}
       {!four && more && <button type="button" className="n-fold" aria-expanded={open} onClick={toggle}><span>{face.fold ?? "Details"}</span><ChevronRight aria-hidden="true" />{state && <small>{state}</small>}</button>}
@@ -273,11 +282,11 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
               {(!four || ask.kind === "push") && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : ask.kind === "push" ? "View changes" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
               {ask.kind === "push" && !waits && <span className="n-noundo">No undo</span>}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
-              {ask.more?.length === 1 && riskOf(ask) === undefined && <Button data-yes="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)} onPress={() => void lasting(ask, ask.more![0], alsoOf(ask.more![0]))}>{ask.more[0]}{alsoOf(ask.more[0]).length > 0 && `, and ${alsoOf(ask.more[0]).length} waiting`}</Button>}
+              {ask.more?.length === 1 && riskOf(ask) === undefined && <Button data-yes="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)} onPress={() => void lasting(ask, ask.more![0], alsoOf(ask.more![0]))}>{ask.more[0]}{alsoOf(ask.more[0]).length > 0 && `, and ${alsoOf(ask.more[0]).length} waiting`}<small className="n-way-on">, {holdsFor(ask.more[0])}</small></Button>}
               {ask.more && ask.more.length > 1 && riskOf(ask) === undefined && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
                   <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)}>{some ? "Allow for…" : "Always…"}</Button>
-                  <Menu aria-label="Other answers" onAction={(key) => { if (/everyone/i.test(String(key)) && likeOf(ask)) { hold(); setWide(String(key)); } else void lasting(ask, String(key), alsoOf(String(key))); }}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
+                  <Menu aria-label="Other answers" onAction={(key) => { if (/everyone/i.test(String(key)) && likeOf(ask)) { hold(); setWide(String(key)); } else void lasting(ask, String(key), alsoOf(String(key))); }}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}, ${holdsFor(one)}`} textValue={one}><span className="n-way"><span>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</span><small>{holdsFor(one)}</small></span></MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}
             </Answers>

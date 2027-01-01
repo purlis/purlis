@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. The parts every ask is made of, its changes in the main
 // area, and the card before the calm one (`Ask.tsx`), by the rule of #10969: the question, where and who, what a yes does, what it changes, the chat's own words, the answers. Nothing scrolls in
 // it. What gives way first is who asked and the chat's words, never what a yes changes.
+import { Changed } from "./Changed";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
@@ -368,6 +369,7 @@ export function Changes({ ask }: { ask: Ask }) {
       <header>
         <Icon aria-label="Back to the ask" icon={<ArrowLeft aria-hidden="true" />} onPress={leave} />
         <h2>{ask.brief ? "What the task is told" : push ? <>What goes to <code>{into}</code></> : <Rich text={ask.q.replace("?", "")} />}</h2>
+        <Changed ask={ask} box={box} />
         {asker && <span className="n-view-who"><Mark who={asker.who} theme={theme} /><span>{asker.name}</span></span>}
       </header>
       <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label={ask.brief ? "The brief" : "Changed files"}>

@@ -108,7 +108,7 @@ const OTHERS: FileChange[] = [
 ];
 export const min = 60_000;
 /** The first step sends nothing yet, so a Stop in it can say so. */
-export const SENDING: [number, string][] = [[0, "Reading"], [4, "Sending"], [14, "Waiting"]];
+export const SENDING: [number, string][] = [[0, "Preparing"], [4, "Sending"], [14, "Waiting"]];
 const pushYes = (done: string, opens?: "changes"): Yes => ({ says: "Push", working: "Pushing", done, variant: "secondary", opens, ms: 1100 });
 /** Its title counts every file that goes, not only the CI files. */
 const push = (to: string, files: FileChange[], more: Partial<Made> = {}, what?: string): Made => { const all = files.length + (more.others ?? OTHERS).length, q = `Push ${what ?? (all === files.length ? `${all} CI ${all === 1 ? "file" : "files"}` : `${all} files, ${files.length} for CI,`)} to \`${to}\`?`; return ({
@@ -135,7 +135,7 @@ export const CARDS: Record<string, { says: string; ask: Made }> = {
   permission: { says: "A command", ask: { kind: "permission", short: "Run npm test -- --coverage", q: "Run this command?", command: "npm test -- --coverage", inTerminal: true, yes: allow(), no: { says: "Deny", done: "Denied" }, more: ["Allow for this chat"] } },
   same: { says: "A command, from 3 chats", ask: { kind: "permission", short: "Run npm test", q: "Run this command?", command: "npm test", same: 3, inTerminal: true, yes: allow({ says: "Allow for all 3", done: "Allowed once, for 3 chats" }), no: { says: "Deny", done: "Denied for 3 chats" } } },
   risky: { says: "A command, high risk", ask: { kind: "permission", short: "Push to main", q: "Push to `main`, a protected branch?", command: "git push origin main", risk: true, heavy: "No undo", inTerminal: true, yes: allow({ again: "Push to `main`? There is no undo." }), no: { says: "Deny", done: "Denied" } } },
-  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow", done: "Allowed for this chat", ms: 120 }), no: { says: "Deny", done: "Kept blocked" }, more: ["Allow for this task and its children", "Allow for you, on this machine", "Allow for everyone in this project"] } },
+  reach: { says: "A connection, 60 seconds", ask: { kind: "reach", short: "Reach api.example.com", q: "Reach `api.example.com`?", facts: [{ says: "Allow lasts for this chat." }], until: min, yes: allow({ says: "Allow for this chat", done: "Allowed for this chat", ms: 120 }), no: { says: "Deny", done: "Kept blocked" }, more: ["Allow for this task and its children", "Allow for you, on this machine", "Allow for everyone in this project"] } },
   run: {
     says: "A run with a secret, long",
     ask: {

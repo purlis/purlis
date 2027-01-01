@@ -32,7 +32,7 @@ await part("place", async ({ page, wait, run }) => {
   ok(!/plane root/i.test(await run(() => document.body.innerText)), "nothing says plane root");
 });
 await part("menu", async ({ page, wait }) => {
-  const rows = () => page.locator('[role="menuitem"]').allInnerTexts(), want = ["New project…", "Open a folder…", "Publish the project…", "Save all…", "Close the project…"];
+  const rows = () => page.locator('[role="menuitem"]').allInnerTexts(), want = ["New project…", "Open a folder…", "Save all…", "Close the project…"];
   const square = page.locator(".w-project-now").first();
   await square.click({ button: "right" }); await wait(400); ok(want.every((one) => rows && true) && JSON.stringify((await rows()).map((one) => one.trim())) === JSON.stringify(want), "the second button on the project's square opens its menu", await rows());
   await page.keyboard.press("Escape"); await wait(300); await square.click(); await wait(400); const dots = page.locator(".w-project-menu button"); ok((await dots.boundingBox())?.width >= 24, "its dots stand there while the projects are open", await dots.boundingBox());

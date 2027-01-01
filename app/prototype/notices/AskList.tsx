@@ -2,6 +2,7 @@
 // their answers, the rest are rows. While the pointer or the keyboard is in it every ask keeps its
 // place: an answered one leaves its room with a word in it, a new one comes last, and the foot says
 // what is out of sight.
+import { CHANGED } from "./Changed";
 import { plain } from "./raw";
 import { sized } from "../one/still";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -327,14 +328,14 @@ function Row({ ask, twins, work, trouble, open, here }: { ask: Ask; twins?: bool
   const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const alike = !here && twins === true, who = here || alike ? "" : chat?.name ?? (ask.chat === null ? "This project" : "Its chat is gone");
-  const draft = useQ().drafts[ask.id]?.trim();
+  const draft = useQ().drafts[ask.id]?.trim(), changed = useQ().changed[ask.id] !== undefined;
   const held = holds(ask), harm = harmOf(ask)?.replace(": ", " ");
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first">{alike && `${chat?.name ?? "A chat that is gone"}: `}{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
-        {(work || trouble || ask.heavy || harm || who || draft || held > 0) && <span className="w-second n-row-who"><span>{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, draft && <b key="draft">Draft</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>{!here && chat && placeOf(s, chat) && <span className="n-row-ws">in {chat.ws}</span>}</span>}
+        {(work || trouble || changed || ask.heavy || harm || who || draft || held > 0) && <span className="w-second n-row-who"><span>{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[changed && <b key="changed">{CHANGED}</b>, (ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, draft && <b key="draft">Draft</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>{!here && chat && placeOf(s, chat) && <span className="n-row-ws">in {chat.ws}</span>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ask.late ? "Timed out" : waited(ask.since)}</span>
     </button>

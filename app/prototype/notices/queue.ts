@@ -1,6 +1,7 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { newIn } from "./differs";
 import { STILL } from "../one/times";
 import { faceOf, onOneLine, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
@@ -61,9 +62,10 @@ export type Q = {
   inSight: string[];
   /** What came to the list while somebody was in it, and is not in sight. */
   came: string[];
+  /** What is new in an ask since a person had it open: it says so until it is answered (59.1). */ changed: Record<string, string[]>;
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
-const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], ranOut: [], drafts: {}, writing: {}, askedFrom: null, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
+const NONE = { changed: {} as Record<string, string[]>, works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], ranOut: [], drafts: {}, writing: {}, askedFrom: null, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
 let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], came: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
@@ -100,12 +102,32 @@ function sound(ask: Ask): Ask {
   try { titleOf(ask); riskOf(ask); harmOf(ask); withheldOf(ask); onOneLine(ask).replaceAll("`", ""); return ask; }
   catch { return { id: ask.id, kind: "question", project: ask.project ?? get().project, chat: ask.chat ?? null, since: ask.since ?? Date.now(), short: "An ask that can't be shown", q: "An ask that can't be shown", lost: true, no: ask.no } as Ask; }
 }
+/** The words an ask had when a person first had it open. */
+const met = new Map<string, Ask>(), SILENT = new URLSearchParams(location.search).get("plant") === "silent";
+export const metWith = (ask: Ask) => { if (!met.has(ask.id)) met.set(ask.id, state.asks.find((one) => one.id === ask.id) ?? ask); };
+/** Every way an ask can change comes through `put`, so none of them is silent. What was read before counts as not read. */
+function changedIn(given: Partial<Q>, was: readonly Ask[]) {
+  const had = new Set(was);
+  for (const one of given.asks!) {
+    const old = had.has(one) ? undefined : met.get(one.id);
+    if (!old || SILENT) continue;
+    const fresh = newIn(old, one), before = (given.changed ?? state.changed)[one.id];
+    if (fresh.join("\n") === (before ?? []).join("\n")) continue;
+    given.changed = { ...(given.changed ?? state.changed) };
+    if (fresh.length === 0) { delete given.changed[one.id]; continue; }
+    given.changed[one.id] = fresh;
+    const opened = { ...(given.opened ?? state.opened) }, seen = { ...(given.seen ?? state.seen) };
+    delete opened[one.id]; delete seen[one.id];
+    given.opened = opened; given.seen = seen;
+    given.said = `${one.short.replaceAll("`", "")}. Changed since you opened it: ${fresh[0]}`;
+  }
+}
 export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   const was = state.asks;
   const given = typeof next === "function" ? next(state) : next;
   // The same words twice are said twice: a screen reader hears only what changed.
   if (given.said && given.said === state.said) given.said += "\u00a0";
-  if (given.asks && given.asks !== was) { const had = new Set(was); given.asks = given.asks.map((one) => (had.has(one) ? one : sound(one))); }
+  if (given.asks && given.asks !== was) { const had = new Set(was); given.asks = given.asks.map((one) => (had.has(one) ? one : sound(one))); changedIn(given, was); }
   state = { ...state, ...given };
   if (state.asks !== was) {
     mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
@@ -416,7 +438,7 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
   if (/^Allow for (this task|you)|everyone|in this project/i.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : /^Allow for you/.test(says) ? { id: ask.id, kind: "you" as const, name: rule, what: `Every chat of yours in ${PROJECTS[ask.project]}` } : { id: ask.id, kind: "project" as const, name: rule, what: `Every chat in ${PROJECTS[ask.project]}` }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
-  tellFoot(ran(says), undo, undefined, ask.chat ?? undefined);
+  tellFoot(`${ran(says)}, ${/task/i.test(says) ? "until the task ends" : "until you take it back in Settings"}`, undo, undefined, ask.chat ?? undefined);
 });
 /** What was chosen, once it is done. */
 const ran = (says: string) => says.replace(/^Allow\b/, "Allowed");

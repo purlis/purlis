@@ -138,7 +138,7 @@ export function Alike({ ask, says, cancel }: { ask: Ask; says: string; cancel: (
   useLayoutEffect(() => { box.current?.querySelector<HTMLElement>("[data-cancel]")?.focus(); }, []);
   return (
     <div ref={box} className="n-once">
-      <p className="n-again" data-heard="" role="status">Open this host for everyone in the project? It is not the one you know.</p>
+      <p className="n-again" data-heard="" role="status">Open this host for everyone in the project, until you take it back in Settings? It is not the one you know.</p>
       <dl className="n-alike" data-heard=""><div><dt>This one</dt><dd><Letters host={host} other={like} /></dd></div><div><dt>You know</dt><dd><Letters host={like} other={host} /></dd></div></dl>
       <Answers ask={ask}>
         <Button data-yes="" onPress={() => void lasting(ask, says)}>Allow for everyone</Button>

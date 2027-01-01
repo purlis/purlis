@@ -16,15 +16,19 @@ export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
   '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", "[data-no][data-waits]", '[data-variant="danger"]:not([data-asks])',
 ].join(", ");
-/** A No, and a Dismiss, are answers too (attack 52): they need no reading, but none counts within 500 ms of its coming or moving, for the press was meant
- *  for what stood there. */
+/** A No, and a Dismiss, are answers too (attack 52): they need no reading to the last line, but the same wait as a yes (59.2). What came, changed, moved
+ *  or came back into sight less than 1.5 s ago takes no answer at all: the press was meant for what stood there. What stands longer answers at once. */
 export const NOS = ".w-answers button:is([data-no], [data-dismiss]):not([data-waits])";
-const MOVED = 500;
-const stands = new WeakMap<Element, { x: number; y: number; at: number }>();
+const MOVED = new URLSearchParams(location.search).get("plant") === "soonno" ? 500 : SETTLE_MS;
+let stands = new WeakMap<Element, { spot: string; words: string; at: number; changed: boolean }>();
 const stood = (way: Element, now: number) => {
-  const { left: x, top: y } = way.getBoundingClientRect(), was = stands.get(way);
-  if (was && Math.abs(was.x - x) < 2 && Math.abs(was.y - y) < 2) return now - was.at >= MOVED;
-  stands.set(way, { x, y, at: now });
+  if (!inWindow()) return false;
+  const at = way.getBoundingClientRect(), x = at.left + at.width / 2, y = at.top + at.height / 2;
+  // Out of sight, or something lies over it: it comes anew.
+  if (at.width === 0 || !hits(way, x, y)) { stands.delete(way); return false; }
+  const was = stands.get(way), spot = spotOf(way), words = wordsOf(way);
+  if (was && was.spot === spot && was.words === words) return now - was.at >= MOVED;
+  stands.set(way, { spot, words, at: now, changed: was !== undefined && was.words !== words });
   return false;
 };
 const SCROLLED = 300;
@@ -153,13 +157,13 @@ export function Settled() {
     };
     const look = () => {
       const now = performance.now();
-      if (now - looked > APART || !inWindow()) { seen = new WeakMap(); asked = new WeakMap(); }
+      if (now - looked > APART || !inWindow()) { seen = new WeakMap(); asked = new WeakMap(); stands = new WeakMap(); }
       looked = now;
       if (!inWindow()) return;
       scrolled = scrolled.filter((one) => now - one.at < SCROLLED);
       // It is drawn quieter while it does not count, and comes up as it starts to.
       // One that is off is looked at too: what is read while it is off is read.
-      for (const no of document.querySelectorAll(NOS)) stood(no, now);
+      for (const no of document.querySelectorAll(NOS)) no.toggleAttribute("data-early", near(no) && !stood(no, now) && !off(no));
       for (const way of ways(document.body)) { const is = counts(way, now, true); way.toggleAttribute("data-early", !off(way) && !is); }
     };
     let frame = 0;
@@ -168,7 +172,7 @@ export function Settled() {
     const words = new MutationObserver((all) => { if (all.some((one) => !(one.target instanceof Element ? one.target : one.target.parentElement)?.closest(".n-term"))) soon(); });
     words.observe(document.body, { childList: true, characterData: true, subtree: true });
     const scroll = (event: Event) => { scrolled = [...scrolled.filter((one) => one.box !== event.target), { at: performance.now(), box: event.target as Node }]; };
-    const shown = () => { seen = new WeakMap(); asked = new WeakMap(); look(); };
+    const shown = () => { seen = new WeakMap(); stands = new WeakMap(); asked = new WeakMap(); look(); };
     // From the turn of the wheel on: what it scrolls comes a frame later.
     const wheel = (event: Event) => { for (let at = event.target as Element | null; at; at = at.parentElement) if (at.scrollHeight > at.clientHeight + 1) scrolled = [...scrolled, { at: performance.now(), box: at }]; };
     addEventListener("wheel", wheel, { capture: true, passive: true });
@@ -178,17 +182,17 @@ export function Settled() {
       may: (on) => {
         if (on.closest(STOPPED)) return false;
         const no = on.closest(NOS);
-        if (no && !off(no)) return stood(no, performance.now());
+        if (no && !off(no)) { const now = performance.now(); if (now - looked > APART) stands = new WeakMap(); return stood(no, now) && !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(no)); }
         const way = on.closest(GRANTS);
         if (!way || off(way)) return true;
         const now = performance.now();
-        if (now - looked > APART) seen = new WeakMap();
+        if (now - looked > APART) { seen = new WeakMap(); stands = new WeakMap(); }
         return counts(way, now);
       },
 why: (on) => {
         if (on.closest(STOPPED)) return { says: "Chats are stopped. Let them start first" };
         const way = on.closest(GRANTS), card = way?.closest<HTMLElement>("[data-ask]"), now = performance.now();
-        if (!way) return { says: TOO_SOON };
+        if (!way) { const no = on.closest(NOS); return { says: no && stands.get(no)?.changed ? `Not counted. Its words changed. ${AGAIN}` : TOO_SOON }; }
         const gap = card ? gaps.get(card) : undefined;
         if (card && gap?.over) return { says: `Not counted. Something lies over ${gap.part === "middle" ? "some of its lines" : `its ${gap.part} lines`}` };
         if (card && gap && now - (seen.get(way)?.born ?? 0) < SETTLE_MS) return { says: `Not counted. Too soon. ${AGAIN}` };
