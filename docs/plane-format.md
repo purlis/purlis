@@ -2207,9 +2207,11 @@ and its tab says so (#3787).
   (#10670), so a chat that wrote it could take its own request off.
 - **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
-  the app's watch of a merge ask finds it there, or as the forge queues a merge a chat made without
-  the person (#10664), and is written again as a chat is named on it;
-  it goes once the forge says it landed, closed or left the queue, or once the person presses
+  the app's watch of a merge ask finds it there, or **before a chat's enqueue without the person is
+  sent** (#10664, #11202), and is written again as a chat is named on it. Such an enqueue goes only
+  once its request is written, and is held for the person where it can't be; its request is taken out
+  again where the forge refuses it, and stays where the forge does not answer.
+  It goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with
   one of the kept ids is told how it ended. A chat with no lasting id is not kept: it is told
   only in the run that named it, and a relaunch tells it nothing (#9989). A request found again
