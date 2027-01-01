@@ -21,11 +21,18 @@
   new one is: from a phone, unattended, handed off, a task, on another persona's grants, started by
   the Skill studio or held from clusters. So is one whose two records do not agree on its place, or
   whose sandbox is not known.
-- **A chat that was not to be running is not started**: hibernated, stopped, ended with its runner, a
-  task that had finished, or closed since. One that ended by itself is started, as a window starts
-  it: a machine that goes down ends every program before its host hears of it. A stop, a hibernation, the
-  kill switch and a close are each kept by the chat's id and its run, whoever started it, until it is
-  started again. So is a stop of every agent that the last host did not live to finish.
+- **Only a chat that is kept as running is started**, whichever record names it. It is kept so once it
+  comes up in a project that is home here, whoever started it, and as a project it runs in comes home.
+  A stop, a hibernation, the kill switch and a close each take that off before the program is ended, and
+  so does a stop of every agent that the last host did not live to finish. Where nothing is kept of a chat, it is
+  left for a window: one a version before this one started or stopped, and every chat of a project that
+  was left.
+- **One that ended by itself is started**, as a window starts it: a machine that goes down ends every
+  program before its host hears of it. One that ended with its runner, and a task that had finished, are
+  not.
+- **A limit**: a version before this one that stops a chat without writing the home's file leaves what
+  was kept of it. Where this version is then the next to start, with no window in between, it starts that
+  chat again, as it ran.
 - **None is brought back where that cannot be told**: one of the records cannot be read, that of the
   closed chats among them, or this machine's store, or the project is a copy, whose chats are
   another clone's.
@@ -35,7 +42,9 @@
 - **Once a window holds the project, the home starts no more of them**, also where that window has gone
   again: the window puts them back, and takes back those that run already. It is told of them once the
   starts under way are over. One that takes longer than twenty seconds does not run any more. Until it
-  has ended, the window's own start of that chat is refused, and says to try again in a moment.
+  has ended, the window's own start of that chat is refused, and says to try again in a moment,
+  or to restart the session host where it stays so. A window waits for such a start once, however often it
+  asks.
 - **A chat whose start fails is still the home's, as it was**, and is tried again at the host's next
   start. After three that failed in a row it is left for a window: those that could not be composed, or
   whose program could not be run. Only one that never ran is forgotten.

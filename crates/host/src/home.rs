@@ -119,7 +119,7 @@ pub trait Homes: Send + Sync + 'static {
         run: Option<&str>,
         process: Option<u32>,
     ) -> Result<(), String>;
-    /// Run `run` of the chat `id` was closed: it is the home's no more, and is not started again. One
+    /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. One
     /// kept in another run stays.
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
     /// The start of run `run` of the chat `id`, kept as about to start, failed: one that ran before
@@ -127,9 +127,9 @@ pub trait Homes: Send + Sync + 'static {
     fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         self.is_over(path, id, run)
     }
-    /// Chat `id` `started`, as its run `run`, or this home's start of it again failed: one that fails
-    /// too often in a row is not among those that [`Self::come_back`], and one that was stopped in an
-    /// earlier run is again. May write a file, so it blocks.
+    /// Chat `id` `started`, as its run `run`: until it [`Self::stopped`] it may be among those that
+    /// [`Self::come_back`], and no other may. Or this home's start of it again failed: one that fails too
+    /// often in a row is not among them. May write a file, so it blocks.
     fn start_went(
         &self,
         path: &Path,
@@ -147,11 +147,17 @@ pub trait Homes: Send + Sync + 'static {
         let _ = left;
         Ok(())
     }
-    /// Run `run` of the chat `id` was stopped: by a person, a hibernation or the kill switch, and not
+    /// The chat `id` is being stopped or closed: by a person, a hibernation or the kill switch, and not
     /// by its host's own end. It is not among those that [`Self::come_back`] until it is started again,
-    /// whoever started it.
-    fn stopped(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        let _ = (path, id, run);
+    /// whoever started it. May write a file, so it blocks.
+    fn stopped(&self, path: &Path, id: &str) -> Result<(), String> {
+        let _ = (path, id);
+        Ok(())
+    }
+    /// This host is the home of the project at `path` no more: none of its chats [`Self::come_back`]
+    /// until it is started again at home. May write a file, so it blocks.
+    fn none_runs(&self, path: &Path) -> Result<(), String> {
+        let _ = path;
         Ok(())
     }
     /// The chats of the project at `path` to start again as this host starts, in their order, or why

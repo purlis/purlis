@@ -611,17 +611,14 @@ async fn a_program_the_last_host_left_running_is_the_next_ones_as_it_was() {
 /// A chat that began: its id, its run and its process.
 type OneBegun = (String, Option<String>, Option<u32>);
 
-/// A chat that was stopped, and its run.
-type OneStopped = (String, Option<String>);
-
 /// What a host was told began.
 #[derive(Clone, Default)]
 struct Began(
     Arc<Mutex<Vec<OneBegun>>>,
     /// And what it was told the last host left, that it ends.
     Arc<Mutex<Vec<Started>>>,
-    /// And the chats it was told were stopped, each in its run.
-    Arc<Mutex<Vec<OneStopped>>>,
+    /// And the chats it was told were stopped.
+    Arc<Mutex<Vec<String>>>,
 );
 
 impl Homes for Began {
@@ -667,9 +664,8 @@ impl Homes for Began {
         self.1.lock().unwrap().push(left.clone());
         Ok(())
     }
-    fn stopped(&self, _: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        let one = (id.to_owned(), run.map(str::to_owned));
-        self.2.lock().unwrap().push(one);
+    fn stopped(&self, _: &Path, id: &str) -> Result<(), String> {
+        self.2.lock().unwrap().push(id.to_owned());
         Ok(())
     }
     fn leave(&self, _: &Path) -> Left {
@@ -895,7 +891,7 @@ async fn nothing_runs_on_past_a_stop_written_while_no_host_ran() {
     assert_eq!(settled, 1);
     // Nor is it started again once agents may run.
     let stopped = homes.2.lock().unwrap().clone();
-    assert_eq!(stopped, [(program, Some("run-1".to_owned()))]);
+    assert_eq!(stopped, [program]);
     assert_eq!(next.runs.ended_left().len(), 1);
     assert!(next.runs.taken_over().is_empty());
     assert_eq!(service.store.names(), [""; 0]);

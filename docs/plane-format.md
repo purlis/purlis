@@ -9144,13 +9144,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   the home's starts of it failed in a row: those that could not be composed, or whose program could
   not be run. One that was not run because its sandbox could not be applied, because what is kept of it
   could not be written, or because a window came, is not counted. At three the home leaves that chat for
-  a window, and the next start of it that comes up ends the count. `stopped` is the run a person, a
-  hibernation or the kill switch stopped, or that was closed, and empty where that run is not known:
-  such a chat is not started again as its home starts, unless either record names a later run of it. The
-  next start of it that comes up takes it off. As the home starts, both go for a chat
-  that neither this file nor `app/reopen.json` names, and `failed` also for one that was closed. Once
-  `stopped` holds 64, those of chats neither names go at the next one that is written. Each
-  chat has `id` (a
+  a window, and the next start of it that comes up ends the count. `running` is the run each chat was last started in
+  here: written once it is up, and as the project comes home while it runs, and taken off before a person,
+  a hibernation or the kill switch stops it, as it is closed, and for every chat as the project is left.
+  **Only a chat in `running` is started again as its home starts**, also one that `app/reopen.json` alone
+  names. One that ended by itself stays in it. As the home starts, both go for a chat that neither this
+  file nor `app/reopen.json` names, and `failed` also for one that was closed. Each chat has `id` (a
   ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
   `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd`, `sandbox` (`on`, `off` or `none`),
   `process` (its program's, once started) and `home` (that of the home that started it), each
@@ -9163,8 +9162,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   home that started it, which this machine keeps in `home-projects.json`. A chat whose `was` says it
   ran in the sandbox did, whatever its entry says. A `sandbox` that is missing, or is another word, in either, is not known: such a chat is never
   started from its entry, nor is one whose `kept_by` is missing or another's. **A purlis from
-  before `conversation`, `was`, `kept_by`, `stopped` and `failed` that writes the file again leaves
-  them out**: the chats in it are then left for a window. No secret, no message and no title. At most 1 MiB is read or written.
+  before `conversation`, `was`, `kept_by`, `running` and `failed` that writes the file again leaves
+  them out**: the project's chats are then left for a window. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
   again once it did, as the chat moves to another conversation, and as it fails to start or is
   closed, each by its `id` and `run`. A chat that ran before and fails to start again stays, as it

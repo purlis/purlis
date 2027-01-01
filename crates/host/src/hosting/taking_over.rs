@@ -1031,11 +1031,12 @@ impl Hosting {
         let mut state = self.state();
         if !state.projects.contains_key(at) {
             let channel = self.opened_channel(at).unwrap_or(None);
+            let links_came = state.a_hold();
             state.projects.insert(
                 at.clone(),
                 Held {
                     links: HashMap::new(),
-                    links_came: 0,
+                    links_came,
                     home: false,
                     channel,
                 },

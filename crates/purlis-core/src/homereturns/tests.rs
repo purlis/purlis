@@ -10,27 +10,40 @@ use crate::reopen::Identity;
 /// What marks the entries this machine wrote.
 const MARK: &str = "01K6W0RKER0000000000000MRK";
 
-/// What comes back where this machine wrote both records, and no chat runs or was given up.
+/// What comes back where this machine wrote both records, every chat was running as its home ended, and
+/// none runs or was given up.
 fn returns(root: &Path, record: &Record, homes: &[HomeChat]) -> Returns {
-    with_stops(root, record, homes, &BTreeMap::new())
+    with_running(root, record, homes, &all_ran())
 }
 
-/// [`returns`], where the chats of `stops` were stopped, each in the run it names.
-fn with_stops(
+/// Every chat a test has.
+fn all_ran() -> HashSet<String> {
+    (1..=9).map(id_of).collect()
+}
+
+/// [`returns`], where the chats of `running` alone were.
+fn with_running(
     root: &Path,
     record: &Record,
     homes: &[HomeChat],
-    stops: &BTreeMap<String, String>,
+    running: &HashSet<String>,
 ) -> Returns {
     let none = HashSet::new();
     let known = Known {
-        stops,
+        running,
         mark: Some(MARK),
         its_record: true,
         given_up: &none,
         runs: &none,
     };
     super::returns(root, record, homes, &known)
+}
+
+/// The chats `numbers` are kept as running in the project at `root`.
+fn kept_as_running(root: &Path, numbers: &[u32]) {
+    for number in numbers {
+        crate::homechats::start_went(root, &id_of(*number), Some("its-run"), true).unwrap();
+    }
 }
 
 fn id_of(number: u32) -> String {
@@ -268,42 +281,41 @@ fn a_chat_its_two_records_place_apart_or_whose_sandbox_is_unknown_is_not_started
     assert_eq!(said.left[0].why, UNKNOWN_SANDBOX);
 }
 
-/// Whichever of the two records names it.
+/// Whichever of the two records names it, or both.
 #[test]
-fn a_chat_that_was_stopped_is_not_started() {
+fn a_chat_comes_back_only_where_it_is_kept_as_running() {
     let (_dir, root) = project();
-    let (first, second) = ("01K6W0RKER0000000000000001", "01K6W0RKER0000000000000002");
-    let at_home = |run: &str| HomeChat {
-        run: Some(run.into()),
-        ..home(&root, 1)
-    };
-    let in_the_window = |run: &str| {
-        let mut chat = chat(&root, 1);
-        chat.identity.run = Some(run.into());
-        record(vec![chat])
-    };
     let none = record(Vec::new());
-    let stops = BTreeMap::from([(id_of(1), second.to_owned())]);
-    let why = |record: &Record, homes: &[HomeChat]| {
-        let said = with_stops(&root, record, homes, &stops);
-        assert_eq!(back(&said), [0_u32; 0]);
-        said.left[0].why
-    };
-    assert_eq!(why(&none, &[at_home(second)]), STOPPED);
-    assert_eq!(why(&in_the_window(second), &[]), STOPPED, "a window's own");
-    // The home knew it in an earlier run: a window started it since, and it was stopped after.
-    assert_eq!(why(&in_the_window(second), &[at_home(first)]), STOPPED);
-    assert_eq!(why(&in_the_window(first), &[at_home(second)]), STOPPED);
-
-    let stops = BTreeMap::from([(id_of(1), first.to_owned())]);
+    let window = record(vec![chat(&root, 1)]);
     for (record, homes) in [
-        (&none, vec![at_home(second)]),
-        (&in_the_window(second), vec![]),
-        (&in_the_window(first), vec![at_home(second)]),
+        (&none, vec![home(&root, 1)]),
+        (&window, vec![]),
+        (&window, vec![home(&root, 1)]),
     ] {
-        let said = with_stops(&root, record, &homes, &stops);
-        assert_eq!(back(&said), [1], "it was started again since");
+        let said = with_running(&root, record, &homes, &HashSet::from([id_of(2)]));
+        assert_eq!(back(&said), [0_u32; 0]);
+        assert_eq!(said.left[0].why, NOT_RUNNING);
+        let said = with_running(&root, record, &homes, &HashSet::from([id_of(1)]));
+        assert_eq!(back(&said), [1]);
     }
+}
+
+/// An older purlis wrote the home's file again without what it does not know, or stopped the chat before
+/// any of it was kept: nothing says that the chat ran, and it is left.
+#[test]
+fn a_chat_an_older_purlis_may_have_stopped_is_left_for_a_window() {
+    let (_dir, root) = project();
+    let open = || vec![chat(&root, 1)];
+    let said = come_back_of(&root, open(), None).unwrap();
+    assert_eq!(back(&said), [0_u32; 0], "there is no file of the home's");
+    assert_eq!(said.left[0].why, NOT_RUNNING);
+
+    kept_as_running(&root, &[1]);
+    assert_eq!(back(&come_back_of(&root, open(), None).unwrap()), [1]);
+    std::fs::write(crate::homechats::path(&root), r#"{"v": 1, "chats": []}"#).unwrap();
+    let said = come_back_of(&root, open(), None).unwrap();
+    assert_eq!(back(&said), [0_u32; 0]);
+    assert_eq!(said.left[0].why, NOT_RUNNING);
 }
 
 /// Its home died as it was being started again: it ran as its last run did, and as that start was to.
@@ -373,6 +385,7 @@ fn a_chat_that_was_closed_is_not_started_and_none_is_where_that_cannot_be_told()
         crate::homechats::began(&root, &id_of(number), None, None).unwrap();
     }
     chatrecords::keep_all(&root, &[closed(1), closed(4)]).unwrap();
+    kept_as_running(&root, &[1, 2, 4, 5]);
     let open = || vec![chat(&root, 1), chat(&root, 2)];
 
     assert_eq!(back(&come_back_of(&root, open(), None).unwrap()), [2, 5]);
@@ -425,6 +438,7 @@ fn what_comes_back_is_read_from_both_records_and_none_does_where_one_cannot_be()
     let (_dir, root) = project();
     crate::homechats::starting(&root, home(&root, 4)).unwrap();
     crate::homechats::began(&root, &id_of(4), None, None).unwrap();
+    kept_as_running(&root, &[1, 4]);
     let said = come_back_of(&root, vec![chat(&root, 1)], None).unwrap();
     assert_eq!(back(&said), [1, 4]);
 
@@ -522,7 +536,7 @@ fn a_chat_is_started_only_by_what_this_machine_wrote_of_it() {
 
     let none = HashSet::new();
     let unknown = Known {
-        stops: &BTreeMap::new(),
+        running: &all_ran(),
         mark: None,
         its_record: true,
         given_up: &none,
@@ -543,6 +557,7 @@ fn a_record_of_open_chats_this_device_did_not_write_here_starts_none() {
     let no_device = crate::reopen::CloneSeat::of(&root, None);
     crate::homechats::starting(&root, home(&root, 4)).unwrap();
     crate::homechats::began(&root, &id_of(4), None, None).unwrap();
+    kept_as_running(&root, &[1, 4]);
     for (wrote, starts) in [
         (None, vec![4]),
         (Some(no_device), vec![4]),
@@ -563,6 +578,7 @@ fn a_record_of_open_chats_this_device_did_not_write_here_starts_none() {
 #[test]
 fn a_chat_whose_starts_failed_too_often_is_left_for_a_window() {
     let (_dir, root) = project();
+    kept_as_running(&root, &[1, 2, 4, 5]);
     for _ in 0..crate::homechats::FAILS_AT_MOST {
         for number in [1, 4] {
             crate::homechats::start_went(&root, &id_of(number), None, false).unwrap();
@@ -591,7 +607,7 @@ fn no_two_chats_go_on_with_one_conversation_nor_one_with_that_of_a_chat_that_run
     };
     let (none, runs) = (HashSet::new(), HashSet::from([id_of(1), id_of(6)]));
     let known = Known {
-        stops: &BTreeMap::new(),
+        running: &all_ran(),
         mark: Some(MARK),
         its_record: true,
         given_up: &none,

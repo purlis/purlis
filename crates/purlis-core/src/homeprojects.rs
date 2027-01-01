@@ -355,17 +355,6 @@ impl Homes {
         Ok(found)
     }
 
-    /// Whether a stop of chat `id` is to be kept in the project at `path`: where this machine is its
-    /// home, or started that chat as it was. Where the list cannot be read, it may be.
-    fn keeps_what_stops(&self, path: &Path, id: &str) -> Result<bool, String> {
-        let listed =
-            kept(&self.config).map_or(true, |list| list.iter().any(|one| one.path == path));
-        Ok(listed
-            || crate::homechats::every(path)?
-                .iter()
-                .any(|one| one.id == id))
-    }
-
     /// Refuses where this host is not the home.
     fn is_home(&self) -> Result<(), String> {
         self.no_runner()?;
@@ -529,23 +518,19 @@ impl purlis_host::Homes for Homes {
     }
 
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        if self.keeps_what_stops(path, id)? {
-            crate::homechats::closed(path, id, run)
-        } else {
-            crate::homechats::forget(path, id, run)
-        }
+        crate::homechats::forget(path, id, run)
     }
 
     fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         crate::homechats::did_not_start(path, id, run)
     }
 
-    fn stopped(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-        if self.keeps_what_stops(path, id)? {
-            crate::homechats::stopped(path, id, run)
-        } else {
-            Ok(())
-        }
+    fn stopped(&self, path: &Path, id: &str) -> Result<(), String> {
+        crate::homechats::runs_no_more(path, id)
+    }
+
+    fn none_runs(&self, path: &Path) -> Result<(), String> {
+        crate::homechats::none_runs(path)
     }
 
     fn come_back(

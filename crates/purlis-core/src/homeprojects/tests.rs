@@ -230,6 +230,9 @@ fn a_chat_comes_back_only_on_the_machine_whose_home_started_it() {
         homes
             .began(&one.path, &chat.id, Some("first"), None)
             .unwrap();
+        homes
+            .start_went(&one.path, &chat.id, Some("first"), true)
+            .unwrap();
     };
     let back = |config: &Path| -> Vec<(u32, bool)> {
         homes(config, Ok(false))
@@ -255,28 +258,24 @@ fn a_chat_comes_back_only_on_the_machine_whose_home_started_it() {
     assert_eq!(back(&here), []);
 }
 
-/// In a project this machine is not the home of, a window's stops and closes are its own to keep.
+/// Whether or not it is on the list now: a stop there is one all the same. Nothing is made of it where
+/// nothing was kept.
 #[test]
-fn a_stop_is_kept_where_this_machine_is_the_home() {
+fn a_stop_is_kept_in_any_project_a_chat_was_kept_as_running_in() {
     use purlis_host::Homes as _;
     let dir = tempfile::tempdir().unwrap();
     let (one, other) = (
         a_project(&dir.path().join("project")),
         a_project(&dir.path().join("other")),
     );
-    let config = dir.path().join("config");
-    approve(&config, &one);
-    keep(&config, &one).unwrap();
-    let homes = homes(&config, Ok(false));
-    let (id, closed) = ("01K6W0RKER000000000000000A", "01K6W0RKER000000000000000B");
+    let homes = homes(&dir.path().join("config"), Ok(false));
+    let id = "01K6W0RKER000000000000000A";
+    homes.start_went(&one.path, id, None, true).unwrap();
     for project in [&one, &other] {
-        homes.stopped(&project.path, id, Some("its-run")).unwrap();
-        homes
-            .is_over(&project.path, closed, Some("its-run"))
-            .unwrap();
+        homes.stopped(&project.path, id).unwrap();
+        homes.none_runs(&project.path).unwrap();
     }
-    let stops = crate::homechats::stops(&one.path).unwrap();
-    assert_eq!(stops.into_keys().collect::<Vec<_>>(), [id, closed]);
+    assert!(crate::homechats::running(&one.path).unwrap().is_empty());
     assert!(!crate::homechats::path(&other.path).exists());
 }
 

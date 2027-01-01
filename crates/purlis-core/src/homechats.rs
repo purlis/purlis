@@ -208,15 +208,6 @@ impl HomeChat {
         self.began || self.was.is_some()
     }
 
-    /// The run its program last ran in.
-    pub(crate) fn last_run(&self) -> Option<&str> {
-        if self.began {
-            self.run.as_deref()
-        } else {
-            self.was.as_ref()?.run.as_deref()
-        }
-    }
-
     /// Whether it ran in the sandbox, or may have: as it last ran too, where a start of it again was
     /// under way as its home died. None where one of them does not say.
     pub fn ran_sandboxed(&self) -> Option<bool> {
@@ -283,10 +274,10 @@ struct OnDisk {
     /// How many times in a row each chat, by its id, did not start as its home started.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     failed: BTreeMap<String, u32>,
-    /// The run each chat that was stopped or closed ended in, by the chat's id: empty where the run is
-    /// not known ([`is_stopped`]).
+    /// The run each chat was last started in, by the chat's id, until it is stopped or closed
+    /// ([`running`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    stopped: BTreeMap<String, String>,
+    running: BTreeMap<String, String>,
 }
 
 impl OnDisk {
@@ -295,7 +286,7 @@ impl OnDisk {
             v: VERSION,
             chats: Vec::new(),
             failed: BTreeMap::new(),
-            stopped: BTreeMap::new(),
+            running: BTreeMap::new(),
         }
     }
 }
@@ -362,55 +353,51 @@ pub fn given_up(root: &Path) -> Result<HashSet<String>, String> {
         .collect())
 }
 
-/// The chats of the project at `root` that were stopped or closed, each with the run that ended, or
-/// why that cannot be told ([`is_stopped`]).
-pub fn stops(root: &Path) -> Result<BTreeMap<String, String>, String> {
-    read(root).map(|kept| kept.stopped)
-}
-
-/// **Whether chat `id` was stopped, by `stops`, and did not run again since**: by a person, a
-/// hibernation or the kill switch, or as it was closed. `runs` are the runs the records know of it: a
-/// later one than the one that was stopped is another start of it. One that ended by itself or with
-/// its host was not stopped, as a machine that goes down ends every program before its host hears of
+/// **The chats of the project at `root`, by id, that were started and not stopped or closed since**,
+/// whether the home started them or a window did; or why that cannot be told. Only these may be started
+/// again as the home starts: of any other, nothing says that it was running. One that ended by itself or
+/// with its host is among them, as a machine that goes down ends every program before its host hears of
 /// it.
-pub fn is_stopped<'a>(
-    stops: &BTreeMap<String, String>,
-    id: &str,
-    runs: impl IntoIterator<Item = Option<&'a str>>,
-) -> bool {
-    stops.get(id).is_some_and(|stopped| {
-        let later = |run: &str| is_later(run, stopped);
-        !runs.into_iter().flatten().any(later)
-    })
+pub fn running(root: &Path) -> Result<HashSet<String>, String> {
+    Ok(read(root)?.running.into_keys().collect())
 }
 
-/// Whether `run` began after `other`: where that cannot be told, it did not.
-fn is_later(run: &str, other: &str) -> bool {
-    let ids = crate::reopen::a_ulid(run).zip(crate::reopen::a_ulid(other));
-    ids.is_some_and(|(run, other)| run > other)
-}
-
-/// Chat `id` was started in the project at `root`, as its run `run`, or its home's start of it failed:
-/// what [`given_up`] counts. One that starts is stopped no more, unless that very run was. Nothing is
-/// written where neither is kept of it.
+/// Chat `id` was started in the project at `root`, as its run `run`, and is among the [`running`] from
+/// now on; or its home's start of it failed: what [`given_up`] counts. A start with no run is given one
+/// of its own here.
 pub fn start_went(root: &Path, id: &str, run: Option<&str>, started: bool) -> Result<(), String> {
-    let is_another = |stopped: &String| run != Some(stopped.as_str());
-    if started {
-        let kept = read(root)?;
-        if !kept.failed.contains_key(id) && !kept.stopped.get(id).is_some_and(is_another) {
-            return Ok(());
-        }
-    }
     change_file(root, |kept| {
         if started {
             kept.failed.remove(id);
-            if kept.stopped.get(id).is_some_and(is_another) {
-                kept.stopped.remove(id);
-            }
+            let run = run.map_or_else(crate::reopen::mint, str::to_owned);
+            kept.running.insert(id.to_owned(), run);
         } else {
             let times = kept.failed.entry(id.to_owned()).or_default();
             *times = times.saturating_add(1);
         }
+        Ok(())
+    })
+}
+
+/// **Chat `id` was stopped or closed**: it is not among the [`running`] until it is started again. Nothing
+/// is written where it was not.
+pub fn runs_no_more(root: &Path, id: &str) -> Result<(), String> {
+    if !read(root)?.running.contains_key(id) {
+        return Ok(());
+    }
+    change_file(root, |kept| {
+        kept.running.remove(id);
+        Ok(())
+    })
+}
+
+/// No chat of the project at `root` is among the [`running`]: this machine is its home no more.
+pub fn none_runs(root: &Path) -> Result<(), String> {
+    if read(root)?.running.is_empty() {
+        return Ok(());
+    }
+    change_file(root, |kept| {
+        kept.running.clear();
         Ok(())
     })
 }
@@ -560,42 +547,6 @@ pub fn ran_as(root: &Path, id: &str, run: Option<&str>, process: Process) -> Res
     })
 }
 
-/// How many chats may be kept as stopped before those no record names are let go of.
-const MOST_STOPPED: usize = 64;
-
-/// **Run `run` of the chat `id` was stopped**, and not by its host's own end: kept whether the home
-/// started that chat or a window did, so that its home does not start it again ([`is_stopped`]).
-pub fn stopped(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-    change_file(root, |kept| {
-        keep_stopped(root, kept, id, run);
-        Ok(())
-    })
-}
-
-/// **Run `run` of the chat `id` was closed**: it is the home's no more ([`forget`]), and is not
-/// started again by the window's record, which may name it still.
-pub fn closed(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
-    change_file(root, |kept| {
-        kept.chats.retain(|one| !one.is_run(id, run));
-        keep_stopped(root, kept, id, run);
-        Ok(())
-    })
-}
-
-fn keep_stopped(root: &Path, kept: &mut OnDisk, id: &str, run: Option<&str>) {
-    // One heard of late says nothing of the run after it.
-    let run = run.unwrap_or_default();
-    if kept.stopped.get(id).is_some_and(|its| is_later(its, run)) {
-        return;
-    }
-    if kept.stopped.len() >= MOST_STOPPED
-        && let Some(named) = named_by_either(root, &kept.chats)
-    {
-        kept.stopped.retain(|one, _| named.contains(one));
-    }
-    kept.stopped.insert(id.to_owned(), run.to_owned());
-}
-
 /// The ids of the chats that the window's record or `homes` names: none where that record cannot be
 /// read, and may name any.
 fn named_by_either(root: &Path, homes: &[HomeChat]) -> Option<HashSet<String>> {
@@ -610,15 +561,15 @@ fn named_by_either(root: &Path, homes: &[HomeChat]) -> Option<HashSet<String>> {
 
 /// **Takes off what is over**, as the project's home starts: a chat closed since, and one whose
 /// program never ran, unless it is among those that `runs` or is being started here now; and what is
-/// kept of the stops and the failed starts of chats that neither record names.
+/// kept of the failed starts, and as [`running`], of chats that neither record names.
 pub fn settle(root: &Path, runs: &HashSet<String>) -> Result<(), String> {
     let OnDisk {
         chats: homes,
         failed,
-        stopped,
+        running,
         ..
     } = read(root)?;
-    if !(failed.is_empty() && stopped.is_empty())
+    if !(failed.is_empty() && running.is_empty())
         && let Some(closed) = chatrecords::every_strictly(root)
     {
         let was_closed = |id: &String| closed.iter().any(|one| &one.id == id);
@@ -627,7 +578,7 @@ pub fn settle(root: &Path, runs: &HashSet<String>) -> Result<(), String> {
             let is_named = |id: &String| named.as_ref().is_none_or(|named| named.contains(id));
             kept.failed.retain(|id, _| is_named(id) && !was_closed(id));
             // One closed before and opened again since is in the closed chats' record still.
-            kept.stopped.retain(|id, _| is_named(id));
+            kept.running.retain(|id, _| is_named(id));
             Ok(())
         })?;
     }
@@ -945,7 +896,7 @@ mod tests {
         starting(&root, chat(ONE, 7)).unwrap();
         starting(&root, chat(TWO, 8)).unwrap();
         began(&root, ONE, None, None).unwrap();
-        stopped(&root, ONE, None).unwrap();
+        runs_no_more(&root, ONE).unwrap();
         settle(&root, &HashSet::new()).unwrap();
         assert_eq!(given(), HashSet::from([ONE.to_owned()]));
         let closed = chatrecords::ChatRecord {
@@ -962,66 +913,39 @@ mod tests {
         chatrecords::keep(&root, &closed).unwrap();
         settle(&root, &HashSet::new()).unwrap();
         assert!(given().is_empty(), "it was closed");
-        // It may have been opened again since, and stopped then.
-        assert!(is_stopped(&stops(&root).unwrap(), ONE, []));
     }
 
-    /// The runs of a chat, in the order they began.
-    const RUNS: [&str; 3] = [
-        "01K6W0RKER0000000000000001",
-        "01K6W0RKER0000000000000002",
-        "01K6W0RKER0000000000000003",
-    ];
-
-    /// Whether a window started it, and no entry is the home's, or the home did.
+    /// Whoever started it: what is kept is written, and comes off, by the chat's id alone.
     #[test]
-    fn a_stopped_chat_is_stopped_until_it_runs_again() {
+    fn a_chat_is_among_those_that_run_from_its_start_until_it_is_stopped() {
         let (_dir, root) = project();
-        let [first, second, third] = RUNS;
-        let is = |runs: &[&str]| {
-            let runs = runs.iter().map(|run| Some(*run));
-            is_stopped(&stops(&root).unwrap(), ONE, runs)
+        let runs = || {
+            let mut runs: Vec<_> = running(&root).unwrap().into_iter().collect();
+            runs.sort();
+            runs
         };
-        assert!(!is(&[first]));
-
-        stopped(&root, ONE, Some(first)).unwrap();
-        assert!(is(&[first]) && is(&[]), "no record need name its run");
-        assert!(!is(&[first, second]), "it ran again");
-        stopped(&root, ONE, Some(second)).unwrap();
-        stopped(&root, ONE, Some(first)).unwrap();
+        runs_no_more(&root, ONE).unwrap();
+        none_runs(&root).unwrap();
         assert!(
-            is(&[first, second]),
-            "and the earlier one was heard of late"
+            !path(&root).exists(),
+            "nothing was kept, so nothing is written"
         );
 
-        start_went(&root, ONE, Some(second), true).unwrap();
-        assert!(is(&[second]), "it was stopped as it started");
-        start_went(&root, ONE, Some(third), false).unwrap();
-        assert!(is(&[second]), "its next start failed");
-        start_went(&root, ONE, Some(third), true).unwrap();
-        assert!(!is(&[second]), "it was started again");
+        start_went(&root, ONE, Some("its-run"), true).unwrap();
+        start_went(&root, TWO, None, true).unwrap();
+        assert_eq!(runs(), [ONE, TWO], "one whose run is not known too");
+        start_went(&root, ONE, Some("its-next"), false).unwrap();
+        assert_eq!(runs(), [ONE, TWO], "its next start failed: it ran before");
 
-        stopped(&root, ONE, None).unwrap();
-        assert!(is(&[third]), "a run that is not known is no earlier one");
+        runs_no_more(&root, ONE).unwrap();
+        assert_eq!(runs(), [TWO]);
+        none_runs(&root).unwrap();
+        assert!(runs().is_empty());
     }
 
+    /// What is kept of a chat goes once neither record names the chat, and no sooner.
     #[test]
-    fn a_closed_chat_is_the_homes_no_more_and_was_stopped() {
-        let (_dir, root) = project();
-        let in_run = HomeChat {
-            run: Some(RUNS[0].into()),
-            ..chat(ONE, 7)
-        };
-        starting(&root, in_run).unwrap();
-        began(&root, ONE, Some(RUNS[0]), None).unwrap();
-        closed(&root, ONE, Some(RUNS[0])).unwrap();
-        assert!(every(&root).unwrap().is_empty());
-        assert!(is_stopped(&stops(&root).unwrap(), ONE, [Some(RUNS[0])]));
-    }
-
-    /// What is kept of a chat's stop goes once neither record names the chat, and no sooner.
-    #[test]
-    fn the_stops_of_chats_no_record_names_go_as_a_home_starts() {
+    fn what_is_kept_of_chats_no_record_names_goes_as_a_home_starts() {
         let (_dir, root) = project();
         starting(&root, chat(ONE, 7)).unwrap();
         began(&root, ONE, None, None).unwrap();
@@ -1038,21 +962,19 @@ mod tests {
             ..crate::reopen::Record::default()
         };
         crate::reopen::write(&root, &record).unwrap();
-        let other = |at: usize| format!("01K6W0RKER000000000000{at:04}");
-        for id in [ONE, TWO, &other(0)] {
-            stopped(&root, id, Some(RUNS[0])).unwrap();
+        const OTHER: &str = "01K6W0RKER0000000000000000";
+        for id in [ONE, TWO, OTHER] {
+            start_went(&root, id, None, true).unwrap();
         }
-        let kept = || stops(&root).unwrap().into_keys().collect::<Vec<_>>();
-        assert_eq!(kept().len(), 3);
         settle(&root, &HashSet::new()).unwrap();
-        assert_eq!(kept(), [ONE, TWO]);
+        let named = HashSet::from([ONE, TWO].map(str::to_owned));
+        assert_eq!(running(&root).unwrap(), named);
 
-        for at in 0..MOST_STOPPED {
-            stopped(&root, &other(at), None).unwrap();
-        }
-        assert!(kept().len() <= MOST_STOPPED, "nor do they pile up");
-        assert!(kept().contains(&ONE.to_owned()) && kept().contains(&TWO.to_owned()));
-        assert!(kept().contains(&other(MOST_STOPPED - 1)));
+        // A record that cannot be read may name any.
+        start_went(&root, OTHER, None, true).unwrap();
+        std::fs::write(crate::reopen::path(&root), "not json").unwrap();
+        settle(&root, &HashSet::new()).unwrap();
+        assert_eq!(running(&root).unwrap().len(), 3);
     }
 
     #[test]

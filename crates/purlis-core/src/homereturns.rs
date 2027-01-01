@@ -10,7 +10,7 @@
 //! is left for the window, which knows it whole ([`Left`]): it is said, and never started as less
 //! than it was.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::homechats::HomeChat;
@@ -139,9 +139,9 @@ pub struct Known<'a> {
     pub its_record: bool,
     /// The chats whose starts failed too often ([`crate::homechats::given_up`]).
     pub given_up: &'a HashSet<String>,
-    /// The chats that were stopped or closed, each with the run that ended
-    /// ([`crate::homechats::is_stopped`]).
-    pub stops: &'a BTreeMap<String, String>,
+    /// The chats that were started and not stopped since ([`crate::homechats::running`]): no other comes
+    /// back.
+    pub running: &'a HashSet<String>,
     /// The chats that run now.
     pub runs: &'a HashSet<String>,
 }
@@ -185,7 +185,7 @@ pub fn come_back(
         .unwrap_or_default();
     let homes = crate::homechats::open_at_home(root)?;
     let given_up = crate::homechats::given_up(root)?;
-    let stops = crate::homechats::stops(root)?;
+    let running = crate::homechats::running(root)?;
     let wrote = record
         .clone_seat
         .as_ref()
@@ -228,7 +228,7 @@ pub fn come_back(
         mark,
         its_record,
         given_up: &given_up,
-        stops: &stops,
+        running: &running,
         runs,
     };
     Ok(returns(root, &record, &homes, &known))
@@ -254,7 +254,8 @@ const HELD: &str = "it is held to more than a new chat is, which only a window k
 const FOLDER: &str = "it stands in a folder of its own, and a home starts a chat in its \
                       workspace's folder";
 const DISAGREE: &str = "the records of it do not say the same place";
-const STOPPED: &str = "it was stopped";
+const NOT_RUNNING: &str = "nothing here says that it was still running: it was stopped, or it was \
+                           started where this was not kept";
 const UNKNOWN_SANDBOX: &str = "whether it ran in the sandbox is not known";
 const NOT_FROM_HERE: &str = "what is kept of it was not written here";
 const GIVEN_UP: &str = "its last three starts failed";
@@ -296,16 +297,12 @@ fn of_the_window(
         });
     };
     let workspace = place(root, chat.cwd.as_deref())?;
-    let runs = [
-        chat.identity.run.as_deref(),
-        home.and_then(HomeChat::last_run),
-    ];
     let mut sandboxed = !(chat.unsandboxed || chat.no_sandbox);
     if let Some(home) = home {
         is_from_here(home, known.mark)?;
     }
-    if crate::homechats::is_stopped(known.stops, &id, runs) {
-        return Err(STOPPED);
+    if !known.running.contains(&id) {
+        return Err(NOT_RUNNING);
     }
     if let Some(home) = home {
         // By either of the two: a doubt is never read as no sandbox.
@@ -345,8 +342,8 @@ fn of_the_home(root: &Path, home: &HomeChat, known: &Known<'_>) -> Result<Return
     if home.shell {
         return Err(SHELL);
     }
-    if crate::homechats::is_stopped(known.stops, &home.id, [home.last_run()]) {
-        return Err(STOPPED);
+    if !known.running.contains(&home.id) {
+        return Err(NOT_RUNNING);
     }
     let sandboxed = home.ran_sandboxed().ok_or(UNKNOWN_SANDBOX)?;
     let Some(profile) = home.profile.clone() else {

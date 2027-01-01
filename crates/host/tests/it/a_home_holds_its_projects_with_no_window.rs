@@ -308,8 +308,10 @@ struct Kept {
     began_as: Option<u32>,
     /// The chats to start again as its host starts, or why they cannot be told.
     back: Result<Vec<ComesBack>, String>,
-    /// The runs said to have been stopped, each with its chat.
-    stopped: Vec<(String, String)>,
+    /// The chats said to be stopped or closed.
+    stopped: Vec<String>,
+    /// How often it was said that none of a project's runs.
+    none_ran: usize,
     /// How many more times that, or a close, cannot be written.
     fails_to_stop: usize,
     /// What telling the numbers dealt waits on, and how many asked.
@@ -342,6 +344,7 @@ impl Default for Kept {
             began_as: None,
             back: Ok(Vec::new()),
             stopped: Vec::new(),
+            none_ran: 0,
             fails_to_stop: 0,
             telling_waits: None,
             told_dealt: 0,
@@ -502,17 +505,20 @@ impl Homes for Keeps {
 
     fn is_over(&self, _: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         let mut kept = self.0.lock().unwrap();
-        kept.writes_a_stop()?;
         kept.chats
             .retain(|(chat, _)| chat.id != id || chat.run.as_deref() != run);
         Ok(())
     }
 
-    fn stopped(&self, _: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    fn stopped(&self, _: &Path, id: &str) -> Result<(), String> {
         let mut kept = self.0.lock().unwrap();
         kept.writes_a_stop()?;
-        kept.stopped
-            .push((id.to_owned(), run.unwrap_or_default().to_owned()));
+        kept.stopped.push(id.to_owned());
+        Ok(())
+    }
+
+    fn none_runs(&self, _: &Path) -> Result<(), String> {
+        self.0.lock().unwrap().none_ran += 1;
         Ok(())
     }
 
@@ -1101,11 +1107,14 @@ async fn a_folder_with_another_project_in_it_now_is_held_once() {
 
     device.close(&chat).await.unwrap();
     assert_eq!(opens().await.stands, HomeStands::Open);
-    assert_eq!(
-        home.channels.open(),
-        1,
-        "the one that was there is held no more"
-    );
+    // Its channel goes once the closed chat's end is settled, which the close doesn't wait for.
+    tokio::time::timeout(PATIENCE, async {
+        while home.channels.open() != 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the one that was there is held no more");
 }
 
 /// A start that leaves its number to the host.
@@ -2001,21 +2010,148 @@ async fn a_home_that_starts_again_brings_its_chats_back_as_they_were() {
     }
 }
 
-/// A chat a person stopped is said to be, and no other end of one is.
+/// Whether `chat` was said to be stopped.
+fn was_stopped(home: &Home, chat: &str) -> bool {
+    let kept = home.keeps.0.lock().unwrap();
+    kept.stopped.iter().any(|one| one == chat)
+}
+
+/// Waits until the last program it ran is being stopped.
+async fn is_being_stopped(home: &Home) {
+    tokio::time::timeout(PATIENCE, async {
+        while !home.runs.last().seen().stopped {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it is being stopped");
+}
+
+/// Said before it is ended, whichever act ends it: its host may die between the two. And no other end of
+/// a chat is a stop.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_chat_that_is_stopped_is_kept_as_stopped_and_one_that_ends_otherwise_is_not() {
+async fn a_chat_is_said_to_be_stopped_before_it_is_ended_and_one_that_ends_otherwise_is_not() {
+    let acts = [
+        |chat: &str| Command::Stop { chat: chat.into() },
+        |chat: &str| Command::Hibernate {
+            program: chat.into(),
+        },
+        |chat: &str| Command::Close {
+            program: chat.into(),
+        },
+        |_: &str| Command::StopAll,
+    ];
+    for act in acts {
+        let home = a_home().started_with_its_project();
+        let device = home.linked().await;
+        let by_itself = device.start_program(in_run("by-itself")).await.unwrap();
+        home.runs.last().ends(session::Exit::Code(0));
+        let other = StartProgram {
+            program: Some(was_open(2, "work").id),
+            number: Some(2),
+            ..in_run("stopped")
+        };
+        let chat = device.start_program(other).await.unwrap();
+        let ends = Gate::default();
+        home.runs.last().seen().stop_waits = Some(ends.0.clone());
+
+        let asked = act(&chat);
+        let said = format!("{asked:?}");
+        let acts = tokio::spawn(async move { device.call(asked).await });
+        is_being_stopped(&home).await;
+        assert!(was_stopped(&home, &chat), "{said}");
+        ends.0.open();
+        acts.await.unwrap().unwrap();
+        assert!(!was_stopped(&home, &by_itself), "{said}");
+    }
+}
+
+/// What a start says of its chat comes after the chat is listed: a stop, or a next run, may be first.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_heard_of_late_undoes_no_stop() {
+    let home = a_home().started_with_its_project();
+    let says = Gate::default();
+    home.keeps.0.lock().unwrap().beginning_waits = Some(says.0.clone());
+    let (device, other) = (home.linked().await, home.linked().await);
+    let id = was_open(1, "work").id;
+    let start = StartProgram {
+        program: Some(id.clone()),
+        ..in_run("first")
+    };
+    let started = tokio::spawn(async move { device.start_program(start).await });
+    home.lists(1).await;
+    other.stop(&id).await.unwrap();
+    assert!(was_stopped(&home, &id));
+
+    says.0.open();
+    started.await.unwrap().unwrap();
+
+    let went = home.keeps.0.lock().unwrap().went.clone();
+    assert!(went.is_empty(), "it is said to run: {went:?}");
+}
+
+/// Nor is a stop heard of late one of the run that came after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_close_heard_of_late_says_nothing_of_the_next_run() {
     let home = a_home().started_with_its_project();
     let device = home.linked().await;
-    let by_itself = device.start_program(in_run("by-itself")).await.unwrap();
-    home.runs.last().ends(session::Exit::Code(0));
-    device.close(&by_itself).await.unwrap();
-    let chat = device.start_program(in_run("stopped")).await.unwrap();
+    let id = was_open(1, "work").id;
+    let in_its = |run: &str| StartProgram {
+        program: Some(id.clone()),
+        ..in_run(run)
+    };
+    device.start_program(in_its("first")).await.unwrap();
+    // It cannot be written for now, before its end nor after it, so it is written again in a while.
+    home.keeps.0.lock().unwrap().fails_to_stop = 3;
+    device.close(&id).await.unwrap();
+    device.start_program(in_its("second")).await.unwrap();
+    tokio::time::sleep(AFTER * 8).await;
 
-    device.stop(&chat).await.unwrap();
-    home.runs.last().ends(session::Exit::Code(0));
+    assert!(!was_stopped(&home, &id), "the next run goes on");
+}
 
-    let said = home.keeps.0.lock().unwrap().stopped.clone();
-    assert_eq!(said, [(chat, "stopped".to_owned())]);
+/// What a window had running in a project as its host became the home there is known to run.
+#[tokio::test(flavor = "multi_thread")]
+async fn chats_that_run_as_a_project_comes_home_are_kept_as_running_until_it_is_left() {
+    let home = a_home();
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+    let chat = starts(&window).await.unwrap();
+    assert!(home.keeps.0.lock().unwrap().went.is_empty());
+
+    home.opens(&window, Some(DIGEST)).await.unwrap();
+    assert_eq!(home.keeps.0.lock().unwrap().went, [(chat, true)]);
+
+    leaves(&window, &home.path).await.unwrap();
+    assert_eq!(home.keeps.0.lock().unwrap().none_ran, 1);
+}
+
+/// A start that hangs is waited for once, however often a window asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_that_hangs_holds_up_one_question_of_a_window_and_no_other() {
+    let mut home = a_home();
+    home.hosting = home.hosting.waiting_for_a_homes_starts(AFTER * 4);
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    let (hosting, chat) = (
+        home.hosting.clone(),
+        NamedChat {
+            profile: Some(HANGS.into()),
+            ..a_named_chat()
+        },
+    );
+    let started = tokio::spawn(async move { hosting.start_as_home(chat, None).await });
+    home.composes.has_begun(1).await;
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+
+    window.programs_of(PROJECT).await.unwrap();
+    let asked = std::time::Instant::now();
+    window.programs_of(PROJECT).await.unwrap();
+    assert!(asked.elapsed() < AFTER * 2, "{:?}", asked.elapsed());
+
+    hangs.0.open();
+    started.await.unwrap().unwrap();
 }
 
 /// Or it would be started again: what could not be written is written again soon.
@@ -2031,14 +2167,15 @@ async fn a_stop_and_a_close_that_could_not_be_kept_are_kept_so_soon_after() {
     };
     let closed = device.start_program(other).await.unwrap();
 
-    home.keeps.0.lock().unwrap().fails_to_stop = 2;
+    // More often than each act says it.
+    home.keeps.0.lock().unwrap().fails_to_stop = 5;
     device.stop(&stopped).await.unwrap();
     device.close(&closed).await.unwrap();
 
     tokio::time::timeout(PATIENCE, async {
         let both = || {
             let kept = home.keeps.0.lock().unwrap();
-            kept.stopped.len() == 1 && kept.chats.len() == 1
+            kept.stopped.contains(&stopped) && kept.stopped.contains(&closed)
         };
         while !both() {
             tokio::time::sleep(Duration::from_millis(20)).await;

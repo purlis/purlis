@@ -929,6 +929,9 @@ struct Inner {
     /// written, so files the window has yet to clear after its re-arm stop nothing again, and
     /// a stop written after that, while the files still say stopped, is heard.
     seen_elsewhere: Mutex<Option<String>>,
+    /// Held while it is written which chats run at their home, or run no more: taken before the
+    /// state's own lock, never after it.
+    keeping_what_runs: Mutex<()>,
     /// What links a window's link to a runner this machine keeps, by the runner's name (#2679):
     /// the binary's, or nothing, and every `relay_to` is refused.
     relays: OnceLock<crate::routing::RelaysTo>,
@@ -989,6 +992,8 @@ struct Inner {
 
 #[derive(Default)]
 struct State {
+    /// How many times a project came to be held here, or a link came to hold one.
+    holds_made: u64,
     /// Each project held, at each place it is held: one project is at another path in every
     /// clone, and a window may hold two clones of it at once, each on a link of its own (#2178).
     projects: HashMap<HeldAt, Held>,
@@ -1373,7 +1378,8 @@ fn saved_at(state: &State, project: &str, link: u64) -> Result<Option<HeldAt>, R
 struct Held {
     /// How many holds each link has on it, by the link.
     links: HashMap<u64, usize>,
-    /// How many links ever came to hold it here.
+    /// Which of the host's holds the last one of it was ([`State::holds_made`]): the link that came last,
+    /// or this hold of the project itself, so one left and opened again is another.
     links_came: u64,
     /// Whether this host is its home (#10618), which holds it with no link.
     home: bool,
@@ -1810,6 +1816,7 @@ impl Hosting {
                 runners,
                 unattended: crate::unattended::Links::default(),
                 seen_elsewhere: Mutex::new(None),
+                keeping_what_runs: Mutex::default(),
                 quit: tokio::sync::watch::Sender::new(false),
                 build: OnceLock::new(),
                 makes_way: OnceLock::new(),
@@ -3257,16 +3264,18 @@ impl Hosting {
             // Opened under the hold, so two holds of a place never open two channels on one
             // socket. Opening binds a socket: no wait on anything else.
             let channel = self.opened_channel(&at).unwrap_or(None);
+            let links_came = state.a_hold();
             state.projects.insert(
                 at.clone(),
                 Held {
                     links: HashMap::new(),
-                    links_came: 0,
+                    links_came,
                     home: false,
                     channel,
                 },
             );
         }
+        let this_hold = state.a_hold();
         let Some(held) = state.projects.get_mut(&at) else {
             return Err(no_such_project(&at.project));
         };
@@ -3276,7 +3285,7 @@ impl Hosting {
             channel.link_takes(link);
         }
         if !held.links.contains_key(&link) {
-            held.links_came += 1;
+            held.links_came = this_hold;
         }
         *held.links.entry(link).or_default() += 1;
         state.unheld_since.remove(&at);
@@ -3435,16 +3444,19 @@ impl Hosting {
         // `switch_now`.
         let already = self.inner.switch.is_stopped();
         self.inner.switch.stop();
+        let mut ending = Vec::new();
         let programs: Vec<Arc<dyn Running>> = self
             .state()
             .programs
-            .values()
-            .filter(|hosted| !hosted.ended)
-            .map(|hosted| {
+            .iter()
+            .filter(|(_, hosted)| !hosted.ended)
+            .map(|(program, hosted)| {
+                ending.push(at_home::ClosedRun::of(program, hosted));
                 stopping_by(&hosted.stopping, Stopped::Killed);
                 Arc::clone(&hosted.running)
             })
             .collect();
+        self.are_no_more_to_run(ending).await;
         let _ = tokio::task::spawn_blocking(move || {
             stop_together(programs, Instant::now() + ENDS_WITHIN)
         })
@@ -4131,6 +4143,12 @@ impl Hosting {
         // stop's sweep reached it or this check sees the switch thrown.
         if self.let_through(&start, scope).is_err() {
             stopping_by(&stopping, Stopped::Killed);
+            self.are_no_more_to_run(vec![at_home::ClosedRun {
+                at: at.clone(),
+                chat: program.clone(),
+                run: start.run.clone(),
+            }])
+            .await;
             let ending = Arc::clone(&running);
             let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
         }
@@ -5117,15 +5135,17 @@ impl Hosting {
     }
 
     async fn stop(&self, program: &str) -> Result<Answer, Refusal> {
-        let running = {
+        let (running, ending) = {
             let state = self.state();
             let hosted = state
                 .programs
                 .get(program)
                 .ok_or_else(|| no_such_program(program))?;
             stopping_by(&hosted.stopping, Stopped::Operator);
-            Arc::clone(&hosted.running)
+            let ending = at_home::ClosedRun::of(program, hosted);
+            (Arc::clone(&hosted.running), ending)
         };
+        self.are_no_more_to_run(vec![ending]).await;
         let _ = tokio::task::spawn_blocking(move || running.stop()).await;
         Ok(Answer::Done)
     }
@@ -5136,15 +5156,17 @@ impl Hosting {
     /// forgets it, unless a close already did, which leaves that close's end. Answered once it
     /// has ended.
     async fn hibernate(&self, program: &str) -> Result<Answer, Refusal> {
-        let running = {
+        let (running, ending) = {
             let state = self.state();
             let hosted = state
                 .programs
                 .get(program)
                 .ok_or_else(|| no_such_program(program))?;
             stopping_by(&hosted.stopping, Stopped::Hibernated);
-            Arc::clone(&hosted.running)
+            let ending = at_home::ClosedRun::of(program, hosted);
+            (Arc::clone(&hosted.running), ending)
         };
+        self.are_no_more_to_run(vec![ending]).await;
         let _ = tokio::task::spawn_blocking(move || running.stop()).await;
         let (hosted, confinements) = {
             let mut state = self.state();
@@ -5329,7 +5351,9 @@ impl Hosting {
         }
         let (at, run) = (hosted.at.clone(), hosted.run.clone());
         let closed = found(&at, &run);
+        let (hosting, ending) = (self.clone(), closed.clone());
         self.its_chat_is_over(at, hosted.number, program, run, move || {
+            hosting.is_no_more_to_run(vec![ending]);
             hosted.running.stop();
             drop(hosted);
             drop(confinements);
@@ -6492,11 +6516,16 @@ impl session::Host for Hosting {
                 Ok(Answer::Readiness(self.running(&program)?.readiness()))
             }
             Command::Stop { chat } => self.stop(&chat).await,
-            Command::Close { program } => {
-                let closed = self.close(&program)?;
-                self.keeps_it_no_more(closed).await;
-                Ok(Answer::Done)
-            }
+            Command::Close { program } => match self.close(&program) {
+                Ok(closed) => {
+                    self.keeps_it_no_more(closed).await;
+                    Ok(Answer::Done)
+                }
+                Err(none) => {
+                    self.keeps_none_of_it(&program).await;
+                    Err(none)
+                }
+            },
             Command::Deal { project } => self.deal(&project, peer).await,
             Command::DealtAlready { project, dealt } => self.dealt_already(&project, dealt, peer),
             Command::ReplyHeard {
