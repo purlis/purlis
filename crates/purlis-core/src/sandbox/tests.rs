@@ -2145,6 +2145,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.key"),
+            // The signing keys this machine made in clusters (#4495).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/cluster-keys-made.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
@@ -2179,6 +2181,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.key"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-keys-made.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-clearings.json"),

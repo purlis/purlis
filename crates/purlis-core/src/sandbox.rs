@@ -2952,6 +2952,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             ] {
                 deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
             }
+            // The signing keys this machine made in clusters (#4495): denied as the files beside it
+            // are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::poolsetup::keysmade::FILE),
+                Access::ReadWrite,
+            );
             // The runners a removal left on another engine (#2587): denied as they are.
             deny(
                 Class::HumanPowers,

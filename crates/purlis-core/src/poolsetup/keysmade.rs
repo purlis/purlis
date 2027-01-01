@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::MadeKey;
 use crate::runners::{self, Refused};
 
-/// The file, in the machine store's folder.
-const FILE: &str = "cluster-keys-made.json";
+/// The file, in the machine store's folder. Denied to chats, reading and writing.
+pub(crate) const FILE: &str = "cluster-keys-made.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
