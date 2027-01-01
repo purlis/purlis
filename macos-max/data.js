@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798781162145,
+  "lastUpdate": 1798785043159,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -69976,6 +69976,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 131, 124, 123, 127, 122, 128, 126, 131, 120, 137 ms; worst 137 ms; commit 8628da318e5add8af5a1c1db9bea26ef9da7ae86, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c3680c947bb2ff82f9f23b03664742f2c60ef564",
+          "message": "Removing a clone names every commit that was never pushed (#11201) (#11208)\n\n* Red: removing a clone deletes commits that were never pushed without naming them (#11201)\n\nEach way of removing a clone against each kind of work, with real git, and the harmless clones that must stay silent. Tests only: today's guard reads the checked-out branch against its upstream and nothing else.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Name every commit that would cease to exist before a clone is deleted (#11201)\n\nThe guard asked git status about the checked-out branch and called work unpushed only where that branch had an upstream. Commits on another branch, on a branch with no upstream, on a detached HEAD and in the stash went without a word.\n\nOne rule now answers for a clone and the branch folders cut from it: every commit no remote-tracking ref reaches, from every local branch and every HEAD on none, and the stash, in the clone and in its submodules. Removing a workspace, taking a repo out of one, and replacing an unfinished clone all ask it. What cannot be read is named and never taken for nothing.\n\nA branch squash-merged on the remote, or sent there as one commit, stays silent where the fetched refs prove it. A repository with no remote is named, since its commits exist only here.\n\nThe window sends back the list the person was shown, so work made after the question refuses again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Count only a remote as holding a commit, and read each clone by its own .git (#11201)\n\nWhat the two reviews found. A branch that came back from a runner is kept as a remote-tracking ref though no remote has it, so it is named. A broken .git was answered by the repository above it; the clone is now named to git outright. A branch below a squash-merged one answers for itself. A branch git skips over its name is unread, not absent, while a remote's dangling HEAD stops nothing. Changes a paused rebase or merge set aside count as stashes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Leave the list of known mutation survivors as it was (#11201)\n\nIt is a CI file, and its two stale lines do no harm.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Read every repository in a workspace before it is deleted (#11201)\n\nA repository beside the repo of its name in repos/ is no clone of the workspace's, and was deleted with its work unnamed. So was one in repos/ under a name purlis keeps. Both are read by their own path, and a folder that cannot be looked in is named.\n\nA remote inside the folder being deleted counts as none. The lines say that no remote branch here has the commits, which is what was asked. A branch once shown to be on a remote stays shown, so a slow machine cannot refuse the second press for ever.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Answer a press from the proofs its question was made with (#11201)\n\nEach reading looked for 50 more merged branches, so with many of them the list changed at every press and Delete it anyway was refused over nothing new. A press now makes no new proofs: a branch is held to be on a remote only if an earlier reading showed it, and one committed to since is named. A proof holds while its commit is in a remote's history, so a fetch in between changes nothing.\n\nThe docs say which repositories in a workspace's folder are not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T04:55:39Z",
+          "tree_id": "88bc435c40b9c7b5b1a9a1d2135b0dd681af4dbe",
+          "url": "https://github.com/purlis/purlis/commit/c3680c947bb2ff82f9f23b03664742f2c60ef564"
+        },
+        "date": 1798785019788,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 45, 42, 58, 43, 41, 41, 42, 39, 41 ms; worst 58 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 56, 46, 47, 46, 56, 44, 45, 45, 45 ms; worst 56 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 52, 47, 52, 48, 53, 47, 54, 47, 52 ms; worst 54 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 50, 49, 51, 49, 51, 47, 52, 49 ms; worst 52 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 49, 44, 52, 33, 46, 40, 43, 45 ms; worst 52 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 88.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 92, 87, 88, 87, 88, 89, 113, 92, 84, 89 ms; worst 113 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 66, 45, 40, 47, 37, 42, 39, 50, 38, 47 ms; worst 66 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 124, 123, 128, 124, 116, 134, 128, 128, 126 ms; worst 136 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 53, 43, 39, 42, 38, 39, 39, 39 ms; worst 53 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 43, 40, 40, 41, 39, 39, 40, 39, 46 ms; worst 46 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 42, 44, 42, 44, 43, 44, 42, 44 ms; worst 44 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 38, 40, 44, 41, 41, 39, 45, 40, 44 ms; worst 45 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 41, 46, 53, 51, 35, 42, 42, 41, 47 ms; worst 53 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 80.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 84, 81, 78, 100, 84, 77, 79, 80, 100, 80 ms; worst 100 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 48, 40, 55, 38, 47, 42, 54, 36, 45 ms; worst 58 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 112, 140, 124, 127, 129, 123, 132, 122, 127, 129 ms; worst 140 ms; commit c3680c947bb2ff82f9f23b03664742f2c60ef564, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
