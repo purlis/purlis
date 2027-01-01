@@ -479,7 +479,7 @@ pub(crate) fn rename_in(
     let chats = held.chats();
     let on_disk = purlis_core::workspaces::Plane::open(&root);
     // Under either name, so a rename finished after a crash is guarded as well.
-    let running: Vec<String> = chats
+    let mut running: Vec<String> = chats
         .open_now()
         .into_iter()
         .filter(|one| {
@@ -490,6 +490,14 @@ pub(crate) fn rename_in(
         })
         .filter_map(|one| chats.shown_name(one.session))
         .collect();
+    // And those the project's home runs that this window does not hold (#10618).
+    let held_ids: Vec<String> = chats
+        .record()
+        .chats
+        .into_iter()
+        .filter_map(|chat| chat.identity.id)
+        .collect();
+    running.extend(wscmd::rename::at_home(&root, &[workspace, name], &held_ids));
     let mut said = Vec::new();
     let code = wscmd::rename::rename(
         &wscmd::rename::Request {

@@ -2681,6 +2681,11 @@ fn parse(text: &str) -> Result<serde_json::Value, String> {
 }
 
 /// The file's bytes, `None` for no file at all, an error for a file charter will not read.
+/// Whether this process may not read the store there is, or may not see whether there is one.
+pub(crate) fn may_not_be_read(config_root: &Path) -> bool {
+    read_text(config_root).is_err_and(|why| why.kind() == io::ErrorKind::PermissionDenied)
+}
+
 fn read_text(config_root: &Path) -> io::Result<Option<String>> {
     read_beside(config_root, FILE, MAX_BYTES, "purlis's machine store")
 }

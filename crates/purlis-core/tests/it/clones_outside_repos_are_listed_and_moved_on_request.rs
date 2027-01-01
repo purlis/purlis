@@ -948,6 +948,23 @@ fn a_chat_the_projects_home_started_is_open_in_its_workspace() {
     assert!(said[0].contains("could not be read"), "{said:?}");
 }
 
+/// #10618: which chats are open cannot be told, so no clone of any workspace is moved.
+#[test]
+fn a_record_of_open_chats_that_cannot_be_read_stands_for_one_in_every_workspace() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let its = ws(&root).file_name().unwrap().to_str().unwrap().to_owned();
+    assert!(move_into_repos::open_in_record(&root, &its).is_empty());
+    let file = purlis_core::reopen::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "not json").unwrap();
+
+    for ws in [its.as_str(), "another"] {
+        let said = move_into_repos::open_in_record(&root, ws);
+        assert!(said[0].contains("reopen.json"), "{said:?}");
+    }
+}
+
 /// **Move into repos/ trusts no new clone, and names the window** (Q260): a clone it moves that
 /// purlis has no record of is moved and left untrusted, and one line tells the person to trust
 /// it in purlis's window, in Asks › Trust these clones. The purlis binary holds no host scope,

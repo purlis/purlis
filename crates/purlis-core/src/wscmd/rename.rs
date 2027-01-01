@@ -73,7 +73,8 @@
 //!   environment, its transcript's project key and every tool call it has queued, and nothing
 //!   charter can write reaches inside it. The caller says which chats are running, because only
 //!   the caller knows: the window from its own sessions, the terminal from the app's record while
-//!   an app is listening on the plane ([`open_in_app`]).
+//!   an app is listening on the plane ([`open_in_app`]), and both the chats the project's home
+//!   started ([`at_home`]).
 //!
 //! # Crash safety: a journal, one commit point, and steps that can all run twice
 //!
@@ -1444,6 +1445,9 @@ pub fn fresh_warning(chats: &[String]) -> Option<String> {
 /// (`.charter/app/hooks.sock`), the question the status line asks. A plane too deep for its
 /// socket to live beside the record puts it elsewhere, and a harness started by hand in a
 /// terminal is not the app's: neither is seen here.
+///
+/// **And those the project's home started that run**, whether or not an app listens
+/// ([`at_home`]). Where either cannot be read, one line that says so stands for them.
 pub fn open_in_app(root: &Path, workspaces: &[&str]) -> Vec<String> {
     let plane = crate::workspaces::Plane::open(root);
     open_in_app_where(
@@ -1455,32 +1459,93 @@ pub fn open_in_app(root: &Path, workspaces: &[&str]) -> Vec<String> {
                 .is_some_and(|ws| workspaces.contains(&ws.as_str()))
         },
         |task| workspaces.contains(&task.repo.workspace.as_str()),
+        |chat| is_in_one_of(&plane, chat, workspaces),
     )
+}
+
+/// **The chats the project's home started that run, or may, in any of `workspaces`**, by the name each
+/// is shown under, but those whose ids `held` has: what a window's rename adds to its own chats.
+/// Where they cannot be read, one line that says so stands for them.
+pub fn at_home(root: &Path, workspaces: &[&str], held: &[String]) -> Vec<String> {
+    let plane = crate::workspaces::Plane::open(root);
+    at_home_where(root, held, |chat| is_in_one_of(&plane, chat, workspaces))
+}
+
+/// Whether the home's `chat` is in one of `workspaces`. One that says neither where it runs nor its
+/// workspace could be in any.
+fn is_in_one_of(
+    plane: &crate::workspaces::Plane,
+    chat: &crate::homechats::HomeChat,
+    workspaces: &[&str],
+) -> bool {
+    match (&chat.cwd, &chat.workspace) {
+        (Some(cwd), _) => plane
+            .workspace_of(cwd)
+            .is_some_and(|ws| workspaces.contains(&ws.as_str())),
+        (None, Some(ws)) => workspaces.contains(&ws.as_str()),
+        (None, None) => true,
+    }
+}
+
+fn at_home_where(
+    root: &Path,
+    held: &[String],
+    keep: impl Fn(&crate::homechats::HomeChat) -> bool,
+) -> Vec<String> {
+    let Ok(chats) = crate::homechats::that_may_run(root) else {
+        return vec![crate::homechats::HOMES_UNREAD.to_owned()];
+    };
+    chats
+        .iter()
+        .filter(|chat| !held.contains(&chat.id) && keep(chat))
+        .map(|chat| {
+            let chat = chat.as_open(root);
+            crate::reopen::shown_name(&chat, chat.harness().map(|h| h.name()))
+        })
+        .collect()
 }
 
 /// The chats an app listening on this plane has open as persona `persona`, by the name each is
 /// shown under: the live runs that have adopted it, which removing it is refused over (V27d,
-/// ADR 0076 §10). Read as [`open_in_app`] reads the record, and only while the app listens.
+/// ADR 0076 §10). Read as [`open_in_app`] reads the record, and only while the app listens. And
+/// those the project's home started, as there.
 pub fn adopting_in_app(root: &Path, persona: &str) -> Vec<String> {
     let adopts = |chat: &crate::reopen::Chat| chat.persona.as_deref() == Some(persona);
-    open_in_app_where(root, adopts, |task| adopts(&task.chat))
+    open_in_app_where(
+        root,
+        adopts,
+        |task| adopts(&task.chat),
+        |chat| chat.persona.as_deref() == Some(persona),
+    )
 }
 
 /// The chats the app's record holds that `keep` keeps, by the name each is shown under, while
 /// an app listens on this plane; none otherwise. And the tasks waiting for disk that `waits` keeps
-/// (#8208), by name: the app holds each, and is to cut its folder and start it.
+/// (#8208), by name: the app holds each, and is to cut its folder and start it. And the chats of the
+/// project's home that `at_home` keeps and that record does not name.
 fn open_in_app_where(
     root: &Path,
     keep: impl Fn(&crate::reopen::Chat) -> bool,
     waits: impl Fn(&crate::diskwait::Waiting) -> bool,
+    at_home: impl Fn(&crate::homechats::HomeChat) -> bool,
 ) -> Vec<String> {
-    if !app_is_listening(root) {
-        return Vec::new();
-    }
-    let Ok(record) = crate::reopen::read_or_refusal(root) else {
-        return Vec::new();
+    let (mut open, record) = if app_is_listening(root) {
+        match crate::reopen::read_strictly(root) {
+            Ok(record) => (Vec::new(), record.unwrap_or_default()),
+            Err(_) => (
+                vec![crate::homechats::RECORD_UNREAD.to_owned()],
+                crate::reopen::Record::default(),
+            ),
+        }
+    } else {
+        (Vec::new(), crate::reopen::Record::default())
     };
-    record
+    let held: Vec<String> = record
+        .chats
+        .iter()
+        .filter_map(|chat| chat.identity.id.clone())
+        .collect();
+    let recorded = record
         .chats
         .iter()
         .filter(|chat| keep(chat))
@@ -1491,8 +1556,10 @@ fn open_in_app_where(
                 .iter()
                 .filter(|task| waits(task))
                 .map(|task| task.name().to_owned()),
-        )
-        .collect()
+        );
+    open.extend(recorded);
+    open.extend(at_home_where(root, &held, at_home));
+    open
 }
 
 #[cfg(unix)]

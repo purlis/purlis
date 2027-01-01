@@ -644,14 +644,18 @@ pub(crate) async fn skill_draft_try(
         crate::curation::kept_whole(move || {
             crate::skillchange::flag_on()?;
             let root = held.root().to_path_buf();
-            let standing: Vec<std::path::PathBuf> = held
-                .chats()
-                .open_now()
-                .into_iter()
-                .filter_map(|open| open.cwd)
-                .filter_map(|cwd| std::fs::canonicalize(cwd).ok())
-                .collect();
-            drafts::sweep_tries(&root, &standing);
+            // Where which chats the project's home started cannot be told, any Try it may be theirs.
+            if let Ok(homes) = purlis_core::homechats::every(&root) {
+                let standing: Vec<std::path::PathBuf> = held
+                    .chats()
+                    .open_now()
+                    .into_iter()
+                    .filter_map(|open| open.cwd)
+                    .chain(homes.into_iter().filter_map(|home| home.cwd))
+                    .filter_map(|cwd| std::fs::canonicalize(cwd).ok())
+                    .collect();
+                drafts::sweep_tries(&root, &standing);
+            }
             let draft = drafts::one(&root, &id)?;
             let profile = try_profile(&held, &draft, profile)?;
             let tried = drafts::try_out(&root, &id)?;
@@ -883,20 +887,30 @@ pub(crate) fn closed_in(root: &std::path::Path, cwd: &std::path::Path) {
 /// that is no longer on it could have made, and every Try it no chat on it stands in. At a launch
 /// that is every one a quit or a crash left.
 /// Where a record went, each open chat's kept skill stamp in `skills_now` is read again (#4884).
+/// What the chats of the project's home need stays, and where which they are cannot be read all does.
 pub(crate) fn sweep(
     root: &std::path::Path,
     record: &purlis_core::reopen::Record,
     skills_now: &crate::chats::SkillsNow,
 ) {
+    let homes = match purlis_core::homechats::every(root) {
+        Ok(homes) => homes,
+        Err(why) => {
+            tracing::warn!("purlis: no closed chat's leftovers were swept: {why}");
+            return;
+        }
+    };
     let ids: Vec<String> = record
         .chats
         .iter()
         .filter_map(|chat| chat.identity.id.clone())
+        .chain(homes.iter().map(|home| home.id.clone()))
         .collect();
     let cwds: Vec<std::path::PathBuf> = record
         .chats
         .iter()
         .filter_map(|chat| chat.cwd.clone())
+        .chain(homes.iter().filter_map(|home| home.cwd.clone()))
         .collect();
     // A closed chat's record gone: what it could have made is left out of every chat now (#4884).
     if purlis_core::skills::levels::sweep(root, &ids) {
@@ -975,6 +989,47 @@ mod tests {
         assert_eq!(skills_now.forgotten(), 0);
 
         noted_long_ago(plane.path(), CHAT);
+        sweep(plane.path(), &none_open, &skills_now);
+        assert_eq!(skills_now.forgotten(), 1);
+    }
+
+    #[test]
+    fn a_sweep_leaves_what_a_chat_of_the_projects_home_needs_and_all_where_it_cannot_tell() {
+        // #10618: no window may have recorded a chat the project's home started.
+        let plane = a_plane();
+        let skills_now = crate::chats::SkillsNow::default();
+        let none_open = purlis_core::reopen::Record::default();
+        purlis_core::skills::levels::note(plane.path(), CHAT, "7").expect("noted");
+        noted_long_ago(plane.path(), CHAT);
+        let settings = purlis_core::plane::state_dir(plane.path())
+            .join(purlis_core::hoststart::SETTINGS_DIR)
+            .join(format!("{CHAT}.json"));
+        std::fs::create_dir_all(settings.parent().expect("a folder")).expect("made");
+        std::fs::write(&settings, "{}").expect("written");
+        let old =
+            std::time::SystemTime::now() - purlis_core::skills::verbs::drafts::SWEEP_GRACE * 2;
+        std::fs::File::options()
+            .write(true)
+            .open(&settings)
+            .expect("the settings")
+            .set_modified(old)
+            .expect("made old");
+        let file = purlis_core::homechats::path(plane.path());
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+
+        std::fs::write(&file, "not json").expect("written");
+        sweep(plane.path(), &none_open, &skills_now);
+        assert_eq!(skills_now.forgotten(), 0);
+        assert!(settings.exists(), "any chat may be the home's");
+
+        let kept = serde_json::json!({"v": 1, "chats": [
+            {"id": CHAT, "number": 7, "began": true},
+        ]});
+        std::fs::write(&file, kept.to_string()).expect("written");
+        sweep(plane.path(), &none_open, &skills_now);
+        assert_eq!(skills_now.forgotten(), 0, "the home's chat keeps its own");
+
+        std::fs::remove_file(&file).expect("gone");
         sweep(plane.path(), &none_open, &skills_now);
         assert_eq!(skills_now.forgotten(), 1);
     }

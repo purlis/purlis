@@ -6921,6 +6921,34 @@ fn a_chat_mid_turn_in(held: &Held, cwd: &Path, name: &str) -> u32 {
     session
 }
 
+/// #10618: a chat the project's home runs, which this window does not hold, refuses the rename too.
+#[cfg(unix)]
+#[test]
+fn a_rename_waits_for_a_chat_the_projects_home_runs_that_the_window_does_not_hold() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let (planes, _told) = planes_telling();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+    let file = purlis_core::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let process = purlis_core::homechats::Process::running(std::process::id());
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": "01K6W0RKER000000000000000A", "number": 7, "began": true,
+        "cwd": root.join("workspaces/alpha"), "process": process,
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+
+    let refused = crate::workspaces::rename_in(&held, None, "alpha", "beta")
+        .expect_err("a chat of the home runs in alpha");
+
+    assert!(refused.contains("chat 7"), "{refused}");
+    assert!(root.join("workspaces/alpha").is_dir());
+    std::fs::remove_file(&file).unwrap();
+    crate::workspaces::rename_in(&held, None, "alpha", "beta").expect("renamed");
+}
+
 /// charter#367: a chat running in a workspace refuses its rename, named as its tab
 /// names it; once it is closed the rename goes through, and the window's own view tabs
 /// follow in what the record is written from, so the next write does not put the old name back.

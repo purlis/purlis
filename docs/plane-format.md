@@ -9197,7 +9197,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   age at the project's open spares the chats it names, and spares every chat's where it cannot be
   read. So does what settles the dispatches of chats that
   are gone, and the look at the worktrees of ended dispatches, for the folder each chat stands in. A chat is found here too wherever one is looked up by its
-  record: by its process for which chat a command runs in, else by its number, folder or id. **One that cannot be read, holds an id or a number twice, or is
+  record: by its process for which chat a command runs in, else by its number, folder or id. A rename
+  or removal of a workspace, and a removal of a persona, are refused over each chat here whose program
+  runs, or may, and over a file that cannot be read. What the app keeps of a chat for the Skill studio
+  stays while the chat is here. **One that cannot be read, holds an id or a number twice, or is
   of another version is never written over**: the window then ends no chat left running, takes none
   back by it, and says so on the project's row. Opened from the project's root following no link.
   Denied a sandboxed chat's reading and writing under every harness, as the rest of the folder is.
