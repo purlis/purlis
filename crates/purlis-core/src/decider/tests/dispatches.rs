@@ -252,6 +252,8 @@ fn a_chat_this_home_started_that_no_window_took_back_is_not_left_out_of_the_coun
         persona: Some("steward".to_owned()),
         cwd: None,
         sandbox: Some(crate::homechats::Sandboxed::On),
+        process: None,
+        home: None,
     };
     crate::homechats::starting(root, at_home.clone()).expect("kept");
     project.refuses_for(a_dispatch(), "cannot be counted");
