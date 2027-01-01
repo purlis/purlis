@@ -113,6 +113,8 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         <button type="button" onClick={after(hardToRead)}>Hard to read: a secret, a huge file, a picture, a table and more</button>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); add(make("slow", "0:9101")); })}>It asks to push</button>
         <button type="button" onClick={after(() => { openFinished("0:9102"); putFin("0:9102", { gone: "pushed", seen: "14:22" }); pickChat("0:9102"); })}>Its runner is gone, it had pushed</button>
+        <button type="button" onClick={after(() => { openFinished("0:9101"); putFin("0:9101", { proof: { is: "unknown", why: "inside" }, output: ["> npm test 2>&1 | tail -3", "12 passed, 0 failed", "Done in 4.1 s"] }); pickChat("0:9101"); })}>Its tests ran inside another command</button>
+        <button type="button" onClick={after(() => { openFinished("0:9101"); set((s) => ({ chats: { ...s.chats, "0:9101": { ...s.chats["0:9101"], harness: "Codex" } } })); pickChat("0:9101"); })}>Its tests ran under Codex</button>
         <button type="button" onClick={after(() => { openFinished("0:9102"); putFin("0:9102", { gone: "only" }); pickChat("0:9102"); })}>Its runner is gone, it had not</button>
       </div>
       <h2>A pane that is no chat</h2>

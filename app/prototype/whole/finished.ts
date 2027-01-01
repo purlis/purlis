@@ -11,7 +11,7 @@ export type Hunk = { id: string; at: string; from: number; lines: string[] };
 export type Hard = { is: "secret" | "huge" | "none" | "outside" | "renamed" | "spaces" | "picture" | "table"; says: string; /** How many lines came and went, where not all of them are drawn. */ lines?: [number, number]; rows?: string[][] };
 export type Changed = { file: string; /** Why it stands first. */ note?: string; hunks: Hunk[]; hard?: Hard };
 /** What purlis saw of the checks: the only thing it says about proof. */
-export type Proof = { is: "failed" | "none ran" | /** You said no to them. */ "denied" | /** Nobody answered. */ "never" | "after" | "skipped" | "passed" | "unknown" | "nothing" | "no file" | /** Main came in after them. */ "main" | /** The turn was stopped before its end. */ "stopped"; n?: number };
+export type Proof = { is: "failed" | "none ran" | /** You said no to them. */ "denied" | /** Nobody answered. */ "never" | "after" | "skipped" | "passed" | "unknown" | "nothing" | "no file" | /** Main came in after them. */ "main" | /** The turn was stopped before its end. */ "stopped"; n?: number; /** `unknown`: why nobody can tell how the run ended (64.1). */ why?: "inside" | "codex" };
 export type Piece = {
   proof: Proof; asked?: string; says: string; files: Changed[]; /** What a rule names: generated and lock files, and the lines that changed in them. */ rest?: string[]; restLines?: [number, number]; output?: string[];
   /** Files not committed, who else made it, and what main says to a merge. */
@@ -138,7 +138,11 @@ export function pieceOf(chat: Chat, changed: Changed[]): Piece {
 const CODE = /\.(ts|tsx|js|rs|py|go|css)$/;
 const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** One honest sentence, and the same shorter for its row. No triangle where nothing that runs was changed (take.md, change 1). */
-export function sentenceOf(piece: Piece): { says: string; short: string; warn: boolean } {
+/** Why purlis does not know how the tests ended: "passed" and the tick stand only for a plain run of the command that ended with 0 (64.1). */
+const WHY = { inside: "It ran inside another command, so purlis can't tell if it passed.", codex: "Codex doesn't say how it ended, so purlis can't tell if it passed." };
+/** Codex gives no exit code: whatever its run was, all that is known is that it ran. */
+const knownOf = (proof: Proof, chat: Chat): Proof => (PLANT === "passes" ? (proof.is === "unknown" ? { is: "passed" } : proof) : /codex/i.test(chat.harness ?? "") && ["passed", "skipped", "failed"].includes(proof.is) ? { is: "unknown", why: "codex" } : proof);
+export function sentenceOf(piece: Piece): { says: string; short: string; warn: boolean; /** One line more, under it. */ more?: string } {
   const n = piece.proof.n ?? 0, code = piece.files.some((one) => CODE.test(one.file));
   // Only texts changed: no test could have run, so none is spoken of (build 163, point 6).
   if (!code && piece.files.length > 0 && ["nothing", "none ran", "denied", "never"].includes(piece.proof.is)) return { says: `${some(manyIn(piece), "file")} changed while this chat worked`, short: "", warn: false };
@@ -152,7 +156,7 @@ export function sentenceOf(piece: Piece): { says: string; short: string; warn: b
     case "stopped": return { says: "Stopped in the middle. Not tested since.", short: "Stopped in the middle, not tested since", warn: true };
     case "skipped": return { says: `npm test passed, ${some(n, "test")} skipped`, short: `${some(n, "test")} skipped`, warn: true };
     case "passed": return { says: "npm test passed after the last edit", short: "Tests passed", warn: false };
-    case "unknown": return { says: "npm test ended without an error", short: "Tests ended", warn: false };
+    case "unknown": return { says: "npm test ran after the last edit", short: "Tests ran", warn: false, more: WHY[piece.proof.why ?? "inside"] };
     case "no file": return { says: "No file changed", short: "No file changed", warn: false };
     default: return { says: "No tests ran", short: "No tests ran", warn: false };
   }
@@ -166,7 +170,7 @@ const SEEN = new Map<string, Set<string>>();
 export const seenOf = (id: string) => { const had = SEEN.get(id) ?? new Set<string>(); SEEN.set(id, had); return had; };
 export type Truth = {
   id: string; name: string; branch?: string; repo: string; piece: Piece; plant: string | null;
-  /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean };
+  /** What the last run of the tests says of the files as they are. */ proof: { says: string; short: string; warn: boolean; more?: string };
   /** Files outside its folder: no merge takes them, though the tests ran with them. */ behindFiles: string[]; /** Lines that look like a secret and were said to be fine. */ saidFine: string[];
   works: boolean; unseen: string[]; /** Generated and lock files nobody opened: a name in sight is no file in sight. */ unopened: string[]; many: number; loose: string[]; unsaved: boolean; comments: number; words: boolean; /** Files whose tests lost lines: as loud as a skipped test. */ cut: string[]; /** Files with a line that looks like a secret, until the person says it is fine. */ secret: string[];
   merged: "no" | "some" | "all"; later: string[]; behind: number; read?: string; gone?: "pushed" | "only"; /** What was on a runner that is gone. */ lost: string[];
@@ -178,7 +182,7 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
   const had = pieceOf(chat, changed ?? (isFolder(s) ? changedHere(s, chat) : chat.edited ? [{ file: chat.edited, hunks: [] }] : []));
   const mine = s.edits.filter((one) => one.chat === id), wentBack = chat.here === true && mine.length > 0 && mine.every((one) => s.out.includes(one.at));
   const undone = wentBack || (five?.bare === true && had.files.every((one) => !(one.file in s.texts))), discarded = fin.discarded === true, none = undone || discarded || fin.gone === "only";
-  const piece: Piece = { ...had, proof: fin.proof ?? had.proof, output: none ? undefined : fin.output ?? had.output, ...(none ? { files: [], rest: undefined } : {}) };
+  const piece: Piece = { ...had, proof: knownOf(fin.proof ?? had.proof, chat), output: none ? undefined : fin.output ?? had.output, ...(none ? { files: [], rest: undefined } : {}) };
   const proof = undone ? { says: wentBack && s.backAt ? `You went back at ${s.backAt}` : "You went back to before it", short: "", warn: false } : discarded ? { says: "You discarded its folder", short: "", warn: false } : none && had.proof.is !== "no file" ? { ...sentenceOf({ ...piece, files: had.files }) } : sentenceOf(piece);
   const loose = chat.committed || none || fin.gone || had.bare ? [] : five ? had.loose ?? [] : chat.edited && !isFolder(s) && !chat.here ? (changed?.map((one) => one.file) ?? [chat.edited]) : [];
   const later = fin.merged && PLANT !== "merged" ? fin.later ?? [] : [], merged = !fin.merged ? "no" : later.length ? "some" : "all";
@@ -191,7 +195,7 @@ export function truthOf(s: S, id: string, changed?: Changed[]): Truth {
     behindFiles: piece.files.filter((one) => one.hard?.is === "outside").map((one) => one.file), saidFine: piece.files.filter((one) => one.hard?.is === "secret" && fine.includes(one.file)).map((one) => one.file),
     unseen: piece.files.filter((one) => one.hard?.is !== "outside").map((one) => one.file).filter((one) => !seen.has(one) && !fine.includes(one)), unopened: (piece.rest ?? []).filter((one) => !seen.has(one)), many: manyIn(piece) - piece.files.filter((one) => one.hard?.is === "outside").length, loose, unsaved, comments: fin.comments.length, words: Boolean(fin.words?.trim() || fin.writing?.says.trim()),
     merged, later, cut, secret, behind: (fin.upToDate ? 0 : had.newer ?? 0) + since, read: fin.read, gone: fin.gone, lost: fin.gone === "only" ? had.files.map((one) => one.file) : [], undone, discarded,
-    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || unsaved || cut.length > 0 || secret.length > 0))),
+    doubt: !discarded && !undone && (merged === "some" || fin.gone === "only" || (merged === "all" && (piece.proof.is === "failed" || piece.proof.is === "skipped" || cut.length > 0)) || (merged === "no" && (proof.warn || piece.proof.is === "unknown" || unsaved || cut.length > 0 || secret.length > 0))),
   };
 }
 const names = (all: string[], most = 3) => { const some_ = all.slice(0, most), rest = all.length - some_.length; return rest ? `${some_.join(", ")} and ${rest} more` : some_.length < 2 ? some_.join("") : `${some_.slice(0, -1).join(", ")} and ${some_.at(-1)}`; };
@@ -210,9 +214,9 @@ export const cutSays = (file: string) => `A test lost 4 lines: ${file.split("/")
 /** Every doubt a merge would take with it: said in its question, and in short on its button. */
 export function doubtsOf(t: Truth): { says: string[]; short: string } {
   if (t.plant === "doubts") return { says: [], short: "" };
-  const n = t.piece.proof.n ?? 1, run = { failed: some(n, "failed test"), "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in", stopped: "no test since it was stopped" } as Record<string, string>;
-  const short = [t.secret.length ? "a secret key" : "", t.proof.warn ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not shown` : ""].filter(Boolean);
-  return { says: [...t.secret.map(secretSays), t.proof.warn ? t.proof.says : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
+  const n = t.piece.proof.n ?? 1, run = { failed: "a failed test", unknown: "tests purlis can't judge", "none ran": "no test run", denied: "no test run", never: "no test run", after: `${some(n, "edit")} after the tests`, skipped: some(n, "skipped test"), main: "no test since main came in", stopped: "no test since it was stopped" } as Record<string, string>;
+  const short = [t.secret.length ? "a secret key" : "", t.proof.warn || t.piece.proof.is === "unknown" ? run[t.piece.proof.is] : "", t.cut.length ? "a test that lost lines" : "", notRead(t) ? `${some(notRead(t), "file")} not shown` : ""].filter(Boolean);
+  return { says: [...t.secret.map(secretSays), t.proof.warn ? t.proof.says : t.piece.proof.is === "unknown" ? `${t.proof.says}. ${t.proof.more!.slice(0, -1)}` : "", ...t.cut.map(cutSays), unreadSays(t)].filter(Boolean), short: short.length ? ` with ${[short.slice(0, -1).join(", "), short.at(-1)].filter(Boolean).join(" and ")}` : "" };
 }
 export const isLock = (file: string) => /(^|[/-])lock\.|\.lock$|lock\.(json|yaml)$/.test(file);
 const notRead = (t: Truth) => t.unseen.length + t.unopened.length;
@@ -236,7 +240,7 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (t.merged === "all" && t.doubt) return { says: `${[t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost 4 lines"].filter(Boolean).join(", ").replace(/^./, (one) => one.toUpperCase())}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
   if (t.merged === "all") return { says: "In main" };
-  const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
+  const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", (t.proof.warn || t.piece.proof.is === "unknown") && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
   return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
 }
 /** Finished, with something on its branch that is in no main. */

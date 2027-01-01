@@ -170,7 +170,7 @@ export function FinishedWork({ id }: { id: string }) {
   const up = (file: string, hunk: Hunk, line: number) => (event: PointerEvent) => { const start = drag.current; drag.current = null; if (!start || start.hunk !== hunk.id || (event.target as Element).closest("button, textarea")) return; open(file, hunk, start.from, line); };
   /** Everything sent since the person last said "Read", each with what became of it, as far as purlis saw it. */
   // A run that was asked for and the title over it read one source: the last run (252.1).
-  const RUN = { passed: "Run, passed", failed: "Run, failed", skipped: "Run, passed, one test skipped" }[piece.proof.is as string] ?? "Not run again";
+  const RUN = { passed: "Run, passed", failed: "Run, failed", skipped: "Run, passed, one test skipped", unknown: "Run" }[piece.proof.is as string] ?? "Not run again";
   const BECAME = { sent: "Nothing seen yet", changed: "Changed", same: "Not changed", gone: "Its line is gone" };
   const asked = [...(fin.asks ?? []).map((one, at_) => ({ id: `a${at_}`, says: one.says, is: /npm test/.test(one.says) && !one.stopped ? (one.done ? RUN : "Not run again yet") : one.stopped ? "Stopped before its end" : one.done ? "Answered" : "Nothing seen yet", show: false, went: one.went })), ...fin.sent.map((one) => ({ id: one.id, says: `${one.file.split("/").at(-1)}: ${one.says}`, is: BECAME[one.is ?? "sent"], show: one.is === "changed" && back, went: one.went ?? 0 }))].sort((a, b) => a.went - b.went);
   const isMarked = (hunk: Hunk, line: number) => (marked?.hunk === hunk.id && line >= Math.min(marked.from, marked.to) && line <= Math.max(marked.from, marked.to)) || (field?.hunk === hunk.id && line >= field.from && line <= field.to);
@@ -180,6 +180,7 @@ export function FinishedWork({ id }: { id: string }) {
   const merge = () => (why?.sure ? (putFin(id, { clash: true }), setNote("")) : why ? setNote(why.says) : askFor({ is: "modal", row: 70, name: branch, chat: id }));
   // Beside the verdict, never in its place: every line of these is one fact more.
   const facts: { says: string; warn?: boolean }[] = [
+    ...(t.proof.more && !works ? [{ says: t.proof.more }] : []),
     ...(works ? [{ says: `It works again. ${fin.seen ? `You see the files as of ${fin.seen}` : "You see what was there"}.` }] : []),
     ...(!works && !fresh && t.read ? [{ says: `You read this at ${t.read}${unread ? `, ${unread}` : ""}.` }] : []),
     ...(t.gone === "pushed" ? [{ says: `Its runner is gone. You see the files as of ${fin.seen ?? "14:22"}, when it pushed.`, warn: true }] : t.gone === "only" ? [{ says: "Its runner is gone. What it changed was only there.", warn: true }] : []),
@@ -188,7 +189,7 @@ export function FinishedWork({ id }: { id: string }) {
     ...(t.merged === "all" ? [{ says: `Merged into main of ${t.repo} at ${fin.mergedAt ?? "14:22"}${fin.pushed ? " and pushed" : ", on this Mac"}.` }] : t.merged === "some" ? [{ says: `${some(t.later.length, "change")} not in main. It was merged at ${fin.mergedAt ?? "14:22"}, before ${t.later.length === 1 ? "it" : "them"}.`, warn: true }] : []),
   ];
   // The tick says that nothing is doubtful, and that what is read was in sight.
-  const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unread !== "");
+  const well = !t.proof.warn && !["nothing", "no file", "unknown"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unread !== "");
   const hide = t.plant === "read" && !fresh && t.read, head = hide ? { says: `You read this at ${t.read}`, warn: false } : t.proof;
   const leaves = main[0].startsWith(done_);
   const more = [

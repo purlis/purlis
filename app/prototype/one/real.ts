@@ -47,6 +47,11 @@ export function keepsBranch(name: string): string | undefined {
 const READS = ["public", "private", "internal"];
 
 
+/** The commits by name, newest first: what goes into main is read, not counted (today's Merge in the Explorer's menu asks the same). */
+export const commitNames = (branch: string, n: number, chat?: string): string[] => {
+  const first = chat ?? branch.replaceAll("-", " ").replace(/^./, (one) => one.toUpperCase());
+  return [first, "Add its test", "Say it in the docs", "Take out what nothing uses", "Use one name for it everywhere", "Handle the empty case"].slice(0, n).concat(Array.from({ length: Math.max(0, n - 6) }, (_, at) => `Small mends ${at + 1}`)).reverse();
+};
 export function real(one: Modal, of: Of): Modal {
   const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
   // The question that sends everything out names the project that is open (the first hour, S5).
@@ -76,6 +81,7 @@ export function real(one: Modal, of: Of): Modal {
     if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
       ...one, title: `Merge ${name} into main?`, answers: last(one, doubts.short ? `Merge${doubts.short}` : `Merge ${many(is.commits, "commit")}`),
       facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/files? not shown/.test(says) ? "Not shown" : /secret key/.test(says) ? "A secret" : "Tests", says]), ...(is.t && is.t.behindFiles.length ? [["Stays behind", `${is.t.behindFiles.join(", ")}. The tests ran with ${is.t.behindFiles.length === 1 ? "it" : "them"}, and main will not have ${is.t.behindFiles.length === 1 ? "it" : "them"}`] as [string, string]] : []), ...(is.t && is.t.saidFine.length ? [["A secret", `You said the line in ${is.t.saidFine.map((each) => each.split("/").at(-1)).join(", ")} is fine`] as [string, string]] : []), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ...(isFolder(s) ? [["Your own folder", "It gets these files. A version of it is kept first"] as [string, string]] : [])],
+      lists: [{ label: is.commits === 1 ? "The commit" : "The commits", rows: commitNames(name, is.commits, is.chat && nameOf(is.chat)).map((text) => ({ text })) }],
       lines: ["There is no undo."], details: "purlis only moves main forward. It writes no merge commit and never forces one.",
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
     };

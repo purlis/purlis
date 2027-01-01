@@ -112,7 +112,7 @@ export const Help = ({ close }: { close: () => void }) => (
 function summaryOf(chat: Chat) {
   const place = worksOn(chat), files = branchOf(chat)?.changed ?? 0;
   const work = place ? `The work is on ${place[1]}, in ${place[0]}, with ${files === 1 ? "1 changed file" : `${files} changed files`}.` : "It changed no files.";
-  return [`Go on with: ${chat.name}.`, work, "Done: the old key is read and 38 of 39 tests pass.", "Open: one test expects 3 items and gets 0."].join("\n");
+  return [`Go on with: ${chat.name}.`, work, "It said: the old key is read, one test still fails."].join("\n");
 }
 export function HandTo({ id, close }: { id: string; close: () => void }) {
   const chat = get().chats[id], place = worksOn(chat);
