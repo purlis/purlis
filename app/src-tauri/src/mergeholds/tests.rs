@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use purlis_core::askoutcome::{About, Answer as Told, Outcome};
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
+use purlis_core::forge::mergestance::Unlisted;
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::{HeadWaits, MergeWaits};
 use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
@@ -2745,7 +2746,7 @@ fn an_enqueue_on_its_way_is_listed_until_the_forge_answers() {
     let holds = &project.holds;
     let on_disk = || store.read(&root).expect("it reads");
 
-    assert!(holds.will_queue(&on, STEWARD, &merge));
+    assert_eq!(holds.will_queue(&on, STEWARD, &merge), Ok(()));
     assert_eq!(on_disk()[0].carried, [STEWARD, TASK]);
     for landing in [Landing::Open, Landing::Open, Landing::Merged] {
         *project.landing.lock().unwrap() = Some(landing);
@@ -2757,7 +2758,7 @@ fn an_enqueue_on_its_way_is_listed_until_the_forge_answers() {
     assert_eq!(on_disk(), []);
 
     *project.landing.lock().unwrap() = Some(Landing::Open);
-    assert!(holds.will_queue(&on, STEWARD, &merge));
+    assert_eq!(holds.will_queue(&on, STEWARD, &merge), Ok(()));
     assert!(holds.queue_carried(&on, STEWARD, &merge));
     holds.queue_answered(&on, &merge);
     assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
@@ -2778,8 +2779,8 @@ fn a_refused_enqueue_leaves_what_else_is_listed_at_its_head() {
     let (on, merge) = (github(), an_enqueue(HEAD));
     let holds = &project.holds;
 
-    assert!(holds.will_queue(&on, STEWARD, &merge));
-    assert!(holds.will_queue(&on, TASK, &merge));
+    assert_eq!(holds.will_queue(&on, STEWARD, &merge), Ok(()));
+    assert_eq!(holds.will_queue(&on, TASK, &merge), Ok(()));
     holds.queue_answered(&on, &merge);
     assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
     // The person's press finds the request at another head: the one on its way stays listed.
@@ -2789,9 +2790,76 @@ fn a_refused_enqueue_leaves_what_else_is_listed_at_its_head() {
     assert_eq!(head_waits(&project, HEAD), None);
 
     let moved = an_enqueue(MOVED);
-    assert!(holds.will_queue(&on, STEWARD, &moved));
+    assert_eq!(holds.will_queue(&on, STEWARD, &moved), Ok(()));
     holds.queue_answered(&on, &moved);
     assert_eq!(head_waits(&project, MOVED), Some(HeadWaits::Queued));
+}
+
+/// #11212: while a push from a head is on its way, no enqueue is listed at it, and one at another head
+/// or of another repo is. Answered, or not sent, it stands in nobody's way.
+#[test]
+fn an_enqueue_is_refused_while_a_push_from_its_head_is_on_its_way() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    project.holds = MergeHolds::kept(Some(store), &project.root);
+    let (on, merge, moved) = (github(), an_enqueue(HEAD), an_enqueue(MOVED));
+    let holds = &project.holds;
+
+    let push = holds.on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
+    let again = holds.on_its_way("GitHub.com", 443, "O/R", &HEAD.to_uppercase());
+    let elsewhere = holds.on_its_way("github.com", 443, "o/other", MOVED);
+    assert_eq!(
+        holds.will_queue(&on, STEWARD, &merge),
+        Err(Unlisted::HeadMoving)
+    );
+    assert_eq!(head_waits(&project, HEAD), None, "not listed");
+    assert_eq!(holds.will_queue(&on, STEWARD, &moved), Ok(()));
+    drop((push, elsewhere));
+    assert_eq!(
+        holds.will_queue(&on, STEWARD, &merge),
+        Err(Unlisted::HeadMoving),
+        "one of the two is still on its way"
+    );
+    drop(again);
+    assert_eq!(holds.will_queue(&on, STEWARD, &merge), Ok(()));
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+}
+
+/// #11212: of a push and an enqueue at the same head that race, at most one goes on, whichever is
+/// first.
+#[test]
+fn a_push_racing_an_enqueue_of_its_head_never_goes_on_with_it() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let root = Fake::new().root;
+    let holds = MergeHolds::kept(Some(store), &root);
+    let (on, merge) = (github(), an_enqueue(HEAD));
+    for round in 0..300 {
+        let start = std::sync::Barrier::new(2);
+        // Each keeps what it holds until both are decided, as a request does until it is answered.
+        let (push, enqueue) = std::thread::scope(|scope| {
+            let push = scope.spawn(|| {
+                start.wait();
+                let way = holds.on_its_way("github.com", 443, "o/r", HEAD);
+                (holds.waits_on_head("github.com", 443, "o/r", HEAD), way)
+            });
+            let enqueue = scope.spawn(|| {
+                start.wait();
+                holds.will_queue(&on, STEWARD, &merge)
+            });
+            (push.join().unwrap(), enqueue.join().unwrap())
+        });
+        assert!(
+            push.0.is_some() || enqueue.is_err(),
+            "round {round}: both went on"
+        );
+        if enqueue.is_ok() {
+            holds.queue_answered(&on, &merge);
+        }
+    }
 }
 
 /// #11202: a request is not listed where the list can't be written, does not read, or is kept nowhere,
@@ -2803,7 +2871,10 @@ fn an_enqueue_is_not_listed_where_the_list_cannot_be_kept() {
     let mut project = Fake::new();
     let root = project.root.clone();
     let (on, merge) = (github(), an_enqueue(HEAD));
-    assert!(!project.holds.will_queue(&on, STEWARD, &merge), "nowhere");
+    assert!(
+        project.holds.will_queue(&on, STEWARD, &merge).is_err(),
+        "nowhere"
+    );
 
     let blocked = dir.path().join("blocked");
     std::fs::write(&blocked, "").expect("a file where the folder would be");
@@ -2813,7 +2884,7 @@ fn an_enqueue_is_not_listed_where_the_list_cannot_be_kept() {
     std::fs::write(&file, "not a list").expect("written");
     for store in [purlis_core::mergequeued::Store::at(&blocked), unread] {
         project.holds = MergeHolds::kept(Some(store), &root);
-        assert!(!project.holds.will_queue(&on, STEWARD, &merge));
+        assert!(project.holds.will_queue(&on, STEWARD, &merge).is_err());
         assert!(!project.holds.watched());
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a list");

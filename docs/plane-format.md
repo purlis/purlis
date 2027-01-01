@@ -2209,7 +2209,8 @@ and its tab says so (#3787).
   once nothing is queued. A request is added as the person's press puts it in the queue, or as
   the app's watch of a merge ask finds it there, or **before a chat's enqueue without the person is
   sent** (#10664, #11202), and is written again as a chat is named on it. Such an enqueue goes only
-  once its request is written, and is held for the person where it can't be; its request is taken out
+  once its request is written, and is held for the person where it can't be, or while a chat's push,
+  update-branch or rebase from its `head` is at the forge (#11212); its request is taken out
   again where the forge refuses it, and stays where the forge does not answer.
   It goes once the forge says it landed, closed or left the queue, or once the person presses
   Stop waiting where the forge no longer says. After a relaunch, only a chat open again with

@@ -57,15 +57,12 @@ impl MergeTeller for InTheInbox {
 
     fn will_queue(&self, chat: &str, merge: &CarriedMerge<'_>) -> Result<(), Unlisted> {
         let Some(held) = self.0.upgrade() else {
-            return Err(Unlisted { list: None });
+            return Err(Unlisted::Unkept { list: None });
         };
         let Some(on) = forge_of(held.root(), merge.repo) else {
-            return Err(Unlisted { list: None });
+            return Err(Unlisted::Unkept { list: None });
         };
-        let holds = held.merge_holds();
-        if !holds.will_queue(&on, chat, merge) {
-            return Err(Unlisted { list: holds.list() });
-        }
+        held.merge_holds().will_queue(&on, chat, merge)?;
         // From now on, so one whose answer is never told of here is still looked for.
         crate::mergeholds::opened(&self.0);
         Ok(())

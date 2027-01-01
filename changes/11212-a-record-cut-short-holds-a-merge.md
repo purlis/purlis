@@ -10,3 +10,5 @@
   a push to its branch or a vouch is refused (#11212).
 - **A chat can't change a request's base while purlis can't read its list of queued requests.** The
   chat is told which file you need to repair (#11212).
+- **A push that was already on its way no longer overlaps an enqueue of the same request.** A chat's
+  enqueue waits for your press until the forge has answered the push (#11212).

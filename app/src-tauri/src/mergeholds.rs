@@ -64,10 +64,10 @@ use std::sync::{Mutex, PoisonError, Weak};
 use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
-use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance};
+use purlis_core::forge::mergestance::{MergeStance as _, PolicyMergeStance, Unlisted};
 use purlis_core::forge::mergestands::Stands;
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::{HeadWaits, MergeHeldBy, MergeWaits};
+use purlis_core::forge::proxy::{HeadWaits, MergeHeldBy, MergeWaits, OnItsWay};
 use purlis_core::harness::asks::{Admitted, Answerer};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{
@@ -100,6 +100,9 @@ pub struct MergeHolds {
     /// The requests a press is at the forge for (#9491): each counts as waiting for the whole
     /// press, whatever becomes of its ask meanwhile.
     pressing: Mutex<Vec<Queued>>,
+    /// **The commits a chat's push or update-branch moves now** (#11212), on their way to the forge:
+    /// no carried merge is listed as queued at one ([`MergeHolds::will_queue`]).
+    moving: std::sync::Arc<Mutex<Vec<Moving>>>,
     /// The requests whose ask went with nobody having asked the forge since (#9491), and how often
     /// it did not say: the watch looks once more, for one the person queued on the forge.
     gone: Mutex<Vec<InQueue>>,
@@ -389,6 +392,31 @@ pub fn kept_queued(
         return Some(MergeWaits::Queued);
     }
     otherwise
+}
+
+/// A commit a write to its branch is on its way from: `oid` of `repo` on the forge at `host` and
+/// `port`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Moving {
+    host: String,
+    port: u16,
+    repo: String,
+    oid: String,
+}
+
+/// One of [`MergeHolds::moving`], let go as its write is answered or not sent.
+struct LetGo {
+    of: std::sync::Arc<Mutex<Vec<Moving>>>,
+    one: Moving,
+}
+
+impl Drop for LetGo {
+    fn drop(&mut self) {
+        let mut moving = self.of.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = moving.iter().position(|one| *one == self.one) {
+            moving.swap_remove(at);
+        }
+    }
 }
 
 /// Whether `one` is at commit `oid` of `repo` on the forge at `host` and `port`.
@@ -733,24 +761,53 @@ impl MergeHolds {
         });
     }
 
+    /// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**
+    /// (#11212), until what this answers is dropped ([`purlis_core::forge::proxy::QueuedHeads`]).
+    pub(crate) fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> OnItsWay {
+        let one = Moving {
+            host: host.to_owned(),
+            port,
+            repo: repo.to_owned(),
+            oid: oid.to_owned(),
+        };
+        let of = std::sync::Arc::clone(&self.moving);
+        of.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(one.clone());
+        OnItsWay::holding(LetGo { of, one })
+    }
+
     /// **`merge`, which chat `chat` is about to ask `on`'s merge queue to take, is listed as queued
-    /// before it is sent** (#11202), with the chats [`Self::queue_carried`] lists. Whether it is, on
-    /// the disk too: a list that does not read, or can't be written, lists nothing.
+    /// before it is sent** (#11202), with the chats [`Self::queue_carried`] lists, on the disk too: a
+    /// list that does not read, or can't be written, lists nothing. **Nor is one listed whose head a
+    /// write moves now** ([`Self::on_its_way`]).
     pub(crate) fn will_queue(
         &self,
         on: &OnForge,
         chat: &str,
         merge: &purlis_core::enforcement::CarriedMerge<'_>,
-    ) -> bool {
+    ) -> Result<(), Unlisted> {
+        let unkept = || Unlisted::Unkept { list: self.list() };
         let (Some(at), Some((store, root))) = (queued_at(on, merge, merge.base), &self.kept) else {
-            return false;
+            return Err(unkept());
         };
         if !self.list_reads() {
-            return false;
+            return Err(unkept());
         }
         // Another finding, so what the watch is reading of an earlier one does not let it go.
         let found = self.found.fetch_add(1, Ordering::SeqCst) + 1;
         let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        // With the list held: a write said to be on its way after this reads the list only once the
+        // request is on it.
+        let moves = self
+            .moving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|one| is_at_head(&at, &one.host, one.port, &one.repo, &one.oid));
+        if moves {
+            return Err(Unlisted::HeadMoving);
+        }
         let was = queued.clone();
         let known = queued.iter().position(|one| one.is_request_at_head(&at));
         let mut now = match known {
@@ -770,9 +827,9 @@ impl MergeHolds {
         if let Err(why) = store.write(root, &kept_of(&queued)) {
             tracing::warn!("purlis: a request was not listed as in a merge queue: {why}");
             *queued = was;
-            return false;
+            return Err(unkept());
         }
-        true
+        Ok(())
     }
 
     /// **The forge answered a merge [`Self::will_queue`] listed**, or it was not sent (#11202): its

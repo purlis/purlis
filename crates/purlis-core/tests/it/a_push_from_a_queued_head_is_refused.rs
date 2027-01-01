@@ -7,11 +7,11 @@
 //! not read, a push to a branch with an open request is refused, naming the file.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 use purlis_core::forge::proxy::{
-    CiObject, CiRef, HeadWaits, Kind, Node, ObjectRepo, Outcome, PullHead, PullRef, QueuedHeads,
-    Refusal, RequestHead,
+    CiObject, CiRef, HeadWaits, Kind, Node, ObjectRepo, OnItsWay, Outcome, PullHead, PullRef,
+    QueuedHeads, Refusal, RequestHead,
 };
 use serde_json::json;
 
@@ -28,14 +28,37 @@ const ID: u64 = 4242;
 struct Listed {
     waits: Option<HeadWaits>,
     asked: Mutex<Vec<(String, u16, String, String)>>,
+    /// The commits said to be on their way, each alive until its write is answered.
+    moving: Mutex<Vec<(String, Weak<()>)>>,
+}
+
+impl Listed {
+    /// The commits on their way now.
+    fn on_their_way(&self) -> Vec<String> {
+        let mut moving = self.moving.lock().unwrap();
+        moving.retain(|(_, held)| held.strong_count() > 0);
+        moving.iter().map(|(oid, _)| oid.clone()).collect()
+    }
 }
 
 impl QueuedHeads for Listed {
     fn waits_on_head(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<HeadWaits> {
+        let on_their_way = self.on_their_way();
+        assert!(
+            on_their_way.contains(&oid.to_owned()),
+            "said before the list is asked"
+        );
         let asked = (host.to_owned(), port, repo.to_owned(), oid.to_owned());
         self.asked.lock().unwrap().push(asked);
         self.waits
             .filter(|waits| *waits == HeadWaits::ListUnread || oid == TIP)
+    }
+
+    fn on_its_way(&self, _: &str, _: u16, _: &str, oid: &str) -> Option<OnItsWay> {
+        let held = Arc::new(());
+        let one = (oid.to_owned(), Arc::downgrade(&held));
+        self.moving.lock().unwrap().push(one);
+        Some(OnItsWay::holding(held))
     }
 
     fn list(&self) -> Option<PathBuf> {
@@ -95,6 +118,7 @@ fn world(waits: Option<HeadWaits>, open: Option<bool>) -> World {
     let listed = Arc::new(Listed {
         waits,
         asked: Mutex::default(),
+        moving: Mutex::default(),
     });
     let heads = Arc::clone(&listed);
     let scene = Scene::with_dispatchable_workflows(
@@ -320,4 +344,28 @@ fn a_retarget_refused_while_the_list_does_not_read_names_the_file() {
     );
     let told = said(s.b_sentinel.expose()).unwrap_or_default();
     assert!(!told.contains(LIST), "another caller is told no path");
+}
+
+/// #11212: the commit a push, an update-branch or a rebase moves is on its way for as long as the
+/// carried request is held, which the route does until the forge answers, and never for one refused.
+#[test]
+fn a_carried_write_keeps_its_head_on_its_way_until_it_is_answered() {
+    purlis_core::unsteered!();
+    let free = world(None, None);
+    let mut writes = free.updates_the_head();
+    writes.push(("push", free.pushes(&[("update", "refs/heads/mine")])));
+    for (_, outcome) in &writes {
+        assert!(matches!(outcome, Outcome::Forward(_)), "{outcome:?}");
+    }
+    assert_eq!(free.listed.on_their_way(), vec![TIP; writes.len()]);
+    drop(writes);
+    assert!(free.listed.on_their_way().is_empty());
+
+    let queued = world(Some(HeadWaits::Queued), None);
+    let refused = (
+        queued.updates_the_head(),
+        queued.pushes(&[("update", "refs/heads/mine")]),
+    );
+    assert!(queued.listed.on_their_way().is_empty(), "nothing was sent");
+    drop(refused);
 }

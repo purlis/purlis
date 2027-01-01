@@ -1284,6 +1284,20 @@ pub(crate) fn head_waits_in(
     waits
 }
 
+/// **A write that moves commit `oid` of `repo` on the forge at `host` and `port` is on its way**, in the
+/// project at `project` (#11212). A project that is not open lists no enqueue.
+pub(crate) fn on_its_way_in(
+    planes: &crate::planes::Planes,
+    project: &Path,
+    host: &str,
+    port: u16,
+    repo: &str,
+    oid: &str,
+) -> Option<purlis_core::forge::proxy::OnItsWay> {
+    let held = planes.held_at(project)?;
+    Some(held.merge_holds().on_its_way(host, port, repo, oid))
+}
+
 /// The file the project at `project` keeps its queued requests in.
 pub(crate) fn queue_list_in(planes: &crate::planes::Planes, project: &Path) -> Option<PathBuf> {
     match planes.held_at(project) {
@@ -1363,6 +1377,19 @@ impl HeldSinks for AppHeldSinks {
         use tauri::Manager as _;
         let planes = self.app.state::<crate::planes::Planes>();
         head_waits_in(&planes, project, host, port, repo, oid)
+    }
+
+    fn on_its_way(
+        &self,
+        project: &Path,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::OnItsWay> {
+        use tauri::Manager as _;
+        let planes = self.app.state::<crate::planes::Planes>();
+        on_its_way_in(&planes, project, host, port, repo, oid)
     }
 
     fn queue_list(&self, project: &Path) -> Option<std::path::PathBuf> {

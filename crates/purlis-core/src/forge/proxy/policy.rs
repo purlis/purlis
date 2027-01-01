@@ -11,7 +11,7 @@
 //! host and port and the path as the policy read it: the chat's request-target, `Host` and
 //! encoding never reach the forge.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -596,6 +596,9 @@ pub struct Allowed {
     /// old and new ids, never history, so the push's own objects are read for it before it is
     /// sent ([`super::listener::PushUpdate::fast_forward_only`]; #7841).
     pub(crate) fast_forward_only: Vec<String>,
+    /// The heads this request moves, each kept out of a merge queue until the forge has answered it
+    /// (#11212): for as long as the request lives.
+    pub(crate) on_its_way: Vec<OnItsWay>,
     pub(crate) surface: Surface,
     /// Every repo a GraphQL document named (empty for any other request): the credential is asked
     /// for each, and the request is served only if one account serves them all.
@@ -1106,8 +1109,50 @@ pub trait QueuedHeads: Send + Sync {
     /// queued request, or the list does not read.
     fn waits_on_head(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<HeadWaits>;
 
+    /// **A write that moves the commit `oid` of that repo is on its way to the forge** (#11212), until
+    /// what this answers is dropped: no request is listed as queued at that commit meanwhile. Said
+    /// before [`Self::waits_on_head`] is asked, so of a push and an enqueue that race, whichever is
+    /// second sees the first. Nothing where no enqueue could be listed.
+    fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<OnItsWay>;
+
     /// The file the list is kept in, for the person to repair.
     fn list(&self) -> Option<std::path::PathBuf>;
+}
+
+/// **A write that moves a commit, on its way to the forge** ([`QueuedHeads::on_its_way`]): it has been
+/// answered, or was not sent, once the last copy of this is dropped.
+#[derive(Clone)]
+pub struct OnItsWay(#[allow(dead_code, reason = "held only for its drop")] Arc<dyn Send + Sync>);
+
+impl OnItsWay {
+    /// One that lets go of `held` as it ends.
+    pub fn holding(held: impl Send + Sync + 'static) -> Self {
+        Self(Arc::new(held))
+    }
+}
+
+impl std::fmt::Debug for OnItsWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OnItsWay")
+    }
+}
+
+/// Two decisions are the same whatever is on its way for each.
+impl PartialEq for OnItsWay {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for OnItsWay {}
+
+/// What [`ChatPolicy::owns_head_noting`] notes beside its answer.
+#[derive(Default)]
+struct Noted {
+    /// Why the head is not written to, where it is not that the branch is another's.
+    refusal: Cell<Option<Refusal>>,
+    /// The heads the write moves.
+    on_its_way: RefCell<Vec<OnItsWay>>,
 }
 
 /// **What of a branch's commit waits in a merge queue** ([`QueuedHeads`]).
@@ -2099,6 +2144,7 @@ impl ChatPolicy {
                     canonical_media: None,
                     created: Vec::new(),
                     fast_forward_only: Vec::new(),
+                    on_its_way: Vec::new(),
                     surface: Surface::Api,
                     touched: Vec::new(),
                 });
@@ -2169,16 +2215,16 @@ impl ChatPolicy {
                 return Err(Refusal::GraphqlParse);
             }
             // A head the forge's own rules keep is refused for that rule, not as another's.
-            let forge = Cell::new(None);
+            let noted = Noted::default();
             let decided = graphql::decide(
                 kind,
                 &candidates,
                 &document.canonical,
                 objects,
-                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
+                &|r, h, w| self.owns_head_noting(r, h, w, &noted),
                 merging,
             )
-            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
+            .map_err(|refusal| noted.refusal.take().unwrap_or(refusal))?;
             // Every id in the document was tied to one of the chat's repos, and the credential is
             // asked for each of them, not for the first: a document naming repo B is never sent
             // with repo A's token. One that touches none is a request outside a repo.
@@ -2207,6 +2253,7 @@ impl ChatPolicy {
                 canonical_body: Some(document.canonical),
                 created: Vec::new(),
                 fast_forward_only: Vec::new(),
+                on_its_way: noted.on_its_way.take(),
                 surface: Surface::Api,
                 touched,
             });
@@ -2237,7 +2284,7 @@ impl ChatPolicy {
                 commands::parse(body, head.content_type.as_deref())?
             };
             // A head the forge's own rules keep is refused for that rule, not as another's.
-            let forge = Cell::new(None);
+            let noted = Noted::default();
             let class = rest::decide(
                 kind,
                 method,
@@ -2246,11 +2293,11 @@ impl ChatPolicy {
                 parsed.as_ref(),
                 repo,
                 objects,
-                &|r, h, w| self.owns_head_noting(r, h, w, &forge),
+                &|r, h, w| self.owns_head_noting(r, h, w, &noted),
                 &|r, file| self.dispatches(r, file),
                 merging,
             )
-            .map_err(|refusal| forge.take().unwrap_or(refusal))?;
+            .map_err(|refusal| noted.refusal.take().unwrap_or(refusal))?;
             if let Some(number) = rest::retargets(kind, method, &rel, &target, parsed.as_ref()) {
                 let path = repo.path.clone();
                 let named = [graphql::Retarget::Number { path, number }];
@@ -2265,6 +2312,7 @@ impl ChatPolicy {
                 rest::canonical_dispatch_ref(b)?;
             }
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
+            answer.on_its_way = noted.on_its_way.take();
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);
                 answer.canonical_body = Some(b.canonical);
@@ -2304,6 +2352,7 @@ impl ChatPolicy {
                         let checked = self.check_push(repo, body, objects)?;
                         answer.created = checked.created;
                         answer.fast_forward_only = checked.fast_forward_only;
+                        answer.on_its_way = checked.on_its_way;
                     }
                     Ok(answer)
                 }
@@ -2395,10 +2444,17 @@ impl ChatPolicy {
             return Err(Refusal::PushOption);
         }
         // Read before the locks below are held: the forge may be asked.
+        let mut on_its_way = Vec::new();
         let waits: Vec<Option<Refusal>> = pushed
             .commands
             .iter()
-            .map(|command| self.update_waits(repo, command, objects))
+            .map(|command| match self.update_waits(repo, command, objects) {
+                Ok(moves) => {
+                    on_its_way.extend(moves);
+                    None
+                }
+                Err(waits) => Some(waits),
+            })
             .collect();
         let own = self
             .own_branches
@@ -2409,7 +2465,10 @@ impl ChatPolicy {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let known = advertised.get(&(repo.host.clone(), repo.path.clone()));
-        let mut checked = CheckedPush::default();
+        let mut checked = CheckedPush {
+            on_its_way,
+            ..CheckedPush::default()
+        };
         // Every command is examined before the push is classified: a push is refused as the most
         // severe class among its commands, never as the first one met, so a tag beside a delete
         // of `main` is a protected ref and not a "release or tag" that could be held and allowed.
@@ -2436,17 +2495,19 @@ impl ChatPolicy {
         Ok(checked)
     }
 
-    /// Why the branch `command` moves waits for a merge queue (R-053, R-055), if it does. A command
-    /// refused whatever is queued is asked nothing.
+    /// Why the branch `command` moves waits for a merge queue (R-053, R-055), if it does, and else the
+    /// commit it moves, on its way. A command refused whatever is queued is asked nothing.
     fn update_waits(
         &self,
         repo: &AllowedRepo,
         command: &git::RefCommand,
         objects: &dyn ObjectRepo,
-    ) -> Option<Refusal> {
-        let branch = command.name.strip_prefix("refs/heads/")?;
+    ) -> Result<Option<OnItsWay>, Refusal> {
+        let Some(branch) = command.name.strip_prefix("refs/heads/") else {
+            return Ok(None);
+        };
         if command.create || command.delete || branch.is_empty() || repo.protects(branch) {
-            return None;
+            return Ok(None);
         }
         self.head_waits(repo, &command.old_id, || {
             objects.has_open_request(repo.kind, &repo.host, repo.port, &repo.path, branch)
@@ -2456,18 +2517,24 @@ impl ChatPolicy {
 
     /// **Why a branch of `repo` is not moved from commit `oid`** (R-053, R-055): it is the head of a
     /// request in a merge queue, or the list of those does not read and the branch `has_a_request`.
+    /// **Else no request is queued at it until the write is answered** ([`QueuedHeads::on_its_way`]).
     fn head_waits(
         &self,
         repo: &AllowedRepo,
         oid: &str,
         has_a_request: impl FnOnce() -> bool,
-    ) -> Option<Refusal> {
-        let queued = self.queued.as_ref()?;
-        match queued.waits_on_head(&repo.host, repo.port, &repo.path, oid)? {
-            HeadWaits::Queued => Some(Refusal::HeadQueued),
-            HeadWaits::QueueUnread => Some(Refusal::HeadQueueUnread),
-            HeadWaits::Pressed => Some(Refusal::HeadPressed),
-            HeadWaits::ListUnread => has_a_request().then_some(Refusal::QueueListUnread),
+    ) -> Result<Option<OnItsWay>, Refusal> {
+        let Some(queued) = self.queued.as_ref() else {
+            return Ok(None);
+        };
+        // Before the list is asked: an enqueue after this is refused, and one before it is listed.
+        let on_its_way = queued.on_its_way(&repo.host, repo.port, &repo.path, oid);
+        match queued.waits_on_head(&repo.host, repo.port, &repo.path, oid) {
+            Some(HeadWaits::Queued) => Err(Refusal::HeadQueued),
+            Some(HeadWaits::QueueUnread) => Err(Refusal::HeadQueueUnread),
+            Some(HeadWaits::Pressed) => Err(Refusal::HeadPressed),
+            Some(HeadWaits::ListUnread) if has_a_request() => Err(Refusal::QueueListUnread),
+            Some(HeadWaits::ListUnread) | None => Ok(on_its_way),
         }
     }
 
@@ -2609,7 +2676,7 @@ impl ChatPolicy {
         })
     }
 
-    /// Whether the chat may write to `head` in the form `write`, noting in `forge` the
+    /// Whether the chat may write to `head` in the form `write`, noting in `noted` the
     /// refusal of a head the forge's own rules keep
     /// ([`Refusal::ForgeProtected`] or [`Refusal::ForgeRulesUnread`], #9296) or a merge queue holds
     /// ([`Self::head_waits`]), so the chat is told that rather than that the branch is not its own.
@@ -2618,7 +2685,7 @@ impl ChatPolicy {
         repo: &AllowedRepo,
         head: &PullHead,
         write: HeadWrite,
-        forge: &Cell<Option<Refusal>>,
+        noted: &Noted,
     ) -> bool {
         if !head.repo.eq_ignore_ascii_case(&repo.path) || repo.protects(&head.branch) {
             return false;
@@ -2626,7 +2693,7 @@ impl ChatPolicy {
         // A write moves the head (#9296); opening a pull request from it moves nothing.
         let opening = matches!(write, HeadWrite::Open | HeadWrite::OpenToDelete);
         if !opening && let Err(refusal) = self.check_forge_rules(repo, &head.branch) {
-            forge.set(Some(refusal));
+            noted.refusal.set(Some(refusal));
             return false;
         }
         // Opening a pull request reads only who owns the branch (#7848); every other write is to
@@ -2634,11 +2701,14 @@ impl ChatPolicy {
         if head.oid.is_empty() && !opening {
             return false;
         }
-        if matches!(write, HeadWrite::Merge | HeadWrite::Rebase)
-            && let Some(waits) = self.head_waits(repo, &head.oid, || true)
-        {
-            forge.set(Some(waits));
-            return false;
+        if matches!(write, HeadWrite::Merge | HeadWrite::Rebase) {
+            match self.head_waits(repo, &head.oid, || true) {
+                Ok(moves) => noted.on_its_way.borrow_mut().extend(moves),
+                Err(waits) => {
+                    noted.refusal.set(Some(waits));
+                    return false;
+                }
+            }
         }
         let recorded = {
             let own = self
@@ -2703,6 +2773,8 @@ struct CheckedPush {
     created: Vec<CreatedBranch>,
     /// Those of them whose update must be a fast-forward of the forge's tip.
     fast_forward_only: Vec<String>,
+    /// The commits it moves its branches from, on their way.
+    on_its_way: Vec<OnItsWay>,
 }
 
 /// One branch of a push whose update the chat is refused for having no tip of its own on it
@@ -2839,6 +2911,7 @@ fn allowed(
         canonical_media: None,
         created: Vec::new(),
         fast_forward_only: Vec::new(),
+        on_its_way: Vec::new(),
         surface,
         touched: Vec::new(),
     }
@@ -2858,6 +2931,7 @@ fn public(host_of: &AllowedRepo, class: Class, segments: &[String], target: &Tar
         canonical_media: None,
         created: Vec::new(),
         fast_forward_only: Vec::new(),
+        on_its_way: Vec::new(),
         surface: Surface::Anonymous,
         touched: Vec::new(),
     }
@@ -3077,6 +3151,7 @@ mod tests {
             canonical_media: Some("application/json".to_owned()),
             created: Vec::new(),
             fast_forward_only: Vec::new(),
+            on_its_way: Vec::new(),
             surface: Surface::Api,
             touched: Vec::new(),
         })
