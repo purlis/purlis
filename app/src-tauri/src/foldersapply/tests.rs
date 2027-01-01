@@ -32,6 +32,9 @@ fn with_no_sweeper_the_yes_is_refused_in_words() {
 }
 
 #[cfg(unix)]
+mod clearing;
+
+#[cfg(unix)]
 mod carried_out {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex, PoisonError};
