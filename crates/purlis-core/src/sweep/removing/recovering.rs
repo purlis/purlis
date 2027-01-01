@@ -34,7 +34,7 @@ use super::super::{
     Recovered, Recovering, Scope, SetAsideWhy, Step, StepKind, TrashPath, Trigger,
 };
 use super::moving::{self, set_aside_in};
-use super::{finish, last_branch, purlis_s_own, settle_owned};
+use super::{finish, last_branch, purlis_s_own, release, settle_owned_where};
 
 /// What one row of one mark came to, as [`Recovered`] counts it.
 enum Came {
@@ -116,6 +116,33 @@ fn recover_ws(
     if !with.rolls_forward {
         return;
     }
+    roll_forward(plane, ws, with, now, &|_, _, _| true);
+    for (mark, before) in rolled {
+        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+            continue;
+        };
+        let came = if steps.len() == before {
+            Came::Nothing
+        } else if moving::set_aside_now(&steps) {
+            Came::SetAside
+        } else if steps.last().map(Step::kind) == Some(StepKind::ForwardFailed) {
+            Came::Nothing
+        } else {
+            Came::Settled
+        };
+        count(recovered, &mark, came);
+    }
+}
+
+/// **Rolls forward the marks of `ws` that `only` answers true of**, as a run of purlis's own would
+/// (R-119).
+fn roll_forward(
+    plane: &Path,
+    ws: &str,
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+    only: &dyn Fn(&Mark, &Marked, &[Step]) -> bool,
+) {
     let who = crate::pieces::Who::here(None, None, None);
     let open = crate::dispatchplace::OpenChats::nobody;
     let asked = Asked {
@@ -134,7 +161,7 @@ fn recover_ws(
         who: &who,
         isolation: with.isolation,
         forge: crate::finished::Forges::asking(crate::finished::Forges::unasked()),
-        records,
+        records: with.records,
         limits: with.limits,
         trigger: Trigger::ProjectOpened,
         sizes: None,
@@ -142,28 +169,75 @@ fn recover_ws(
         agreed: None,
         trash: with.trash,
     };
-    settle_owned(
+    settle_owned_where(
         plane,
         ws,
         &asked,
         now,
         &|| Box::new(worktree::standing::patiently()),
+        only,
         &mut |_| {},
     );
-    for (mark, before) in rolled {
-        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+}
+
+/// **The removals of a runner's own that its host left half done** (#10328), and no other mark's:
+/// each made as [`Mode::Fetched`]. No run follows on a runner, so they are ended here.
+///
+/// - **Its folder is in the trash**, compared there before its `moved` line was written: finished,
+///   its branch deleted only while it is at the commit the mark judged. One whose `removed` is
+///   written has nothing left but its record, and is finished too.
+/// - **Anything else is let go of**: the folder that stands stays as it is, with its branch, and
+///   the next request judges it anew.
+///
+/// One that had begun to delete a folder where it stood is left alone, as is one set aside.
+pub(in crate::sweep) fn settle_fetched(
+    plane: &Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) {
+    let Some(trash) = with.trash else {
+        return;
+    };
+    let ours = |marked: &Marked| marked.by == super::BY_FETCHED;
+    let has = |steps: &[Step], kind: StepKind| steps.iter().any(|step| step.kind() == kind);
+    for ws in workspaces {
+        roll_forward(plane, ws, with, now, &|mark, marked, steps| {
+            ours(marked) && (has(steps, StepKind::Removed) || entry_in_trash(trash, mark).is_some())
+        });
+        let Ok(marks) = with.records.open_marks(ws) else {
             continue;
         };
-        let came = if steps.len() == before {
-            Came::Nothing
-        } else if moving::set_aside_now(&steps) {
-            Came::SetAside
-        } else if steps.last().map(Step::kind) == Some(StepKind::ForwardFailed) {
-            Came::Nothing
-        } else {
-            Came::Settled
-        };
-        count(recovered, &mark, came);
+        for mark in marks {
+            let Ok(Some(_held)) = with.records.lock_mark(&mark) else {
+                continue;
+            };
+            let Ok(Some(steps)) = with.records.steps_of(mark.id) else {
+                continue;
+            };
+            let Some(Step::Marked(marked)) = steps.first() else {
+                continue;
+            };
+            let under_way = [
+                StepKind::Removed,
+                StepKind::Deleting,
+                StepKind::SetAside,
+                StepKind::DeleteAsked,
+            ];
+            if !ours(marked)
+                || entry_in_trash(trash, &mark).is_some()
+                || under_way.into_iter().any(|kind| has(&steps, kind))
+            {
+                continue;
+            }
+            unlock(plane, with, marked, &mark);
+            release(
+                with.records,
+                &mark,
+                now,
+                "purlis stopped before the folder was in its trash".to_owned(),
+            );
+        }
     }
 }
 

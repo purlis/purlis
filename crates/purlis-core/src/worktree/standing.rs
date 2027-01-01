@@ -201,6 +201,12 @@ fn own_git(tree: &Path, mut own: OwnGit) -> Option<OwnGit> {
     Some(own)
 }
 
+/// **All the git state only the worktree at `tree` keeps**, its `HEAD`'s history with it
+/// ([`own_state`], [`own_git`]): `None` where git would not say.
+pub(crate) fn only_here(tree: &Path) -> Option<OwnGit> {
+    own_state(tree).and_then(|state| own_git(tree, state))
+}
+
 /// What removing `piece` would lose, read and nothing else. `Ok(None)` for a piece whose
 /// folder is not there.
 pub fn at_risk(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<Option<AtRisk>, Refusal> {

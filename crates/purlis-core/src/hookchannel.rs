@@ -334,10 +334,22 @@ fn drain_at_open_beside(
         .then(|| crate::reopen::read_or_refusal(root).ok())
         .flatten();
     let chats = record.map(|record| record.chats).unwrap_or_default();
+    // The chats the project's home started, which may run on (#10618): where they cannot be read, no
+    // key is known to be an ended chat's.
+    let homes = match crate::homechats::open_at_home(root) {
+        Ok(homes) => homes,
+        Err(why) => {
+            tracing::warn!(
+                "purlis: {why}, so the hook spool was not drained; it is drained at the next start"
+            );
+            return;
+        }
+    };
     // The numbers of the chats this open brings back.
     let back: Vec<u32> = chats
         .iter()
         .filter_map(|chat| chat.number)
+        .chain(homes.iter().map(|chat| chat.number))
         .chain(ran_on.iter().map(|chat| chat.number))
         .collect();
     let Some(log) = log else {
@@ -362,6 +374,12 @@ fn drain_at_open_beside(
                     run: &run,
                 },
             );
+        }
+    }
+    for home in &homes {
+        if let Some(run) = &home.run {
+            let chat = &home.id;
+            log.knows(root, home.number, crate::eventlog::RunOf { chat, run });
         }
     }
     for one in ran_on {
@@ -1231,17 +1249,7 @@ impl HookChannels {
                 }
             })
         });
-        // Every line of a chat's passes here, whatever its kind, before its hook is answered.
-        let hands_on: crate::hookwire::relay::HandOn = {
-            let (hands_on, prompts) = (board.handing_on(hand_on), Arc::clone(&prompts));
-            Box::new(move |id, heard| {
-                let told = hands_on(id, heard);
-                if let Some(chat) = heard.chat() {
-                    prompts.was_heard(chat);
-                }
-                told
-            })
-        };
+        let hands_on = handing_on_what_prompts_hear(&board, Arc::clone(&prompts), hand_on);
         let relaying = Relaying::keeping(
             hands_on,
             Keeping {
@@ -1370,6 +1378,30 @@ impl HookChannels {
             reading: Mutex::new(Some(reading)),
         })
     }
+}
+
+/// What hands each line of a chat's on through `hand_on`, as [`KeptBoard::handing_on`] does. **Every
+/// line passes here, whatever its kind, before its hook is answered**, and `prompts` is told of it.
+fn handing_on_what_prompts_hear(
+    board: &KeptBoard,
+    prompts: Arc<prompts::Prompts>,
+    hand_on: purlis_host::HandOn,
+) -> crate::hookwire::relay::HandOn {
+    let hands_on = board.handing_on(hand_on);
+    let board = board.clone();
+    Box::new(move |id, heard| {
+        // What a chat's tool does is heard here alone (#11120), before the line moves a board.
+        if let crate::hookwire::relay::Heard::Doing(said) = heard {
+            let look = prompts.looks(said.chat);
+            let now = std::time::Instant::now();
+            prompts.heard_after(look.as_ref(), said.chat, heard, now, &board.board());
+        }
+        let told = hands_on(id, heard);
+        if let Some(chat) = heard.chat() {
+            prompts.was_heard(chat);
+        }
+        told
+    })
 }
 
 /// What records, in `log`, what the window sends back of each hook line this channel heard: under

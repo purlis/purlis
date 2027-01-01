@@ -10,6 +10,7 @@ import {
 } from "./bindings";
 import { Choice, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
+import { NEVER_TOLD } from "./ui/gettingStuck";
 import { LEVEL_SAID } from "./settings/yourLevel";
 
 /** Where setup starts: Basic sandbox (Q115), unless this machine's policy says otherwise. */
@@ -218,7 +219,7 @@ function NoSandboxLines({
   const refused = noSandbox?.refused;
   if (refused)
     return (
-      <div className="no-sandbox-lines" role="note">
+      <div className="no-sandbox-lines" role="note" {...NEVER_TOLD}>
         <p>{refused.said}</p>
         <Button unavailable={busy} onPress={onBasic}>
           Use Basic sandbox
@@ -227,7 +228,7 @@ function NoSandboxLines({
     );
   const warning = WARNINGS[noSandbox?.warning ?? "setup.no-sandbox.runs-as-you"];
   return (
-    <div className="no-sandbox-lines" role="note">
+    <div className="no-sandbox-lines" role="note" {...NEVER_TOLD}>
       {warning && <p>{warning}</p>}
       {noSandbox && noSandbox.moves.length > 0 && <p>{moveSaid(noSandbox.moves)}</p>}
     </div>

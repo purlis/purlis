@@ -398,7 +398,7 @@ impl Homes for HomeOf {
     fn starts(&self, _: &Path, _: &purlis_host::ChatAtHome) -> Result<(), String> {
         Ok(())
     }
-    fn began(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+    fn began(&self, _: &Path, _: &str, _: Option<&str>, _: Option<u32>) -> Result<(), String> {
         Ok(())
     }
     fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {

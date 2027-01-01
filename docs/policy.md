@@ -165,7 +165,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | A task waits on its request | yes (#10659) |
 | No `jump` or `skip_merge_train`, and no source-branch delete asked by a chat above | yes (#10668) |
 | No merge by a chat above on a GitLab project that has a merge train, or may have one | yes (#10669) |
-| Pushes to a queued head | no: #10670 |
+| No push to a queued head, and word of a *not ready* said after it was queued | yes (#10670) |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
 | `[merge_lineage] reach = "any"` | no: the merge rule for it is built, but the key is off in every build until #10671 is done |
 | `purlis worktree give` | no: #10674 |
@@ -330,6 +330,17 @@ A queued merge that later merges or leaves the queue is a second Update, and a l
 log; the first Update stays as it was (#10664). Where the request merged at another commit than
 the one carried, the second Update says so. Where it left the queue, the chat that queued it and
 the chat that pushed the head are each told once.
+
+While a request is in a merge queue, purlis refuses a chat's push to its branch from the queued
+head, and an update-branch or rebase of it: "Leave the queue first, then push again in a minute."
+(#10670) It holds until purlis next reads the queue, up to a minute after the request leaves. Where
+the forge no longer says whether the request is queued, you can let it go in the window. Where
+purlis can't read its own list of queued requests, a push to a branch with an open request waits,
+and the chat is told which file to have you repair.
+
+A chat can say *not ready* of a request that is already queued. It can still merge, so the chat that
+queued it is told, and you get another Update: "Request N of `<repo>`, queued at `<commit>` by
+`<chat>`, was said not ready after it was queued. It can still merge." (#10670)
 
 A merge purlis has no ending for, as when it quit before the answer, is read once from the forge
 when the project next opens, and gets its ending then. A read that fails is tried again at the

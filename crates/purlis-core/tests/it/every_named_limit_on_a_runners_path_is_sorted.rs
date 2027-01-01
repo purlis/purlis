@@ -346,6 +346,13 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "LETS_GO_WITHIN",
+        Internal,
+        "derived: outlasts the 20 seconds a runner waits for its own look at the disk and the 5 it \
+         gives a closed program to end, beside the pool's answerWait (#10328)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "LOOKS_FOR_A_CANCEL_EVERY",
         Internal,
         "how purlis waits or looks",

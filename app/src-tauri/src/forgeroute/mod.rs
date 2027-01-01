@@ -528,6 +528,35 @@ pub trait HeldSinks: Send + Sync {
     ) -> Option<purlis_core::forge::proxy::MergeWaits> {
         None
     }
+    /// **What waits, in project `project`, on commit `oid` of `repo` on the forge at `host` and
+    /// `port`** (#10670): it is the head of a request in a merge queue, or the list of those does
+    /// not read. Asked before the route carries a chat's push or update-branch from it.
+    fn head_waits(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        None
+    }
+    /// The file project `project` keeps its queued requests in, named where it does not read.
+    fn queue_list(&self, _project: &Path) -> Option<PathBuf> {
+        None
+    }
+    /// **A chat's *not ready* of request `request` of `repo` on the forge at `host`, at `head`, was
+    /// recorded** (#10670): where a chat's merge has it in a merge queue, that chat and the person
+    /// are told.
+    fn said_not_ready(
+        &self,
+        _project: &Path,
+        _host: &str,
+        _repo: &str,
+        _request: u64,
+        _head: &str,
+    ) {
+    }
     /// **What chat `chat`'s merge stance reads of it on each ask** (#7729): its chain floor and
     /// whether the person's Accept reached it, from the records its hook's answer is made from,
     /// with `chain` its chain floor as the route is made. Where the app holds no such record,
@@ -545,6 +574,28 @@ pub trait HeldSinks: Send + Sync {
     /// merge counts the *ready* of these alone. `None` where the window holds no such project, and
     /// then none counts.
     fn open_chats(&self, project: &Path) -> Option<Vec<purlis_core::reopen::Chat>>;
+}
+
+/// A project's queued heads, as its [`HeldSinks`] knows them (#10670).
+struct QueuedIn {
+    held: Arc<dyn HeldSinks>,
+    project: PathBuf,
+}
+
+impl purlis_core::forge::proxy::QueuedHeads for QueuedIn {
+    fn waits_on_head(
+        &self,
+        host: &str,
+        port: u16,
+        repo: &str,
+        oid: &str,
+    ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+        self.held.head_waits(&self.project, host, port, repo, oid)
+    }
+
+    fn list(&self) -> Option<PathBuf> {
+        self.held.queue_list(&self.project)
+    }
 }
 
 /// **The gate that sends no push**, for a project that holds no acts: a push cannot be read for CI
@@ -1535,6 +1586,11 @@ impl ForgeRoutes {
                 held.merge_waits(&project, host, port, repo, number)
             }));
         }
+        // Nor is a branch moved from the head of a request in a merge queue (#10670).
+        proxy = proxy.with_queued_heads(Arc::new(QueuedIn {
+            held: self.seams.held.clone(),
+            project: project.to_owned(),
+        }));
         // Held acts (ADR 0128 D8) are asked by the proxy itself, through the project's own
         // registry of them, so no request reaches the forge by a way that skips the hold.
         if let Some(sink) = self.seams.held.sink(
@@ -3038,6 +3094,17 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::RetargetWhileQueueBeingRead => {
             "purlis is still checking whether the request is queued, so its base is not changed \
              from a chat"
+        }
+        Refusal::HeadQueued => {
+            "the branch is at the head of a request in a merge queue, so it is not moved from a chat"
+        }
+        Refusal::HeadQueueUnread => {
+            "the branch was last seen in a merge queue and the forge does not say whether it is \
+             still there, so it is not moved from a chat"
+        }
+        Refusal::QueueListUnread => {
+            "purlis can't read its list of requests in a merge queue, and the branch has an open \
+             request or may have one, so it is not moved from a chat"
         }
         Refusal::GraphqlEditNotCarried => {
             "the edit asks for more than a chat's pull request edit carries"
