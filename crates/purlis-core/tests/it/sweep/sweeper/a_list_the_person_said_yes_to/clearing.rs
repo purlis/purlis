@@ -7,6 +7,8 @@
 //! the steps answer what the test says.
 
 use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use purlis_core::reposmodel::changed::ActOutcome;
 use purlis_core::reposmodel::{ConfirmAction, ConfirmList, Outputs};
@@ -194,6 +196,37 @@ fn a_rows_single_clear_answers_both_refusals() {
     bench.world.working.lock().unwrap().clear();
     let applied = carried_out(bench.applied(shown));
     assert_eq!(applied.cleared, [at("one")]);
+}
+
+/// Reading the outputs again after a clear walks the disk: the model is read meanwhile, never
+/// made to wait for it.
+#[test]
+fn what_was_seen_is_read_while_an_act_reads_the_outputs_again() {
+    purlis_core::unsteered!();
+    let bench = holding(&["one"], &[], &[("one", Outputs::Go)]);
+    let (began, begun) = mpsc::channel();
+    let (read, was_read) = mpsc::channel();
+    let (waited, came) = mpsc::channel();
+    *bench.world.reading.lock().unwrap() = Some(Box::new(move || {
+        began.send(()).unwrap();
+        // It ends only where nothing could read it: no run that passes waits this long.
+        let read: Result<(), _> = was_read.recv_timeout(Duration::from_secs(10));
+        waited.send(read.is_ok()).unwrap();
+    }));
+    let shown = bench.clears(&["one"]);
+
+    std::thread::scope(|threads| {
+        let act = threads.spawn(|| bench.applied(shown));
+        begun.recv().expect("the outputs are read again");
+        let _ = bench.sweeper.seen();
+        // Nobody hears it where the wait has ended.
+        let _ = read.send(());
+        assert!(
+            came.recv().expect("the reading ended"),
+            "what was seen could not be read while the outputs were"
+        );
+        carried_out(act.join().expect("the act ends"));
+    });
 }
 
 /// An act not built yet does nothing, whatever list it comes with: not a Remove, not a clearing.

@@ -671,9 +671,14 @@ pub trait Steps: Send + Sync {
         Vec::new()
     }
     /// **What the run that answered `swept` found of each folder's build outputs** (#10750), as they
-    /// are now: what the list for Clear build outputs is made from. Nothing by default.
-    fn outputs(&self, swept: &Swept) -> BTreeMap<Folder, Found> {
-        let _ = swept;
+    /// are now: what the list for Clear build outputs is made from. Cut short once `stopped`
+    /// answers true. Nothing by default.
+    fn outputs(
+        &self,
+        swept: &Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> BTreeMap<Folder, Found> {
+        let _ = (swept, stopped);
         BTreeMap::new()
     }
     /// **Clears the build outputs of the folders the person `chosen`** (#10750, R-236), which the
@@ -832,7 +837,11 @@ impl Steps for Real {
     }
 
     #[cfg(unix)]
-    fn outputs(&self, swept: &Swept) -> BTreeMap<Folder, Found> {
+    fn outputs(
+        &self,
+        swept: &Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> BTreeMap<Folder, Found> {
         let Some(worker) = &self.measure else {
             return BTreeMap::new();
         };
@@ -847,6 +856,7 @@ impl Steps for Real {
             &swept.ignored,
             worker.volume(),
             &places,
+            stopped,
         )
     }
 
@@ -2322,7 +2332,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 lock(&shared.seen).ages_from = Some(steady.at());
                 let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
                 // After the clearing: what it took is no longer there to go.
-                let outputs = steps.outputs(&swept);
+                let outputs = steps.outputs(&swept, &stopped);
                 (swept, again, outputs)
             });
             let ended = Timestamp::read(time);

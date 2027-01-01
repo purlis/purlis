@@ -90,6 +90,8 @@ struct World {
     outputs: Mutex<BTreeMap<String, Outputs>>,
     /// The folders each clearing was asked of, and whether an age could be told.
     clearings: Mutex<Vec<(Vec<String>, bool)>>,
+    /// Run as the next reading of the build outputs is under way.
+    reading: Mutex<Option<Between>>,
 }
 
 impl World {
@@ -228,7 +230,10 @@ impl Steps for OnTheBench {
     }
 
     /// Each last used at the epoch: the hour and the clock are the list's own tests'.
-    fn outputs(&self, swept: &Swept) -> BTreeMap<Folder, Found> {
+    fn outputs(&self, swept: &Swept, _: &(dyn Fn() -> bool + Sync)) -> BTreeMap<Folder, Found> {
+        if let Some(reading) = self.world.reading.lock().unwrap().take() {
+            reading();
+        }
         let had = self.world.outputs.lock().unwrap();
         let of = |piece: &String| Found {
             outputs: had.get(piece).copied().unwrap_or(Outputs::Nothing),

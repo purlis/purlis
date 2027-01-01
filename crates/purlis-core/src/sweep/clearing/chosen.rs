@@ -27,16 +27,19 @@ use crate::reposmodel::{Found, Outputs, Stays, Went};
 use crate::sweep::trash::Places;
 
 /// **What a run found of the build outputs of each folder it read**, `folders` those it judged and
-/// `ignored` its `--ignored` readings. An output gone since is none.
+/// `ignored` its `--ignored` readings. An output gone since is none. Each folder's are walked, so
+/// `stopped` is asked before each: one not come to is left out, as one not read.
 pub fn read(
     plane: &Path,
     folders: &[Clearable],
     ignored: &BTreeMap<Folder, Vec<String>>,
     volume: &dyn Volume,
     places: &Places<'_>,
+    stopped: &dyn Fn() -> bool,
 ) -> BTreeMap<Folder, Found> {
     ignored
         .iter()
+        .take_while(|_| !stopped())
         .map(|(folder, ignored)| {
             let one = folders.iter().find(|one| one.folder == *folder);
             let has = outputs_of(plane, folder, one, ignored, volume, places);

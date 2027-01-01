@@ -985,9 +985,10 @@ impl Steps for Telling {
     fn outputs(
         &self,
         swept: &purlis_core::sweep::Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
     ) -> std::collections::BTreeMap<purlis_core::sweep::Folder, purlis_core::reposmodel::Found>
     {
-        self.inner.outputs(swept)
+        self.inner.outputs(swept, stopped)
     }
 
     fn clear_chosen(

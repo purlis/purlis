@@ -12,8 +12,9 @@ use purlis_core::reposmodel::{Found, Outputs, Stays, Went};
 use purlis_core::sweep::clearing::chosen::{chosen, read};
 use purlis_core::sweep::removed::Clocks;
 use purlis_core::sweep::trash::Places;
-use purlis_core::sweep::{ClearedBecause, RemovedWhy, Swept};
+use purlis_core::sweep::{ClearedBecause, Mode, RemovedWhy, Scope, Swept};
 
+use super::super::swept;
 use super::a_run_clears_what_it_read::{Pass, ROOM, ahead, reads};
 use super::{Bench, CHAT, before, event, standing, turn};
 
@@ -75,6 +76,7 @@ fn found_whole(pass: &Pass, bench: &Bench, swept: &Swept, piece: &str) -> Option
         &swept.ignored,
         &pass.volumes(),
         &places,
+        &|| pass.stopped,
     )
     .get(&bench.folder(piece))
     .copied()
@@ -239,6 +241,27 @@ fn an_output_another_folder_links_into_stays_and_the_rest_go() {
     assert!(outputs[0].exists() && !outputs[1].exists());
 }
 
+/// **R-239, as an act reads**: the chosen folder alone is read, and a folder nobody chose links
+/// into its `target/`. The links of the whole workspace are read all the same, so it stays.
+#[test]
+fn a_link_from_a_folder_not_chosen_keeps_the_output() {
+    purlis_core::unsteered!();
+    let (bench, outputs, now) = both();
+    std::os::unix::fs::symlink(outputs[0].join("debug"), bench.at("two").join("deps")).unwrap();
+    let alone = Scope::Folders(vec![bench.folder("one")]);
+    let read = swept(&bench.plane, alone, Mode::Propose, &bench.records).0;
+    let judged: Vec<_> = read.clearable.iter().map(|one| &one.folder).collect();
+    assert_eq!(judged, [&bench.folder("one")], "no other is read");
+    let pass = Pass::of(&bench, ROOM);
+    assert_eq!(found(&pass, &bench, &read, "one"), Some(Outputs::GoInPart));
+
+    let went = clears(&pass, &bench, &read, &["one"], now);
+
+    assert_eq!(went[0].1.stays, Some(Stays::LinkedInto), "{went:?}");
+    assert!(outputs[0].exists(), "linked into from a folder not chosen");
+    assert!(!outputs[1].exists(), "nothing links into node_modules");
+}
+
 /// **A folder on another disk than both trash places stays**, and nothing of it is moved or
 /// deleted where it stands. One place on its disk is enough for it to go.
 #[test]
@@ -301,7 +324,9 @@ fn a_folder_with_no_outputs_and_a_stopped_sweeper_say_so() {
         stopped: true,
         ..Pass::of(&bench, ROOM)
     };
-    let went = clears(&stopping, &bench, &reads(&bench), &["one", "two"], now);
+    let swept = reads(&bench);
+    assert_eq!(found(&stopping, &bench, &swept, "one"), None, "not read");
+    let went = clears(&stopping, &bench, &swept, &["one", "two"], now);
     assert!(
         went.iter()
             .all(|(_, came)| *came == Went::stays(Stays::Stopped)),

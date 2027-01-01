@@ -89,7 +89,9 @@ pub(super) fn carry_out(
                 went.insert(at.clone(), came);
             }
         }
-        lock(with.seen).read_outputs(&again.scope, with.steps.outputs(&swept));
+        // Read before `seen` is taken: every read of the model waits on it, and this walks a disk.
+        let outputs = with.steps.outputs(&swept, with.stopped);
+        lock(with.seen).read_outputs(&again.scope, outputs);
     }
 
     let mut applied = Applied::default();
