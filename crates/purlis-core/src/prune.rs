@@ -231,6 +231,19 @@ pub fn mark_removal_telling(
     who: &crate::pieces::Who,
     now: Timestamp,
 ) -> Result<Option<Marking>, NotMarked> {
+    mark_removal_among(root, folder, deletes_branch, a_chat, (who, None), now)
+}
+
+/// [`mark_removal_telling`], asked by `who`, whose title is among the chats open in the app
+/// where the app knows them.
+pub fn mark_removal_among(
+    root: &Path,
+    folder: &crate::sweep::Folder,
+    deletes_branch: bool,
+    a_chat: bool,
+    (who, _live): (&crate::pieces::Who, Option<&[crate::piececlaim::Live]>),
+    now: Timestamp,
+) -> Result<Option<Marking>, NotMarked> {
     use crate::sweep::{BranchFate, LastCommit, Mark, Marked, RemovedWhy, Step, Trigger, Writer};
     let refused = NotMarked::Refused;
     let records = records_for(root, a_chat, false, now).map_err(refused)?;
