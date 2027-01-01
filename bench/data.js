@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798847573008,
+  "lastUpdate": 1798847973074,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97104,6 +97104,48 @@ window.BENCHMARK_DATA = {
             "value": 101.27619250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.910, 100.653, 101.276, 101.400, 102.319 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1d9aed704c8fc42c79a1d1a0654056616081a9c1",
+          "message": "Releases and dev builds name the cluster operator image they install (#11274)\n\nThe build finds the image main published for its commit, or for the last commit that changed the\noperator, checks who built it, and compiles its digest in. A stable release stops where there is\nnone; a dev build warns and goes on.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T22:19:25Z",
+          "tree_id": "23021536f411d628b39df93e6a905060fce31fcf",
+          "url": "https://github.com/purlis/purlis/commit/1d9aed704c8fc42c79a1d1a0654056616081a9c1"
+        },
+        "date": 1798847950048,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.36867300000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.340, 0.355, 0.369, 0.371, 0.378 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3881815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.270, 16.319, 16.388, 16.407, 16.808 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.943719,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.094, 101.868, 101.944, 102.029, 103.466 ms"
           }
         ]
       }
