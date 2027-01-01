@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798807977383,
+  "lastUpdate": 1798808753130,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96180,6 +96180,48 @@ window.BENCHMARK_DATA = {
             "value": 101.99980500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.497, 101.957, 102.000, 102.799, 103.087 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "300054fb5143de046d56aaacf1023827cac9c7fc",
+          "message": "no-orphans counts only processes still running (#11239)\n\nThe check lists the processes, then reads their programs in a second ps.\nA process that was exiting in the first and gone by the second read as\n'comm unread' and was counted: macOS's own MusicCacheExtension (pid 748)\nfailed the forge route tests of #11225, whose 275 tests had passed.\n\nIt now looks once more before it reports, and leaves out each pid that no\nlonger exists. One still there counts, whatever could be read of it, and\nwhen the last look cannot be taken every one counts.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:43:45Z",
+          "tree_id": "68017109e106098046bf918892ac1bc4d035caa4",
+          "url": "https://github.com/purlis/purlis/commit/300054fb5143de046d56aaacf1023827cac9c7fc"
+        },
+        "date": 1798808729522,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6737725000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.667, 0.668, 0.674, 0.690, 0.698 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5909115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.432, 16.585, 16.591, 16.637, 16.671 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.30688599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.672, 102.096, 102.307, 103.029, 103.333 ms"
           }
         ]
       }
