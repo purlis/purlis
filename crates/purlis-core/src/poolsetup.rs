@@ -3367,7 +3367,7 @@ fn forget_the_new_one(config: &Path, choices: Choices) -> Result<(), Refused> {
             name: None,
             name_free: false,
             pool: None,
-            // A key made in this setup confirms nothing in the next one.
+            // A purlis before `keysmade` kept it for the setup alone.
             made: None,
             // A refusal belongs to the setup it was made in.
             declined: None,
