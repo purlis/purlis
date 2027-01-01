@@ -3,6 +3,7 @@
 import { aheadOf, cannotMerge, doubtsOf, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
+import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from "./loss";
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
 import { get, under, wsOf } from "../whole/store";
 import { changedIn } from "../whole/pages";
@@ -26,11 +27,20 @@ function branchIn(name: string) {
   const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
   const files = changedIn(name, s.discarded).map((one) => one.file), sample = branchNamed(name);
   const made = chat?.edited !== undefined, piece = pieceOn(name);
-  if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: t.merged === "all" ? 0 : 1, pushed: false }; }
+  if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: t.merged === "all" ? 0 : 1, pushed: s.fin[chat!.id]?.out === true }; }
   // "3 changed" in Repos is what is not committed there, by the chat that works on it or by nobody.
   const loose = made ? (chat!.committed ? [] : files) : sample?.changed ? files : [], t = chat && !isFolder(s) ? { ...truthOf(s, chat.id, changedIn(name, s.discarded)), loose } : undefined;
-  return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose, piece, t, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, pushed: sample?.pushed !== undefined };
+  return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose, piece, t, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) : 0, pushed: sample?.pushed !== undefined || (chat !== undefined && s.fin[chat.id]?.out === true) };
 }
+/** A branch goes only where every commit of it is held elsewhere and its folder holds nothing; else why not. */
+export function keepsBranch(name: string): string | undefined {
+  const is = branchIn(name);
+  if (is.commits > 0 && !is.pushed) return `${name} holds ${many(is.commits, "commit")} that ${is.commits === 1 ? "is" : "are"} nowhere else. Merge or push it first`;
+  return is.loose.length ? `${many(is.loose.length, "file")} on ${name} ${is.loose.length === 1 ? "is" : "are"} not committed. Commit them first, or discard its folder` : undefined;
+}
+// Who can read what is published: by project, and it is said when it is not known.
+const READS = ["public", "private", "internal"];
+
 
 export function real(one: Modal, of: Of): Modal {
   const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
@@ -60,25 +70,27 @@ export function real(one: Modal, of: Of): Modal {
     };
     if (one.row === 73) return is.commits === 0 ? nothing(one, "Nothing to push yet", ...none) : {
       ...one, title: `Push ${name} and open its pull request?`, answers: last(one, `Push ${many(is.commits, "commit")}`),
-      lines: ["It is pushed to its own name and never forced. Then its pull request into main is opened, or found."],
-      facts: undefined, lists: [{ label: "What is pushed", rows: [{ text: `${is.repo}: ${name}, ${many(is.commits, "commit")}`, says: `to origin/${name}` }] }],
+      lines: ["It is pushed to its own name and never forced. Then its pull request into main is opened, or found.", ...(CLOSES[name] ? [`The pull request says Closes #${CLOSES[name]}: merging it closes that issue.`] : []), ...(n ? [looseSays({ loose: is.loose }, "stays here")] : [])],
+      facts: undefined, lists: [{ label: "What is pushed", rows: [{ text: `${is.repo}: ${name}, ${many(is.commits, "commit")}, at ${headOf(name).slice(0, 7)}`, says: `to origin/${name}` }] }],
       // One act, one ending: a receipt in the list, no second dialog (attack 23).
       secondStep: undefined,
     };
     if (one.row === 74) return !is.pushed ? nothing(one, "No pull request yet", `Push ${name} first. purlis opens its pull request then.`) : {
-      ...one, title: `Merge the pull request of ${name} into main?`, lines: ["purlis merges it now, as it stands."],
-      lists: [{ label: "The facts", rows: [{ text: "repo", says: is.repo }, { text: "branch", says: name }, { text: "commits", says: String(is.commits) }] }],
+      ...one, title: QUEUES.includes(is.repo) ? `Put the pull request of ${name} in the merge queue?` : `Merge the pull request of ${name} into main?`, answers: last(one, QUEUES.includes(is.repo) ? "Put it in the queue" : "Merge into main"),
+      lines: [QUEUES.includes(is.repo) ? `It goes in at ${headOf(name).slice(0, 12)} and no other commit. The forge merges it once the queue's own checks pass.` : `purlis merges it now, at ${headOf(name).slice(0, 12)} and no other commit.`, ...(CLOSES[name] ? [`It closes issue #${CLOSES[name]}.`] : []), "There is no undo."],
+      lists: [{ label: "The facts", rows: [{ text: "repo", says: is.repo }, { text: "branch", says: name }, { text: "commits", says: String(is.commits) }, { text: "last commit", says: headOf(name) }] }],
       // One act, one ending: a receipt in the list, no second dialog (attack 23).
       secondStep: undefined,
     };
+    const has = lossOf(s.holds, name, is.loose);
     return {
       ...one, title: `Discard the folder of ${name}?`,
       // What exists nowhere else comes first, by name, and who works there (attack 30).
       lines: [
         ...(n && is.t?.plant !== "loose" ? [looseSays({ loose: is.loose }, "goes for good")] : []),
         ...(is.chat && ["working", "needs"].includes(is.chat.state) ? [`${nameOf(is.chat)} works in it now.`] : []),
-        `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`],
-      lists: n > 3 ? [{ label: `The ${n} files not committed`, rows: is.loose.map((text) => ({ text })) }] : [], also: undefined,
+        `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...unreadSays(has), ...(isNothing(has) ? ["Nothing in it is lost."] : [])],
+      lists: lossLists(has, n > 3 ? [] : ["loose"]), also: undefined,
     };
   }
   if ([25, 27, 36, 37, 38, 41, 42].includes(one.row) && chat) {
@@ -108,7 +120,24 @@ export function real(one: Modal, of: Of): Modal {
   const open = people().filter((each) => each.ws === (of.name ?? ws) && each.edited);
   // The project the person made or opened themselves has only what is in it.
   if (one.row === 76 && s.first) return { ...one, title: `Save ${project}?`, lines: ["Its settings and what its chats wrote down are committed on this Mac. Nothing is pushed."], lists: [], answers: last(one, "Save") };
-  if (one.row === 67 && (s.first || s.made[s.project]?.includes(of.name ?? ws))) return { ...one, lists: [], lines: [...one.lines, "purlis found nothing in it that is not committed or not pushed."].slice(0, open.length ? 1 : 2).concat(open.length ? [`${list(open.map(nameOf))} changed files that are not committed or not pushed. They are lost with it.`] : []), refusal: undefined, secondStep: undefined };
+  if (one.row === 67 && (s.first || s.made[s.project]?.includes(of.name ?? ws))) {
+    const name = of.name ?? ws;
+    const risk = open.flatMap((each) => {
+      const at = branchOf(each)?.name;
+      if (at === undefined || isFolder(s)) return [{ text: `The files ${nameOf(each)} changed` }];
+      const is = branchIn(at), has = lossOf(s.holds, at, is.loose), where = `${is.repo}, ${at}`;
+      return [...lossLists(has, [], false).map((list) => ({ text: `${where}: ${list.label[0].toLowerCase()}${list.label.slice(1)}` })), ...(is.commits && !is.pushed ? [{ text: `${where}: ${many(is.commits, "commit")} not pushed` }] : []), ...(unreadSays(has).length ? [{ text: `${where}: could not be read whole` }] : [])];
+    });
+    if (open.length === 0 && s.holds === "unread") risk.push({ text: `${name}: could not be read whole` });
+    if (risk.length === 0) return { ...one, lists: [], lines: [...one.lines, "purlis read all of it and found nothing that is not committed or not pushed."], refusal: undefined, secondStep: undefined };
+    const lists = [{ label: "What is nowhere else, as far as purlis could read", rows: risk }];
+    return { ...one, lists, refusal: "Not deleted: work in it is nowhere else.", secondStep: one.secondStep && { ...one.secondStep, title: `Delete ${name} and the work in it?`, lists, answers: last(one, "Delete it and this work") } };
+  }
+  if (one.row === 66) {
+    const reads = s.holds === "unread" ? "unknown" : READS[s.project] ?? "private", to = `forge.example.com/${project}/${project}`;
+    const who = { public: "Everyone. That repo is public: anyone can read what is pushed to it", private: "Only people with access to that repo. It is private", internal: "Everyone in your organization. That repo is internal", unknown: "purlis could not read who can. Take it as public" }[reads];
+    return { ...one, facts: one.facts?.map(([what, says]): [string, string] => [what, what === "Where to" ? to : what === "Who can read it" ? who! : says]) };
+  }
   if (one.row === 2 && s.first) { const mine = people(), work = mine.filter((each) => each.state === "working").length; return { ...one, lines: [work ? `${many(work, "chat is", "chats are")} working. What ${work === 1 ? "it does" : "they do"} now is cut off.` : "No chat is working.", "You can reopen them at the next start."], title: `Quit purlis and end ${many(mine.length, "chat")}?`, lists: mine.length ? [{ label: "What ends", rows: mine.map(row) }] : [] }; }
   return one;
 }

@@ -77,7 +77,7 @@ const FIXES: Record<number, Fix> = {
     title: "checkout.ts has changed. Overwrite it?", lines: more(one, `What is on disk now is lost. ${NONE}`), startsOn: "Cancel", escape: "Cancel",
     answers: [{ words: "Cancel", kind: "way out" }, { words: "Reload", kind: "plain" }, { ...one.answers.at(-1)!, words: "Overwrite the newer file" }],
   }),
-  55: end(undefined, undefined, `Edits made to these files since then, yours too, are lost. ${NONE}`),
+  55: end(undefined, undefined, "If one of these files was edited since, by you or a chat, purlis changes none of them and says which.", NONE),
   63: (one) => ({
     fields: one.fields.filter((field) => field.label !== "Live"),
     secondStep: { title: "checkout-flow is made", lines: ["It is only on this Mac until you publish it."], lists: [], fields: [], answers: [{ words: "Done", kind: "way out" }, { words: "Publish…", kind: "plain" }], startsOn: "Done", escape: "Done", returnAnswers: false },

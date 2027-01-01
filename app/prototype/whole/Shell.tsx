@@ -280,7 +280,7 @@ function StatusBar() {
   const inWs = running(s, true).filter((one) => one.ws === wsOf(s)).length;
   const { two, choices } = useLook();
   if (two) {
-    const stopSays = s.stopped === null ? "Stops every chat, in every project. None starts again by itself" : "Lets chats start again. None starts by this press";
+    const stopSays = s.stopped === null ? "Stops every chat, in every project. Browsers they opened close too. None starts again by itself" : "Lets chats start again. None starts by this press";
     // Its words say what it does: no tooltip, and a reader is told the rest.
     const all = running(s, true).length;
     const n = wouldStop(s, inWs > 0 ? "ws" : true).length;

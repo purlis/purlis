@@ -106,6 +106,10 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         <button type="button" onClick={after(() => { const on = document.documentElement.toggleAttribute("data-quieter"); document.documentElement.toggleAttribute("data-few-edges", on); set((s) => ({ byHand: { ...s.byHand, right: on ? s.byHand.right ?? false : null } })); })}>Quieter window, on and off</button>
         <button type="button" onClick={after(() => { const root = document.documentElement; if (root.dataset.question) delete root.dataset.question; else root.dataset.question = "line"; set({}); if (root.dataset.question) { const id = frontOf(get()); if (id) add(make("question", id)); } })}>The question over a chat: floating, or a line of its own</button>
         <button type="button" onClick={after(() => { set((s) => ({ saysRead: !s.saysRead })); openFinished("0:9101"); pickChat("0:9101"); })}>"Done, next", or "Read, next"</button></div>
+      <h2>What would be lost</h2>
+      <div>{([["sample", "As it is"], ["everything", "Everything a folder can hold"], ["unread", "Part of it can't be read"], ["nothing", "Nothing"]] as const).map(([holds, says]) => <button key={holds} type="button" onClick={after(() => set({ holds }))}>{says}</button>)}
+        <button type="button" onClick={after(() => set({ toSave: ["purlis.toml", "personas/builder/persona.md"] }))}>Two files of the project are not saved</button>
+        <button type="button" onClick={after(() => { const id = frontOf(get()); if (id) set((s) => ({ themes: { ...s.themes, [id]: "Warm paper" } })); })}>The chat in front drafted a theme</button></div>
       <h2>Finished work</h2>
       <div>
         <button type="button" onClick={after(() => { openFinished("0:9101"); pickChat("0:9101"); })}>The first of the five</button>

@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
-import { mainWent, discardOf, isFive, looseSays, mergeOf, truthOf } from "./finished";
+import { mainWent, discardOf, isFive, looseSays, mergeOf, putFin, truthOf } from "./finished";
 import { branchOf, cutFor } from "./data";
 import { ChevronDown } from "lucide-react";
 import { HandTo, Help, Versions } from "./moves";
@@ -220,7 +220,7 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
     <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: "Stop everything", onPress: () => { close(); stopAll(false); } }}>
-      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
+      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Browsers they opened close too. Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
 }
@@ -246,7 +246,16 @@ function InTheWay({ ws }: { ws: string }) {
 }
 
 /** Closing takes work out of sight that is nowhere else: named first, and it stays where it is. */
-export const leaves = (id: string) => { const t = truthOf(get(), id); return t.loose.length > 0 || t.comments > 0 || t.words; };
+export const leaves = (id: string) => { const t = truthOf(get(), id); return t.loose.length > 0 || t.comments > 0 || t.words || get().themes[id] !== undefined; };
+/** A theme it drafted goes with the chat unless it is kept: answered before anything ends. */
+const withTheme = (id: string, to: string) => { const s = get(), name = s.themes[id]; if (name === undefined) return; set({ themes: Object.fromEntries(Object.entries(s.themes).filter(([one]) => one !== id)) }); say(to === "keep" ? `Kept the theme ${name}. It is in Settings, Appearance` : `Reverted the theme draft ${name}`); };
+const Theme = ({ name, value, to }: { name: string; value: string; to: (value: string) => void }) => (
+  <RadioGroup aria-label="Its theme draft" value={value} onChange={to} className="dg-radios dg-theirs">
+    <span className="dg-label" aria-hidden="true">It drafted the theme {name}. Say what becomes of it</span>
+    <Radio value="keep" description="It stays as a theme of yours.">Keep it</Radio>
+    <Radio value="revert" description="The draft is deleted. There is no undo.">Revert it</Radio>
+  </RadioGroup>
+);
 export function closeNow(id: string) {
   const s = get(), before = { order: s.order, tabs: s.tabs };
   if (frontOf(s) === id) closePane(id);
@@ -254,22 +263,27 @@ export function closeNow(id: string) {
   say(`Closed: ${s.chats[id].name}`, before);
 }
 function Leave({ id }: { id: string }) {
+  const [theme, setTheme] = useState(""), draft = useAll().themes[id];
   const s = useAll(), t = truthOf(s, id), unsent = [t.comments ? `${t.comments} ${t.comments === 1 ? "comment" : "comments"}` : "", t.words ? "words you wrote" : ""].filter(Boolean).join(" and ");
-  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{unsent && `${unsent[0].toUpperCase()}${unsent.slice(1)} ${t.comments === 1 && !t.words ? "is" : "are"} not sent. `}{t.loose.length > 0 && `${looseSays(t, "stays in its folder")} `}{t.branch && `Repos still shows its branch, ${t.branch}.`}</p>} main={{ children: "Close", onPress: () => { close(); closeNow(id); rowSoon(); } }} />;
+  return <AlertDialog title={`Close ${t.name}?`} onClose={close} description={<p>{unsent && `${unsent[0].toUpperCase()}${unsent.slice(1)} ${t.comments === 1 && !t.words ? "is" : "are"} not sent. `}{t.loose.length > 0 && `${looseSays(t, "stays in its folder")} `}{t.branch && `Repos still shows its branch, ${t.branch}.`}</p>} main={{ children: "Close", unavailable: draft !== undefined && !theme, onPress: () => { if (draft !== undefined && !theme) return; close(); closeNow(id); if (draft !== undefined) withTheme(id, theme); rowSoon(); } }}>{draft !== undefined && <Theme name={draft} value={theme} to={setTheme} />}</AlertDialog>;
 }
 function End({ id }: { id: string }) {
   const s = useAll();
   const chat = s.chats[id];
   // One list by workspace and one count, as Stop has it: the choice is for all of them, wherever they work (146).
   const others = under(s, id).filter((one) => LIVE.includes(s.chats[one].state));
-  const [theirs, setTheirs] = useState("keep");
+  const [theirs, setTheirs] = useState("keep"), [theme, setTheme] = useState(""), draft = s.themes[id], lacks = draft !== undefined && !theme;
+  // Finished tasks it asked for have nobody left to read them: they close with it, by name.
+  const rest = under(s, id).filter((one) => s.order.includes(one) && s.chats[one].state === "ended");
   const open = q().asks.filter((one) => one.chat === id && one.kind !== "stopped"), half = open.some((one) => q().drafts[one.id]?.trim());
   const typed = [lines.get(id), s.words[id], s.fin[id]?.words].some((one) => one?.trim()), notes = s.fin[id]?.comments.length ?? 0;
   const end = (smart = false) => {
+    if (lacks) return;
     close();
+    if (draft !== undefined) withTheme(id, theme);
     stopTree(id, theirs === "stop" ? [id, ...others] : [id]);
     if (tabOf(get()) && panesOf(tabOf(get())!.tree).includes(id)) closePane(id);
-    set((now) => ({ order: now.order.filter((one) => one !== id), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
+    set((now) => ({ order: now.order.filter((one) => one !== id && !rest.includes(one)), chats: { ...now.chats, [id]: { ...now.chats[id], state: "ended", doing: "Ended by you" } } }));
     say(smart ? `${chat.name} wrote its record and ended` : `Ended: ${chat.name}`);
     rowSoon();
   };
@@ -279,9 +293,11 @@ function End({ id }: { id: string }) {
         {open.length > 0 && <p className="dg-open">It asks: {open[0].q.replaceAll("`", "")}{open.length > 1 ? ` And ${open.length - 1} more.` : ""} {half ? "Your answer is not sent." : "Nobody has answered."}</p>}
         {(typed || notes > 0) && <p className="dg-open">{[typed && "Words you wrote to it", notes > 0 && `${notes} ${notes === 1 ? "comment" : "comments"}`].filter(Boolean).join(" and ")} {typed || notes > 1 ? "are" : "is"} not sent.</p>}
         <p>Ends the program it runs. There is no undo. Saving a record first lets the chat write what it did.</p>
+        {rest.length > 0 && <p>{rest.length === 1 ? "A finished task closes" : `${rest.length} finished tasks close`} with it: {rest.slice(0, 3).map((one) => s.chats[one].name).join(", ")}{rest.length > 3 && ` and ${rest.length - 3} more`}.{rest.some((one) => truthOf(s, one).loose.length > 0) && " Files not committed stay in their folders."}</p>}
       </>}
-      alternative={{ children: "End now", variant: "danger", onPress: () => end() }}
-      main={{ children: "Save a record, then end", onPress: () => end(true) }}>
+      alternative={{ children: "End now", variant: "danger", unavailable: lacks, onPress: () => end() }}
+      main={{ children: "Save a record, then end", unavailable: lacks, onPress: () => end(true) }}>
+      {draft !== undefined && <Theme name={draft} value={theme} to={setTheme} />}
       {others.length > 0 && <>
         <RadioGroup aria-label="Chats it started" value={theirs} onChange={setTheirs} className="dg-radios dg-theirs">
           <span className="dg-label" aria-hidden="true">{others.length === 1 ? "1 chat it started is still at work" : `${others.length} chats it started are still at work`}</span>
@@ -375,10 +391,11 @@ export function Dialogs() {
       if (row === 70) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it && !mergeOf(it.id)) return undefined; const says = `Merged \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, it?.id ?? frontOf(get()) ?? null); return undefined; }
       if (row === 71) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it && isFive(it.id)) { discardOf(it.id); return say(`Discarded the folder of ${dialog.name}`); } }
       if (row === 73 && dialog.name === "main") { mainWent(); receipt("Pushed `main`", chat ?? frontOf(get()) ?? null); return undefined; }
+      if (row === 73) { const it = Object.values(get().chats).find((one) => branchOf(one)?.name === dialog.name); if (it) putFin(it.id, { out: true }); }
       if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return undefined; }
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
-      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Everyone who can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
+      say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 16 ? "Published" : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
   return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;

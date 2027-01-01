@@ -106,6 +106,10 @@ function Saved() {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
     return <Button variant="ghost" onPress={go}><span className="w-unsaved" data-quiet="">Project not saved</span></Button>;
   }
+  if (s.toSave.length) {
+    const n = s.toSave.length, files = `${n} ${n === 1 ? "file" : "files"}`;
+    return <Button variant="ghost" tooltip={`${files} to save. They are committed and pushed to origin/main`} onPress={() => { set({ toSave: [] }); say(`Saved ${files} and pushed to origin/main`); }}><span className="w-unsaved" data-quiet="">Save and push</span></Button>;
+  }
   return <span className="w-saved">Project saved</span>;
 }
 const GearButton = () => { const { open } = useSettings(); return <Icon aria-label="Settings" tooltip="⌘," aria-pressed={open} icon={<Gear aria-hidden="true" />} onPress={turnSettings} />; };

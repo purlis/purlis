@@ -11,6 +11,7 @@ import { Select } from "../../src/ui/select/Select";
 import { PERSONAS, PROJECTS } from "../world";
 import { branchOf, worksOn, type Chat, type StartsAt } from "./data";
 import { byWords, wordsOf, type On } from "../one/ways";
+import { keepsBranch } from "../one/real";
 import { get, openChat, say, set } from "./store";
 import { openPage } from "./pages";
 import { askFor, startWith } from "./dialogs";
@@ -42,7 +43,7 @@ const chatOf = (kind: Kind, id: string) => {
   return branch === undefined ? undefined : Object.values(get().chats).find((one) => !one.id.startsWith("page:") && branchOf(one)?.name === branch);
 };
 /** The menu's words: what goes to the work first, then what changes it, what loses something last. */
-export const menuFor = (kind: Kind, id: string) => [...(chatOf(kind, id) ? [CHAT] : []), EDITOR, ...(kind === "repo" || kind === "branch" ? [SHELL, START] : []), ...wordsOf(kind)];
+export const menuFor = (kind: Kind, id: string) => [...(chatOf(kind, id) ? [CHAT] : []), EDITOR, ...(kind === "repo" || kind === "branch" ? [SHELL, START] : []), ...wordsOf(kind).filter((one) => kind !== "branch" || !/^Delete/.test(one) || keepsBranch(id.split("/").at(-1)!) === undefined)];
 export function menuAct(kind: Kind, says: string, id: string, on: On): void {
   const name = id.split("/").at(-1)!;
   if (says === EDITOR) return say(`${name} is open in your editor`, undefined, kind === "repo" || kind === "branch" ? "repos" : undefined);

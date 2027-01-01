@@ -19,7 +19,7 @@ export type Fin = {
   on?: "changes" | "terminal"; read?: string; comments: Comment[]; sent: Comment[]; since?: Changed[]; /** What changed while the person reads and the chat works: one line says so. */ newer?: Changed[]; says?: string; /** What was sent last, in short. */ asked?: string; all?: boolean;
   /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean;
   /** What the last run says, once one came after the first. */ proof?: Proof; output?: string[]; /** Never in sight when the words were sent: they stay in the list. */ left?: string[];
-  /** When it was merged, and what changed after that. */ mergedAt?: string; later?: string[]; /** It took main in. */ upToDate?: boolean; /** When, among all merges of the project: what was merged later is newer than it. */ tick?: number; /** For scripts: no test lost lines. */ whole?: boolean; discarded?: boolean; /** It went out with the main it was merged into. */ pushed?: boolean; seen?: string; gone?: "pushed" | "only";
+  /** When it was merged, and what changed after that. */ mergedAt?: string; later?: string[]; /** It took main in. */ upToDate?: boolean; /** When, among all merges of the project: what was merged later is newer than it. */ tick?: number; /** For scripts: no test lost lines. */ whole?: boolean; discarded?: boolean; /** It went out with the main it was merged into. */ pushed?: boolean; /** Its own branch went out, and its request is open. */ out?: boolean; seen?: string; gone?: "pushed" | "only";
 };
 const NONE: Fin = { comments: [], sent: [] };
 export const finOf = (s: S, id: string): Fin => s.fin[id] ?? NONE;

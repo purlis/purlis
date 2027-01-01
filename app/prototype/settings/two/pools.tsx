@@ -12,7 +12,6 @@ import { Why } from "../parts";
 import { isSet, now, put, save, SET_LATER, useSettings, valueOf, type S } from "../state";
 import type { RowDef, Sheet } from "./pages";
 import { forget, Row, SettingRow, stand, Stays } from "./rows";
-import { way } from "../../one/ways";
 
 export type PoolTab = { id: string; label: string; count?: number; countSaid?: string };
 export type Pool = { name: string; where: string; machine?: string; cluster?: boolean; tabs: PoolTab[]; profiles: { name: string; harness: string; signed: boolean }[]; newer?: boolean; older?: { runner: string; holds: string[] } };
@@ -163,12 +162,13 @@ export function poolSheets(s: S, name: string, asked: string): Sheet[] {
 }
 
 // ---- Rows with an act that asks first ----------------------------------------------------------------
-function Asks({ name, of, title, says, main, danger, act, busy, busySays, children }: { name: string; of: string; title: string; says: string; main: string; danger?: boolean; act: () => void; busy?: boolean; busySays?: string; children: string }) {
-  const [asking, ask] = useState(false);
+function Asks({ name, of, title, says, main, danger, act, busy, busySays, children, then }: { name: string; of: string; title: string; says: string; main: string; danger?: boolean; act: () => void; busy?: boolean; busySays?: string; children: string; then?: { title: string; says: string; main: string } }) {
+  // Two steps of one question: nothing goes before the last yes.
+  const [asking, turn] = useState(0), ask = (on: boolean) => turn(on ? 1 : 0), second = asking === 2 && then ? then : undefined;
   return (
     <>
       <Stays of={of}><Button aria-label={`${children} ${name}`} pending={busy} pendingSays={busySays ?? "Working"} onPress={() => ask(true)}>{children}</Button></Stays>
-      {asking && <AlertDialog onClose={() => ask(false)} title={title} description={<p>{says}</p>} main={{ children: main, ...(danger ? { variant: "danger" as const } : {}), onPress: () => { ask(false); act(); } }} />}
+      {asking > 0 && <AlertDialog key={asking} onClose={() => ask(false)} title={second?.title ?? title} description={<p>{second?.says ?? says}</p>} main={{ children: second?.main ?? main, ...(danger ? { variant: "danger" as const } : {}), onPress: () => { if (then && !second) return turn(2); ask(false); act(); } }} />}
     </>
   );
 }
@@ -188,20 +188,18 @@ function Remove({ pool }: { pool: Pool }) {
   const says = pool.cluster ? "Removing the pool releases its claim in the cluster, and deletes its runner with everything chats left there. There is no undo."
     : `Removing the pool deletes its runner${pool.machine ? ` on ${pool.machine}` : ""}, with everything chats left there. There is no undo.`;
   const gone = () => {
-    // It held conversations: what becomes of them is asked next.
-    if (pool.name === "harbour") setTimeout(() => way.go(103), 500);
     const left = POOLS.filter((one) => one.name !== pool.name && !now().removed.includes(one.name));
     put((was) => ({ removed: [...was.removed, pool.name], pool: left[0]?.name ?? "", tab: "overview", inPool: false, said: `Pool ${pool.name} is removed` }));
     setTimeout(() => (document.querySelector<HTMLElement>('.r2-pools [role="row"][aria-current]') ?? document.querySelector<HTMLElement>(".sf-page h1"))?.focus(), 250);
   };
-  return <Row id={key(pool.name, "remove")} name="Remove this pool" help={says}><Asks name={pool.name} of={key(pool.name, "remove")} title={`Remove pool ${pool.name}?`} says={says} main="Remove pool" danger act={gone}>Remove pool…</Asks></Row>;
+  return <Row id={key(pool.name, "remove")} name="Remove this pool" help={says}><Asks name={pool.name} of={key(pool.name, "remove")} title={`Remove pool ${pool.name}?`} says={says} main="Remove pool" danger act={gone} then={pool.name === "harbour" ? { title: "Delete the 2 conversations on runner harbour-2?", says: "Nothing was removed yet. Move the docs to one folder, and Check the links: they are deleted with pool harbour and cannot be brought back. To keep them, cancel and keep the pool.", main: "Remove pool and conversations" } : undefined}>Remove pool…</Asks></Row>;
 }
 function Older({ pool }: { pool: Pool }) {
   const id = key(pool.name, "older");
   const { runner, holds } = pool.older!;
   return (
     <Row id={id} name={runner} help={`purlis can't bring ${holds.length} items back on its own, so the runner stays. To keep the work, copy it out of the runner's container with Docker.`} across={<ul className="sf-list">{holds.map((one) => <li key={one}><code>{one}</code></li>)}</ul>}>
-      <Asks name={`runner ${runner}`} of={id} title={`Remove runner ${runner}?`} says={`It holds ${holds.length} items of work that are only there, and they are deleted with it. Pool ${pool.name} and its runner now stay as they are. There is no undo.`} main="Remove runner" danger act={() => { put((was) => ({ removed: [...was.removed, id], tab: "overview" })); show("overview"); setTimeout(() => way.go(106), 500); }}>Remove…</Asks>
+      <Asks name={`runner ${runner}`} of={id} title={`Remove runner ${runner}?`} says={`It holds ${holds.length} items of work that are only there, and they are deleted with it. Pool ${pool.name} and its runner now stay as they are. There is no undo.`} main="Remove runner" danger then={{ title: `Delete the conversation on runner ${runner}?`, says: `Nothing was removed yet. Check the links is deleted with runner ${runner} and cannot be brought back. To keep it, cancel and keep the runner.`, main: "Remove runner and conversation" }} act={() => { put((was) => ({ removed: [...was.removed, id], tab: "overview" })); show("overview"); }}>Remove…</Asks>
     </Row>
   );
 }
@@ -284,11 +282,12 @@ function Profile({ pool, name, harness }: { pool: Pool; name: string; harness: s
   const id = key(pool.name, `profile-${name}`);
   const at = signedOf(s, pool, name);
   const to = (next: "in" | "out" | "opening" | "browser") => put((was) => ({ signed: { ...was.signed, [key(pool.name, name)]: next }, said: next === "in" ? `${name} is signed in on pool ${pool.name}` : was.said }));
+  const [gone, setGone] = useState<"remove" | "out" | null>(null);
   const open = () => { to("browser"); setTimeout(() => now().signed[key(pool.name, name)] === "browser" && to("in"), 2500); };
   return (
     <Row
       id={id} name={name} help={harness}
-      menu={[{ id: "remove", says: `Remove from ${pool.name}`, act: () => { put((was) => ({ removed: [...was.removed, id] })); setTimeout(() => stand(key(pool.name, "add-profile"), { take: true }), 120); } }]}
+      menu={[{ id: "remove", says: `Remove from ${pool.name}`, act: () => setTimeout(() => setGone("remove"), 60) }]}
       across={at === "opening" || at === "browser" ? (
         <div className="r2-signin" role="group" aria-label={`Signing in ${name}`}>
           <p>{at === "browser" ? "Waiting for you in the browser. This goes on if you close Settings." : "Open the page and type this code there. It is good for 15 minutes."}</p>
@@ -297,9 +296,12 @@ function Profile({ pool, name, harness }: { pool: Pool; name: string; harness: s
         </div>
       ) : undefined}
     >
-      {at === "in" ? <div className="r2-pair"><span className="sf-said">Signed in</span><Stays of={id}><Button size="sm" variant="ghost" aria-label={`Sign out: ${name} on pool ${pool.name}`} onPress={() => to("out")}>Sign out</Button></Stays></div>
+      {at === "in" ? <div className="r2-pair"><span className="sf-said">Signed in</span><Stays of={id}><Button size="sm" variant="ghost" aria-label={`Sign out: ${name} on pool ${pool.name}`} onPress={() => setGone("out")}>Sign out</Button></Stays></div>
         : at === "out" ? <Stays of={id} css=".r2-across button"><Button aria-label={`Sign in: ${name} on pool ${pool.name}`} onPress={() => to("opening")}>Sign in</Button></Stays>
         : <span className="sf-said">Signing in</span>}
+      {gone && <AlertDialog onClose={() => setGone(null)} title={gone === "remove" ? `Remove ${name} from pool ${pool.name}?` : `Sign ${name} out on pool ${pool.name}?`}
+        description={<p>{gone === "remove" ? (at === "in" ? "Its sign-in on this pool goes with it. To use it here again, add it and sign in anew." : "It is not signed in on this pool, so no sign-in goes with it.") : "No chat with this profile starts on this pool until it is signed in again."}</p>}
+        main={{ children: gone === "remove" ? "Remove profile" : "Sign out", variant: "danger", onPress: () => { setGone(null); if (gone === "out") return to("out"); put((was) => ({ removed: [...was.removed, id] })); setTimeout(() => stand(key(pool.name, "add-profile"), { take: true }), 250); } }} />}
     </Row>
   );
 }

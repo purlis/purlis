@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. Where a modal of today's app belongs when it is no dialog (137, "BETTER"): a page in a
 // tab, the palette's second step, a name typed where it stands, an act at once with Undo, or the one line of a pane.
+import { keepsBranch } from "./real";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
 import { leaveFor, wayTo } from "../whole/first";
@@ -194,7 +195,7 @@ way.go = (row, on = {}) => {
   if (row === 49 && id) return void setTimeout(() => renameFile(id, id.split("/").at(-1)!, ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx"]), 200);
   if (row === 94 && name) return naming.secret(id ?? name, name, []);
   if (row === 68 && name) return undone(`${name} is removed from ${wsOf(s)}. Nothing is deleted`, undefined, "repos", name)();
-  if (row === 72 && name) return undone(`The branch ${name} is deleted. No commit is lost`, undefined, "repos", name)();
+  if (row === 72 && name) { const why = keepsBranch(name); return why ? say(why, undefined, "repos") : undone(`The branch ${name} is deleted. No commit is lost`, undefined, "repos", name)(); }
   if (row === 128 && name) return undone(`${name} is archived`, undefined, "skills", name)();
   if (row === 129 && name) return undone(`${name} is deprecated`, undefined, "skills", `deprecated:${name}`)();
   if (row === 26 && chat) openChat(chat);
