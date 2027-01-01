@@ -94,7 +94,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
-    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
+    // Somebody scrolled and reads here: what comes in above folds none of the cards (attack 39, 6).
+    const reads = (id: string) => (box.current?.scrollTop ?? 0) > 0 && was.some((one) => idOf(one) === id && one.open && !one.gone);
+    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: !mine(ask.id) && (reads(ask.id) || urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     if (headed) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
     if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);

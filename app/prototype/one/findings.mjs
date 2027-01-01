@@ -71,7 +71,7 @@ await page.locator(".w-ws", { hasText: "checkout-flow" }).first().click(); await
 
 // 14. Two asks with one title.
 await run(() => { const s = window.whole.get(), two = s.order.filter((one) => s.chats[one].project === 0 && !one.startsWith("page:")).slice(0, 2); for (const one of window.notices.q().asks) window.notices.withdraw([one.id], "elsewhere"); window.pair = two.map((one) => { const ask = window.notices.make("question", one); window.notices.add(ask); return [ask.id, s.chats[one].name]; }); }); await wait(700);
-const twins = await run(() => window.pair.map(([id, name]) => { const e = document.querySelector(`[data-view="asks"] [data-ask="${id}"]`); return [e?.querySelector("h3, .w-first")?.textContent, name]; }));
+const twins = await run(() => window.pair.map(([id, name]) => { const e = document.querySelector(`[data-view="asks"] [data-ask="${id}"]`); return [`${e?.querySelector(".n-asker-name")?.textContent ?? ""} ${e?.querySelector("h3, .w-first")?.textContent}`.trim(), name]; })); // Open, the name stands on its own line.
 ok(twins.every(([says, name]) => says?.startsWith(name)) && twins[0][0] !== twins[1][0], "14 the chat's name comes first where two are called the same", twins);
 
 // 2. A hover text covers no button, and takes no pointer. The first of every kind in the heads and columns.
