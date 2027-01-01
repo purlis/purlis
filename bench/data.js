@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798774377964,
+  "lastUpdate": 1798778925315,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95466,6 +95466,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5716955,
             "unit": "ms",
             "extra": "median of 5 runs: 100.235, 100.645, 101.572, 101.861, 101.862 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8628da318e5add8af5a1c1db9bea26ef9da7ae86",
+          "message": "An enqueue is listed before it is sent, and the stored delete fails closed (#11202) (#11213)\n\n* C3-02: a chat's merge of a task's head waits where a GitLab project may have a merge train\n\nA merge by a chat above the one that pushed the head is held for the person when the GitLab project has a merge train, or when GitLab does not say. The project is read first, and the instance only where the project leaves the field out: a Community Edition has no trains. Neither answer is kept. A chat's merge of its own head is exempt and reads nothing.\n\nPart of #10500, #10669.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6DSNE0ABY5EG40ANM7PW7N\nPurlis-Persona: steward\n\n* C3-03: a branch is not moved from the head of a request in a merge queue (#10670)\n\nA chat's push, update-branch or rebase from a queued head is refused until the\nrequest has left the queue. A list of queued requests that does not read is no\nlonger an empty one, a carried enqueue lists the chats it is of, and a not ready\nsaid after a request was queued is told to the chat that queued it and the person.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6PPZYBTJ39B70BHGR311V3\nPurlis-Persona: steward\n\n* Tests for #11202, red: an enqueue is listed before it is sent, the stored delete fails closed, a press holds its head\n\nThe API is here and nothing calls it yet, so each new test fails for want of the behaviour.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZCY6PQQ7QEH8WRVRNWSSK\nPurlis-Persona: steward\n\n* An enqueue is listed before it is sent, and held where it can't be; the stored delete fails closed (#11202)\n\nA chat's enqueue without the person is written to the list of queued requests\nbefore it goes to the forge, taken out where the forge refuses it, and held for\nthe person where the list can't be written. A push from the head of a request\nwhose press is at the forge waits too. Whether a chat below pushed a head is\nread for GitLab's stored delete as for the merge, and unknown counts as yes. A\nmerge more than one step above is held without reading GitLab's merge trains.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6ZCY6PQQ7QEH8WRVRNWSSK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T03:31:26Z",
+          "tree_id": "1bc5c1d68a923106690eac45c0750b6ff342464d",
+          "url": "https://github.com/purlis/purlis/commit/8628da318e5add8af5a1c1db9bea26ef9da7ae86"
+        },
+        "date": 1798778898106,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5813969999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.578, 0.581, 0.581, 0.589, 0.594 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2377925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.223, 16.224, 16.238, 16.284, 16.416 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.77775650000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.437, 100.531, 101.778, 102.470, 102.621 ms"
           }
         ]
       }
