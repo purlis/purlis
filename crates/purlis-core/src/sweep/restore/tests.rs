@@ -44,6 +44,7 @@ struct Fx {
     clone: PathBuf,
     state: PathBuf,
     limits: Limits,
+    who: Who,
     volume: FixedVolume,
 }
 
@@ -70,6 +71,7 @@ fn a_plane() -> Fx {
         clone,
         state,
         limits: Limits::default(),
+        who: Who::here(None, None, None),
         volume: FixedVolume::new(u64::MAX / 2, u64::MAX / 2),
     }
 }
@@ -83,6 +85,7 @@ impl Fx {
             volume: &self.volume,
             now: at(),
             limits: &self.limits,
+            who: &self.who,
         }
     }
 
@@ -153,7 +156,13 @@ impl Fx {
     /// folder gone from git, its branch kept or deleted behind its hidden ref, or on no branch,
     /// and its Removed line written. The mark's id, and its `marked` line.
     fn removed(&self, piece: &str, how: How, n: u128) -> (ulid::Ulid, Marked) {
-        let tip = self.cut(piece);
+        self.cut(piece);
+        self.taken(piece, how, n)
+    }
+
+    /// [`Fx::removed`] of a folder `piece` that is there already.
+    fn taken(&self, piece: &str, how: How, n: u128) -> (ulid::Ulid, Marked) {
+        let tip = self.commit_of(piece).expect("its branch");
         let folder = self.place(piece);
         let branch = match how {
             How::NoBranch => {
@@ -187,6 +196,7 @@ impl Fx {
             piece: piece.to_owned(),
             branch: branch.to_owned(),
             judged_tip: tip.to_owned(),
+            upstream: worktree::upstream::recorded(&self.clone, branch),
             base: if branch.is_empty() {
                 String::new()
             } else {
@@ -301,7 +311,7 @@ fn a_restore_re_cuts_the_folder_and_names_its_row() {
     );
     assert_eq!(restored.row_id, "branch 3:api/fix-a");
     assert!(!restored.tip_moved);
-    assert_eq!(restored.line(), None);
+    assert!(restored.lines().is_empty());
     // Its own record, and the Removed line marked restored, for the view.
     assert!(matches!(
         fx.restore_steps(id).as_slice(),
@@ -420,48 +430,6 @@ fn a_forged_removed_line_is_refused_before_any_git_runs() {
         named >= 3,
         "the restore named its branch and place: {asked:?}"
     );
-}
-
-#[test]
-fn a_restore_into_a_repository_that_names_a_program_runs_none() {
-    // B-9, B-14: one row per command that runs git as the person; this ticket's are a Restore on
-    // a kept branch and on a deleted one.
-    for how in [How::Kept, How::Deleted] {
-        let fx = a_plane();
-        let (id, _) = fx.removed("fix-a", how, 1);
-        let marker = fx.plane.join("ran");
-        let script = fx.plane.join("program.sh");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display()),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let hooks = fx.plane.join("hooks");
-        std::fs::create_dir_all(&hooks).unwrap();
-        std::fs::copy(&script, hooks.join("post-checkout")).unwrap();
-        let shown = script.display().to_string();
-        for (key, value) in [
-            ("core.fsmonitor", shown.as_str()),
-            ("filter.x.smudge", shown.as_str()),
-            ("core.hooksPath", hooks.to_str().unwrap()),
-        ] {
-            assert!(testgit::run(&fx.clone, &["config", key, value]).ok());
-        }
-        let refused = crate::gitbroker::checked_repo(&fx.clone)
-            .map(|_| ())
-            .expect_err("the broker refuses this clone");
-
-        let said = fx.restore(id);
-
-        assert_eq!(said, Err(RestoreStop::Refused { why: refused }), "{how:?}");
-        assert!(!marker.exists(), "{how:?}: no program ran");
-        assert!(fx.listed().is_empty(), "{how:?}: nothing was checked out");
-    }
 }
 
 #[test]
@@ -809,7 +777,7 @@ fn a_restore_onto_a_kept_branch_with_new_commits_says_so() {
     let restored = fx.restore(id).expect("a moved tip is no stop");
 
     assert!(restored.tip_moved);
-    assert_eq!(restored.line(), Some(TIP_MOVED));
+    assert_eq!(restored.lines(), [TIP_MOVED]);
     assert_eq!(
         TIP_MOVED,
         "The branch has new commits since this folder was removed."
@@ -1265,3 +1233,8 @@ fn recovery_that_cannot_read_the_place_never_says_nothing_was_changed() {
     assert!(!why.contains("nothing was changed"), "{why}");
     assert!(why.starts_with("Restore stopped partway"), "{why}");
 }
+
+mod brings_back;
+mod finishing;
+mod names_a_program;
+mod recut;

@@ -1025,6 +1025,43 @@ pub fn worktree_removed(root: &Path, id: &str, how: Removed) -> io::Result<bool>
     })
 }
 
+/// **The folder `piece` of `repo` is back** (R-179): every record of workspace `ws` that says
+/// how that folder, on `branch`, went no longer does. `branch` is `None` for a folder restored
+/// on none, which its record may still name. How many records changed.
+pub fn worktree_back(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+) -> io::Result<usize> {
+    let its = |record: &Record| {
+        record.place.workspace.as_deref() == Some(ws)
+            && record.place.worktree.as_ref().is_some_and(|tree| {
+                tree.removed.is_some()
+                    && tree.repo == repo
+                    && tree.piece == piece
+                    && (branch.is_none()
+                        || tree.branch.is_none()
+                        || tree.branch.as_deref() == branch)
+            })
+    };
+    let mut back = 0;
+    for record in list(root).iter().filter(|record| its(record)) {
+        let changed = change(root, &record.id, |record| {
+            if !its(record) {
+                return false;
+            }
+            if let Some(tree) = record.place.worktree.as_mut() {
+                tree.removed = None;
+            }
+            true
+        })?;
+        back += usize::from(changed);
+    }
+    Ok(back)
+}
+
 /// Writes why purlis's look kept the worktree of dispatch `id` (#8021, D26.7), in place of
 /// what the last look said. `false` for a record that is not there, names no worktree, says it
 /// was taken away, still runs, or already says exactly that.

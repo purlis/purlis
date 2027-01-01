@@ -14,6 +14,8 @@ use purlis_core::sweep::sweeper::{Built, Limiter, Lock, Steps, Sweeper};
 use purlis_core::sweep::{Heard, Limits, Pending, Swept};
 
 mod a_folder_purlis_may_not_touch_says_so;
+#[cfg(unix)]
+mod a_folder_the_person_asked_back;
 mod a_link_in_another_window_s_records_is_not_followed;
 #[cfg(unix)]
 mod a_list_the_person_said_yes_to;
