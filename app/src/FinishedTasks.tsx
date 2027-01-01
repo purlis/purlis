@@ -63,8 +63,9 @@ export function finishedRows({
   /** The chat that asked for them, by its number: what their "Finished (n)" row is keyed by. */
   session: number;
   tasks: readonly FinishedTask[];
-  /** Takes these rows away, and forgets what their tasks said (#1520): their records stay. */
-  onClear: (ids: string[]) => void;
+  /** Takes these rows away, and forgets what their tasks said (#1520): their records stay.
+   *  Answers why not, where the core refused (#10931). */
+  onClear: (ids: string[]) => Promise<string | undefined>;
   /** Reopens one as an ordinary chat; answers why not, where it could not. */
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   /** A row was opened to read its report: a task that failed has then been looked at, and
@@ -132,12 +133,22 @@ const FinishedFold = memo(function FinishedFold({
 }: {
   session: number;
   folded: readonly FinishedTask[];
-  onClear: (ids: string[]) => void;
+  onClear: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onChanges?: (task: FinishedTask) => void;
   onPress?: (offer: Offer) => void;
 }) {
-  const clear = () => onClear(folded.map((task) => task.id));
+  // One hold and one refusal for the button and the menu's row (#10931).
+  const [clearing, setClearing] = useState(false);
+  const [refused, setRefused] = useState<string>();
+  const clear = () => {
+    if (clearing) return;
+    setClearing(true);
+    setRefused(undefined);
+    void onClear(folded.map((task) => task.id))
+      .then(setRefused)
+      .finally(() => setClearing(false));
+  };
   return (
     <TreeRow
       id={finishedLineId(session)}
@@ -159,12 +170,20 @@ const FinishedFold = memo(function FinishedFold({
               size="sm"
               excludeFromTabOrder
               tooltip="Takes these rows away, and forgets what these tasks and this chat said to each other. Each brief and report stays on its dispatch record."
+              pending={clearing}
               onPress={clear}
               className="finished-clear"
             >
               Clear finished
             </Button>
           </RowTrail>
+          {refused !== undefined && (
+            <RowBelow className="finished-below">
+              <span className="trouble" role="alert">
+                {refused}
+              </span>
+            </RowBelow>
+          )}
         </>
       }
     >
@@ -204,7 +223,7 @@ function FinishedRow({
   onPress,
 }: {
   task: FinishedTask;
-  onClear?: (ids: string[]) => void;
+  onClear?: (ids: string[]) => Promise<string | undefined>;
   onReopen: (task: FinishedTask) => Promise<string | undefined>;
   onLook?: (task: FinishedTask) => void;
   onChanges?: (task: FinishedTask) => void;
@@ -243,7 +262,7 @@ function FinishedRow({
   const doing = (what: Promise<string | undefined>) => {
     setBusy(true);
     setRefused(undefined);
-    void what.then(setRefused).finally(() => {
+    return what.then(setRefused).finally(() => {
       setBusy(false);
       setEnding(false);
     });
@@ -252,7 +271,7 @@ function FinishedRow({
     if (cannot !== undefined || busy) return;
     setBusy(true);
     setRefused(undefined);
-    void onReopen(task)
+    return onReopen(task)
       .then(setRefused)
       .finally(() => setBusy(false));
   };
@@ -314,7 +333,7 @@ function FinishedRow({
                 <Button
                   size="sm"
                   excludeFromTabOrder
-                  isDisabled={busy}
+                  unavailable={busy}
                   aria-label={`Try to start ${task.name} again`}
                   tooltip="Starts every chat of this project that did not come back, this one among them. It stays a task of the chat that asked."
                   onPress={() => doing(ways.retry(task).then(() => undefined))}
@@ -326,7 +345,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`Review and approve what ${task.name} would run`}
                     onPress={() => waits.approval !== null && ways.approve(task, waits.approval)}
                     className="finished-reopen"
@@ -339,7 +358,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`End ${task.name} now`}
                       onPress={() => doing(ways.end(task))}
                       className="finished-clear"
@@ -349,7 +368,7 @@ function FinishedRow({
                     <Button
                       size="sm"
                       excludeFromTabOrder
-                      isDisabled={busy}
+                      unavailable={busy}
                       aria-label={`Keep ${task.name}`}
                       onPress={() => setEnding(false)}
                       className="finished-clear"
@@ -361,7 +380,7 @@ function FinishedRow({
                   <Button
                     size="sm"
                     excludeFromTabOrder
-                    isDisabled={busy}
+                    unavailable={busy}
                     aria-label={`End task ${task.name}`}
                     tooltip="Ends the task: the chat that asked is told it failed and why, and it is not tried again. Its conversation can still be reopened as an ordinary chat."
                     onPress={() => setEnding(true)}
@@ -377,7 +396,7 @@ function FinishedRow({
               <Button
                 size="sm"
                 excludeFromTabOrder
-                aria-disabled={cannot !== undefined || busy || undefined}
+                unavailable={cannot !== undefined || busy}
                 aria-label={`Reopen ${task.name}`}
                 aria-description={cannot}
                 tooltip={
@@ -410,9 +429,10 @@ function FinishedRow({
               <Button
                 size="sm"
                 excludeFromTabOrder
+                unavailable={busy}
                 aria-label={`Clear ${task.name}`}
                 tooltip="Takes this row away, and forgets what this task and its chat said to each other. Its brief and report stay on its dispatch record."
-                onPress={() => onClear([task.id])}
+                onPress={() => doing(onClear([task.id]))}
                 className="finished-clear"
               >
                 Clear

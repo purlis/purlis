@@ -48,9 +48,8 @@ on:
     paths:
       # The job itself.
       - .github/workflows/stress.yml
-      # The spec, the helpers it drives the window with, and every other scenario spec:
-      # STRESS=1 adds it to the WHOLE scenario run, in the same app process, after whatever
-      # the others left open. The benchmark, the state run, the Finder run, the layout run, the
+      # The spec and the helpers it drives the window with. STRESS=1 runs it alone, in a fresh
+      # app (#5615). The benchmark, the state run, the Finder run, the layout run, the
       # picked-theme run, the rail run, the upgrade run, Pool setup's run on Docker and the
       # nightly scale run (`scale.yml`) are other configurations this job never starts.
       - app/e2e/**
@@ -141,13 +140,6 @@ on:
   # By hand, for a record of `main` between nightlies (#818): the spread gate wants five green
   # runs on `main` before a row may gate.
   workflow_dispatch:
-    # TEMPORARY-5615: never merged. Set, only the Ubuntu stress job runs; unset, nothing here changes.
-    inputs:
-      only:
-        description: "TEMPORARY-5615: which jobs run (every-job: as before)"
-        type: choice
-        options: [every-job, ubuntu-stress]
-        default: every-job
 
 concurrency:
   group: stress-${{ github.event_name == 'schedule' && 'nightly' || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
@@ -189,12 +181,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     # A run that is going to take hours is cut, not waited on: the 2026-12-15 run was killed
     # after 103 minutes on Ubuntu and ended after 224 on macOS, and said nothing more for it.
-    timeout-minutes: ${{ inputs.only == 'ubuntu-stress' && 120 || 150 }} # TEMPORARY-5615
+    timeout-minutes: 150
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.only == 'ubuntu-stress' && '["ubuntu-24.04"]' || '["macos-latest", "ubuntu-24.04"]') }} # TEMPORARY-5615
+        os: [macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,8 +233,6 @@ jobs:
           # Its time budgets are reported, not failed (#5586): see the step after these two.
           STRESS_BUDGETS: report
       - run: xvfb-run -a npm run e2e
-        # TEMPORARY-5615: cut before the job is, so its logs are still uploaded; 360 is GitHub's own.
-        timeout-minutes: ${{ inputs.only == 'ubuntu-stress' && 85 || 360 }}
         if: runner.os == 'Linux'
         working-directory: app
         env:
@@ -308,7 +298,7 @@ jobs:
     # only an OS whose run left its green mark (`stress-green`) is recorded.
     name: stress record (${{ matrix.os }}, main only, evidence)
     needs: stress
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && inputs.only != 'ubuntu-stress' # TEMPORARY-5615
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -384,7 +374,6 @@ jobs:
     # shows they no longer do: one git process in the repo at a time, and eight reads costing
     # no more git than one. The same two tests run at 2,000 files in every `cargo test`.
     name: shared standing at 300,000 files
-    if: inputs.only != 'ubuntu-stress' # TEMPORARY-5615
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -412,7 +401,7 @@ jobs:
     # on a shared runner, which a pull request's run would make the slowest thing it waits for. T2 has no step yet: its subject, the audit's writer (AU-3), is
     # not written (ADR 0075 §7), and the test's own header says so.
     name: event log throughput (T1, ubuntu-24.04)
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.only != 'ubuntu-stress') # TEMPORARY-5615
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Evidence first: the p95 budget is many times its median (5 ms measured), but the rate's is
@@ -493,7 +482,7 @@ jobs:
     # not turn it red; the line says to take that shape off the list. Evidence first, as
     # `event-log-throughput` above, until a week of nights shows this runner agrees with the list.
     name: whole verdict inside the hook's budget (dev-release, ubuntu-24.04)
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.only != 'ubuntu-stress') # TEMPORARY-5615
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     continue-on-error: true
@@ -529,7 +518,7 @@ jobs:
     # job has 90 minutes, room for a cold build on a slow runner, so its numbers are recorded;
     # Ubuntu still measures every merge (11 to 19 minutes).
     name: search at scale (${{ matrix.os }}, ${{ matrix.files }} files, evidence only)
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.only != 'ubuntu-stress') # TEMPORARY-5615
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     timeout-minutes: ${{ matrix.os == 'macos-latest' && 90 || 40 }}
     strategy:

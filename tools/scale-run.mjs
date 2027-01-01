@@ -39,6 +39,10 @@ import { join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
+// [PROBE-10589] This branch measures the window's memory alone: the binary's rows are not taken.
+console.log("scale-run: skipped on the #10589 measuring branch");
+process.exit(0);
+
 const { values } = parseArgs({
   options: {
     project: { type: "string" },

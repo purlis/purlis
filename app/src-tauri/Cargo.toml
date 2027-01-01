@@ -173,6 +173,7 @@ forge-wiring = ["purlis-core/forge-wiring"]
 # they alone need: the window's colour read back on macOS (`nativewindow/drawn.rs`) takes the
 # app's windows, their colour and its sRGB form, more features of a crate already in the tree.
 e2e = [
+    "inspect", # [PROBE-10589]
     "dep:tauri-plugin-wdio",
     "dep:tauri-plugin-wdio-webdriver",
     "purlis-core/fenced",

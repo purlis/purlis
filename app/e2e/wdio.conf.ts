@@ -91,6 +91,10 @@ const environment = theRunsEnvironment(plane, {
   // A session host whose one thread is held two seconds and more says, in its log, what the
   // thread is doing, sampled by macOS's `sample` (#6437; `crates/host/src/lateness.rs`).
   PURLIS_HOST_SAMPLES_A_HELD_THREAD: "1",
+  // [PROBE-10589] WebKitGTK's inspector, for its heap snapshots (`inspector.ts`), and the
+  // collector's own account of each collection, on the app's stderr.
+  WEBKIT_INSPECTOR_HTTP_SERVER: "127.0.0.1:9229",
+  JSC_logGC: "1",
 });
 // The plane's harness profiles, which are what the picker picks from. A declared one is
 // deliberately NOT approved: approving it is the operator's click, and the scenario makes it. On
@@ -134,7 +138,7 @@ async function evidence(error?: unknown): Promise<Evidence> {
   };
 }
 
-const STRESS_SPEC = "open-probe.e2e.ts"; // [PROBE-5615] was stress.e2e.ts
+const STRESS_SPEC = "stress.e2e.ts";
 
 /** Every scenario spec's file name, in name order; `exclude` still drops the ones run apart. */
 function scenarioSpecs(): string[] {
@@ -173,8 +177,8 @@ const EXCLUDE = [
   "./specs/**/*.pool.e2e.ts",
   // The nightly scale run opens a project of a thousand workspaces (`wdio.scale.conf.ts`, #5497).
   "./specs/**/*.scale.e2e.ts",
+  "./specs/open-probe.e2e.ts", // [PROBE-10589]
   ...(process.env.STRESS === "1" ? [] : ["./specs/stress.e2e.ts"]),
-  ...(process.env.STRESS === "1" ? [] : ["./specs/open-probe.e2e.ts"]), // [PROBE-5615]
   // A spec file that flaked three times in seven days waits in `ci/quarantine.toml` for its
   // fix, and only the nightly run runs it (ADR 0127, `quarantined.ts`).
   ...quarantinedSpecs(),
@@ -196,15 +200,14 @@ export const config: WebdriverIO.Config = {
   // cut by measured time, not WebdriverIO's equal count (`parts.ts`, #3615). `exclude` still
   // applies to a part, so the specs run apart (below) stay apart.
   //
-  // A stress run (STRESS=1) runs the stress spec LAST, after everything the others left open,
-  // which is what the stress job says it does. In name order it ran 82nd of 106, and the
-  // specs after it ran in an app slowed down by its two hundred chats (#5615). Those specs
-  // failed there and nowhere else: theme-gallery on Ubuntu, and workspace-explorer's chat
-  // start on macOS (#5586).
+  // A stress run (STRESS=1) runs the stress spec ALONE, in an app no other spec has used. It ran
+  // last, after 121 other files, until 2026-12-28: they took 59 of the macOS job's 150 minutes and
+  // left 2 to 3 GB in the web view before the first chat opened, so the run could not tell its own
+  // memory from theirs (#5615, #10589). `ci.yml` runs those files every night on both systems.
   specs: process.env.PURLIS_E2E_PART
     ? specsOfPart(runSpecs(), process.env.PURLIS_E2E_PART).map((name) => `./specs/${name}`)
     : process.env.STRESS === "1"
-      ? [`./specs/${STRESS_SPEC}`] // [PROBE-5615] alone, in a fresh app
+      ? [`./specs/${STRESS_SPEC}`]
       : ["./specs/**/*.e2e.ts"],
   // The state specs run separately (above). The stress spec runs separately too, and for a
   // different reason: it exists to give charter-app#16 — an app that died once while fifty
@@ -221,7 +224,7 @@ export const config: WebdriverIO.Config = {
   maxInstances: 1,
   // A spec file that fails is started once more in CI, and a pass on that retry is a flake: named
   // as a warning, never silently green (ADR 0127, `flaky.ts`). Every config spreads this one.
-  specFileRetries: SPEC_FILE_RETRIES * 0, // [PROBE-5615] once: a second hour would be cut anyway
+  specFileRetries: SPEC_FILE_RETRIES,
   framework: "mocha",
   reporters: ["spec"],
   logLevel: "warn",

@@ -1,66 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-// [PROBE-5615] Temporary: what opening a chat costs and what a closed one leaves (#5615, #10589).
-// Never merged. Every hook of it elsewhere carries the same tag, so `grep PROBE-5615` finds all.
+// [PROBE-10589] Temporary: what opening a chat costs and what a closed one leaves (#5615, #10589).
+// Never merged. Every hook of it elsewhere carries the same tag, so `grep PROBE-10589` finds all.
 
 /// <reference lib="es2021.weakref" />
 
-import { useSyncExternalStore } from "react";
-
-/** `all` is the app as it is, with the fix; `broken` hands every row a value made anew with every
- *  draw of the list, as it was before the fix; `nolist` mounts no Chats list. */
-export type Arm = "all" | "nolist" | "broken";
-
 const ON = Boolean(import.meta.env.VITE_E2E);
-
-let arm: Arm = "all";
-const told = new Set<() => void>();
-const hear = (tell: () => void) => {
-  told.add(tell);
-  return () => void told.delete(tell);
-};
-
-export function useProbeArm(): Arm {
-  return useSyncExternalStore(hear, () => arm);
-}
-
-const fresh = () => ({
-  /** React's render time by region: its own ms and its commits. */
-  react: {} as Record<string, { ms: number; commits: number }>,
-  /** The core's answers by command: how many, their ms together, and the longest. */
-  answers: {} as Record<string, { n: number; ms: number; longest: number }>,
-  /** Style, layout and paint: from the end of a frame's callbacks to the next task. */
-  frameMs: 0,
-  frames: 0,
-  /** The thread held for 50 ms or more at a time, whatever held it. */
-  busyMs: 0,
-  /** Which prop first broke a chat row's memo, and how often. */
-  rowsBrokenBy: {} as Record<string, number>,
-  rowsHeld: 0,
-});
-let counts = fresh();
-
-export function probeRendered(name: string, ms: number): void {
-  if (!ON) return;
-  const one = (counts.react[name] ??= { ms: 0, commits: 0 });
-  one.ms += ms;
-  one.commits += 1;
-}
-
-export function probeAnswered(command: string, ms: number): void {
-  if (!ON) return;
-  const one = (counts.answers[command] ??= { n: 0, ms: 0, longest: 0 });
-  one.n += 1;
-  one.ms += Math.round(ms);
-  one.longest = Math.max(one.longest, Math.round(ms));
-}
-
-export function probeRow(brokenBy: string | undefined): void {
-  if (!ON) return;
-  if (brokenBy === undefined) counts.rowsHeld += 1;
-  else counts.rowsBrokenBy[brokenBy] = (counts.rowsBrokenBy[brokenBy] ?? 0) + 1;
-}
 
 /** How many of each kind were made, and how many of those the collector has taken. */
 const made: Record<string, number> = {};
@@ -79,38 +25,12 @@ export function probeMade(kind: string, one: object): void {
 
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
-/** When the thread was last held for 50 ms or more. */
-let lastHeld = 0;
-
 function watch(): void {
-  const next = new MessageChannel();
-  let ended = 0;
-  next.port1.onmessage = () => {
-    counts.frameMs += performance.now() - ended;
-    counts.frames += 1;
-  };
-  const frame = () => {
-    ended = performance.now();
-    next.port2.postMessage(0);
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-  let at = performance.now();
-  const beat = () => {
-    const now = performance.now();
-    const held = now - at - 10;
-    if (held >= 50) {
-      counts.busyMs += held;
-      lastHeld = now;
-    }
-    at = now;
-    setTimeout(beat, 10);
-  };
-  setTimeout(beat, 10);
   const kinds: readonly [string, string][] = [
     ["chat row", '.chats-section [role="row"]'],
     ["tab", '[data-strip="Tabs"] [role="tab"]'],
     ["pane", '[data-testid="pane"]'],
+    ["empty pane", '[data-testid="empty-pane"]'],
     ["dialog", '[role="dialog"], [role="alertdialog"]'],
   ];
   new MutationObserver((changes) => {
@@ -131,7 +51,7 @@ async function until<T>(what: string, look: () => T | undefined): Promise<T> {
     const found = look();
     if (found !== undefined) return found;
   }
-  throw new Error(`[PROBE-5615] never came: ${what}`);
+  throw new Error(`[PROBE-10589] never came: ${what}`);
 }
 
 const buttonIn = (root: ParentNode | null | undefined, ...said: string[]) =>
@@ -240,16 +160,58 @@ async function clearEnded(): Promise<void> {
   }
 }
 
-let closing: { done: boolean; ended?: number; error?: string } = { done: true };
-let opening: { done: boolean; steps?: Record<string, number>; error?: string } = { done: true };
-let canary: { done: boolean; tookMs?: number } = { done: true };
+/** A tab opened and closed, or the picker opened in one and left: one part of an open alone. */
+async function oneStep(step: "tab" | "picker" | "palette"): Promise<void> {
+  if (step === "palette") {
+    key(window, "F2");
+    const ask = await until("the palette", palette);
+    key(ask, "Escape");
+    await until("the palette gone", () => (palette() === undefined ? true : undefined));
+    return;
+  }
+  const closers = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-strip="Tabs"] button[aria-label^="Close "]'),
+  ];
+  const before = closers().length;
+  document.querySelector<HTMLElement>('button[aria-label="New tab"]')?.click();
+  const start = await until("the empty pane's New chat", () =>
+    buttonIn(
+      [...document.querySelectorAll<HTMLElement>('[data-testid="empty-pane"]')].find(
+        (one) => one.getBoundingClientRect().width > 0,
+      ),
+      "New chat",
+    ),
+  );
+  if (step === "picker") {
+    start.click();
+    const up = await until("the picker", picker);
+    await until("the picker's offer", () =>
+      up.querySelector('[aria-busy="true"]') === null ? true : undefined,
+    );
+    key(document.activeElement ?? up, "Escape");
+    await until("the picker gone", () => (picker() === undefined ? true : undefined));
+  }
+  await until("the tab's Close", () => (closers().length > before ? true : undefined));
+  closers().at(-1)?.click();
+  await until("the tab gone", () => (closers().length <= before ? true : undefined));
+}
 
-/** Makes garbage until a collection takes an object made just before it, or 90 s pass. */
-async function collect(): Promise<void> {
+/** One long job of the page's at a time: the driver asks for it, then looks until it is done. */
+let job: { done: boolean; said?: unknown; error?: string } = { done: true };
+function start(work: () => Promise<unknown>): void {
+  job = { done: false };
+  work().then(
+    (said) => (job = { done: true, said }),
+    (error: unknown) => (job = { done: true, error: String(error) }),
+  );
+}
+
+/** Makes garbage until a collection takes objects made just before it, or 60 s pass. */
+async function collect(): Promise<number> {
   const from = performance.now();
   const before = collected.canary ?? 0;
   for (let n = 0; n < 3; n += 1) probeMade("canary", { n });
-  while ((collected.canary ?? 0) < before + 3 && performance.now() - from < 90_000) {
+  while ((collected.canary ?? 0) < before + 3 && performance.now() - from < 60_000) {
     for (let n = 0; n < 8; n += 1) new Uint8Array(16 << 20).fill(n);
     await wait(100);
   }
@@ -258,50 +220,38 @@ async function collect(): Promise<void> {
     new Uint8Array(16 << 20).fill(n);
     await wait(50);
   }
-  canary = { done: true, tookMs: Math.round(performance.now() - from) };
+  return Math.round(performance.now() - from);
 }
+
+const count = (css: string) => document.querySelectorAll(css).length;
 
 export function attachProbe(): void {
   if (!ON) return;
   watch();
   Object.assign(window, {
-    __probe5615: {
-      arm(next: Arm) {
-        arm = next;
-        for (const tell of told) tell();
+    __probe10589: {
+      open: () => start(openOne),
+      close: () => start(closeAll),
+      collect: () => start(collect),
+      step: (step: "tab" | "picker" | "palette", times: number) =>
+        start(async () => {
+          for (let n = 0; n < times; n += 1) await oneStep(step);
+          return times;
+        }),
+      job: () => job,
+      read: () => {
+        const handles = (window as unknown as { __wd_handles?: Set<string> }).__wd_handles;
+        return {
+          nodes: count("*"),
+          tabs: count('[data-strip="Tabs"] [role="tab"]'),
+          panes: count('[data-testid="pane"]'),
+          rows: count('.chats-section [role="row"]'),
+          styles: count("style"),
+          driverHandles: handles?.size ?? 0,
+          made,
+          collected,
+        };
       },
-      reset() {
-        counts = fresh();
-      },
-      read: () => ({
-        ...counts,
-        quietMs: Math.round(performance.now() - lastHeld),
-        nodes: document.querySelectorAll("*").length,
-        rowsDrawn: document.querySelectorAll('.chats-section [role="row"]').length,
-        made,
-        collected,
-      }),
-      open() {
-        opening = { done: false };
-        openOne().then(
-          (steps) => (opening = { done: true, steps }),
-          (error: unknown) => (opening = { done: true, error: String(error) }),
-        );
-      },
-      opened: () => opening,
-      close() {
-        closing = { done: false };
-        closeAll().then(
-          (ended) => (closing = { done: true, ended }),
-          (error: unknown) => (closing = { done: true, error: String(error) }),
-        );
-      },
-      closed: () => closing,
-      collect() {
-        canary = { done: false };
-        void collect();
-      },
-      collectedAll: () => canary,
     },
   });
 }

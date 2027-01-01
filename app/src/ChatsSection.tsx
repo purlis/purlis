@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CHAT_ROW, PickUpHere } from "./paneDrag";
-import { probeRow, useProbeArm } from "./openProbe"; // [PROBE-5615]
 import {
   isValidElement,
   memo,
@@ -108,6 +107,7 @@ import { Tooltip } from "./ui/tooltip/Tooltip";
 import { Tree, TreeRow, TreeSection, useRowDescription, type Key } from "./ui/tree/Tree";
 import { CLOSED_CHATS, closedChatsRow, closedNotRead, useClosedChats } from "./ChatsClosed";
 import { BlockedMarker } from "./BlockedMarker";
+import { DiskFullMark } from "./DiskFull";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useWindowLeft } from "./ui/windowLeft";
 import { useHeldStill } from "./heldStill";
@@ -120,6 +120,7 @@ type ShownFacts = {
   shell: boolean;
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  request: number | null;
   harness: string | null;
 };
 
@@ -154,7 +155,7 @@ const NOTHING_DRAWN: ReadonlySet<number> = new Set();
 const NONE_FINISHED: ReadonlyMap<number, FinishedTask[]> = new Map();
 const NO_TASKS: readonly FinishedTask[] = [];
 const NOT_REOPENED = () => Promise.resolve<string | undefined>(undefined);
-const NOT_CLEARED = () => undefined;
+const NOT_CLEARED = () => Promise.resolve(undefined);
 
 /** The filter's chips: the rank each asks for (`chatsList.rankOf`), as each is said. */
 const CHIPS: readonly { rank: Rank; says: string }[] = [
@@ -356,7 +357,7 @@ export function ChatsSection({
   /** Each chat's finished tasks, by its number (#1485). */
   finished?: ReadonlyMap<number, FinishedTask[]>;
   /** Clear finished: takes those rows away, and nothing else. */
-  onClearFinished?: (ids: string[]) => void;
+  onClearFinished?: (ids: string[]) => Promise<string | undefined>;
   /** Reopens a finished task as an ordinary chat; answers why not, where it could not. */
   onReopen?: (task: FinishedTask) => Promise<string | undefined>;
   /**
@@ -807,7 +808,6 @@ export function ChatsSection({
   const confirm = useCallback((yes: boolean) => onEndConfirm?.(yes), [onEndConfirm]);
   /** The catalogue for the rows' menus, which a row reads its own part of (#5615). */
   const catalogue = useCatalogueStore(offers);
-  const probeBroken = useProbeArm() === "broken"; // [PROBE-5615]
   const act = useCallback(
     (session: number, what: Asked) => {
       // Delete on a task asks to stop it and get its report (#1488, V100-17): the task's own
@@ -888,8 +888,8 @@ export function ChatsSection({
     for (const [session, open] of opens) if (open) keys.add(session);
     return keys;
   }, [opens, finishedOpen]);
-  /** A row was opened or folded, by its twist, the arrows or a press: a chat's fold is set by
-   *  hand (`fold`), and a "Finished (n)" line's is this window's. */
+  /** A row was opened or folded, by its twist or the arrows, or a "Finished (n)" line by a press
+   *  too: a chat's fold is set by hand (`fold`), and a line's is this window's. */
   const unfold = (keys: Set<Key>) => {
     for (const [session, open] of opens) if (keys.has(session) !== open) fold(session, open);
     const lines = new Set([...keys].filter(isFinishedLineId));
@@ -962,6 +962,8 @@ export function ChatsSection({
         shell={row.shell}
         report={row.report}
         outcome={row.outcome}
+        request={row.request ?? null}
+        requestRepo={row.requestRepo ?? null}
         harness={row.harness}
         runsOn={row.runsOn}
         // A handoff says the chat it came from, by what that chat is called now, or was when
@@ -988,7 +990,6 @@ export function ChatsSection({
         wrapping={wrapping?.has(row.session) ?? false}
         // Its sandbox as plain values: the object is made anew for each ask, and handed on as it
         // is, it drew every row again with every draw of the list (#5615).
-        probe={probeBroken ? {} : null} // [PROBE-5615] a value made anew, as `sandbox` was
         sandboxLevel={sandbox?.level ?? null}
         sandboxWhy={sandbox?.why ?? null}
         sandboxSites={sandbox?.sites ?? null}
@@ -1098,19 +1099,6 @@ export function ChatsSection({
               and they take no line of their own while they have nothing to say. */}
             {every.length > 0 && (
               <div className="chats-notes ui-text-secondary">
-                {hiddenFirst !== undefined && goesTo !== undefined && (
-                  <Button
-                    size="sm"
-                    data-leads-to={goesTo.session}
-                    aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
-                    onPress={() => onOpen(goesTo.session)}
-                    icon={<Hand aria-hidden="true" />}
-                    className="chats-hidden-go"
-                  >
-                    Go
-                  </Button>
-                )}
                 <Tooltip tip={hides || undefined}>
                   <p
                     className={said === undefined ? "chats-hidden" : "chats-hidden away"}
@@ -1195,6 +1183,21 @@ export function ChatsSection({
                   clear();
                 }}
               />
+              {/* **Go, beside the filter** (#10926): the title's line has no room for it in a
+                panel of a common width, and there it was cut away with its ring. */}
+              {hiddenFirst !== undefined && goesTo !== undefined && (
+                <Button
+                  size="sm"
+                  data-leads-to={goesTo.session}
+                  aria-label={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  tooltip={`Go to ${goesTo.name}, ${hiddenFirst.why}`}
+                  onPress={() => onOpen(goesTo.session)}
+                  icon={<Hand aria-hidden="true" />}
+                  className="chats-hidden-go"
+                >
+                  Go
+                </Button>
+              )}
             </div>
           )}
           {here !== undefined && every.length > 0 && (
@@ -1445,14 +1448,10 @@ function restartLine(name: string, words: string): string {
  */
 function sameRow(was: RowProps, now: RowProps): boolean {
   for (const key of Object.keys(now) as (keyof RowProps)[])
-    if (key !== "children" && !Object.is(was[key], now[key])) {
-      probeRow(key); // [PROBE-5615]
-      return false;
-    }
-  const same =
-    Object.keys(was).length === Object.keys(now).length && sameNodes(was.children, now.children);
-  probeRow(same ? undefined : "children"); // [PROBE-5615]
-  return same;
+    if (key !== "children" && !Object.is(was[key], now[key])) return false;
+  return (
+    Object.keys(was).length === Object.keys(now).length && sameNodes(was.children, now.children)
+  );
 }
 
 /** Two drawings of rows: the same rows, by their kind and key, with the same values. */
@@ -1475,8 +1474,14 @@ function sameNodes(was: ReactNode, now: ReactNode): boolean {
   );
 }
 
+/** What waiting on its request means for a task (#10654), after the state that says it does. */
+export function onRequestSaid(request: number, repo: string | null): string {
+  const where = repo === null ? "" : ` of \`${repo}\``;
+  return `Waiting on request ${request}${where}. Its asking chat can still send it fixes. It ends when the request merges or closes.`;
+}
+
 /** What a row says (#3886), each by its kind: what its card keys its lines by. */
-type Said = { kind: "needs" | "limit" | "memory" | "restart"; line: string };
+type Said = { kind: "request" | "needs" | "limit" | "memory" | "restart"; line: string };
 
 /**
  * One chat's row, **a row of the tree family** (#3198), with the rows under it as its children.
@@ -1512,6 +1517,8 @@ function ChatRowDrawn({
   shell,
   report,
   outcome,
+  request,
+  requestRepo,
   harness,
   runsOn,
   from,
@@ -1561,6 +1568,9 @@ function ChatRowDrawn({
   /** What its state is derived from beside the board's word for it (`ChatShownState`). */
   report: TaskFacts["report"] | null;
   outcome: string | null;
+  /** The request it waits on, and that request's repo where it is known (#10654). */
+  request: number | null;
+  requestRepo: string | null;
   harness: string | null;
   /** What it runs on (`ListedChat.runsOn`), said in its card (#1673). */
   runsOn?: string | null;
@@ -1599,7 +1609,6 @@ function ChatRowDrawn({
   wrapping: boolean;
   /** Its sandbox, moved from its tab to its row and its pane head (#4760): its level, why it
    *  runs at it, and how many sites its browser alone reaches (`SandboxSaid`). */
-  probe?: object | null; // [PROBE-5615]
   sandboxLevel: string | null;
   sandboxWhy: string | null;
   sandboxSites: number | null;
@@ -1654,12 +1663,13 @@ function ChatRowDrawn({
   // row, never polled.
   const used = useTokensOnHover({ chat: session });
   const menu = useCatalogueMenu({ on: "chat", session }, onPress);
-  const state: ShownFacts = { session, shell, report, outcome, harness };
+  const state: ShownFacts = { session, shell, report, outcome, request, harness };
   // **What the row says** (#3658, #3759, #3886): a chat below it needs you, its task limit, its
   // dispatches waiting on memory and where they are named, and what its restart says. Said in
   // the row's description, after its persona and state, and drawn in its card, which describes
   // the row in its place while it is up.
   const sayings: (Said | null)[] = [
+    request === null ? null : { kind: "request", line: onRequestSaid(request, requestRepo) },
     needs !== null && needs !== session
       ? { kind: "needs", line: `${needsName ?? "A chat"} below it needs you` }
       : null,
@@ -1833,6 +1843,9 @@ function ChatRowDrawn({
                 </span>
               </Tooltip>
             )}
+            {/* **Its disk is almost full** (#9010): said on the task's row, which may be all the
+                window draws of it. */}
+            <DiskFullMark session={session} />
             {/* **"2 new blocked"** (R-172, T1-30): its blocks since the person last looked; a
                 press opens its Chat log, filtered to blocks. A control of the row's, as the
                 hand below is, reached by → from it. */}
@@ -1871,6 +1884,9 @@ function ChatRowDrawn({
                   excludeFromTabOrder
                   icon={<Ellipsis aria-hidden="true" />}
                   onPress={() => {
+                    // A press on it is none on the row, which would take its card down: without
+                    // this the card stands, or comes up, beside the menu (#10826).
+                    away();
                     if (self.current !== null) askForAMenu(self.current);
                   }}
                 />
