@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798831641819,
+  "lastUpdate": 1798841244035,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96852,6 +96852,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0101065,
             "unit": "ms",
             "extra": "median of 5 runs: 100.820, 101.899, 102.010, 102.369, 102.421 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b1b2c796f22a4cafa8cea30baf826b886a8aa6c9",
+          "message": "Repos added from a folder before they were full copies are separated once (#11243)\n\n* Older repos get a full copy of their own: tests, and the naive way they refuse\n\nRed on purpose: this version copies and lets go without asking anything first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* A repo is separated only where every object is its own first, and nothing else moves\n\nIt is left alone where purlis is not certain it added it, waits for chats, git\nand room, and is whole at every step.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* A repo that reads from another folder is left alone: tests, with the guards taken out\n\nRed on purpose: each guard this adds or tests for the first time is out, so its\ntest fails. The next commit puts them in.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* The red version builds with no warning\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* The guards are in: each test that failed without them passes\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* Every step works from held folders, and a folder that cannot be read is said as that\n\nOnly files git itself names are taken, and origin has to name the folder a repo was added from.\nLooks are counted one after another for the same reason.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* The held folder's own function has a name of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n* A commondir is read as a short regular file\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB83FJX1BR4RSZR9R0ZV63FX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T20:01:12Z",
+          "tree_id": "26ad2fc7ec381729cd7744db8920159a6e5acdd0",
+          "url": "https://github.com/purlis/purlis/commit/b1b2c796f22a4cafa8cea30baf826b886a8aa6c9"
+        },
+        "date": 1798841225589,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5515705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.533, 0.540, 0.552, 0.557, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.461007,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.296, 16.431, 16.461, 16.466, 16.488 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.751506,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.080, 102.125, 102.752, 103.325, 103.470 ms"
           }
         ]
       }
