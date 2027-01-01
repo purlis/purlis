@@ -6,6 +6,8 @@
 use std::path::Path;
 
 use super::*;
+use crate::active::Place;
+use crate::sessionrecord;
 
 const PLANE_WS: &str = "workspaces/alpha";
 
@@ -935,4 +937,124 @@ fn a_memory_store_one_side_removed_stays_removed_when_a_request_brings_in() {
     assert!(!two.mine.join(&index).exists());
     let tree = run(&two.mine, &["ls-tree", "-r", "--name-only", "HEAD"]);
     assert!(!tree.contains("personas/devops"), "{tree}");
+}
+
+// ---- generated files with uncommitted changes in the way -------------------------------
+
+const RECORDS: [(&str, &str); 3] = [
+    ("20261101-100000-seed.md", "seed"),
+    ("20261102-100000-theirs.md", "theirs"),
+    ("20261103-100000-unsaved.md", "unsaved"),
+];
+
+/// A session record as purlis leaves one: the file, the index and the pointer.
+fn record(dir: &Path, which: usize) {
+    let (file, title) = RECORDS[which];
+    write(
+        dir,
+        &format!("{PLANE_WS}/sessions/{file}"),
+        &format!("---\ntitle: {title}\n---\n\n## Goal\n\n{title}\n"),
+    );
+    let place = Place::Workspace("alpha".into());
+    sessionrecord::write_index(dir, &place).unwrap();
+    sessionrecord::point(dir, "alpha").unwrap();
+}
+
+/// A memory as purlis leaves one: the file and its line at the end of the index.
+fn memory(dir: &Path, file: &str, title: &str) {
+    let store = format!("{PLANE_WS}/memory");
+    write(
+        dir,
+        &format!("{store}/{file}"),
+        &format!("# {title}\n\n{title}\n"),
+    );
+    let index = format!("{store}/MEMORY.md");
+    let text = std::fs::read_to_string(dir.join(&index))
+        .unwrap_or_else(|_| "# Memory Index\n\n".to_owned());
+    write(dir, &index, &format!("{text}- [{title}]({file})\n"));
+}
+
+/// This machine with a commit of its own and a record and a memory not committed, and the
+/// other's record and memory landed on the target.
+fn unsaved_against_a_moved_target() -> Two {
+    let two = with_a_workspace();
+    record(&two.mine, 0);
+    memory(&two.mine, "seed.md", "seed");
+    commit(&two.mine, "seed the records");
+    run(&two.mine, &["push", "-q", "origin", "release"]);
+    run(&two.theirs, &["pull", "-q", "origin", "release"]);
+    record(&two.theirs, 1);
+    memory(&two.theirs, "theirs.md", "theirs");
+    two.land_theirs("theirs");
+    write(&two.mine, "mine.md", "mine\n");
+    commit(&two.mine, "mine");
+    record(&two.mine, 2);
+    memory(&two.mine, "unsaved.md", "unsaved");
+    let index = format!("{PLANE_WS}/memory/MEMORY.md");
+    write(
+        &two.mine,
+        &index,
+        &format!("{}A line a person wrote.\n", read(&two.mine, &index)),
+    );
+    two
+}
+
+#[test]
+fn generated_files_with_uncommitted_changes_are_written_again_over_the_moved_target() {
+    let two = unsaved_against_a_moved_target();
+
+    assert_eq!(
+        bring_in(&two.mine, "release", false, When::Moved),
+        BroughtIn::Moved(1)
+    );
+
+    let index = read(&two.mine, &format!("{PLANE_WS}/sessions/index.md"));
+    let lines: Vec<&str> = index.lines().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(lines.len(), 3, "{index}");
+    assert!(lines[0].contains("[unsaved]"), "{index}");
+    assert!(lines[1].contains("[theirs]"), "{index}");
+    assert!(lines[2].contains("[seed]"), "{index}");
+    let charter = read(&two.mine, &format!("{PLANE_WS}/workspace.md"));
+    assert!(
+        charter.contains("3 session records — the latest is [unsaved]"),
+        "{charter}"
+    );
+    let memories = read(&two.mine, &format!("{PLANE_WS}/memory/MEMORY.md"));
+    for line in [
+        "- [seed](seed.md)",
+        "- [theirs](theirs.md)",
+        "- [unsaved](unsaved.md)",
+        "A line a person wrote.",
+    ] {
+        assert_eq!(memories.matches(line).count(), 1, "{line}: {memories}");
+    }
+    // The record and the memory nobody committed are still there, and still uncommitted.
+    let status = run(
+        &two.mine,
+        &["status", "--porcelain", "--untracked-files=all"],
+    );
+    assert!(status.contains(RECORDS[2].0), "{status}");
+    assert!(status.contains("memory/unsaved.md"), "{status}");
+    assert_eq!(count(&two.mine, "HEAD..origin/release"), Some(0));
+}
+
+#[test]
+fn a_persons_uncommitted_words_in_a_charter_wait_and_are_named() {
+    let two = unsaved_against_a_moved_target();
+    let path = format!("{PLANE_WS}/workspace.md");
+    let mine = read(&two.mine, &path).replace("One.", "One, not saved.");
+    write(&two.mine, &path, &mine);
+    let head = two.head();
+
+    let came = bring_in(&two.mine, "release", false, When::Moved);
+
+    let BroughtIn::Waiting(why) = came else {
+        panic!("{came:?}");
+    };
+    assert!(why.contains(&format!("`{path}` has uncommitted")), "{why}");
+    assert!(why.contains("Save the project"), "{why}");
+    assert_eq!(two.head(), head);
+    assert_eq!(read(&two.mine, &path), mine);
+    let index = read(&two.mine, &format!("{PLANE_WS}/sessions/index.md"));
+    assert!(index.contains("[unsaved]"), "nothing was put back: {index}");
 }
