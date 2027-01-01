@@ -56,7 +56,12 @@ const MAY_NAME_IT: &[&str] = &[
 #[test]
 fn its_commands_are_the_windows_and_no_link_serves_one() {
     purlis_core::unsteered!();
-    for command in ["usage_data", "answer_usage_data", "changes_looked_at"] {
+    for command in [
+        "usage_data",
+        "answer_usage_data",
+        "changes_looked_at",
+        "got_stuck",
+    ] {
         assert!(ui::window_only(command), "{command}");
         assert!(!ui::SERVED_ON_A_LINK.contains(&command), "{command}");
     }

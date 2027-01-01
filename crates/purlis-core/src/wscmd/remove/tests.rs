@@ -34,6 +34,12 @@ fn repo(at: &Path) -> PathBuf {
     std::fs::write(at.join("README.md"), "hi\n").unwrap();
     git(at, &["add", "-A"]);
     git(at, &["commit", "-qm", "first"]);
+    // As a clone's is: its commit is on its remote, so it is not work of its own (#11201).
+    git(
+        at,
+        &["remote", "add", "origin", "https://example.com/svc.git"],
+    );
+    git(at, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     at.to_path_buf()
 }
 
@@ -114,7 +120,10 @@ fn a_workspace_a_chat_runs_in_is_refused_forced_or_not_and_kept() {
         let done = remove_unless_running(
             dir.path(),
             "beta",
-            force,
+            match force {
+                true => Discard::Everything,
+                false => Discard::Nothing,
+            },
             &["steward 1".to_owned(), "codex 2".to_owned()],
             &mut |line: Say| said.push(line.to_string()),
         );
@@ -131,9 +140,13 @@ fn a_workspace_a_chat_runs_in_is_refused_forced_or_not_and_kept() {
 
     // Once nothing runs in it, it goes.
     let mut said = Vec::new();
-    let done = remove_unless_running(dir.path(), "beta", false, &[], &mut |line: Say| {
-        said.push(line.to_string())
-    });
+    let done = remove_unless_running(
+        dir.path(),
+        "beta",
+        Discard::Nothing,
+        &[],
+        &mut |line: Say| said.push(line.to_string()),
+    );
     assert_eq!(done.code, 0, "{said:?}");
     assert!(!dir.path().join("workspaces/beta").exists());
 }
@@ -352,7 +365,10 @@ fn unpushed_commits_stop_the_removal() {
 
     let (code, said) = run(dir.path(), "beta", false);
     assert_eq!(code, 2, "{said:?}");
-    assert!(said[0].contains("svc: 1 unpushed commit"), "{said:?}");
+    assert!(
+        said[0].contains("svc: 1 commit on main that no remote branch here has"),
+        "{said:?}"
+    );
     assert!(clone.exists());
 
     // …and `--force` is the way past it, which is what makes the guard a guard rather
@@ -363,39 +379,53 @@ fn unpushed_commits_stop_the_removal() {
 }
 
 #[test]
-fn a_clone_with_no_upstream_at_all_is_not_work_at_risk() {
-    // charter#104: a fresh local repository has no upstream from the moment it exists, so
-    // "has no upstream" as the rule refuses over every workspace with nothing to lose —
-    // and a guard that fires on the harmless common case teaches the `--force` habit.
+fn a_branch_with_no_upstream_is_work_at_risk_only_where_it_has_commits_of_its_own() {
+    // charter#104: a fresh branch has no upstream from the moment it exists, so "has no
+    // upstream" as the rule refuses over every workspace with nothing to lose — and a guard
+    // that fires on the harmless common case teaches the `--force` habit.
     let dir = plane();
-    repo(&dir.path().join("workspaces/beta/svc"));
+    let clone = repo(&dir.path().join("workspaces/beta/svc"));
+    git(&clone, &["switch", "-qc", "fresh"]);
     let (code, said) = run(dir.path(), "beta", false);
     assert_eq!(code, 0, "{said:?}");
+
+    // With a commit of its own it is the only copy of it (#11201): no upstream is no excuse.
+    let clone = repo(&dir.path().join("workspaces/gamma/svc"));
+    git(&clone, &["switch", "-qc", "fresh"]);
+    std::fs::write(clone.join("wip.md"), "x\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-qm", "wip"]);
+    let (code, said) = run(dir.path(), "gamma", false);
+    assert_eq!(code, 2, "{said:?}");
+    assert!(
+        said[0].contains("svc: 1 commit on fresh that no remote branch here has"),
+        "{said:?}"
+    );
+    assert!(clone.exists());
 }
 
 #[test]
 fn a_detached_head_with_unpushed_work_still_stops_the_removal() {
+    // Detached on a commit the remote has: nothing would be lost, and nothing is said.
     let dir = plane();
     let clone = repo(&dir.path().join("workspaces/beta/svc"));
-    std::fs::write(clone.join("wip.md"), "x\n").unwrap();
-    git(&clone, &["add", "-A"]);
-    git(&clone, &["commit", "-qm", "wip"]);
     git(&clone, &["checkout", "-q", "--detach", "HEAD"]);
-    // Detached, clean, and its commit is still on `main`, so there is nothing unique:
-    // charter does not refuse over it, and that is the same rule as the worktree one.
-    let (code, _said) = run(dir.path(), "beta", false);
-    assert_eq!(code, 0);
+    let (code, said) = run(dir.path(), "beta", false);
+    assert_eq!(code, 0, "{said:?}");
 
+    // The tree is clean and no branch reaches the commit: the clone is its only copy (#11201).
     let clone = repo(&dir.path().join("workspaces/gamma/svc"));
     git(&clone, &["checkout", "-q", "--detach", "HEAD"]);
     std::fs::write(clone.join("only-here.md"), "x\n").unwrap();
     git(&clone, &["add", "-A"]);
     git(&clone, &["commit", "-qm", "only here"]);
-    // Now the tree is dirty-free but holds a commit no branch reaches. A CLONE is judged
-    // by `status`, which is clean, so this one is removable — and the same shape inside a
-    // worktree is refused, because that is where the unique-commit rule applies.
-    let (code, _said) = run(dir.path(), "gamma", false);
-    assert_eq!(code, 0);
+    let (code, said) = run(dir.path(), "gamma", false);
+    assert_eq!(code, 2, "{said:?}");
+    assert!(
+        said[0].contains("svc: 1 commit on no branch that no remote branch here has"),
+        "{said:?}"
+    );
+    assert!(clone.exists());
 }
 
 #[test]
@@ -421,7 +451,7 @@ fn a_worktree_holding_commits_that_exist_nowhere_else_stops_the_removal() {
     let (code, said) = run(dir.path(), "beta", false);
     assert_eq!(code, 2, "{said:?}");
     assert!(
-        said[0].contains("svc/task: 1 commit that exists nowhere else"),
+        said[0].contains("svc/task: 1 commit on task that no remote branch here has"),
         "{said:?}"
     );
     assert!(piece.exists());

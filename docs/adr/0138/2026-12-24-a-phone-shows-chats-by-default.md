@@ -51,7 +51,8 @@ same rules as before. What it reads is shown, masked.
   - **It is bounded**: 256 values and 128 KiB from one chat, 512 KiB from all of them, 32 KiB each.
     Each open chat has room for 32 KiB of its own past that. What closed chats told is kept while
     there is room, of 64 of them at most, and goes first when an open one needs it: that of the
-    one that began to tell first goes first. A chat resumed from a closed one is another, and tells its own.
+    one that began to tell first goes first ([amended
+    2026-12-31](2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). A chat resumed from a closed one is another, and tells its own.
     A told value is known by 16 bytes together of it, or whole where it is shorter, so a text is
     gone over a fixed number of times however many there are.
 

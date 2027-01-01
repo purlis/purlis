@@ -361,14 +361,9 @@ export function BriefPanel({
                   ? "The brief, as you wrote it."
                   : "The brief, as the chat wrote it. purlis did not write it."}
               </p>
-              {/* One text node: a brief is a chat's words, and is never markup here. Its box
-                  scrolls, so it is a stop of its own for the keyboard. */}
-              <pre
-                className="brief-text"
-                tabIndex={0}
-                role="group"
-                aria-label={`${title}, as it was sent`}
-              >
+              {/* One text node: a brief is a chat's words, and is never markup here. It is drawn
+                  whole, so what scrolls is the dialog's body, the family's stop. */}
+              <pre className="brief-text" role="group" aria-label={`${title}, as it was sent`}>
                 {said.inert ?? said.brief}
               </pre>
             </>

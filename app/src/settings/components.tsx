@@ -23,7 +23,9 @@ import { Tooltip } from "../ui/tooltip/Tooltip";
 import { useReadOnlyReasonId } from "../readOnlyReason";
 import { Badge } from "../ui/badge/Badge";
 import { Disclosure } from "../ui/disclosure/Disclosure";
+import { GettingStuck } from "../ui/gettingStuck";
 import { OnPage } from "../ui/onPage";
+import { screenOf } from "./gettingStuck";
 
 /**
  * **The house settings set** (SE-16, #1166; DS-3 #626; V89f, V89j): the six pieces every
@@ -195,6 +197,7 @@ export function SettingsLayout({
   /** The level switcher: a level picked on it, by click or key, keeps the focus on it once the
    *  tab is drawn at that level (R3), since picking a level is no way into Settings. */
   const switcher = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   // A group is open while one of its pages is current (R44): drawn so, not kept, so a link that
   // lands in a folded group leaves the person's fold as they made it.
   const head = headOf(groups, group);
@@ -321,7 +324,8 @@ export function SettingsLayout({
         {foot}
       </div>
       {/* **The page** (R37): it scrolls on its own beside the side column, at most 860 px wide. */}
-      <div className="ui-settings-body">
+      <GettingStuck key={group} screen={screenOf(group)} root={body} />
+      <div className="ui-settings-body" ref={body}>
         <div className="ui-settings-page">
           <OnPage.Provider value={true}>{children}</OnPage.Provider>
         </div>

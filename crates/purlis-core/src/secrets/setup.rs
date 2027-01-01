@@ -1358,6 +1358,7 @@ pub(crate) fn in_a_chat_around(
         parent,
         session,
         started,
+        crate::process::exact_start,
         holder,
         account_home,
         Doubts::Every,
@@ -1373,9 +1374,9 @@ pub(crate) fn in_a_chat_around(
 enum Doubts {
     /// Any: this project's record, another's, a machine store, or the ancestry.
     Every,
-    /// This project's record and the ancestry. What cannot be read of another project, or of a
-    /// machine store, says nothing of this process, and what can be read still counts: the person's
-    /// own terminal keeps reading its keyring vaults whatever another project's state.
+    /// This project's record, the ancestry, and of every project what may not be read or what its
+    /// home's file does not tell. Another project's record that does not read as one, or a machine
+    /// store, says nothing of this process, and what can be read still counts.
     OwnAlone,
 }
 
@@ -1422,6 +1423,7 @@ pub fn sandboxed_chat(ctx: &Ctx) -> Sandboxed {
             purlis_same_user::Parents::of,
             purlis_same_user::session_of,
             purlis_same_user::Parents::started_at,
+            crate::process::exact_start,
             account_home().as_deref(),
         )
     }
@@ -1435,12 +1437,14 @@ pub fn sandboxed_chat(ctx: &Ctx) -> Sandboxed {
 /// [`sandboxed_chat`] for process `me`, with the kernel's answers handed in as
 /// [`in_a_chat_around`] takes them. No holder of a hook socket is asked: all it could add is an
 /// app, and below only an app is not sandboxed here, so no read of the keyring starts a program.
+/// `exact` is a process's start in the kernel's own word ([`crate::process::exact_start`]).
 pub(crate) fn sandboxed_chat_around(
     ctx: &Ctx,
     me: u32,
     parent: impl Fn(u32) -> Option<u32>,
     session: impl Fn(u32) -> std::io::Result<u32>,
     started: impl Fn(u32) -> Option<std::time::SystemTime>,
+    exact: impl Fn(u32) -> Option<String>,
     account_home: Option<&std::path::Path>,
 ) -> Sandboxed {
     match located_around(
@@ -1449,6 +1453,7 @@ pub(crate) fn sandboxed_chat_around(
         parent,
         session,
         started,
+        exact,
         |_| None,
         account_home,
         Doubts::OwnAlone,
@@ -1469,6 +1474,7 @@ fn located_around(
     parent: impl Fn(u32) -> Option<u32>,
     session: impl Fn(u32) -> std::io::Result<u32>,
     started: impl Fn(u32) -> Option<std::time::SystemTime>,
+    exact: impl Fn(u32) -> Option<String>,
     holder: impl Fn(&std::path::Path) -> Option<u32>,
     account_home: Option<&std::path::Path>,
     doubts: Doubts,
@@ -1480,12 +1486,23 @@ fn located_around(
     let mut programs: Vec<u32> = Vec::new();
     // The chats' own programs, with what their records say of the run.
     let mut chats: Vec<crate::reopen::ChatRun> = Vec::new();
+    // Each home that started a chat whose program it has not kept yet.
+    let mut homes_starting: Vec<u32> = Vec::new();
+    // What is said of a chat whose program is not kept, and whose home is gone or is not kept either.
+    let (mut home_gone, mut home_not_kept) = (None, None);
+    let boot = crate::process::this_boot();
     for project in &projects {
         // Only the chats' processes, read leniently: a record of another version still names
         // the programs it knew (#1542 review, D).
         let (runs, written) = match crate::reopen::chat_runs(project) {
             Ok(read) => read,
-            Err(_) if doubts == Doubts::OwnAlone && *project != ctx.root => continue,
+            Err(e)
+                if doubts == Doubts::OwnAlone
+                    && *project != ctx.root
+                    && e.kind() != std::io::ErrorKind::PermissionDenied =>
+            {
+                (Vec::new(), None)
+            }
             Err(e) => {
                 let record =
                     crate::personas::one_line(&crate::reopen::path(project).display().to_string());
@@ -1526,6 +1543,59 @@ fn located_around(
                 }
             }
         }
+        // And those the project's home started, which no window may have recorded (#10618).
+        let at_home = match crate::homechats::every(project) {
+            Ok(chats) => chats,
+            Err(why) => {
+                return Located::Unsure(format!(
+                    "purlis could not tell which chats run here: {}. Make that file readable to you, \
+                     or, where no chat of that project runs, delete it, then run this command again",
+                    crate::personas::one_line(&why)
+                ));
+            }
+        };
+        for chat in at_home {
+            let runs = |its: &crate::homechats::Process| {
+                its.is_the_one(exact(its.pid).as_deref(), boot.as_deref())
+            };
+            if let Some(its) = chat.process.as_ref().filter(|its| its.pid > 1) {
+                // One whose number another process has now runs no more.
+                if runs(its) != Some(false) {
+                    programs.push(its.pid);
+                    chats.push(crate::reopen::ChatRun {
+                        pid: its.pid,
+                        unsandboxed: chat.runs_without_a_sandbox(),
+                    });
+                }
+                continue;
+            }
+            let not_told = || {
+                format!(
+                    "purlis could not tell whether this runs inside chat {}, which its project's home \
+                     started: {} does not say which program that chat is. Close that chat, or, once it \
+                     no longer runs, delete that file, then run this command again",
+                    chat.number,
+                    crate::personas::one_line(
+                        &crate::homechats::path(project).display().to_string()
+                    )
+                )
+            };
+            let Some(home) = chat.home.as_ref().filter(|home| home.pid > 1) else {
+                home_not_kept.get_or_insert_with(not_told);
+                continue;
+            };
+            if home.is_of_another_boot(boot.as_deref()) {
+                continue;
+            }
+            let home_runs = runs(home);
+            if home_runs != Some(false) {
+                programs.push(home.pid);
+                homes_starting.push(home.pid);
+            }
+            if home_runs != Some(true) {
+                home_gone.get_or_insert_with(not_told);
+            }
+        }
         let fallback = fallback_bases(ctx)
             .into_iter()
             .flat_map(|base| crate::renamelocal::busy::in_fallback_for(&base, project));
@@ -1537,30 +1607,84 @@ fn located_around(
         }
     }
     if programs.is_empty() {
-        return Located::Outside;
+        return home_gone
+            .or(home_not_kept)
+            .map_or(Located::Outside, Located::Unsure);
     }
     #[cfg(unix)]
-    let answer = purlis_same_user::inside_a_chat(me, &programs, parent, session);
+    let answer = purlis_same_user::inside_a_chat(me, &programs, &parent, &session);
     #[cfg(not(unix))]
     let answer: std::io::Result<Option<u32>> = {
-        let _ = (me, parent, session);
+        let _ = me;
         Err(std::io::Error::other("no process ancestry here"))
     };
+    let is_starting = || {
+        Located::Unsure(
+            "a chat this project's home started is not known by its program yet, and this may run \
+             inside it. Run it again once that chat has started"
+                .to_owned(),
+        )
+    };
     match answer {
-        Ok(None) => Located::Outside,
-        // Two records naming one process: it is sandboxed if either says so.
-        Ok(Some(found)) => Located::Below(
-            chats
+        Ok(None) => match home_gone.or(home_not_kept) {
+            Some(why) => Located::Unsure(why),
+            None if may_be_left_by_one_of(me, &homes_starting, parent, session) => is_starting(),
+            None => Located::Outside,
+        },
+        // Below such a home and below no chat's program that is known: it may be that chat's. The
+        // home itself is none. Where a home is not known to run, waiting for the chat helps nobody.
+        Ok(Some(found)) if found != me && homes_starting.contains(&found) => {
+            home_gone.map_or_else(is_starting, Located::Unsure)
+        }
+        Ok(Some(found)) => {
+            // Two records naming one process: it is sandboxed if either says so.
+            let its = chats
                 .iter()
                 .filter(|run| run.pid == found)
                 .min_by_key(|run| run.unsandboxed)
-                .copied(),
-        ),
+                .copied();
+            match (its, home_not_kept) {
+                (None, Some(why)) if found != me => Located::Unsure(why),
+                (its, _) => Located::Below(its),
+            }
+        }
         Err(_) => Located::Unsure(
             "purlis could not read where this process runs: a parent or its session could \
              not be read"
                 .to_owned(),
         ),
+    }
+}
+
+/// Whether process `me`, below none of `homes`, may be what a chat one of them is starting left: in a
+/// session whose leader has gone, or is below one of them.
+fn may_be_left_by_one_of(
+    me: u32,
+    homes: &[u32],
+    parent: impl Fn(u32) -> Option<u32>,
+    session: impl Fn(u32) -> std::io::Result<u32>,
+) -> bool {
+    if homes.is_empty() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        match session(me) {
+            Ok(leader) if leader == me => false,
+            Ok(leader) => {
+                parent(leader).is_none()
+                    || !matches!(
+                        purlis_same_user::inside_a_chat(leader, homes, parent, session),
+                        Ok(None)
+                    )
+            }
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (me, parent, session);
+        true
     }
 }
 
@@ -1641,10 +1765,15 @@ fn projects_held_to(
                 .chain(loaded.store.windows.into_iter().flat_map(|w| w.planes)),
         );
     }
-    // A remembered project that is no longer there holds no chats to ask about.
+    // A remembered project that is no longer there holds no chats to ask about. One that may not be
+    // looked at is asked about.
+    let is_gone = |project: &std::path::Path| match std::fs::metadata(project) {
+        Ok(there) => !there.is_dir(),
+        Err(e) => e.kind() != std::io::ErrorKind::PermissionDenied,
+    };
     let mut seen = std::collections::BTreeSet::new();
     projects.retain(|project| {
-        (*project == ctx.root || project.is_dir())
+        (*project == ctx.root || !is_gone(project))
             && seen.insert(std::fs::canonicalize(project).unwrap_or_else(|_| project.clone()))
     });
     Ok(projects)

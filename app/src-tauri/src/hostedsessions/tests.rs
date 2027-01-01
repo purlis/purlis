@@ -24,6 +24,7 @@ mod draining;
 mod lost_starts;
 mod makingroom;
 mod movingcode;
+mod pooldisk;
 mod prompts;
 mod upgrading;
 

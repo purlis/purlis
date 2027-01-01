@@ -11,7 +11,8 @@
  *
  * - **Three rows**: the header (the title, and a line under it), the body, which is the only part
  *   that scrolls, and the footer with the answers, always in view. A focused control in the body
- *   is never under the footer (WCAG 2.4.11): the two never overlap.
+ *   is never under the footer (WCAG 2.4.11): the two never overlap. A body that scrolls is a stop
+ *   of the keyboard's before the answers, and one that fits is none (`ScrollBox.tsx`, #11105).
  * - **The width is the size's, never the content's**: `standard` (600 px) or `wide` (800 px,
  *   only for a list beside its details; the operator's ruling on #2918), each at most the window's width less its gutters.
  *   **A sheet** (`sheet`, #10100) is the phone's: the screen's whole width, standing on its
@@ -32,9 +33,9 @@
  *   typed name, D-1210-9).
  * - **No dialog opens another.** One opened while another is up says so (`console.error`).
  * - **It starts on the right thing**: a dialog on its first field, else the first thing it holds
- *   the keyboard can reach; an alert dialog on its safe answer, Cancel (#2980), or on the dialog
- *   itself while Cancel cannot be pressed, never on the main action. `initialFocus`
- *   names another, or the dialog itself while what it holds is still being read. Closed, the
+ *   the keyboard can reach, never what is a stop only to be scrolled; an alert dialog on its safe
+ *   answer, Cancel (#2980), or on the dialog itself while Cancel cannot be pressed, never on the
+ *   main action. `initialFocus` names another, or the dialog itself while what it holds is still being read. Closed, the
  *   keyboard goes back to what had it; `afterClose` can send it on.
  * - **DialogFrame only while its project is in front** (`projectShown.tsx`): a project kept behind
  *   another never puts a dialog over the one in front.
@@ -47,6 +48,7 @@
  */
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -79,10 +81,12 @@ import {
 } from "../button/Button";
 import { Form } from "../field/Field";
 import { submits as chordSends } from "../field/submitKey";
+import { GettingStuck, leftUnfinished, type UsageDataScreen } from "../gettingStuck";
 import { hearLayers, layersUp, useLayerUp } from "../layers";
 import { OnPage } from "../onPage";
 import { Reserved } from "./Reserved";
-import { entryOf, nextStop, stopsIn } from "./tabOrder";
+import { useScrollStop, type ScrollStop } from "./ScrollBox";
+import { entryOf, isScrollStop, nextStop, stopsIn } from "./tabOrder";
 
 /** The family's sizes: 600 and 800 px wide, and the phone's sheet, the screen's width on its
  *  bottom edge (`dialog.css`). */
@@ -168,6 +172,14 @@ interface Surface {
   returnFocus?: () => boolean;
   /** A hook for what is inside it, and for the tests that find it. Never its size or place. */
   className?: string;
+  /**
+   * **Its place on Usage data's list of screens** (#10805, `ui/gettingStuck.ts`): where a person
+   * gets stuck in it is then counted, under a yes. None tells nothing. Never for a dialog about a
+   * vault, the sandbox or a permission.
+   */
+  screen?: UsageDataScreen;
+  /** What it is for is under way and goes on without it, so closing it leaves nothing unfinished. */
+  done?: boolean;
   "aria-describedby"?: string;
   "data-testid"?: string;
 }
@@ -180,6 +192,11 @@ export interface DialogProps extends Surface {
   subtitle?: ReactNode;
   /** What the question is, said first in the body. It describes the dialog. */
   description?: ReactNode;
+  /**
+   * The ids of what in the body says what else is lost, read after what describes the dialog, so
+   * a screen reader says it as the dialog opens (WCAG 1.3.1, #11105).
+   */
+  alsoDescribedBy?: readonly (string | false)[];
   /** What the footer says before its answers: a summary of what the main action will do. */
   summary?: ReactNode;
   /** The way out, leading. `Cancel` and `onClose` unless it says otherwise; `false` for none. */
@@ -188,11 +205,12 @@ export interface DialogProps extends Surface {
   main?: DialogAction;
   /** One more answer, between the two. */
   alternative?: DialogAction;
-  /** Whether a body that scrolls is a stop of the keyboard's, named by the title, so it can scroll
-   *  it: for one with nothing in it the keyboard could reach. A `RaisedAlert`'s always is. */
-  reachableBody?: boolean;
   children?: ReactNode;
 }
+
+/** An alert dialog's props: a dialog's, with what describes it. */
+export type AlertDialogProps = DialogProps &
+  (Required<Pick<DialogProps, "description">> | Required<Pick<DialogProps, "aria-describedby">>);
 
 /** What React Aria asks before it hands the keyboard back as a modal goes: it gives up when told
  *  to (`preventDefault`). */
@@ -287,7 +305,9 @@ function DialogKeyboard({
       const body = dialog.querySelector('[data-scope="dialog"][data-part="body"]') ?? dialog;
       target =
         ([...body.querySelectorAll(FIELD)].find(reachable) as HTMLElement | undefined) ??
-        (stopsIn(dialog).map(entryOf)[0] as HTMLElement | undefined) ??
+        stopsIn(dialog)
+          .filter((stop) => !isScrollStop(stop))
+          .map(entryOf)[0] ??
         null;
     }
     // **A grant never takes the keyboard as a dialog opens** (#2980): a key pressed by habit
@@ -459,6 +479,8 @@ function DialogModal({
   initialFocus,
   afterClose,
   returnFocus,
+  screen,
+  done,
   own = false,
   modal = true,
   busy = false,
@@ -536,6 +558,7 @@ function DialogModal({
         modal={modal}
         closing={closing}
       />
+      <GettingStuck screen={screen} root={root} done={done} />
       <AnswersSize.Provider value={size === "sheet" ? "touch" : "md"}>
         {/* On no page, whichever it was opened from: the page's styles stop at the page (#10937). */}
         <OnPage.Provider value={false}>{children}</OnPage.Provider>
@@ -658,6 +681,28 @@ type Place = {
 };
 
 const FooterPlace = createContext<Place | null>(null);
+
+/** The stop that scrolls the body, and how what fills the body takes it over. */
+const BodyStop = createContext<{
+  stop: ScrollStop | undefined;
+  claim: (by: 1 | -1) => void;
+} | null>(null);
+
+/**
+ * **The stop that scrolls the dialog's body, on what calls it instead of on the body**: for text
+ * that fills the body and has the keyboard itself (`ReadingPane.tsx`), so there is one stop for it
+ * and not two. The arrows on it scroll the body it is in. Nothing while the body fits.
+ */
+export function useBodyStop(): ScrollStop | undefined {
+  const body = useContext(BodyStop);
+  const claim = body?.claim;
+  useLayoutEffect(() => {
+    if (!claim) return;
+    claim(1);
+    return () => claim(-1);
+  }, [claim]);
+  return body?.stop;
+}
 
 /** **The size of a dialog's answers**: the window's, or a finger's in a sheet (#10100). */
 const AnswersSize = createContext<ButtonSize>("md");
@@ -802,55 +847,30 @@ function useNames({
   titleId,
   subtitle,
   description,
+  alsoDescribedBy = [],
   "aria-describedby": describedBy,
-}: Pick<DialogProps, "titleId" | "subtitle" | "description" | "aria-describedby">) {
+}: Pick<
+  DialogProps,
+  "titleId" | "subtitle" | "description" | "alsoDescribedBy" | "aria-describedby"
+>) {
   const made = useId();
   const titled = titleId ?? `${made}-title`;
   const subtitled = `${made}-subtitle`;
   const described = `${made}-description`;
   const describedByAll =
-    describedBy ??
-    ([subtitle !== undefined && subtitled, description !== undefined && described]
+    [
+      ...(describedBy !== undefined
+        ? [describedBy]
+        : [subtitle !== undefined && subtitled, description !== undefined && described]),
+      ...alsoDescribedBy,
+    ]
       .filter(Boolean)
-      .join(" ") ||
-      undefined);
+      .join(" ") || undefined;
   return { titled, subtitled, described, describedByAll };
 }
 
-/**
- * **Whether `box` scrolls now**, read while `watch` holds: as it is drawn, whenever what it holds
- * changes, and whenever its size does (the window's height).
- */
-function useScrolls(box: RefObject<HTMLElement | null>, watch: boolean): boolean {
-  const [scrolls, setScrolls] = useState(false);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!watch || !element) return;
-    const read = () => setScrolls(element.scrollHeight > element.clientHeight);
-    read();
-    const held = new MutationObserver(read);
-    held.observe(element, { childList: true, subtree: true, characterData: true });
-    const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(read);
-    sized?.observe(element);
-    return () => {
-      held.disconnect();
-      sized?.disconnect();
-    };
-  }, [box, watch]);
-  return scrolls;
-}
-
 /** **The three rows**: the header, the body and the footer, with the form that is both. */
-function DialogRows({
-  props,
-  names,
-  reachableBody = false,
-}: {
-  props: DialogProps;
-  names: ReturnType<typeof useNames>;
-  /** Whether a body that scrolls is a stop of the keyboard's, so it can scroll it. */
-  reachableBody?: boolean;
-}) {
+function DialogRows({ props, names }: { props: DialogProps; names: ReturnType<typeof useNames> }) {
   const { title, subtitle, description, summary, cancel, main, alternative, children, onClose } =
     props;
   const { titled, subtitled, described } = names;
@@ -872,7 +892,10 @@ function DialogRows({
   );
   const inside = claimed > 0;
   const body = useRef<HTMLDivElement>(null);
-  const scrolls = useScrolls(body, reachableBody);
+  const stop = useScrollStop(body);
+  const [stopClaimed, setStopClaimed] = useState(0);
+  const claimStop = useCallback((by: 1 | -1) => setStopClaimed((was) => was + by), []);
+  const bodyStop = useMemo(() => ({ stop, claim: claimStop }), [stop, claimStop]);
   const submit = (event: FormEvent) => {
     // Only the dialog's own form: a submit from anything inside it is that thing's.
     if (event.target !== event.currentTarget) return;
@@ -914,7 +937,8 @@ function DialogRows({
             ref={body}
             data-scope="dialog"
             data-part="body"
-            {...(scrolls ? { tabIndex: 0, role: "group", "aria-labelledby": titled } : {})}
+            {...(stop &&
+              stopClaimed === 0 && { ...stop, role: "group", "aria-labelledby": titled })}
           >
             {description !== undefined && (
               <div
@@ -926,7 +950,7 @@ function DialogRows({
                 {description}
               </div>
             )}
-            {children}
+            <BodyStop.Provider value={bodyStop}>{children}</BodyStop.Provider>
           </div>
         </FooterPlace.Provider>
         <div data-scope="dialog" data-part="separator" aria-hidden="true" />
@@ -957,19 +981,33 @@ function DialogRows({
 
 /** What of a dialog's props is its modal's. */
 function surfaceOf(props: DialogProps): Omit<Surface, "aria-describedby" | "data-testid"> {
-  const { isOpen, onClose, size, height, initialFocus, afterClose, returnFocus, className } = props;
-  return { isOpen, onClose, size, height, initialFocus, afterClose, returnFocus, className };
+  const { isOpen, size, height, initialFocus, afterClose, returnFocus, className, screen } = props;
+  // Esc: Cancel's own press is seen as one.
+  const onClose = () => {
+    if (props.cancel !== false) leftUnfinished(screen, props.done);
+    props.onClose();
+  };
+  return {
+    isOpen,
+    onClose,
+    size,
+    height,
+    initialFocus,
+    afterClose,
+    returnFocus,
+    className,
+    screen,
+    done: props.done,
+  };
 }
 
 function DialogFrame({
   alert,
   props,
-  raised = false,
   busy = false,
 }: {
   alert: boolean;
   props: DialogProps;
-  raised?: boolean;
   busy?: boolean;
 }) {
   const names = useNames(props);
@@ -983,7 +1021,7 @@ function DialogFrame({
       testId={props["data-testid"]}
       busy={busy}
     >
-      <DialogRows props={props} names={names} reachableBody={raised || props.reachableBody} />
+      <DialogRows props={props} names={names} />
     </DialogModal>
   );
 }
@@ -1027,17 +1065,18 @@ export function Dialog(props: DialogProps) {
 
 /**
  * **An alert dialog**: a question that interrupts, usually about something that cannot be taken
- * back. It starts on its safe answer (#2980), and is announced as an interruption.
+ * back. It starts on its safe answer (#2980), and is announced as an interruption, with what
+ * describes it, which its type asks for: a screen reader says no more of it before that answer.
  */
-export function AlertDialog(props: DialogProps) {
+export function AlertDialog(props: AlertDialogProps) {
   return <DialogFrame alert props={props} />;
 }
 
 /**
- * **The frame of an alert the app raises** (`RaisedAlert.tsx`, #7728): an alert dialog whose body
- * the keyboard can reach while it scrolls, and which is `aria-busy` while an answer is in flight.
- * The family's own: a screen draws `RaisedAlert`, which holds the rest of its rules.
+ * **The frame of an alert the app raises** (`RaisedAlert.tsx`, #7728): an alert dialog which is
+ * `aria-busy` while an answer is in flight. The family's own: a screen draws `RaisedAlert`, which
+ * holds the rest of its rules.
  */
 export function RaisedAlertFrame({ busy, ...props }: DialogProps & { busy: boolean }) {
-  return <DialogFrame alert raised busy={busy} props={props} />;
+  return <DialogFrame alert busy={busy} props={props} />;
 }

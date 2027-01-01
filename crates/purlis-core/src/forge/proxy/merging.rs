@@ -22,7 +22,9 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 ///    that did, on a branch purlis cut for that chat, with lineage allowed and every dispatch
 ///    record between them read, in that order ([`crate::dispatchrecord::link_on`]): [`Self::Held`].
 ///    Then a merge by a chat above that asks to delete the head: [`Self::Refused`] (#10668);
-/// 3. every other hold: a base another chat's record holds (#10663): [`Self::Held`];
+/// 3. every other hold: a base another chat's record holds (#10663), and, of a merge by a chat above
+///    the one that pushed the head, a GitLab project that has a merge train or may have one
+///    (#10669): [`Self::Held`];
 /// 4. the vouch, last (#10660): [`Self::Refused`], but for the two that ask the person, a record of
 ///    vouches that can't be read and a head none above its chat can vouch for (#10661).
 ///
@@ -32,7 +34,8 @@ use crate::forge::requestvouch::{Unread, Vouched, WhoCan};
 ///
 /// **A merge whose line the enforcement log does not take is held after all of them** (#10657):
 /// the line is written as the merge is sent, so only one that is about to go has one. No vouch
-/// is lost by it: the person is asked about the same head.
+/// is lost by it: the person is asked about the same head. **So is an enqueue whose request can't be
+/// listed as queued** (#11202), which is done before the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Merging {
     /// The request merges and enqueues nothing, or was refused before it was read as a merge.
@@ -49,6 +52,8 @@ pub enum Merging {
         pushed_by: Option<String>,
         /// The branch it merges into, as the forge says now.
         base: String,
+        /// Whether it asks for a place in a merge queue, and not for the merge itself.
+        queues: bool,
     },
     /// The person is asked.
     Held(MergeHeldBy),
@@ -77,6 +82,11 @@ pub enum MergeHeldBy {
     NotOwned { why: Option<NotOwned>, request: u64 },
     /// The record holds `base`, the branch it merges into, from this chat (#10663).
     BaseHeld { base: String, by: BaseHeld },
+    /// A chat below this one pushed the head, and GitLab says the project `repo` has a merge train
+    /// (#10669).
+    MergeTrain { repo: String },
+    /// As [`Self::MergeTrain`], where GitLab did not say whether there is one, or did not answer.
+    TrainUnread { repo: String },
     /// The record of vouches is there and can't be read, so whether one stands can't be told.
     VouchesUnread(Unread),
     /// The chat pushed the head of `request` and the person started the chat, so no chat above it
@@ -88,6 +98,9 @@ pub enum MergeHeldBy {
     LogUnwritten { log: String },
     /// This machine's Inbox can't keep the merge's Update (#10662).
     UpdateUnkept,
+    /// It asks for a place in a merge queue, and purlis could not first list the request as in one,
+    /// in the file `list` where there is one to name (#11202).
+    QueueListUnkept { list: Option<String> },
 }
 
 // The number the sentence of `LogFull` says.
@@ -107,19 +120,6 @@ impl MergeHeldBy {
                 ..
             }
         )
-    }
-
-    /// This hold, of a merge that would be refused for another reason too where `wanting`: no key
-    /// alone is what it wants then.
-    pub(super) fn with_more_wanting(mut self, wanting: bool) -> Self {
-        if let Self::NotOwned {
-            why: Some(NotOwned::MoreThanOneStep { the_key_alone, .. }),
-            ..
-        } = &mut self
-        {
-            *the_key_alone &= !wanting;
-        }
-        self
     }
 
     /// The sentence the 403 ends with, and the person's row begins with, but for
@@ -159,6 +159,11 @@ impl MergeHeldBy {
                     ),
                 }
             }
+            Self::MergeTrain { repo } => format!("{} runs merge trains", inert(repo)),
+            Self::TrainUnread { repo } => format!(
+                "GitLab did not say whether {} has a merge train",
+                inert(repo)
+            ),
             Self::VouchesUnread(Unread { path, line }) => format!(
                 "purlis can't read {}{}. Merges that need a vouch are held",
                 inert(&path.display().to_string()),
@@ -180,6 +185,13 @@ impl MergeHeldBy {
             Self::UpdateUnkept => "purlis can't write this machine's Inbox updates, so it carries \
                                    no merge without the person"
                 .to_owned(),
+            Self::QueueListUnkept { list } => format!(
+                "purlis can't write its list of requests in a merge queue{}, so it queues no \
+                 request without the person",
+                list.as_deref()
+                    .map(|list| format!(" (`{list}`)"))
+                    .unwrap_or_default()
+            ),
         };
         format!("Held whatever `guards.merge` says: {why}.")
     }

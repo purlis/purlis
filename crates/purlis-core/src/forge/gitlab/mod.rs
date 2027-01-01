@@ -2195,11 +2195,9 @@ impl GitLab {
     /// only, and only in the Enterprise Edition). Any other instance stays unknown: gitlab.com's
     /// Free tier says it is the Enterprise Edition, and its requests are landed by a person.
     fn train_of(&self, caller: &Caller, settings: &Value) -> Option<bool> {
-        merge_train(settings).or_else(|| {
-            let community = self
-                .instance(caller)
-                .is_ok_and(|instance| instance.enterprise == Some(false));
-            community.then_some(false)
+        train_in(settings, None).or_else(|| {
+            let instance = self.0.probe(caller, "metadata").ok()?;
+            train_in(settings, Some(&instance))
         })
     }
 
@@ -2333,6 +2331,19 @@ fn merge_train(settings: &Value) -> Option<bool> {
     settings["merge_trains_enabled"].as_bool()
 }
 
+/// **Whether a GitLab repo lands through a merge train, by all GitLab said**: its project answer
+/// `settings` ([`merge_train`]), or, where that leaves the field out, `false` where `instance`, the
+/// answer to `GET metadata`, says it is the Community Edition, which has no merge trains. `None`,
+/// a train that may be there, for any other instance and for one that did not answer.
+pub(super) fn train_in(settings: &Value, instance: Option<&Value>) -> Option<bool> {
+    merge_train(settings).or_else(|| {
+        let community = instance
+            .and_then(Instance::of)
+            .is_some_and(|instance| instance.enterprise == Some(false));
+        community.then_some(false)
+    })
+}
+
 /// What `doing` says when the repo does not say whether it has a merge train ([`merge_train`]).
 fn train_unknown(doing: &str) -> String {
     format!(
@@ -2362,3 +2373,7 @@ mod protects_tests;
 #[cfg(test)]
 #[path = "tests/status_tests.rs"]
 mod status_tests;
+
+#[cfg(test)]
+#[path = "tests/train_tests.rs"]
+mod train_tests;

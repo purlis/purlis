@@ -187,7 +187,7 @@ const REMOVING: &str = ".removing-";
 pub fn sweep_homes(data_home: &Path, now: SystemTime) -> Vec<std::path::PathBuf> {
     let mut removed = Vec::new();
     for kind in PROJECT_HOMES {
-        finish_removals(&data_home.join(kind));
+        finish_removals(&data_home.join(kind), &|| false);
     }
     let caches = data_home.join(PROJECT_HOMES[0]);
     if !is_plain_dir(data_home) || !is_plain_dir(&caches) {
@@ -198,10 +198,7 @@ pub fn sweep_homes(data_home: &Path, now: SystemTime) -> Vec<std::path::PathBuf>
     };
     for entry in entries.flatten() {
         let key = entry.file_name().to_string_lossy().into_owned();
-        if !is_project_key(&key) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            continue;
-        }
-        let Some(project) = project_of(&entry.path(), &key) else {
+        let Some((_, project)) = home_of_a_project(&entry) else {
             continue;
         };
         if !gone(&project) {
@@ -225,6 +222,20 @@ pub fn sweep_homes(data_home: &Path, now: SystemTime) -> Vec<std::path::PathBuf>
         }
     }
     removed
+}
+
+/// The cache home that is `entry` of the folder they are in, and the project its note says it is;
+/// `None` for anything else, a link among them.
+pub(crate) fn home_of_a_project(
+    entry: &std::fs::DirEntry,
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let key = entry.file_name().to_string_lossy().into_owned();
+    if !is_project_key(&key) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        return None;
+    }
+    let home = entry.path();
+    let project = project_of(&home, &key)?;
+    Some((home, project))
 }
 
 /// Whether `name` is a name [`crate::sandbox::Homes::project_key`] gives: 32 lowercase hex
@@ -301,19 +312,39 @@ fn used_since(home: &Path, now: SystemTime) -> bool {
 
 /// Renames `home` aside ([`REMOVING`]), then removes it whole, never through a link.
 fn remove_home(home: &Path) -> bool {
-    let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
+    let Ok(aside) = set_aside(home) else {
         return false;
     };
-    let aside = parent.join(format!("{REMOVING}{}", name.to_string_lossy()));
-    if std::fs::rename(home, &aside).is_err() {
-        return false;
-    }
-    let _ = std::fs::remove_dir_all(&aside);
+    remove_aside(&aside, &|| false);
     true
 }
 
-/// Removes what a sweep cut short renamed aside in `homes` ([`REMOVING`]).
-fn finish_removals(homes: &Path) {
+/// **`home` renamed aside** ([`REMOVING`]), in one step, and where it is now: from then on it is no
+/// project's home, whole or in part.
+pub(crate) fn set_aside(home: &Path) -> std::io::Result<std::path::PathBuf> {
+    let (Some(parent), Some(name)) = (home.parent(), home.file_name()) else {
+        return Err(std::io::Error::other("it has no folder"));
+    };
+    let aside = parent.join(format!("{REMOVING}{}", name.to_string_lossy()));
+    std::fs::rename(home, &aside)?;
+    Ok(aside)
+}
+
+/// Removes a home set aside, a folder a tool left read only among what goes. What stays is tried
+/// again by the next [`finish_removals`].
+fn remove_aside(aside: &Path, stopped: &dyn Fn() -> bool) {
+    #[cfg(unix)]
+    if let Err((_, why)) = crate::sweep::caches::deleted(aside, stopped) {
+        tracing::warn!("purlis: a home set aside is not all deleted yet: {why}");
+    }
+    #[cfg(not(unix))]
+    if !stopped() {
+        let _ = std::fs::remove_dir_all(aside);
+    }
+}
+
+/// Removes what a sweep cut short renamed aside in `homes` ([`REMOVING`]), until `stopped`.
+pub(crate) fn finish_removals(homes: &Path, stopped: &dyn Fn() -> bool) {
     if !is_plain_dir(homes) {
         return;
     }
@@ -324,7 +355,7 @@ fn finish_removals(homes: &Path) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let left = name.strip_prefix(REMOVING).is_some_and(is_project_key);
         if left && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            let _ = std::fs::remove_dir_all(entry.path());
+            remove_aside(&entry.path(), stopped);
         }
     }
 }

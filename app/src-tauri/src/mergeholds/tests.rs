@@ -13,7 +13,7 @@ use purlis_core::askoutcome::{About, Answer as Told, Outcome};
 use purlis_core::eventlog::stops::Stop;
 use purlis_core::forge::checks::{Checks, Ci};
 use purlis_core::forge::pr::{Changes, HeadAt, Landing, Repo as OnForge};
-use purlis_core::forge::proxy::MergeWaits;
+use purlis_core::forge::proxy::{HeadWaits, MergeWaits};
 use purlis_core::forge::transport::{Call, NoAnswer, Reply, Transport};
 use purlis_core::hookwire::{Answer, MergeAsk};
 use purlis_core::mergehold::{self, HeadSha, MergeKey, Request, Reread, Seen, TheLock};
@@ -2400,6 +2400,82 @@ fn a_lock_slower_than_every_watch_still_has_merge_offered_once_the_required_chec
     assert!(reached > 0, "the press acts: {pressed:?}");
 }
 
+/// #11125: under a lock slower than the press's own waits too, the offer says the press may not go
+/// through, and the press that did nothing says why and that the yes stands. It never acts without
+/// the lock's read, by itself or not, and once a read is in time, one press acts.
+#[test]
+fn a_press_under_a_lock_slower_than_every_wait_says_why_and_acts_once_a_read_is_in_time() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::Required;
+    let project = Fake::new();
+    let mut read = at(HEAD);
+    read.facts.required = Required::Named(Vec::new());
+    *project.read.lock().unwrap() = Ok(read);
+    let slower = Some((Late::Lock, std::time::Duration::from_secs(31)));
+    *project.slow.lock().unwrap() = slower;
+    let within = mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN;
+    let answered = answer_within(&project, &project.ask(12), within, None);
+    assert!(matches!(answered, Answer::MergeHeld { .. }));
+    assert!(!row(&project).lock_late, "no press is offered yet");
+    assert!(super::watched_once(&project));
+    assert!(row(&project).lock_late, "offered, and the lock is late");
+
+    asked_once_more(&project);
+    let (pressed, reached) = pressed_as_shown(&project);
+    let said = pressed.expect_err("a lock not read is never taken as read");
+    assert!(said.contains("Your answer still stands"), "{said}");
+    assert_eq!(reached, 0, "the forge was asked for no merge");
+    assert!(!row(&project).lock_late, "no press is offered");
+
+    assert!(super::watched_once(&project));
+    assert!(row(&project).lock_late, "offered again, and as late");
+    assert!(project.holds.every()[0].asked, "the yes stands");
+
+    *project.slow.lock().unwrap() = None;
+    let (pressed, reached) = pressed_as_shown(&project);
+    assert!(reached > 0, "one press acts: {pressed:?}");
+}
+
+/// #11165: the row says purlis could not tell whether the base is protected, and at the press the
+/// forge fails the lock's read in time while it gives the required checks, which passed. The press
+/// asks the forge for no merge and says what the forge said; the ask stays as it was, the yes with
+/// it, and once the lock is read, one press acts.
+#[test]
+fn a_press_whose_lock_read_failed_in_time_merges_nothing_whatever_the_required_checks_say() {
+    purlis_core::unsteered!();
+    use purlis_core::forge::checks::Required;
+    let project = Fake::new();
+    let mut failed = at(HEAD);
+    failed.facts.required = Required::Named(Vec::new());
+    failed.facts.ruleset = mergehold::Ruleset::NotYet("HTTP 502".to_owned());
+    failed.facts.gaps = String::new();
+    *project.read.lock().unwrap() = Ok(failed);
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    asked_once_more(&project);
+    let before = project.holds.every().remove(0);
+    assert_eq!(before.held_back(), None, "Merge is offered");
+
+    let (pressed, reached) = pressed_seeing(&project, Seen::Unknown, &before.digest());
+
+    assert_eq!(reached, 0, "the forge was asked for no merge: {pressed:?}");
+    let said = pressed.expect_err("a lock not read is never taken as read");
+    assert!(said.contains("HTTP 502"), "{said}");
+    assert!(said.contains("Your answer still stands"), "{said}");
+    let after = project.holds.every().remove(0);
+    assert_eq!(
+        after.facts.ruleset, before.facts.ruleset,
+        "the row is as it was"
+    );
+    assert!(after.asked, "the yes stands");
+
+    *project.read.lock().unwrap() = Ok(at(HEAD));
+    let (pressed, reached) = pressed_seeing(&project, Seen::Unknown, &before.digest());
+    assert!(reached > 0, "one press acts: {pressed:?}");
+}
+
 /// The forge `o/r` is on.
 fn github() -> OnForge {
     use purlis_core::forge::{Forge, Kind};
@@ -2576,6 +2652,230 @@ fn a_queued_request_is_kept_for_the_next_time_its_project_opens() {
     assert_eq!(closed(), None);
     project.holds = opened();
     assert_eq!(waits(&project), None);
+}
+
+/// What waits on `oid` of `o/r` in `project`, as the forge route asks it before a push from it.
+fn head_waits(project: &Fake, oid: &str) -> Option<HeadWaits> {
+    super::head_waits_in(project, "github.com", 443, "O/R", oid)
+}
+
+/// R-053, Q-m14: a push from a queued head waits until the watch next reads that the forge took the
+/// request out of its queue: one read, where the forge said it was queued since it was found. Its
+/// retarget waits for the second, as it did.
+#[test]
+fn a_queued_head_is_pushed_from_once_the_watch_reads_it_out_of_the_queue() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    assert_eq!(head_waits(&project, MOVED), None);
+
+    *project.landing.lock().unwrap() = Some(Landing::Queued);
+    assert!(super::watched_once(&project));
+    *project.landing.lock().unwrap() = Some(Landing::Open);
+    assert_eq!(
+        head_waits(&project, HEAD),
+        Some(HeadWaits::Queued),
+        "the forge let it go, and the watch has not looked"
+    );
+    assert!(super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), None);
+    assert_eq!(waits(&project), Some(MergeWaits::Queued));
+
+    // Queued again: the forge has not said so since, so one read of it open may be a stale one.
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    assert!(super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    assert!(!super::watched_once(&project));
+    assert_eq!(head_waits(&project, HEAD), None);
+}
+
+/// #11202: a push from the head the person's press is at the forge for waits for the press, as the
+/// request's retarget does. One past an ask that only waits is carried: it moves the ask, or puts it
+/// away (ADR 0128, amended 2026-12-05).
+#[test]
+fn a_head_is_not_pushed_from_during_a_press_and_is_while_its_ask_only_waits() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    let (key, on) = (request_at(HEAD), github());
+    project
+        .holds
+        .raised_for_a_test(4, key.clone(), facts(), on.clone());
+    assert_eq!(waits(&project), Some(MergeWaits::Asked));
+    assert_eq!(head_waits(&project, HEAD), None, "it only waits");
+
+    let press = super::Pressing::of(&project.holds, &key, &on);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Pressed));
+    assert_eq!(head_waits(&project, MOVED), None);
+    project.holds.queue(&key, &on, None);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    drop(press);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+}
+
+/// A chat's enqueue of request 12 at `head`, pushed by another.
+fn an_enqueue(head: &str) -> purlis_core::enforcement::CarriedMerge<'_> {
+    purlis_core::enforcement::CarriedMerge {
+        repo: "github.com/o/r",
+        request: 12,
+        head,
+        pushed_by: Some(TASK),
+        base: "main",
+        ..Default::default()
+    }
+}
+
+const STEWARD: &str = "01JFB7AAAAAAAAAAAAAAAAAAAA";
+const TASK: &str = "01JFB8BBBBBBBBBBBBBBBBBBBB";
+
+/// #11202: a carried enqueue's request is listed before it is sent, on the disk too, with its chats,
+/// and the watch lets go of none on its way, whatever the forge says of it meanwhile. One the forge
+/// refused is listed no more, and one it queued or did not answer is, until a round reads it gone.
+#[test]
+fn an_enqueue_on_its_way_is_listed_until_the_forge_answers() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    let root = project.root.clone();
+    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    let (on, merge) = (github(), an_enqueue(HEAD));
+    let holds = &project.holds;
+    let on_disk = || store.read(&root).expect("it reads");
+
+    assert!(holds.will_queue(&on, STEWARD, &merge));
+    assert_eq!(on_disk()[0].carried, [STEWARD, TASK]);
+    for landing in [Landing::Open, Landing::Open, Landing::Merged] {
+        *project.landing.lock().unwrap() = Some(landing);
+        assert!(super::watched_once(&project));
+        assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    }
+    holds.queue_answered(&on, &merge);
+    assert_eq!(head_waits(&project, HEAD), None, "refused");
+    assert_eq!(on_disk(), []);
+
+    *project.landing.lock().unwrap() = Some(Landing::Open);
+    assert!(holds.will_queue(&on, STEWARD, &merge));
+    assert!(holds.queue_carried(&on, STEWARD, &merge));
+    holds.queue_answered(&on, &merge);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    assert!(super::watched_once(&project), "one read may be a stale one");
+    assert!(!super::watched_once(&project));
+    assert_eq!(on_disk(), []);
+}
+
+/// #11202: an enqueue refused at a head that is listed for another reason leaves it listed: found
+/// queued before, or another enqueue of it still on its way.
+#[test]
+fn a_refused_enqueue_leaves_what_else_is_listed_at_its_head() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    project.holds = MergeHolds::kept(Some(store), &project.root);
+    let (on, merge) = (github(), an_enqueue(HEAD));
+    let holds = &project.holds;
+
+    assert!(holds.will_queue(&on, STEWARD, &merge));
+    assert!(holds.will_queue(&on, TASK, &merge));
+    holds.queue_answered(&on, &merge);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    // The person's press finds the request at another head: the one on its way stays listed.
+    holds.queue(&request_at(MOVED), &on, None);
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+    holds.queue_answered(&on, &merge);
+    assert_eq!(head_waits(&project, HEAD), None);
+
+    let moved = an_enqueue(MOVED);
+    assert!(holds.will_queue(&on, STEWARD, &moved));
+    holds.queue_answered(&on, &moved);
+    assert_eq!(head_waits(&project, MOVED), Some(HeadWaits::Queued));
+}
+
+/// #11202: a request is not listed where the list can't be written, does not read, or is kept nowhere,
+/// and what was listed stays as it was.
+#[test]
+fn an_enqueue_is_not_listed_where_the_list_cannot_be_kept() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let mut project = Fake::new();
+    let root = project.root.clone();
+    let (on, merge) = (github(), an_enqueue(HEAD));
+    assert!(!project.holds.will_queue(&on, STEWARD, &merge), "nowhere");
+
+    let blocked = dir.path().join("blocked");
+    std::fs::write(&blocked, "").expect("a file where the folder would be");
+    let unread = purlis_core::mergequeued::Store::at(dir.path().join("unread"));
+    let file = unread.file(&root);
+    std::fs::create_dir_all(file.parent().expect("its folder")).expect("its folder");
+    std::fs::write(&file, "not a list").expect("written");
+    for store in [purlis_core::mergequeued::Store::at(&blocked), unread] {
+        project.holds = MergeHolds::kept(Some(store), &root);
+        assert!(!project.holds.will_queue(&on, STEWARD, &merge));
+        assert!(!project.holds.watched());
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a list");
+}
+
+/// R-053: where the forge has not said for a while, the person can let it go, and the window is told
+/// again.
+#[test]
+fn a_head_the_forge_does_not_say_of_waits_for_the_person_to_let_it_go() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    *project.landing.lock().unwrap() = None;
+    for _ in 0..super::UNREAD_ROUNDS {
+        assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::Queued));
+        assert!(super::watched_once(&project));
+    }
+    let told = project.unread.lock().unwrap().len();
+    assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::QueueUnread));
+    assert_eq!(project.unread.lock().unwrap().len(), told + 1);
+
+    super::stopped_waiting(&project, "github.com", "o/r", 12);
+    assert_eq!(head_waits(&project, HEAD), None);
+}
+
+/// R-055: a list that does not read is said so, open or closed, and is never written over. Repaired
+/// or taken away, it counts at once, with what was found meanwhile.
+#[test]
+fn a_list_that_does_not_read_is_left_for_the_person_and_read_again() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a folder");
+    let store = purlis_core::mergequeued::Store::at(dir.path().join("queued"));
+    let mut project = Fake::new();
+    let root = project.root.clone();
+    project.holds = MergeHolds::kept(Some(store.clone()), &root);
+    project.holds.queue(&request_at(HEAD), &github(), None);
+    let file = store.file(&root);
+    assert_eq!(project.holds.list(), Some(file.clone()));
+    let good = std::fs::read_to_string(&file).expect("the list");
+    let closed = |oid| super::kept_head(&store, &root, "github.com", 443, "o/r", oid);
+    assert_eq!(closed(HEAD), Some(HeadWaits::Queued));
+    assert_eq!(closed(MOVED), None);
+
+    for repaired in [true, false] {
+        std::fs::write(&file, "not a list").expect("written");
+        assert_eq!(closed(HEAD), Some(HeadWaits::ListUnread));
+        project.holds = MergeHolds::kept(Some(store.clone()), &root);
+        assert_eq!(head_waits(&project, HEAD), Some(HeadWaits::ListUnread));
+
+        project.holds.queue(&request_at(MOVED), &github(), None);
+        assert_eq!(head_waits(&project, MOVED), Some(HeadWaits::Queued));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not a list");
+
+        if repaired {
+            std::fs::write(&file, &good).expect("repaired");
+        } else {
+            std::fs::remove_file(&file).expect("taken away");
+        }
+        let was = repaired.then_some(HeadWaits::Queued);
+        assert_eq!(head_waits(&project, HEAD), was);
+        assert_eq!(head_waits(&project, &"e".repeat(40)), None);
+        assert_eq!(closed(HEAD), was);
+        assert_eq!(closed(MOVED), Some(HeadWaits::Queued));
+    }
 }
 
 /// #9491, 4: the request is kept as queued before its ask goes, on a press and on the watch, so
@@ -3883,6 +4183,15 @@ fn pressed_as_shown(project: &Fake) -> (Result<Option<super::Surprise>, String>,
 
 /// [`pressed_as_shown`], of a row that showed `digest`.
 fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise>, String>, usize) {
+    pressed_seeing(project, Seen::Protects, digest)
+}
+
+/// [`pressed_shown`], of a row that said `seen` of the ruleset.
+fn pressed_seeing(
+    project: &Fake,
+    seen: Seen,
+    digest: &str,
+) -> (Result<Option<super::Surprise>, String>, usize) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let backend_of = |on: &OnForge| {
         on.forge.backend_over(std::sync::Arc::new(Sent {
@@ -3890,16 +4199,7 @@ fn pressed_shown(project: &Fake, digest: &str) -> (Result<Option<super::Surprise
             calls: calls.clone(),
         }))
     };
-    let pressed = super::pressed_in(
-        project,
-        4,
-        "o/r",
-        12,
-        HEAD,
-        Seen::Protects,
-        digest,
-        &backend_of,
-    );
+    let pressed = super::pressed_in(project, 4, "o/r", 12, HEAD, seen, digest, &backend_of);
     (pressed, calls.load(std::sync::atomic::Ordering::SeqCst))
 }
 

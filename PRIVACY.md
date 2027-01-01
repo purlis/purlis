@@ -29,18 +29,23 @@ To be completed: how to reach the company.
 
 ## What Usage data is
 
-Usage data answers three questions: whether new people reach a first working chat, whether they
-come back in later weeks, and which main features are used.
+Usage data answers four questions: whether new people reach a first working chat, whether they
+come back in later weeks, which main features are used, and where people get stuck in purlis's own
+screens.
 
 At most once a day, purlis sends:
 
 - a few first times, each told once: your first project opened, first chat started, first chat
   answered, first task dispatched and phone paired
-- where you got stuck in setup or on its screens, with a reason from a fixed list
+- a step of setup that could not be done, with a reason from a fixed list
 - one summary for each day you did something in purlis: which agents were used and, for each main
   feature, whether there were 0, 1, 2–5, or 6 or more, such as chats, tasks or browsers. It counts
   what your agents did that day too. A day when only agents worked, or purlis was just left open,
   has none
+- in that summary, where you got stuck: that you left something unfinished, pressed the same button
+  again and again, or were refused, and whether that was 1, 2–5, or 6 or more times. It covers setup,
+  starting a chat, dispatching a task, pairing a phone, reviewing changes and Settings, and no screen
+  about vaults, the sandbox or permissions. It never says what you typed or which button it was
 
 Each one also carries a random ID for this device, a random number that tells a repeated send from
 a new one, the day but never the time, your purlis version and channel, your operating system and

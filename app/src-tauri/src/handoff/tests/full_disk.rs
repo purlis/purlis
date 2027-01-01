@@ -14,7 +14,28 @@ const GB: u64 = 1_000_000_000;
 
 /// One look, with every disk of 1 TB having `gb` free.
 fn look(held: &Held, gb: u64) {
-    crate::taskdisk::look_with(held, &|_: &Path| Ok((gb * GB, 1_000 * GB)));
+    crate::taskdisk::look_with(
+        held,
+        &|_: &Path| Ok((gb * GB, 1_000 * GB)),
+        &|pool: &str| panic!("no task runs on {pool}"),
+    );
+}
+
+/// One look, this machine's disk having plenty free and every pool's `gb` of 1 TB, or `None` where
+/// its runner does not say. Answers how often a pool was asked.
+fn look_on_pools(held: &Held, gb: Option<u64>) -> usize {
+    let asked = std::cell::Cell::new(0);
+    crate::taskdisk::look_with(
+        held,
+        &|_: &Path| Ok((900 * GB, 1_000 * GB)),
+        &|pool: &str| {
+            assert_eq!(pool, "builds");
+            asked.set(asked.get() + 1);
+            gb.map(|gb| (gb * GB, 1_000 * GB))
+                .ok_or_else(|| std::io::Error::other("no link"))
+        },
+    );
+    asked.get()
 }
 
 /// What purlis told chat `chat` of its tasks' disks, oldest first.
@@ -130,14 +151,47 @@ fn nothing_is_told_of_a_chat_that_is_no_task() {
     assert_eq!(disk_words(&held, task), Vec::<String>::new());
 }
 
+/// **A task on a pool whose disk is full** (#10756): its runner's host says so, so the chat that
+/// asked is told once, though the task's own chat can start no command to say it.
 #[test]
-fn a_task_on_a_pool_is_left_to_its_runner_to_tell_of() {
+fn a_task_on_a_full_pool_is_told_of_once_though_its_chat_can_start_no_command() {
     let (_plane, host, _planes, _id, held, steward, task) = a_steward_and_its_task();
     works(&held, task);
     host.runs_on_pool(task, "builds");
-    look(&held, 1);
+    assert_eq!(look_on_pools(&held, Some(100)), 1);
     assert_eq!(disk_words(&held, steward), Vec::<String>::new());
+
+    look_on_pools(&held, Some(1));
+    let told = disk_words(&held, steward);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("is almost full: 1 GB free"), "{told:?}");
+    assert!(shown(&held, task).is_some());
+    look_on_pools(&held, Some(0));
+    assert_eq!(disk_words(&held, steward), told);
+}
+
+#[test]
+fn a_pools_runner_that_does_not_say_is_no_recovery() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    works(&held, task);
+    host.runs_on_pool(task, "builds");
+    look_on_pools(&held, Some(1));
+    look_on_pools(&held, None);
+    assert!(shown(&held, task).is_some());
+    look_on_pools(&held, Some(100));
     assert_eq!(shown(&held, task), None);
+}
+
+#[test]
+fn a_pool_is_asked_once_a_look_whatever_number_of_tasks_run_on_it() {
+    let (_plane, host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    let other = a_task_of(&held, &id, steward, "check staging");
+    for task in [task, other] {
+        works(&held, task);
+        host.runs_on_pool(task, "builds");
+    }
+    assert_eq!(look_on_pools(&held, Some(1)), 1);
+    assert_eq!(disk_words(&held, steward).len(), 2);
 }
 
 #[test]

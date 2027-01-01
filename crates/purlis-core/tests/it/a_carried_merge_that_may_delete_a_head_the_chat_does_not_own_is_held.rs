@@ -18,8 +18,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use purlis_core::dispatchrecord::{Link, TaskOn};
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::{AtMerge, NotOwned, OwnedTip, PushedBelow, Standing};
+use purlis_core::forge::createdbranches::{
+    self, AtMerge, CreatedBranch, NotOwned, OwnedTip, PushedBelow, Standing, Via,
+};
 use purlis_core::forge::mergestance::{MergeStance, PolicyMergeStance};
 use purlis_core::forge::proxy::{
     AllowedRepo, ChatId, ChatPolicy, Decision, ForgeRepoId, HeldSink, Kind, MergeHeldBy, Merging,
@@ -32,6 +35,7 @@ use crate::support::forge_proxy::{
 };
 
 const ID: u64 = 4242;
+const PROJECT: &str = "01J0000000000000000000000A";
 const TIP: &str = "1111111111111111111111111111111111111111";
 /// A whole commit id other than [`TIP`]: a pin to a head the forge does not say now.
 const OTHER: &str = "abc1234def5678abc1234def5678abc1234def56";
@@ -430,6 +434,7 @@ fn the_decision_on_a_merge_says_what_it_came_to() {
             voucher: VOUCHER.to_owned(),
             pushed_by: None,
             base: "main".to_owned(),
+            queues: false,
         }
     );
     // The same merge, with nothing that says a vouch counts: refused, and never carried.
@@ -513,6 +518,7 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
                 voucher: VOUCHER.to_owned(),
                 pushed_by: None,
                 base: "main".to_owned(),
+                queues: shape.what == "github enqueuePullRequest",
             }],
             "{}",
             shape.what
@@ -933,18 +939,31 @@ fn a_chat_above_merges_where_the_request_and_not_the_merge_deletes_the_branch() 
     }
 }
 
-/// #10668: a merge only the key holds is said to want nothing else, which one that also asks for
-/// the delete does.
+/// R-241: a merge only the key holds is said to want nothing else. One on GitLab is not, as whether
+/// its project has a merge train is not read of a merge that is held anyway (#11202).
 #[test]
-fn a_merge_that_asks_for_a_delete_is_not_held_by_the_key_alone() {
+fn a_merge_only_the_key_holds_is_said_so_on_github_alone() {
     purlis_core::unsteered!();
-    let alone = |rest: &str| {
+    for (what, repo, target, alone) in [
+        (
+            "github",
+            AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main"),
+            "/repos/acme/app/pulls/7/merge",
+            true,
+        ),
+        (
+            "gitlab",
+            AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main"),
+            "/api/v4/projects/group%2Fproj/merge_requests/7/merge",
+            false,
+        ),
+    ] {
         let objects = ObjectsWithHeads::default()
+            .pull_at("acme/app", "PR_7", 7, "acme/app", "theirs", TIP)
+            .deleting("acme/app", "PR_7", 7, false)
             .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP)
             .deleting("group/proj", "MR_7", 7, false);
-        let repo = AllowedRepo::new(Kind::GitLab, "gitlab.com", 443, "group/proj", "main")
-            .unwrap()
-            .with_forge_id(ForgeRepoId::for_a_test(42));
+        let repo = repo.unwrap().with_forge_id(ForgeRepoId::for_a_test(42));
         let two_steps = Standing::Not(Some(NotOwned::MoreThanOneStep {
             owner: None,
             the_key_alone: true,
@@ -952,24 +971,21 @@ fn a_merge_that_asks_for_a_delete_is_not_held_by_the_key_alone() {
         let policy = ChatPolicy::new(vec![repo]).with_standing(Arc::new(move |_| {
             AtMerge::vouched_by(two_steps.clone(), VOUCHER)
         }));
+        let host = if what == "github" {
+            "api.github.com"
+        } else {
+            "gitlab.com"
+        };
         let (_, merging) = policy.decide_merging(
-            &RequestHead::new(
-                "PUT",
-                "gitlab.com",
-                443,
-                "/api/v4/projects/group%2Fproj/merge_requests/7/merge",
-            )
-            .with_content_type(Some("application/json")),
-            format!(r#"{{"sha":"{TIP}"{rest}}}"#).as_bytes(),
+            &RequestHead::new("PUT", host, 443, target).with_content_type(Some("application/json")),
+            format!(r#"{{"sha":"{TIP}"}}"#).as_bytes(),
             &objects,
         );
-        match merging {
-            Merging::Held(why) => why.is_the_key_alone(),
-            other => panic!("{other:?}"),
-        }
-    };
-    assert!(alone(""));
-    assert!(!alone(r#","should_remove_source_branch":true"#));
+        assert!(
+            matches!(&merging, Merging::Held(why) if why.is_the_key_alone() == alone),
+            "{what}: {merging:?}"
+        );
+    }
 }
 
 /// #10668 (R-190): an edit that sets the source branch's delete on a request whose head a task below
@@ -1005,4 +1021,167 @@ fn a_chat_above_does_not_edit_its_tasks_request_to_delete_the_branch() {
         );
     }
     assert_eq!(*asked.lock().unwrap(), 0);
+}
+
+/// #10670 (R-190): the same of a task that has ended, whose branch the chat above may push. Its own
+/// request it may still set to delete the branch, opening it or editing it.
+#[test]
+fn a_chat_above_does_not_set_an_ended_tasks_branch_to_be_deleted() {
+    purlis_core::unsteered!();
+    for (by, may) in [(Pushed::EndedBelow, false), (Pushed::Itself, true)] {
+        let at = vouched_head(by, Some("the builder"));
+        let objects = ObjectsWithHeads::default()
+            .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP)
+            .branch_at("group/proj", "theirs", TIP);
+        // What a push reads of either: the branch is the chat's to move from this tip.
+        let tips: TipSource = Arc::new(|_, _, branch| {
+            (branch == "theirs").then(|| OwnedTip {
+                tip: TIP.to_owned(),
+                fast_forward_only: false,
+            })
+        });
+        let s = Scene::with_github_ids(objects, &[], false, &[], move |proxy| {
+            proxy
+                .with_tips(tips)
+                .with_standing(Arc::new(move |_| at.clone()))
+        });
+        let opens = "/api/v4/projects/42/merge_requests";
+        let opened = r#""title":"t","source_branch":"theirs","target_branch":"main""#;
+        for (what, method, target, body) in [
+            (
+                "edit",
+                "PUT",
+                "/api/v4/projects/42/merge_requests/7",
+                r#"{"remove_source_branch":true}"#.to_owned(),
+            ),
+            (
+                "open",
+                "POST",
+                opens,
+                format!(r#"{{{opened},"remove_source_branch":true}}"#),
+            ),
+        ] {
+            let out = s.send(method, "gitlab.com", target, body.as_bytes());
+            if may {
+                assert!(matches!(out, Outcome::Forward(_)), "{by:?} {what}: {out:?}");
+            } else {
+                assert!(
+                    matches!(out, Outcome::Refused(Refusal::UnownedPullHead)),
+                    "{by:?} {what}: {out:?}"
+                );
+            }
+        }
+        // To open it with the branch kept is its to do either way.
+        let kept = format!("{{{opened}}}");
+        let out = s.send("POST", "gitlab.com", opens, kept.as_bytes());
+        assert!(matches!(out, Outcome::Forward(_)), "{by:?}: {out:?}");
+    }
+}
+
+/// #11202: a chat above whose push record gives it an ended task's branch, but whose standing to that
+/// head is not known, does not set the branch to be deleted: the record holds a line that does not
+/// read, or a dispatch on the way to the task does not. Its own branch it may, while its record reads.
+#[test]
+fn a_head_the_record_cannot_place_is_not_set_to_be_deleted() {
+    purlis_core::unsteered!();
+    let ended = Link::Task(TaskOn::Ended);
+    let unread = Link::Unread { name: None };
+    for (what, pusher, link, damaged, may) in [
+        ("its own", "above", ended.clone(), false, true),
+        (
+            "its own, a line unread",
+            "above",
+            ended.clone(),
+            true,
+            false,
+        ),
+        ("its ended task's", "task", ended.clone(), false, false),
+        ("a line unread", "task", ended, true, false),
+        ("a dispatch unread", "task", unread, false, false),
+    ] {
+        let config = tempfile::tempdir().expect("a config folder");
+        let root = config.path().to_owned();
+        let made = CreatedBranch {
+            host: "gitlab.com".to_owned(),
+            repo: "group/proj".to_owned(),
+            repo_id: Some(42),
+            branch: "theirs".to_owned(),
+            tip: TIP.to_owned(),
+            fast_forward_only: false,
+        };
+        createdbranches::record_via(&root, PROJECT, pusher, &[made], Some(Via::Route))
+            .expect("recorded");
+        if damaged {
+            let mut record = std::fs::OpenOptions::new()
+                .append(true)
+                .open(createdbranches::file_in(&root))
+                .expect("the record");
+            std::io::Write::write_all(&mut record, b"{\"host\n").expect("a line cut short");
+        }
+        let (tips, stands) = (root.clone(), root);
+        let s = Scene::with_github_ids(
+            ObjectsWithHeads::default()
+                .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP)
+                .branch_at("group/proj", "theirs", TIP),
+            &[],
+            false,
+            &[],
+            move |proxy| {
+                proxy
+                    .with_tips(Arc::new(move |host, id, branch| {
+                        createdbranches::owned_tip_for(
+                            &tips,
+                            PROJECT,
+                            "above",
+                            host,
+                            id,
+                            branch,
+                            &|_| true,
+                        )
+                    }))
+                    .with_standing(Arc::new(move |head| {
+                        let link = |_: &str| link.clone();
+                        let standing = createdbranches::merge_standing(
+                            &stands,
+                            Some(PROJECT),
+                            "above",
+                            head,
+                            &link,
+                        );
+                        // As the app reads it: told only of a head the chat may merge.
+                        let below = (!matches!(standing, Standing::Not(_)))
+                            .then(|| {
+                                createdbranches::Pushes::read(&stands).pushed_below(
+                                    "above",
+                                    head,
+                                    &|_| None,
+                                )
+                            })
+                            .flatten();
+                        AtMerge {
+                            below,
+                            ..AtMerge::unvouched(standing)
+                        }
+                    }))
+            },
+        );
+        let edit = |body: &str| {
+            let request = "/api/v4/projects/42/merge_requests/7";
+            s.send("PUT", "gitlab.com", request, body.as_bytes())
+        };
+        let out = edit(r#"{"remove_source_branch":true}"#);
+        if may {
+            assert!(matches!(out, Outcome::Forward(_)), "{what}: {out:?}");
+        } else {
+            assert!(
+                matches!(out, Outcome::Refused(Refusal::UnownedPullHead)),
+                "{what}: {out:?}"
+            );
+        }
+        let out = edit(r#"{"title":"t"}"#);
+        assert!(
+            matches!(out, Outcome::Forward(_)),
+            "{what}, no delete: {out:?}"
+        );
+    }
 }

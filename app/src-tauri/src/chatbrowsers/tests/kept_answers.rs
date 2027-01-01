@@ -181,12 +181,18 @@ const HERE_ID: &str = "01JA0AAAAA0000000000000001";
 const OTHER_WINDOWS: &str = "01JA0AAAAA0000000000000002";
 const CLOSED_ID: &str = "01JA0AAAAA0000000000000003";
 const GONE_ID: &str = "01JA0AAAAA0000000000000004";
+const HOMES_ID: &str = "01JA0AAAAA0000000000000005";
 
 #[test]
 fn a_prune_drops_only_chats_purlis_has_no_record_of() {
     let (root, config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     records(root.path(), OTHER_WINDOWS, CLOSED_ID);
-    keep_off_for(root.path(), &[HERE_ID, OTHER_WINDOWS, CLOSED_ID, GONE_ID]);
+    let homes = serde_json::json!({"v": 1, "chats": [{"id": HOMES_ID, "number": 7}]});
+    std::fs::write(purlis_core::homechats::path(root.path()), homes.to_string()).unwrap();
+    keep_off_for(
+        root.path(),
+        &[HERE_ID, OTHER_WINDOWS, CLOSED_ID, GONE_ID, HOMES_ID],
+    );
     let window = ChatBrowsers::default().keeping_answers(root.path(), Some(config.path()));
     let open_here = |id: &str| id == HERE_ID;
 
@@ -200,6 +206,7 @@ fn a_prune_drops_only_chats_purlis_has_no_record_of() {
         "a chat another window of the project holds live"
     );
     assert!(kept(CLOSED_ID), "a closed chat may be resumed");
+    assert!(kept(HOMES_ID), "a chat the project's home started");
     assert!(!kept(GONE_ID), "no record of it any more");
 }
 
@@ -237,13 +244,19 @@ fn an_answer_given_after_the_record_was_written_is_not_pruned_for_want_of_a_reco
 #[test]
 fn nothing_is_pruned_on_a_record_that_does_not_read() {
     let (root, _config) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    records(root.path(), OTHER_WINDOWS, CLOSED_ID);
-    std::fs::write(purlis_core::chatrecords::path(root.path()), "not json").unwrap();
+    for unreadable in [purlis_core::chatrecords::path, purlis_core::homechats::path] {
+        records(root.path(), OTHER_WINDOWS, CLOSED_ID);
+        assert!(chats_that_exist(root.path(), &[], &|_| false).is_some());
+        let file = unreadable(root.path());
+        std::fs::write(&file, "not json").unwrap();
 
-    assert!(
-        chats_that_exist(root.path(), &[], &|_| false).is_none(),
-        "unreadable is never no chats"
-    );
+        assert!(
+            chats_that_exist(root.path(), &[], &|_| false).is_none(),
+            "unreadable is never no chats: {}",
+            file.display()
+        );
+        std::fs::remove_file(file).unwrap();
+    }
 }
 
 #[test]

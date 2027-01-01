@@ -65,23 +65,30 @@ const FILE: &str = "values";
 const UNWRITTEN: &str = "unwritten";
 
 /// The version of the file.
-const V: u32 = 1;
+const V: u32 = 2;
 
-/// The most bytes the file is read to: more than a full one has ([`DIGESTS_AT_MOST`]).
-const MOST_BYTES: u64 = 16 * 1024 * 1024;
+/// The version before it, which is read too: each chat's line has its own runs whole.
+const V_OF_RUNS_APART: u32 = 1;
+
+/// The most bytes the file is read to: more than a full one has ([`DIGESTS_AT_MOST`] and
+/// [`TOLD_DIGESTS_AT_MOST`]).
+const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The most values kept of those the app read itself. The oldest go first.
 const VALUES_AT_MOST: usize = 4096;
 
-/// The most digests written of the values the app read itself, and as many again of what chats
-/// told: each is 43 bytes of the file, so a full one has about 11 MiB.
+/// The most digests written of the values the app read itself: each is 43 bytes of the file.
 const DIGESTS_AT_MOST: usize = 128 * 1024;
+
+/// The most digests written of what chats told, each list's counted by itself: as many as all that is kept in
+/// memory may have. A value has fewer than two of each of its bytes, as it is looked for as it was told and with
+/// its blanks as one, and the rest is for what each list counts as beside its own ([`AN_ENTRY`]).
+const TOLD_DIGESTS_AT_MOST: usize = 2 * super::TOLD_AT_MOST + 8 * 1024;
 
 /// How many digests one entry counts as beside its own, for what else is written of it.
 const AN_ENTRY: usize = 4;
 
-/// The most chats of before this start kept of those that were open: past it the one that began
-/// to tell first goes first, and what came before is then unknown.
+/// The most lists of before this start kept of the chats that were open: past it two are kept as one.
 const FROM_BEFORE_KEPT: usize = 256;
 
 /// The most chats kept by their ids as begun since something became unknown ([`Kept::begun_since`]).
@@ -94,7 +101,7 @@ const SHOWN_WHOLE_KEPT: usize = 4096;
 const WRITTEN_EVERY: Duration = Duration::from_secs(1);
 
 /// The most bytes written a second, over time: after a large file the next write waits longer than
-/// [`WRITTEN_EVERY`], 44 seconds after a full one.
+/// [`WRITTEN_EVERY`], some minutes after a full one.
 const BYTES_A_SECOND: u64 = 256 * 1024;
 
 /// How long after a write that failed the next is tried.
@@ -340,6 +347,9 @@ struct File {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     more_known: bool,
     values: Vec<ValueLine>,
+    /// The digest of each run of what the chats told, once however many of them told it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    runs: String,
     chats: Vec<ChatLine>,
 }
 
@@ -354,16 +364,33 @@ struct ChatLine {
     /// Whether it was closed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     closed: bool,
+    /// The id of this list. An app that kept none wrote none, and which chats it reached is not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    list: String,
     bytes: usize,
     whole: String,
+    /// The bytes of each value of `whole`, in turn. An app from before wrote none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sizes: Vec<usize>,
     short: BTreeMap<usize, String>,
+    /// Where each of its runs stands in the file's ([`placed`]). In a file of [`V_OF_RUNS_APART`] the digests
+    /// themselves.
     runs: String,
 }
 
-/// **The lines of what chats told**, in the order they began to tell, within [`DIGESTS_AT_MOST`]:
+/// What of the file is of what chats told.
+struct ChatLines {
+    lines: Vec<ChatLine>,
+    /// Each run of theirs, once.
+    runs: String,
+    /// Whether a list was left out.
+    left_out: bool,
+}
+
+/// **The lines of what chats told**, in the order they began to tell, within [`TOLD_DIGESTS_AT_MOST`]:
 /// those of the open chats first, then of those of before this start, then of the closed, the
-/// newest of each first. And whether one of a chat not closed was left out.
-fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
+/// newest of each first. None is left out but where the open chats told more than is kept of all together.
+fn chat_lines(told: &Told) -> ChatLines {
     let mut chats: Vec<(&u64, &Arc<OfAChat>)> = told.chats.iter().collect();
     chats.sort_by_key(|(at, _)| {
         (
@@ -372,20 +399,50 @@ fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
             Reverse(**at),
         )
     });
-    let mut room = DIGESTS_AT_MOST;
-    let mut lines = BTreeMap::new();
+    let mut room = TOLD_DIGESTS_AT_MOST;
+    let mut written = BTreeMap::new();
     let mut left_out = false;
     for (at, chat) in chats {
-        let closed = told.closed.contains(at);
         match room.checked_sub(AN_ENTRY + chat.digests()) {
             Some(left) => {
                 room = left;
-                lines.insert(*at, ChatLine::of(chat, closed));
+                written.insert(*at, chat);
             }
-            None => left_out |= !closed,
+            None => left_out = true,
         }
     }
-    (lines.into_values().collect(), left_out)
+    let runs: BTreeSet<&Digest> = written.values().flat_map(|chat| &chat.runs).collect();
+    let places: BTreeMap<&Digest, u32> = runs.iter().copied().zip(0..).collect();
+    let line =
+        |(at, chat): (&u64, &&Arc<OfAChat>)| ChatLine::of(chat, told.closed.contains(at), &places);
+    ChatLines {
+        lines: written.iter().map(line).collect(),
+        runs: joined(runs.iter().copied()),
+        left_out,
+    }
+}
+
+/// `places` of a file's runs joined, 4 bytes each.
+fn placed(places: impl IntoIterator<Item = u32>) -> String {
+    let bytes: Vec<u8> = places.into_iter().flat_map(u32::to_le_bytes).collect();
+    BASE64.encode(bytes)
+}
+
+/// The runs at the places [`placed`] wrote as `text`, of a file's `runs`.
+fn at_places(text: &str, runs: &[Digest]) -> io::Result<BTreeSet<Digest>> {
+    let bytes = BASE64.decode(text).map_err(io::Error::other)?;
+    let (places, rest) = bytes.as_chunks::<4>();
+    if !rest.is_empty() {
+        return Err(io::Error::other("a place is cut short"));
+    }
+    let at = |place: &[u8; 4]| {
+        let place = usize::try_from(u32::from_le_bytes(*place)).ok()?;
+        runs.get(place).copied()
+    };
+    places
+        .iter()
+        .map(|place| at(place).ok_or_else(|| io::Error::other("a run is not there")))
+        .collect()
 }
 
 /// `digests` joined, as the file has them.
@@ -451,31 +508,58 @@ impl ValueLine {
 }
 
 impl ChatLine {
-    fn of(chat: &OfAChat, closed: bool) -> Self {
+    /// That of `chat`, whose runs are at `places` of the file's.
+    fn of(chat: &OfAChat, closed: bool, places: &BTreeMap<&Digest, u32>) -> Self {
         Self {
             closed,
+            list: chat.list.clone(),
             bytes: chat.bytes,
-            whole: joined(&chat.whole),
+            whole: joined(chat.whole.keys()),
+            sizes: chat.whole.values().copied().collect(),
             short: chat
                 .short
                 .iter()
                 .map(|(length, some)| (*length, joined(some)))
                 .collect(),
-            runs: joined(&chat.runs),
+            runs: placed(chat.runs.iter().filter_map(|run| places.get(run).copied())),
         }
     }
 
-    fn chat(self) -> io::Result<OfAChat> {
+    /// The bytes of each of `many` values. Where the line does not say, as an app from before wrote it, they
+    /// are taken as all alike.
+    fn sizes(&self, many: usize) -> io::Result<Vec<usize>> {
+        if self.sizes.len() == many {
+            return Ok(self.sizes.clone());
+        }
+        if !self.sizes.is_empty() {
+            return Err(io::Error::other("a value has no size"));
+        }
+        let each = self.bytes / many;
+        let mut sizes = vec![each; many];
+        sizes[0] += self.bytes - each * many;
+        Ok(sizes)
+    }
+
+    /// What it says, with the `runs` of its file: none in one of [`V_OF_RUNS_APART`].
+    fn chat(self, runs: Option<&[Digest]>) -> io::Result<OfAChat> {
+        let whole = parted(&self.whole)?;
+        let sizes = self.sizes(whole.len())?;
         let short = self
             .short
             .iter()
             .map(|(length, some)| Ok((looked_for(*length)?, a_set(some)?)))
             .collect::<io::Result<_>>()?;
         Ok(OfAChat {
+            list: Some(self.list)
+                .filter(|list| !list.is_empty())
+                .unwrap_or_else(crate::reopen::mint),
             bytes: self.bytes,
-            whole: a_set(&self.whole)?,
+            whole: whole.into_iter().zip(sizes).collect(),
             short,
-            runs: a_set(&self.runs)?,
+            runs: match runs {
+                Some(runs) => at_places(&self.runs, runs)?,
+                None => a_set(&self.runs)?,
+            },
         })
     }
 }
@@ -569,7 +653,7 @@ impl Kept {
             .verify_slice(&seal)
             .map_err(|_| io::Error::other("its seal does not hold"))?;
         let file: File = serde_json::from_str(body)?;
-        if file.v != V {
+        if file.v != V && file.v != V_OF_RUNS_APART {
             return Err(io::Error::other(format!("it is of version {}", file.v)));
         }
         match self.epochs.named(&self.keys.token_of(&file.epoch)) {
@@ -582,6 +666,7 @@ impl Kept {
             .into_iter()
             .map(ValueLine::value)
             .collect::<io::Result<Vec<_>>>()?;
+        let runs = (file.v == V).then(|| parted(&file.runs)).transpose()?;
         // A chat taken back tells under a new teller, so none of these is open here: one that was
         // is kept apart from the closed, as its screen may still be shown.
         let mut told = Told::default();
@@ -591,13 +676,12 @@ impl Kept {
             } else {
                 told.before.insert(at);
             }
-            told.chats.insert(at, Arc::new(chat.chat()?));
+            told.chats.insert(at, Arc::new(chat.chat(runs.as_deref())?));
         }
         told.keeps_each_from_before_once();
-        while told.before.len() > FROM_BEFORE_KEPT {
-            told.lets_go_of_one_from_before();
-        }
-        let unknown_now = (told.lost > 0).then(now_ms);
+        while told.before.len() > FROM_BEFORE_KEPT && told.keeps_two_as_one(&told.before.clone()) {}
+        // It says nothing of any other list, so what is told meanwhile is as it was.
+        told.settles();
         let mut seen = Seen {
             told: Arc::new(told),
             generation: 1,
@@ -613,9 +697,6 @@ impl Kept {
         self.shown_whole = file.shown_whole;
         self.on_disk = vec![file.epoch];
         self.behind = false;
-        if let Some(now) = unknown_now {
-            self.is_unknown_before(now);
-        }
         Ok(file.more_known)
     }
 
@@ -730,16 +811,17 @@ impl Kept {
     /// The file written as what is kept now, under `epoch` ([`Self::begins_a_write`]): how many bytes
     /// it has.
     fn write(&self, epoch: &str) -> io::Result<u64> {
-        let (chats, left_out) = chat_lines(&self.seen.told);
+        let told = chat_lines(&self.seen.told);
         let body = serde_json::to_string(&File {
             v: V,
             epoch: epoch.to_owned(),
             unknown_before: self.unknown_before,
             begun_since: self.begun_since.clone(),
             shown_whole: self.shown_whole.clone(),
-            more_known: self.more_known || left_out,
+            more_known: self.more_known || told.left_out,
             values: self.values.iter().map(ValueLine::of).collect(),
-            chats,
+            runs: told.runs,
+            chats: told.lines,
         })
         .map_err(io::Error::other)?;
         let seal = BASE64.encode(self.keys.seal_of(&body).finalize().into_bytes());
@@ -830,11 +912,8 @@ impl Kept {
     }
 
     /// What chats told is `next` from now on, with a value more in it where one was `learned`.
-    /// Where what a chat of before this start told was let go of, what came before is unknown.
-    fn now_told(&mut self, next: Told, learned: bool, now: u64) {
-        if next.lost != self.seen.told.lost {
-            self.is_unknown_before(now);
-        }
+    /// `next` is settled ([`Told::settles`]).
+    fn now_told(&mut self, next: Told, learned: bool) {
         let seen = Arc::make_mut(&mut self.seen);
         seen.generation = seen.generation.wrapping_add(1);
         seen.told = Arc::new(next);
@@ -967,8 +1046,9 @@ static STATE: Mutex<State> = Mutex::new(State::NEW);
 /// How often what the person said of the chats changed ([`times_said`]).
 static SAID: AtomicU64 = AtomicU64::new(0);
 
-/// What the person said of the chats is another from here on. Called once it is.
-fn is_said_anew() {
+/// What the person said of the chats is another from here on. Called once it is. Also before a mark goes with
+/// its chat's record, as what such a chat goes on from is looked up again then ([`super::have_no_record`]).
+pub(super) fn is_said_anew() {
     SAID.fetch_add(1, Ordering::SeqCst);
 }
 
@@ -1013,6 +1093,7 @@ pub fn keep_across_restarts() {
     // On every platform: it holds no value, and no digest of one.
     super::marked::starts(dir.clone());
     let Some((dir, started)) = begins(OWNERS_MATTER, dir) else {
+        super::it_is_known_what_is_kept();
         return;
     };
     let kept = std::thread::Builder::new()
@@ -1092,6 +1173,7 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         held.kept = Some(kept);
         is_said_anew();
     }
+    super::it_is_known_what_is_kept();
     settles();
     super::told_remembered();
 }
@@ -1299,6 +1381,12 @@ pub(super) fn missed() {
     }
 }
 
+/// The app starts, and keeps no file.
+#[cfg(test)]
+pub(super) fn starts_with_no_file_for_tests() {
+    begins(true, None);
+}
+
 /// What is kept, to be searched, and the key it is searched by.
 pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
     let held = state();
@@ -1316,8 +1404,10 @@ pub(super) fn searched_with_its_raw_key() -> Option<(Arc<Seen>, super::given::Ra
 
 /// What chats told is `next` from now on, in what is kept, with a value more in it where one was
 /// `learned`, which the caller [`settles`].
-pub(super) fn now_told(next: Told, learned: bool) {
-    changed(|kept| kept.now_told(next, learned, now_ms()));
+pub(super) fn now_told(mut next: Told, learned: bool) {
+    // With nothing of this held, as the disk is waited for.
+    next.settles();
+    changed(|kept| kept.now_told(next, learned));
 }
 
 /// **Keeps what this process remembers in `dir`**, as an app does that starts with no file there: for

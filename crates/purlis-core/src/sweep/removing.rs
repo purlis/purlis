@@ -199,6 +199,9 @@ fn not_recorded_at(
     Went::Refused(Because::StateUnwritable(why))
 }
 
+/// How a mark names a removal made as [`Mode::Fetched`].
+const BY_FETCHED: &str = "fetched";
+
 /// Who a mark names as removing its folder.
 fn by(mode: &Mode) -> &'static str {
     match mode {
@@ -206,6 +209,7 @@ fn by(mode: &Mode) -> &'static str {
         Mode::You { .. } => "you",
         Mode::Prune { .. } => "prune",
         Mode::Propose => "propose",
+        Mode::Fetched { .. } => BY_FETCHED,
     }
 }
 
@@ -652,17 +656,15 @@ fn in_place(
         }
     }
     let ask = |repo: &str, branch: &str| asked.forge.ask(ws, repo, branch);
-    finished::own_read(
-        plane,
-        ws,
-        repo,
-        piece,
-        listed.as_deref().map_err(String::as_str),
-        finished::Forge::asking(&ask),
-    )
-    .folded()
-    .err()
-    .map(PruneKept::NotFinished)
+    let forge = finished::Forge::asking(&ask);
+    let listed = listed.as_deref().map_err(String::as_str);
+    let judged = match &asked.mode {
+        Mode::Fetched { commit } => {
+            super::fetched::read(plane, folder, listed, commit, forge).judged
+        }
+        _ => finished::own_read(plane, ws, repo, piece, listed, forge).folded(),
+    };
+    judged.err().map(PruneKept::NotFinished)
 }
 
 /// **Why steps 7 to 9 stopped a removal** before anything moved: the mark ends `released`, its
@@ -1268,6 +1270,21 @@ pub(super) fn settle_owned(
     patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
     say: &mut dyn FnMut(Say),
 ) {
+    settle_owned_where(plane, ws, asked, now, patience, &|_, _, _| true, say);
+}
+
+/// [`settle_owned`], of the marks `only` answers true of, from the mark, its `marked` line and its
+/// steps.
+#[allow(clippy::too_many_arguments)]
+fn settle_owned_where(
+    plane: &Path,
+    ws: &str,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
+    only: &dyn Fn(&Mark, &Marked, &[Step]) -> bool,
+    say: &mut dyn FnMut(Say),
+) {
     let records = asked.records;
     let Ok(marks) = records.open_marks(ws) else {
         return;
@@ -1289,6 +1306,9 @@ pub(super) fn settle_owned(
         let Some(Step::Marked(marked)) = steps.first() else {
             continue;
         };
+        if !only(&mark, marked, &steps) {
+            continue;
+        }
         // A mark that went through the trash rolls forward there (A3b.2), counted, and only
         // where this run has the trash path; a set-aside one is never touched.
         #[cfg(unix)]
@@ -1632,6 +1652,7 @@ fn why_of(commits: finished::Commits) -> RemovedWhy {
             into: String::new(),
         },
         Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed { number },
+        Commits::Fetched => RemovedWhy::Fetched,
     }
 }
 

@@ -1706,6 +1706,7 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 ruleset: RulesetShown::Protects,
                 ruleset_why: None,
                 lock_changed: false,
+                lock_late: false,
                 look: LookShown::NotViewed,
                 approved_by: None,
                 since_viewed: None,
