@@ -495,9 +495,11 @@ export function stopTree(id: string, only?: string[]) {
 export const hibernate = (id: string) => set(change(id, { state: "hibernated", doing: "Hibernated", news: false }));
 /** The chats a press would stop: this project's, or every one. */
 export const running = (s: S, here: boolean) => Object.values(s.chats).filter((one) => one.state === "working" && (!here || one.project === s.project));
-/** All that a press stops: those at work, and those that wait on them. The foot, the question, its button and ⌘K say this one number (173). */
+/** In its turn: at work, or held up in it by an ask. A chat that needs the person is stopped as one that works is, so the number does not change when it asks (70.1). */
+const IN_TURN = new URLSearchParams(location.search).get("plant") === "onlyworks" ? ["working"] : ["working", "needs", "stuck"];
+/** All that a press stops: those in their turn, and those that wait on them. The foot, the question, its button and ⌘K say this one number (173). */
 export const wouldStop = (s: S, here: boolean | "ws") => {
-  const ids = running(s, here !== false).filter((one) => here !== "ws" || one.ws === wsOf(s)).map((one) => one.id);
+  const ids = Object.values(s.chats).filter((one) => IN_TURN.includes(one.state) && (here === false || one.project === s.project) && (here !== "ws" || one.ws === wsOf(s))).map((one) => one.id);
   return [...ids, ...stopsToo(s, ids)];
 };
 /** Those that wait on a chat, where every chat they wait on is stopped. */

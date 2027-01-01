@@ -21,7 +21,7 @@ import { keyOf, useSeen } from "./sight";
 import { Changed } from "./Changed";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { Alike, likeOf, New, Often } from "../one/leaders";
-import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, resting, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
 /** How long a wider yes holds: said in the menu, in the second question and after it (59.6). */
@@ -32,13 +32,26 @@ const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: T
 export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
   const gone = useAll().chats[rest.ask.chat ?? ""] === undefined && rest.ask.chat !== null;
   const plain = <NotDrawn ask={rest.ask} why={gone ? "Its chat is gone" : "It can't be shown"} />;
-  return gone || rest.ask.lost ? plain : <Alone instead={plain}>{look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />}</Alone>;
+  if (gone && !rest.ask.lost) return <Gone ask={rest.ask} />;
+  return rest.ask.lost ? plain : <Alone instead={plain}>{look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />}</Alone>;
 }
 /** One broken ask never takes the list away: it is a row that says so, with No, and the others stand. */
 export class Alone extends Component<{ instead: ReactNode; children: ReactNode }, { broke: boolean }> {
   state = { broke: false };
   static getDerivedStateFromError() { return { broke: true }; }
   render() { return this.state.broke ? this.props.instead : this.props.children; }
+}
+/** Its chat is gone: the same card, with one line more and one way out (70.9, 51.4). */
+function Gone({ ask }: { ask: Ask }) {
+  const Kind = ICON[ask.kind] ?? Shield, face = faceOf(ask);
+  return (
+    <article className="n-ask n-one" data-look="a" data-four="" data-kind={ask.kind} data-ask={ask.id} data-gone="" data-rest="" tabIndex={-1}>
+      <div className="n-q"><Kind className="n-kind" aria-hidden="true" /><h3><Rich text={face.code && face.what ? face.title : face.line} /></h3></div>
+      {face.what && face.code && <p className="n-what" data-code=""><Command text={face.what} /></p>}
+      <p className="n-note">Its chat is gone. {ask.kind === "push" ? "Nothing will be pushed." : "Nothing waits for it."}</p>
+      <div className="n-foot"><div className="n-foot-in"><div className="w-answers"><Button data-no="" onPress={() => answerNo(ask)}>Dismiss</Button></div></div></div>
+    </article>
+  );
 }
 const NotDrawn = ({ ask, why }: { ask: Ask; why: string }) => (
   <article className="n-ask n-one" data-look="a" data-kind={ask.kind} data-ask={ask.id} data-lost="" data-rest="" tabIndex={-1}>
@@ -122,7 +135,7 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
     box.addEventListener("wheel", stop, { passive: true });
     return () => { stop(); cancelAnimationFrame(frame); box.removeEventListener("wheel", stop); };
   }, [take]);
-  const draft = useQ().drafts[ask.id] ?? "";
+  const now = useAll(), draft = useQ().drafts[ask.id] ?? "";
   const send = () => void (draft.trim() && act(ask, "send", "Sending", `Answered: ${draft.trim()}`, () => wait(90)));
   return (
     <form className="n-reply" onSubmit={(event) => { event.preventDefault(); send(); }}>
@@ -133,7 +146,7 @@ function Reply({ ask, take, back }: { ask: Ask; /** It was asked for by a press,
           if (event.key === "Escape") { event.stopPropagation(); back(); }
         }} />
       <Answers ask={ask}>
-        <AskAct ask={ask} name="send" data-typed="" says="Send" working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
+        <AskAct ask={ask} name="send" data-typed="" says={resting(ask, now) ? "Send and start" : "Send"} working="Sending" variant={draft.trim() ? "primary" : "secondary"} unavailable={!draft.trim()} press={send} />
         <Button data-reads="" onPress={back}>Back to the choices</Button>
       </Answers>
     </form>
@@ -228,6 +241,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   // One of them ends with the task, so the button does not say always.
   const some = ask.more?.every((one) => /^Allow for /.test(one)) ?? false;
   const alsoOf = (rule: string) => (/this chat/.test(rule) ? named.filter((one) => one.chat === ask.chat) : named);
+  const all_ = useAll();
   /** What is heaviest stands above the command, never under forty lines of it (59.4). */
   const grave = <>
     {face.grave && <p className="n-grave" data-heard=""><Warn /><span><Rich text={(four && face.more ? face.short : undefined) ?? face.grave} /></span>{four && (face.more ?? 0) > 0 && <b>, and {face.one ?? `${face.more} more`}</b>}</p>}
@@ -243,6 +257,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
       <Changed ask={ask} box={box} />
+      {resting(ask, all_) && <p className="n-note n-rests" data-heard="">Stopped by you. Your answer starts it again.</p>}
       {face.code && grave}
       {face.what && (!four || face.code || ["question", "elsewhere", "secret", "save", "stopped", "runner", "settings", "login", "merge"].includes(ask.kind)) && <p className="n-what" data-heard="" data-code={face.code || undefined}>{face.code ? <Command text={face.what} /> : ask.kind === "login" ? <Owned text={face.what} /> : <Breaks text={face.what} />}</p>}
       {!face.code && grave}

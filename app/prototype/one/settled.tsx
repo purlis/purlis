@@ -7,6 +7,7 @@ import { SETTLE_MS } from "../../src/noticeSettle";
 import { useWayPlaces } from "../../src/wayPlaces";
 import { inWindow, viewOf } from "../notices/sight";
 import { watchPlaces } from "../notices/place";
+import { byOwnTurn } from "./turned";
 
 /** Every answer that lets something run, by what its button says of itself: the one part that draws a yes writes `grants`,
  *  `danger` or `data-grants` (an ask's answer, what leaves this Mac), wherever it stands. No place is named, so none is left out. */
@@ -27,9 +28,9 @@ const stood = (way: Element, now: number) => {
   // Out of sight, or something lies over it: it comes anew.
   if (at.width === 0 || !hits(way, x, y)) { stands.delete(way); return false; }
   const was = stands.get(way), spot = spotOf(way), words = wordsOf(way);
-  if (was && was.spot === spot && was.words === words) return now - was.at >= MOVED;
+  if (was && was.spot === spot && was.words === words) return now - was.at >= MOVED || byOwnTurn(way, was.at);
   stands.set(way, { spot, words, at: now, changed: was !== undefined && was.words !== words });
-  return false;
+  return byOwnTurn(way, now);
 };
 const SCROLLED = 300;
 /** Nobody looked for this long (the timers slept, the machine was asleep): what stood there counts as not seen. */
@@ -153,7 +154,8 @@ export function Settled() {
       const own = typed(way, now);
       if (writes(way)) return own;
       const { since, stood } = see(way, now);
-      return now - Math.max(since, drawn ? stood : moved.current(way), could.current.get(way)?.at ?? -Infinity) >= SETTLE_MS && (drawn || !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way)));
+      const from = Math.max(since, drawn ? stood : moved.current(way), could.current.get(way)?.at ?? -Infinity);
+      return (now - from >= SETTLE_MS || (since !== Infinity && byOwnTurn(way, from))) && (drawn || !scrolled.some((one) => now - one.at < SCROLLED && one.box.contains(way)));
     };
     const look = () => {
       const now = performance.now();

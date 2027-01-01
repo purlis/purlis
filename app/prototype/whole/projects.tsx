@@ -116,8 +116,8 @@ export function ProjectIcon() {
       <div ref={rail} className="w-project-group" data-open={group || undefined} role="group" aria-label="Projects" onKeyDown={walk}>
         <button ref={icon} type="button" className="w-project-now" aria-label={group ? waits(names[s.project], mine) : label} aria-expanded={group} aria-current="true" {...tell(group ? waits(names[s.project], mine) : label)} onClick={() => { if (group) return close(); setSays(null); setGroup(true); }}>
           <span className="w-own" aria-hidden="true" data-hand={(group && mine > 0) || undefined} data-initials={initials(names[s.project])} style={fills[s.project]} />
-          {/* Closed it speaks of another project only: apart from the letter, in that project's colour, and no number (146). */}
-          {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={[...away].sort((a, b) => b.n - a.n)[0].style}><Shape state="needs" alone />{total > 1 && <b>{total > 9 ? "9+" : total}</b>}</i>}
+          {/* Its own count, and only while every project shows its own. What waits in another one has a place under it (70.8). */}
+          {group && hand(mine)}
         </button>
         {/* Its dots stand under it while the projects are open; the second mouse button opens the same menu at any time. */}
         <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={groupsOf("project", { name: names[s.project] }).map((each) => ({ rows: each.rows.filter((row) => !/^Publish/.test(row.says) || !standOf(s).at) })).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }))} />
@@ -130,6 +130,7 @@ export function ProjectIcon() {
         {group && rest > 0 && <button type="button" className="w-project-now w-project-more" aria-label={rest === 1 ? "1 more project" : `${rest} more projects`} aria-haspopup="dialog" aria-expanded={open} {...tell("Every project")} onClick={() => { const box = rail.current!.getBoundingClientRect(); setAt({ x: box.right + 8, y: box.top }); setSays(null); setOpen(!open); }}>+{rest}</button>}
         {group && <button type="button" className="w-project-now w-project-more" aria-label="Open a project" {...tell("Open a project")} onClick={() => { close(true); leaveFor("welcome"); }}><Plus aria-hidden="true" /></button>}
       </div>
+      {every.length > 1 && !group && <div className="w-away">{total > 0 && <button type="button" aria-label={waits(away.length === 1 ? `In ${away[0].name}` : `In ${away.length} other projects`, total)} {...tell(away.map((one) => waits(one.name, one.n)).join(", "))} onClick={() => { setSays(null); setGroup(true); }}><Shape state="needs" alone /><b>{total > 99 ? "99+" : total}</b></button>}</div>}
       {says && !open && createPortal(<span className="w-project-says" aria-hidden="true" style={{ left: says.x, top: says.y }}>{says.name}</span>, document.querySelector(".w-window") ?? document.body)}
       {open && createPortal(
         <div ref={panel} className="w-project-panel" role="dialog" aria-label="Projects" style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${at.y + 16}px)` }} onKeyDown={keys}

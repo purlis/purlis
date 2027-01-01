@@ -297,18 +297,18 @@ function StatusBar() {
   if (two) {
     const stopSays = s.stopped === null ? "Stops every chat, in every project. Browsers they opened close too. None starts again by itself" : "Lets chats start again. None starts by this press";
     // Its words say what it does: no tooltip, and a reader is told the rest.
-    const all = running(s, true).length;
-    const n = wouldStop(s, inWs > 0 ? "ws" : true).length;
+    // It always means the place in front. The whole project is a press of its own, in its question and in ⌘K (70.1).
+    const n = wouldStop(s, "ws").length, all = wouldStop(s, true).length;
     const stop = s.stopped === null ? (
-      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : `all of ${PROJECTS[s.project]}`}`}><CircleStop aria-hidden="true" />Stop {n}<span className="w-stop-where">in {inWs > 0 ? wsOf(s) : `all of ${PROJECTS[s.project]}`}</span></button>
+      <button type="button" className="w-stop-all" onClick={() => pressStop("ws")} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${wsOf(s)}`}><CircleStop aria-hidden="true" />Stop {n}<span className="w-stop-where">in {wsOf(s)}</span></button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped. Let chats start</button>
     );
     return (
       <footer className="w-status" aria-label="Status">
-                {all === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
+                {n === 0 && s.stopped === null ? null : choices.card === "ask" ? stop : <Tooltip tip={stopSays}>{stop}</Tooltip>}
         <span role="status" className="w-stopped">{s.stopped !== null && `${s.stopped.length} ${s.stopped.length === 1 ? "chat is" : "chats are"} stopped, ${s.stoppedHere === null ? "in every project" : `all of ${s.stoppedWs ?? PROJECTS[s.stoppedHere]}`}. No chat starts there until you let them.`}</span>
-        {s.stopped === null && all === 0 && <span>No chat is working in {PROJECTS[s.project]}</span>}
+        {s.stopped === null && n === 0 && <span>No chat is working in {all === 0 ? PROJECTS[s.project] : wsOf(s)}</span>}
         {/* A tab of one pane has no room for both, so what can be undone stands here with its Undo, side by side (143). */}
         {onFoot(s, s.result) && <Result />}
         <span className="w-space" />

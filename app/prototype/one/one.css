@@ -1297,3 +1297,10 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 .w-window .n-asker.n-asker > .n-asker-name { flex: 0 1 auto; }
 /* A host moves to the next line whole, and breaks only when it is longer than a line (59.9). */
 .n-ask:is([data-kind="reach"], [data-kind="login"]) :is(h3, .n-grave) code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: baseline; }
+
+/* What waits in the other projects: a place of its own under this project's square, whose room is there from the start (70.8). */
+.w-away { flex: none; align-self: center; inline-size: 36px; block-size: 20px; margin-block-start: var(--d4); }
+.w-window .w-away > button { display: flex; align-items: center; justify-content: center; gap: 3px; inline-size: 36px; block-size: 20px; padding: 0; border: 0; border-radius: var(--r6); background: none; color: var(--text-secondary); font-size: var(--t12); cursor: pointer; }
+.w-window .w-away > button:hover { background: var(--step-2); color: var(--text-primary); }
+.w-away b { font-weight: var(--w6); font-variant-numeric: tabular-nums; }
+.w-away .calm-shape { inline-size: 12px !important; block-size: 12px !important; color: var(--needs-you-base) !important; }

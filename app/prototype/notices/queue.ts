@@ -1,13 +1,14 @@
 // PROTOTYPE (#10907), throwaway: never merged. What waits for the person, in memory: the order, the
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
+import { asksAre, viewTurned } from "../one/turned";
 import { newIn } from "./differs";
 import { STILL } from "../one/times";
 import { faceOf, onOneLine, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
-import { backIn, foldOver, get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, listedIn, wsOf, type S, type Scope, heldBack } from "../whole/store";
+import { backIn, foldOver, get, listen as onWindow, say as tellFoot, panesOf, set as setWindow, tabOf, wsOf, frontOf, type S, type Scope, heldBack } from "../whole/store";
 import type { Ask as InD } from "../whole/data";
 import { CARDS, CI_MOVED, min, SENDING, type Ask } from "./cards";
 import { here, hold, STEP } from "./place";
@@ -128,24 +129,43 @@ export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   // The same words twice are said twice: a screen reader hears only what changed.
   if (given.said && given.said === state.said) given.said += "\u00a0";
   if (given.asks && given.asks !== was) { const had = new Set(was); given.asks = given.asks.map((one) => (had.has(one) ? one : sound(one))); changedIn(given, was); }
+  if (given.scope !== undefined && given.scope !== state.scope) viewTurned();
   state = { ...state, ...given };
   if (state.asks !== was) {
-    mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
+    asksAre(state.asks.map((one) => one.id));
+    mirrored = state.asks.filter((one) => !resting(one)).map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));
     setWindow({ asks: mirrored, chats: agreed([...was, ...state.asks].map((one) => one.chat)) });
   }
   heard.forEach((one) => one());
 }
+let rests = "";
+/** A chat was stopped, or goes on: what it asked for a right is over, and its question is counted no more, or again. */
+function afterStops() {
+  if (!get()?.chats) return;
+  const over = PLANT_ASKS ? [] : state.asks.filter(halted);
+  if (over.length) withdraw(over.map((one) => one.id), "stopped");
+  const key = state.asks.filter((one) => resting(one)).map((one) => one.id).join(" ");
+  if (key === rests) return;
+  rests = key;
+  put((was) => ({ asks: [...was.asks] }));
+}
+const PLANT_ASKS = new URLSearchParams(location.search).get("plant") === "stillasks";
+let stood = "";
 onWindow(() => {
-  const now = get().asks;
-  if (now === mirrored) return;
+  const now = get().asks, all = get(), view = all.ws && all.chats && all.right && all.shut ? `${all.project} ${wsOf(all)} ${frontOf(all)} ${all.right.top} ${all.right.low} ${all.shut.right}` : "";
+  if (view !== stood) { stood = view; viewTurned(); }
+  if (now !== mirrored) fromWindow(now);
+  afterStops();
+});
+function fromWindow(now: InD[]) {
   mirrored = now;
   const left = new Set(now.map((one) => one.id));
-  const lost = state.asks.filter((one) => !left.has(one.id));
+  const lost = state.asks.filter((one) => !left.has(one.id) && !resting(one));
   if (lost.length) withdraw(lost.map((one) => one.id), (one) => (get().chats[one.chat ?? ""]?.doing === "Stopped by you" ? "stopped" : "ended"));
   // An Undo of the window brings them back to the same place.
   const back = state.ended.filter((one) => one.how === "gone" && left.has(one.ask.id) && !state.asks.some((two) => two.id === one.ask.id));
   if (back.length) put((was) => ({ asks: [...was.asks, ...back.map((one) => one.ask)], ended: was.ended.filter((one) => !back.includes(one)) }));
-});
+}
 const GONE = { elsewhere: "Answered elsewhere", ended: "Its chat ended", stopped: "Its chat was stopped", closed: "Its workspace was closed" };
 /** Taken back by something else than an answer here: it keeps its room, and the room says why. */
 export function withdraw(which: readonly string[], how: keyof typeof GONE | ((ask: Ask) => keyof typeof GONE)) {
@@ -173,28 +193,35 @@ const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
 /** Another chat's ask here is called the same: then the chat's name comes first. */
 const titleOf = (ask: Ask) => { const face = faceOf(ask); return `${face.code && face.what ? face.title : face.line}`; };
 export const twin = (ask: Ask) => { const own = titleOf(ask); return ask.chat !== null && state.asks.some((one) => one.id !== ask.id && one.project === ask.project && one.chat !== ask.chat && titleOf(one) === own); };
-export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
+export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(resting(a)) - Number(resting(b)) || Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
 /** What a chat's terminal asks: its own question first, else the heaviest that waits. The ONE source for the terminal, and for the line over its pane (59.5). */
 export const askedIn = (id: string): Ask | undefined => { const mine = inOrder(state.asks.filter((one) => one.chat === id && one.kind !== "stopped")); return mine.find((one) => one.inTerminal) ?? mine[0]; };
 /** The heading an ask stands under when many wait: the order, said. */
-export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
+export const groupOf = (ask: Ask) => resting(ask) ? "Stopped" : urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
 export const belongs = (ask: Ask, s: S, scope: Scope) => {
   if (ask.project !== s.project) return false;
   if (scope === "project") return true;
   const tab = tabOf(s);
-  return ask.chat !== null && (scope === "chat" ? tab !== undefined && panesOf(tab.tree).includes(ask.chat) : listedIn(s, wsOf(s), ask.chat));
+  return ask.chat !== null && (scope === "chat" ? tab !== undefined && panesOf(tab.tree).includes(ask.chat) : s.chats[ask.chat]?.ws === wsOf(s));
 };
-/** What a scope shows: its own, and above them whatever in the project is about to run out or is grave (150). */
-export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && (urgent(one) || grave(one)))));
-/** How many rows a scope shows: its number in the switch, also while another one is chosen. */
+/** Its chat was stopped and asks a question: nothing waits on it, so nothing counts it. It can still be read and answered, which starts the chat (70.4). */
+export const resting = (ask: Ask, s: S | undefined = get()): boolean => { const chat = ask.kind === "question" && ask.chat !== null ? s?.chats?.[ask.chat] : undefined; return chat?.state === "idle" && chat.doing === "Stopped by you"; };
+/** What asks for a right ends with its chat: nothing is left to give it to. */
+const KEEPS = ["question", "stopped", "save", "runner"];
+const halted = (ask: Ask): boolean => { const chat = ask.chat === null ? undefined : get().chats?.[ask.chat]; return !KEEPS.includes(ask.kind) && chat?.state === "idle" && chat.doing === "Stopped by you"; };
+/** What a scope shows: its own, and above them whatever in the project is about to run out. That one names its workspace and is not counted here (70.2). */
+const PLANT_ELSEWHERE = new URLSearchParams(location.search).get("plant") === "elsewhere";
+export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && !resting(one, s) && (urgent(one) || (PLANT_ELSEWHERE && grave(one))))));
+/** How many asks BELONG to a scope: its number in the switch, also while another one is chosen. The chip of a workspace says the same one. */
 const PLANT_CHOSEN = new URLSearchParams(location.search).get("plant") === "chosen";
-export const shownIn = (asks: readonly Ask[], s: S, scope: Scope) => inScope(asks, s, PLANT_CHOSEN ? state.scope : scope).length + backIn(s, s.project).length;
+export const shownIn = (asks: readonly Ask[], s: S, scope: Scope) => (PLANT_ELSEWHERE ? inScope(asks, s, scope) : asks.filter((one) => belongs(one, s, PLANT_CHOSEN ? state.scope : scope) && !resting(one, s))).length
+  + backIn(s, s.project).filter((one) => scope === "project" || (scope === "workspace" ? one.ws === wsOf(s) : tabOf(s) !== undefined && panesOf(tabOf(s)!.tree).includes(one.id))).length;
 /** What runs out soon in the other projects: the hand counts it, wherever the person is (attack 26). */
 /** ONE COUNT: what needs the person, for the hand, Asks and its heading. */
-export const needsYou = (asks: readonly Ask[], s: S, project = s.project) => asks.filter((one) => one.project === project).length + soonAway(asks, s).length + backIn(s, project).length;
+export const needsYou = (asks: readonly Ask[], s: S, project = s.project) => asks.filter((one) => one.project === project && !resting(one, s)).length + soonAway(asks, s).length + backIn(s, project).length;
 export const soonAway = (asks: readonly Ask[], s: S): Ask[] => asks.filter((one) => one.project !== s.project && urgent(one)).sort((a, b) => a.until! - b.until!);
 /** The narrowest view that holds all the hand counted here: a press on the hand opens it (189). */
-export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one)) && inScope(state.asks, get(), one).length === inScope(state.asks, get(), "project").length) ?? "project";
+export const narrowest = (): Scope => (["chat", "workspace"] as const).find((one) => state.asks.some((ask) => belongs(ask, get(), one)) && shownIn(state.asks, get(), one) === shownIn(state.asks, get(), "project")) ?? "project";
 
 const MANY = [
   "stopped", "permission", "ci2", "question", "save", "same", "merge", "reach", "dispatch", "risky", "login", "ci6", "permission", "question", "run",
