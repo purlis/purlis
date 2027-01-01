@@ -3735,6 +3735,23 @@ impl Hooks {
         )
     }
 
+    /// **Writes that a repo was separated** from the folder it was added from, or left as it was
+    /// and why (#11235), under no chat.
+    #[cfg(unix)]
+    pub(crate) fn record_separated(
+        &self,
+        root: &Path,
+        line: &purlis_core::separate::Line,
+    ) -> Result<(), String> {
+        self.audit(
+            root,
+            None,
+            line.kind(),
+            line.body(),
+            ("recorded", "repo separated from its folder"),
+        )
+    }
+
     /// **The folder this project's event log is read from**: the log this process holds, or,
     /// where the session host holds it, this machine's. `None` where there is none.
     pub fn event_log_dir(&self) -> Option<std::path::PathBuf> {

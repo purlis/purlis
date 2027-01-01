@@ -916,6 +916,24 @@ impl Store {
         rustix::fs::renameat(&self.fd, name, &into.fd, to).map_err(|e| self.failed(e))
     }
 
+    /// Swap `name` in this store and `to` in `into`, in one step: each is at the other's name
+    /// then. The filesystem's refusal as it gave it, and nothing moved, where one is not there
+    /// (`NOENT`) or the filesystem has no such rename.
+    pub(crate) fn exchange(&self, name: &str, into: &Store, to: &str) -> rustix::io::Result<()> {
+        let swap = rustix::fs::RenameFlags::EXCHANGE;
+        rustix::fs::renameat_with(&self.fd, name, &into.fd, to, swap)
+    }
+
+    /// Remove the empty directory `name` directly in this store, never through a link.
+    pub(crate) fn remove_dir(&self, name: &str) -> rustix::io::Result<()> {
+        rustix::fs::unlinkat(&self.fd, name, AtFlags::REMOVEDIR)
+    }
+
+    /// Flush this store's directory itself: which names are in it.
+    pub(crate) fn sync(&self) -> std::io::Result<()> {
+        std::fs::File::from(self.fd.try_clone()?).sync_all()
+    }
+
     /// Whether `fd` is a plain file with one name.
     fn one_plain_file(&self, fd: &OwnedFd, name: &str) -> Result<(), String> {
         let stat = rustix::fs::fstat(fd).map_err(|e| self.failed(e))?;
