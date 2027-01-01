@@ -40,7 +40,8 @@ use crate::forge::budget::Time;
 use crate::forklock::counting::{self, Carried};
 use crate::measure::disks::Pressed;
 use crate::pieces::Who;
-use crate::reposmodel::{Found, Pressure, Stays, Went};
+use crate::reposmodel::lines::{Line, next_midnight};
+use crate::reposmodel::{Found, Now, Pressure, Stays, Went};
 use crate::worktree::git;
 
 mod applying;
@@ -1191,7 +1192,7 @@ impl Real {
 pub struct Accepted;
 
 /// What the app sees of its sweeper.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Seen {
     /// How it stands to the lock; `None` before its first try.
     pub standing: Option<Standing>,
@@ -1223,6 +1224,10 @@ pub struct Seen {
     /// Each workspace's standing set-aside marks, as its last [`Heard::Marks`] said (R-628):
     /// the Repos view's notices, read in the marks' own scan, so they follow it.
     pub set_aside: BTreeMap<String, Vec<crate::reposmodel::SetAsideNotice>>,
+    /// Each workspace's Removed lines of the last 30 days, newest first, as its last
+    /// [`Heard::Marks`] said (F3, R-294): the model's today and Earlier are both read here, so
+    /// neither reads a file. None of a workspace whose lines were never read.
+    pub removed: BTreeMap<String, Arc<Vec<Line>>>,
     /// What needs the person in each folder beyond the sweep's reading, read after the last
     /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
     pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
@@ -1267,7 +1272,11 @@ impl MarksReads {
         at: jiff::Timestamp,
     ) -> bool {
         let number = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
-        let Scanned { marks, set_aside } = match scan() {
+        let Scanned {
+            marks,
+            set_aside,
+            mut removed,
+        } = match scan() {
             Ok(scanned) => scanned,
             Err(why) => {
                 tracing::warn!(%why, "purlis: the open removal marks were not read for the Repos view");
@@ -1299,11 +1308,17 @@ impl MarksReads {
                 .collect();
             changed |= before != of_ws
                 || seen.set_aside.get(ws).map_or(&[][..], Vec::as_slice) != notices.as_slice();
+            let lines = removed.remove(ws);
+            changed |= lines.as_ref().is_some_and(|lines| {
+                let before = seen.removed.get(ws).map_or(&[][..], |kept| kept.as_slice());
+                before != lines.as_slice()
+            });
             seen.heard(
                 Heard::Marks {
                     ws: ws.clone(),
                     marks: of_ws,
                     set_aside: notices,
+                    removed: lines.map(Arc::new),
                 },
                 at,
             );
@@ -1313,18 +1328,20 @@ impl MarksReads {
 }
 
 /// **What one scan of the intent record read** for the Repos view: the open marks, and the
-/// standing set-aside ones with their notices (R-628).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// standing set-aside ones with their notices (R-628); and what Removed holds of each workspace
+/// (F3), none of one whose lines could not be read.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Scanned {
     pub marks: Vec<(Folder, crate::reposmodel::Marked)>,
     pub set_aside: Vec<crate::reposmodel::SetAsideNotice>,
+    pub removed: BTreeMap<String, Vec<Line>>,
 }
 
 impl From<Vec<(Folder, crate::reposmodel::Marked)>> for Scanned {
     fn from(marks: Vec<(Folder, crate::reposmodel::Marked)>) -> Self {
         Self {
             marks,
-            set_aside: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -1401,16 +1418,37 @@ impl Seen {
                 ws,
                 marks,
                 set_aside,
+                removed,
             } => {
                 self.marks.retain(|folder, _| folder.ws != ws);
                 self.marks.extend(marks);
                 if set_aside.is_empty() {
                     self.set_aside.remove(&ws);
                 } else {
-                    self.set_aside.insert(ws, set_aside);
+                    self.set_aside.insert(ws.clone(), set_aside);
+                }
+                if let Some(lines) = removed {
+                    self.lines_heard(ws, lines);
                 }
             }
         }
+    }
+
+    /// **Keeps `ws`'s Removed `lines`**, and takes each folder a new one removed out of its
+    /// listing in the same step, so the model never shows a folder and its line at once, nor
+    /// neither, and one event names both (R-086). The first lines heard take nothing: the
+    /// listing may be newer than any of them.
+    fn lines_heard(&mut self, ws: String, lines: Arc<Vec<Line>>) {
+        if let Some(before) = self.removed.get(&ws).map(Arc::clone) {
+            let known: std::collections::HashSet<&str> =
+                before.iter().map(|line| line.entry.id.as_str()).collect();
+            for line in lines.iter() {
+                if line.took_the_folder() && !known.contains(line.entry.id.as_str()) {
+                    self.removed(&line.folder);
+                }
+            }
+        }
+        self.removed.insert(ws, lines);
     }
 
     /// **`folder` was removed**: nothing of it is listed until git lists it again.
@@ -1499,44 +1537,161 @@ fn reading_marks(
                 Err(_) => break,
             }
         }
-        read_marks(shared, time, &wss);
+        read_marks(shared, time, &wss, Judging::WhatMoved);
     }
 }
 
 /// **Reads `wss`' open marks, one scan, in order with every other read** ([`MarksReads`]),
 /// and tells the model where they changed. Nothing before the app state is made: the first run
 /// reads them.
-fn read_marks(shared: &Shared, time: &dyn Time, wss: &[String]) {
+fn read_marks(shared: &Shared, time: &dyn Time, wss: &[String], judging: Judging) {
     let Some(state) = lock(&shared.state).clone() else {
         return;
     };
-    let changed = shared.reads.read(
-        &shared.seen,
-        wss,
-        || scan_marks(&state, &shared.plane, wss),
-        wall(time),
-    );
+    let now = wall(time);
+    let scanning = Scanning {
+        state: &state,
+        plane: &shared.plane,
+        seen: &shared.seen,
+        now: Now::here(now),
+        keep_for: shared.keep_for,
+        judging,
+    };
+    let changed = shared
+        .reads
+        .read(&shared.seen, wss, || scan_marks(&scanning, wss), now);
     if changed && let Some(moved) = lock(&shared.marks_moved).clone() {
         moved();
     }
 }
 
-/// `wss`' open marks in the intent record in `state`, and its standing set-aside ones (R-628),
-/// their places read against the project at `plane` (F1.2's `view_marks`). Windows records no
-/// removal yet (D27.2), so none is open there.
-fn scan_marks(state: &Path, plane: &Path, wss: &[String]) -> io::Result<Scanned> {
+/// **Which of today's lines a read judges again** (R-294): whether each can be restored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Judging {
+    /// A run begins: every one, since a branch or a hidden ref may have moved.
+    Every,
+    /// A mark's line was written: the repos whose lines moved since they were last judged.
+    WhatMoved,
+}
+
+/// What a scan of the marks and of Removed reads, and is read against.
+#[cfg_attr(
+    not(unix),
+    expect(dead_code, reason = "Windows records no removal yet (D27.2)")
+)]
+struct Scanning<'a> {
+    state: &'a Path,
+    plane: &'a Path,
+    seen: &'a Mutex<Seen>,
+    now: Now,
+    keep_for: std::time::Duration,
+    judging: Judging,
+}
+
+/// `wss`' open marks in the intent record, and its standing set-aside ones (R-628), their places
+/// read against the project (F1.2's `view_marks`); and their Removed lines (F3). Windows records
+/// no removal yet (D27.2), so there is none there.
+fn scan_marks(with: &Scanning<'_>, wss: &[String]) -> io::Result<Scanned> {
     #[cfg(unix)]
     {
-        let wss: Vec<&str> = wss.iter().map(String::as_str).collect();
-        let (marks, set_aside) =
-            super::intent::StateRecords::reading(state, plane).view_of(&wss)?;
-        Ok(Scanned { marks, set_aside })
+        let named: Vec<&str> = wss.iter().map(String::as_str).collect();
+        let (marks, set_aside, notes) =
+            super::intent::StateRecords::reading(with.state, with.plane).view_of(&named)?;
+        let notes: BTreeMap<ulid::Ulid, crate::reposmodel::SetAsideNote> =
+            notes.into_iter().collect();
+        let mut removed = BTreeMap::new();
+        for ws in wss {
+            match removed_lines(with, ws, &notes) {
+                Ok(lines) => {
+                    removed.insert(ws.clone(), lines);
+                }
+                Err(why) => {
+                    tracing::warn!(%why, "purlis: what was removed was not read for the Repos view");
+                }
+            }
+        }
+        Ok(Scanned {
+            marks,
+            set_aside,
+            removed,
+        })
     }
     #[cfg(not(unix))]
     {
-        let _ = (state, plane, wss);
+        let _ = (with, wss);
         Ok(Scanned::default())
     }
+}
+
+/// **`ws`'s Removed lines, as the model holds them** (F3, R-289, R-294): each from its records,
+/// its set-aside note from `notes`; and today's judged, a repo at a time, where `with` says to.
+/// A repo whose lines are as they were keeps what they were judged.
+#[cfg(unix)]
+fn removed_lines(
+    with: &Scanning<'_>,
+    ws: &str,
+    notes: &BTreeMap<ulid::Ulid, crate::reposmodel::SetAsideNote>,
+) -> io::Result<Vec<Line>> {
+    use crate::reposmodel::lines::is_today;
+    use crate::reposmodel::removed::heard;
+
+    let read = super::removed::Removed::at(with.state).read(ws, with.now.at, with.keep_for)?;
+    let empty = |piece: (&str, &str)| {
+        crate::worktree::path_for(with.plane, ws, piece.0, piece.1)
+            .ok()
+            .and_then(|at| at.symlink_metadata().err())
+            .is_some_and(|why| why.kind() == io::ErrorKind::NotFound)
+    };
+    let mut lines: Vec<Line> = read
+        .entries
+        .iter()
+        .map(|entry| {
+            let gone = empty((&entry.repo, &entry.piece));
+            heard(ws, entry, notes.get(&entry.id).cloned(), gone)
+        })
+        .collect();
+    let before = lock(with.seen).removed.get(ws).map(Arc::clone);
+    let was = |line: &Line| {
+        before
+            .as_ref()
+            .and_then(|kept| kept.iter().find(|kept| kept.entry.id == line.entry.id))
+    };
+    // What a judging reads of a line: with these as they were, so is its answer.
+    let as_it_was = |line: &Line| {
+        was(line).is_some_and(|kept| {
+            kept.entry.branch == line.entry.branch
+                && kept.entry.set_aside == line.entry.set_aside
+                && kept.restored == line.restored
+                && kept.place_empty == line.place_empty
+        })
+    };
+    let moved: std::collections::BTreeSet<String> = lines
+        .iter()
+        .filter(|line| is_today(line.entry.at, &with.now))
+        .filter(|line| with.judging == Judging::Every || !as_it_was(line))
+        .map(|line| line.entry.repo.clone())
+        .collect();
+    let judge: Vec<&super::removed::Entry> = read
+        .entries
+        .iter()
+        .zip(&lines)
+        .filter(|(_, line)| is_today(line.entry.at, &with.now) && moved.contains(&line.entry.repo))
+        .map(|(entry, _)| entry)
+        .collect();
+    let judged = super::restore::judge(with.plane, with.state, ws, &judge);
+    for (entry, line) in read.entries.iter().zip(&mut lines) {
+        if let Some((restore, tip_moved)) = judged.get(&entry.id) {
+            line.entry.restore = restore.clone();
+            line.entry.tip_moved = *tip_moved;
+        } else if as_it_was(line)
+            && let Some(kept) = was(line)
+        {
+            let (restore, tip_moved) = (kept.entry.restore.clone(), kept.entry.tip_moved);
+            line.entry.restore = restore;
+            line.entry.tip_moved = tip_moved;
+        }
+    }
+    Ok(lines)
 }
 
 /// The wall time `time` reads now.
@@ -1569,6 +1724,8 @@ struct Shared {
     plane: PathBuf,
     /// Every read of the open marks, in order (#8803).
     reads: MarksReads,
+    /// How long Removed is kept ([`Limits::keep_for`]).
+    keep_for: std::time::Duration,
     /// Told each time a read changes the marks kept, so the Repos view's model follows
     /// ([`Sweeper::marks_teller`]).
     marks_moved: Mutex<Option<MarksMoved>>,
@@ -1643,6 +1800,7 @@ impl Sweeper {
             state: Mutex::default(),
             plane: built.plane.clone(),
             reads: MarksReads::default(),
+            keep_for: built.limits.keep_for,
             marks_moved: Mutex::default(),
         });
         let time = Arc::clone(&built.time);
@@ -2228,8 +2386,22 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             lock(&shared.seen).needs = needs;
         }
     };
+    // The local day the model was last told of (R-294).
+    let mut day = None;
     while !stopped() {
         let now = Timestamp::read(time);
+        let here = Now::here(wall(time));
+        let today = here.at.to_zoned(here.zone.clone()).date();
+        // A new day: today's lines go under Earlier, and what is said in days says another.
+        // Told once, and the model's own window makes one event of it.
+        if day.replace(today).is_some_and(|was| was != today)
+            && let Some(moved) = lock(&shared.marks_moved).clone()
+        {
+            moved();
+        }
+        let midnight_due = next_midnight(&here)
+            .and_then(|at| std::time::Duration::try_from(at.duration_since(here.at)).ok())
+            .map(|left| now.after(left));
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
             schedule.told(trigger, scope, now);
         }
@@ -2250,7 +2422,9 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                             stopped: &stopped,
                             heard: &heard,
                             seen: &shared.seen,
-                            read_marks: &|wss| read_marks(shared, time, wss),
+                            read_marks: &|wss| {
+                                read_marks(shared, time, wss, Judging::WhatMoved);
+                            },
                             clocks_agree: &|| clocks.borrow_mut().agree(time, &built.limits),
                         };
                         let outcome = counts.enter(|| applying::carry_out(&act, &with));
@@ -2359,7 +2533,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                     .into_iter()
                     .map(str::to_owned)
                     .collect();
-                read_marks(shared, time, &wss);
+                read_marks(shared, time, &wss, Judging::Every);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&pending, &swept, &limiter);
                 // Read again: a computer that slept since this run began makes a build output in
@@ -2409,6 +2583,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking_due,
             pressing_due,
             leaving_due,
+            midnight_due,
         ]
         .into_iter()
         .flatten()

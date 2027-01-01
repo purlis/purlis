@@ -259,6 +259,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "dispatch_grants_needed",
             "dispatch_standing",
             "folder_why_kept",
+            "removed_earlier",
             "folders_apply",
             "folders_preview",
             "grantable_folders",

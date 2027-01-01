@@ -310,6 +310,12 @@ const PLACES: readonly Place[] = [
       /\b(?:pub )?fn (?:second_line|needs_said|trail_words|tip|held_short|still_here|put_away_stays|remove_stays|gb_said)\([^)]*\)[^{;]*\{/g,
   },
   {
+    file: "crates/purlis-core/src/reposmodel/removed.rs",
+    what: "why a removed folder was safe to remove (F3, R-163, R-164, R-633)",
+    opener:
+      /\b(?:pub )?fn (?:why_said|clearings_said|sentence|request_said|branch_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "crates/purlis-core/src/reposmodel/reasons.rs",
     what: "every kept reason in window words (F2.1, R-297, R-633)",
     opener:

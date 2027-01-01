@@ -90,6 +90,7 @@ macro_rules! app_commands {
                 readonly::project_read_only,
                 reposmodel::repos_model,
                 reposmodel::folder_why_kept,
+                reposmodel::removed_earlier,
                 reposmodel::folders_preview,
                 reposmodel::proposal_preview,
                 foldersapply::folders_apply,

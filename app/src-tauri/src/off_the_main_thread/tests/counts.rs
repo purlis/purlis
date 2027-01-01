@@ -320,6 +320,16 @@ const MEASURED: &[(&str, Ask)] = &[
             "no-such-row".to_owned(),
         ))
     }),
+    // A page of what was removed earlier (F3), of a project nothing was heard of. One a sweeper
+    // heard is [`the_repos_reads_start_no_process`]'s.
+    ("removed_earlier", |app, plane| {
+        counted(crate::reposmodel::removed_earlier(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            None,
+        ))
+    }),
     // The lists a person says yes to (F2.2), of the model of nothing heard. A project's, with a
     // sweeper, are [`the_repos_reads_start_no_process`]'s.
     ("folders_preview", |app, plane| {
@@ -851,8 +861,8 @@ fn a_team_off_projects_counts_do_not_move_once_its_git_files_are_old_enough_to_k
 /// 2026-11-27 row A1, ceiling 0): `repos_model` asked of a project whose sweeper is held after
 /// git's listing, before any folder is read (cold), and again once the open sweep has read
 /// every folder (warm). Each ask is counted in a scope carried through the door, which it
-/// passes once: the positive control of each zero. So are `folder_why_kept`, `folders_preview`
-/// and `proposal_preview`; F3 adds `removed_earlier`.
+/// passes once: the positive control of each zero. So are `folder_why_kept`, `folders_preview`,
+/// `proposal_preview` and `removed_earlier` (F3).
 #[test]
 fn the_repos_reads_start_no_process() {
     use crate::reposmodel::tests as model;
@@ -880,6 +890,12 @@ fn the_repos_reads_start_no_process() {
     };
     let (_, clears_cold) = counting::counted(clears);
     let (_, first_cold) = counting::counted(|| model::proposal_preview(&app, &plane));
+    let earlier = || {
+        let ws = "alpha".to_owned();
+        let asked = crate::reposmodel::removed_earlier(app.state(), plane.clone(), ws, None);
+        tauri::async_runtime::block_on(asked).expect("a page")
+    };
+    let (_, earlier_cold) = counting::counted(earlier);
     assert!(none.goes.is_empty(), "nothing not read goes: {none:#?}");
     gate.release();
     clock.until_waiting(1);
@@ -889,6 +905,7 @@ fn the_repos_reads_start_no_process() {
     let (list, list_warm) = counting::counted(|| model::folders_preview(&app, &plane, &done));
     let (_, clears_warm) = counting::counted(clears);
     let (first, first_warm) = counting::counted(|| model::proposal_preview(&app, &plane));
+    let (_, earlier_warm) = counting::counted(earlier);
     assert_eq!(
         (list.goes.len(), list.stays.len(), first.goes.len()),
         (1, 1, 1),
@@ -926,6 +943,8 @@ fn the_repos_reads_start_no_process() {
         ("folders_preview", "warm, of build outputs", &clears_warm),
         ("proposal_preview", "cold", &first_cold),
         ("proposal_preview", "warm", &first_warm),
+        ("removed_earlier", "cold", &earlier_cold),
+        ("removed_earlier", "warm", &earlier_warm),
     ] {
         assert_eq!(
             (tally.started, tally.doors),

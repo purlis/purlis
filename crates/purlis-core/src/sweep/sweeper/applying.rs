@@ -227,6 +227,9 @@ pub(super) fn carry_out(act: &Applying, with: &With<'_>) -> Option<ActOutcome> {
         let swept = with
             .steps
             .remove(&agreed, with.limiter, with.stopped, with.heard);
+        // Its lines are heard first: each takes its folder out of the listing in the same step,
+        // so no event says a row went and not what it became (R-086).
+        (with.read_marks)(std::slice::from_ref(&ws));
         let mut seen = lock(with.seen);
         for line in swept.removed {
             let folder = Folder {
@@ -250,9 +253,6 @@ pub(super) fn carry_out(act: &Applying, with: &With<'_>) -> Option<ActOutcome> {
             }
             seen.failures.insert(folder, failure.why);
         }
-    }
-    if !each.is_empty() {
-        (with.read_marks)(&workspaces(&each));
     }
 
     // Every other row the person saw going says why it is still there.

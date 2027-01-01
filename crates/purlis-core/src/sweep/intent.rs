@@ -140,11 +140,13 @@ pub(crate) fn last_step(lines: &[IntentLine]) -> Option<&IntentLine> {
         .find(|line| line.step.kind() != StepKind::ForwardFailed)
 }
 
-/// **What the sweeper's marks read hands the Repos view** ([`StateRecords::view_of`]): the open
-/// marks with their folders, and the standing set-aside notices.
+/// What one scan of the record reads for the Repos view ([`StateRecords::view_of`]): the open
+/// marks, the standing set-aside ones' notices, and by each of those marks' ids, why its entry
+/// was set aside and where it is.
 pub type ViewOf = (
     Vec<(Folder, crate::reposmodel::Marked)>,
     Vec<crate::reposmodel::SetAsideNotice>,
+    Vec<(ulid::Ulid, crate::reposmodel::SetAsideNote)>,
 );
 
 /// Where and why a mark's lines last set it aside, if they ever did.
@@ -531,15 +533,28 @@ impl StateRecords {
             })
             .filter(|(folder, _)| wss.contains(&folder.ws.as_str()))
             .collect();
-        let notices = marks
-            .iter()
-            .filter_map(|(id, read)| match read {
-                MarkFile::Lines(lines) => self.set_aside_notice(*id, lines),
-                MarkFile::Unreadable(_) => None,
-            })
-            .filter(|notice| wss.contains(&notice.ws.as_str()))
-            .collect();
-        Ok((open, notices))
+        let mut notices = Vec::new();
+        let mut notes = Vec::new();
+        for (id, read) in &marks {
+            let MarkFile::Lines(lines) = read else {
+                continue;
+            };
+            let Some(notice) = self.set_aside_notice(*id, lines) else {
+                continue;
+            };
+            if !wss.contains(&notice.ws.as_str()) {
+                continue;
+            }
+            if let Some((_, why)) = last_set_aside(lines) {
+                let note = crate::reposmodel::SetAsideNote {
+                    why: why.clone(),
+                    path: notice.path.clone(),
+                };
+                notes.push((*id, note));
+            }
+            notices.push(notice);
+        }
+        Ok((open, notices, notes))
     }
 
     /// **Every standing set-aside mark of `wss`** (R-628, D24.6, D25.5): each mark whose last

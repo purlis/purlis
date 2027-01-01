@@ -21,6 +21,7 @@
 //!   does, and [`recover`] settles it, never removing anything but the branch Restore made.
 //! - **Unix only**, as the intent record and Removed are (D27.2).
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,7 @@ use super::removed::{Entry, Removed, hidden_ref};
 use super::sweeper::Standing;
 use super::{BranchFate, Folder, Limits, STORE_V};
 use crate::gitbroker::NotRun;
+use crate::reposmodel::{Reason, ReasonKind, RemovedRestore};
 use crate::worktree::{self, Readd, git, name, porcelain};
 
 /// What the restored row says where its branch moved on since the removal (R-175, UI.8).
@@ -107,6 +109,25 @@ pub enum RestoreStop {
 }
 
 impl RestoreStop {
+    /// What to do first with a folder set aside for `why`.
+    pub(crate) fn first(why: &super::SetAsideWhy) -> Self {
+        match why {
+            super::SetAsideWhy::CouldNotFinish(_) => Self::FinishRemovingFirst,
+            _ => Self::DeleteFirst,
+        }
+    }
+
+    /// **The line's `restore` where this stops it** (F3, R-294): a disabled button whose hint is
+    /// the sentence a press would be answered with.
+    pub(crate) fn said(&self) -> RemovedRestore {
+        RemovedRestore::Cannot(Reason {
+            kind: ReasonKind::CannotRestore,
+            in_window: self.in_window(),
+            next_step: None,
+            act: None,
+        })
+    }
+
     /// **What the window says** (R-174): the design's sentences word for word where it has
     /// one, and this ticket's own for the rest.
     pub fn in_window(&self) -> String {
@@ -461,8 +482,18 @@ fn line_of(
 /// open mark (A2.3), it is still being removed. A mark that cannot be read, or is not there,
 /// lets nothing run.
 fn mark_allows(records: &StateRecords, state: &Path, line: &Line) -> Result<(), RestoreStop> {
+    mark_ended(records, line)?;
+    match super::intent::being_removed(state, &line.folder()) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(RestoreStop::StillRemoving),
+        Err(why) => Err(unreadable(why)),
+    }
+}
+
+/// [`mark_allows`], of the mark's own record: set aside, or with no `removed` yet.
+fn mark_ended(records: &StateRecords, line: &Line) -> Result<(), RestoreStop> {
     use super::intent::MarkFile;
-    use super::{SetAsideWhy, Step, StepKind};
+    use super::{Step, StepKind};
 
     let lines = match records.read(line.id).map_err(unreadable)? {
         Some(MarkFile::Lines(lines)) => lines,
@@ -484,19 +515,12 @@ fn mark_allows(records: &StateRecords, state: &Path, line: &Line) -> Result<(), 
         .rev()
         .find(|l| l.step.kind() != StepKind::ForwardFailed);
     if let Some(Step::SetAside { why, .. }) = last.map(|l| &l.step) {
-        return Err(match why {
-            SetAsideWhy::CouldNotFinish(_) => RestoreStop::FinishRemovingFirst,
-            _ => RestoreStop::DeleteFirst,
-        });
+        return Err(RestoreStop::first(why));
     }
     if !lines.iter().any(|l| l.step.kind() == StepKind::Removed) {
         return Err(RestoreStop::StillRemoving);
     }
-    match super::intent::being_removed(state, &line.folder()) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(RestoreStop::StillRemoving),
-        Err(why) => Err(unreadable(why)),
-    }
+    Ok(())
 }
 
 /// `then`, run in the checked clone and folder of `line`, with the isolation of this thread, as
@@ -534,27 +558,38 @@ fn clone_of(plane: &Path, line: &Line) -> Result<PathBuf, RestoreStop> {
 
 /// What the commit `full` names now in `clone`, by that exact ref: `None` where there is none.
 fn ref_at(clone: &Path, full: &str) -> Result<Option<String>, RestoreStop> {
-    let read = git::run(
-        clone,
-        &[
-            "for-each-ref",
-            "--format=%(refname) %(objectname) %(objecttype)",
-            "--",
-            full,
-        ],
-        git::READ,
-    )
-    .map_err(unreadable)?;
+    Ok(refs_at(clone, &[full.to_owned()])?.remove(full))
+}
+
+/// The commit each of `fulls` names now in `clone`, by that exact ref, from one process.
+fn refs_at(clone: &Path, fulls: &[String]) -> Result<HashMap<String, String>, RestoreStop> {
+    if fulls.is_empty() {
+        // With no pattern git lists every ref there is.
+        return Ok(HashMap::new());
+    }
+    let mut args = vec![
+        "for-each-ref",
+        "--format=%(refname) %(objectname) %(objecttype)",
+        "--",
+    ];
+    args.extend(fulls.iter().map(String::as_str));
+    let read = git::run(clone, &args, git::READ).map_err(unreadable)?;
     if !read.ok() {
         return Err(unreadable(read.err.trim()));
     }
-    Ok(read.out.lines().find_map(|row| {
-        let mut words = row.split(' ');
-        match (words.next(), words.next(), words.next()) {
-            (Some(name), Some(sha), Some("commit")) if name == full => Some(sha.to_owned()),
-            _ => None,
-        }
-    }))
+    Ok(read
+        .out
+        .lines()
+        .filter_map(|row| {
+            let mut words = row.split(' ');
+            match (words.next(), words.next(), words.next()) {
+                (Some(name), Some(sha), Some("commit")) if fulls.iter().any(|f| f == name) => {
+                    Some((name.to_owned(), sha.to_owned()))
+                }
+                _ => None,
+            }
+        })
+        .collect())
 }
 
 /// Every folder git lists for the clone, its own checkout included.
@@ -574,8 +609,8 @@ fn same_place(a: &Path, b: &Path) -> bool {
 }
 
 /// **The commit the removal's hidden ref keeps**, checked to be the line's (step 5).
-fn kept_commit(clone: &Path, line: &Line) -> Result<(), RestoreStop> {
-    match ref_at(clone, &hidden_ref(line.id))? {
+fn kept_commit(at: &RefAt<'_>, line: &Line) -> Result<(), RestoreStop> {
+    match at(&hidden_ref(line.id))? {
         None => Err(RestoreStop::CommitsGone {
             sha: line.sha.clone(),
         }),
@@ -583,6 +618,9 @@ fn kept_commit(clone: &Path, line: &Line) -> Result<(), RestoreStop> {
         Some(_) => Err(RestoreStop::NotTheCommitKept),
     }
 }
+
+/// What a ref names now, by its full name.
+type RefAt<'a> = dyn Fn(&str) -> Result<Option<String>, RestoreStop> + 'a;
 
 /// What step 3 decided: whether Restore makes the branch, and whether its tip moved.
 struct Plan {
@@ -593,13 +631,31 @@ struct Plan {
 /// **Step 3's checks, in git**: nothing at the place, the branch open nowhere and not taken, the
 /// commit kept, the disk with room. Nothing is written.
 fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, RestoreStop> {
-    let rows = listing(clone)?;
+    let plan = plan_from(line, &listing(clone)?, &|full| ref_at(clone, full))?;
+    let (free, _) = with.volume.free(clone).map_err(unreadable)?;
+    // D28.28: the folder, and headroom beside it, so a Restore never fills the disk.
+    if free
+        < line
+            .checkout_bytes
+            .saturating_add(with.limits.restore_headroom)
+    {
+        return Err(RestoreStop::DiskFull {
+            free,
+            needs: line.checkout_bytes,
+        });
+    }
+    Ok(plan)
+}
+
+/// **Step 3's checks of what git has** (R-174): over `rows`, every folder the clone lists, and
+/// `at`, what a ref names. The one rule a Restore and the line's button ([`judge`]) both keep.
+fn plan_from(line: &Line, rows: &[porcelain::Row], at: &RefAt<'_>) -> Result<Plan, RestoreStop> {
     if rows.iter().any(|row| same_place(&row.path, &line.path)) {
         return Err(RestoreStop::FolderThere {
             name: line.piece.clone(),
         });
     }
-    let plan = match &line.branch {
+    Ok(match &line.branch {
         Some(branch) => {
             if let Some(row) = rows
                 .iter()
@@ -610,7 +666,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                     path: plain_words(&row.path.display().to_string()),
                 });
             }
-            match ref_at(clone, &name::as_ref(branch))? {
+            match at(&name::as_ref(branch))? {
                 // Kept, it is restored wherever it is now (R-175); deleted, a branch already at
                 // the line's commit counts as made, so a retry passes (R-176).
                 Some(tip)
@@ -627,7 +683,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                     });
                 }
                 None => {
-                    kept_commit(clone, line)?;
+                    kept_commit(at, line)?;
                     Plan {
                         makes_branch: true,
                         tip_moved: false,
@@ -636,26 +692,94 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
             }
         }
         None => {
-            kept_commit(clone, line)?;
+            kept_commit(at, line)?;
             Plan {
                 makes_branch: false,
                 tip_moved: false,
             }
         }
-    };
-    let (free, _) = with.volume.free(clone).map_err(unreadable)?;
-    // D28.28: the folder, and headroom beside it, so a Restore never fills the disk.
-    if free
-        < line
-            .checkout_bytes
-            .saturating_add(with.limits.restore_headroom)
-    {
-        return Err(RestoreStop::DiskFull {
-            free,
-            needs: line.checkout_bytes,
+    })
+}
+
+/// **What the button of each of `lines` says** (F3, R-294; design §7.1): whether a Restore of it
+/// could run now, by Restore's own checks, and whether its branch has commits the line did not.
+/// By the line's id; one not judged, a clearing, is not in it.
+///
+/// Each repo's git runs twice at most, however many lines it has: one `worktree list`, one
+/// `for-each-ref`, in its checked clone. Nothing is written. The disk's free space is not
+/// asked: it moves with no line, and a press says it.
+pub(crate) fn judge(
+    plane: &Path,
+    state: &Path,
+    ws: &str,
+    lines: &[&Entry],
+) -> BTreeMap<ulid::Ulid, (RemovedRestore, bool)> {
+    let records = StateRecords::at(state);
+    let mut judged = BTreeMap::new();
+    let mut by_repo: BTreeMap<String, Vec<Line>> = BTreeMap::new();
+    for entry in lines {
+        if matches!(entry.why, super::RemovedWhy::BuildOutputsCleared { .. }) {
+            continue;
+        }
+        match check_line(plane, ws, entry).and_then(|line| may_start(&records, state, line)) {
+            Ok(line) => by_repo.entry(line.repo.clone()).or_default().push(line),
+            Err(stop) => {
+                judged.insert(entry.id, (RemovedRestore::Can, stop.in_window().is_empty()));
+            }
+        }
+    }
+    let isolation = git::isolation().unwrap_or_default();
+    for (repo, lines) in by_repo {
+        let read = crate::gitbroker::in_a_checked_clone(plane, ws, &repo, &isolation, || {
+            let clone =
+                worktree::clone_dir(plane, ws, &repo).map_err(|why| RestoreStop::Refused {
+                    why: plain_words(&why.in_window()),
+                })?;
+            let named: Vec<String> = lines
+                .iter()
+                .flat_map(|line| {
+                    let branch = line.branch.as_deref().map(name::as_ref);
+                    branch.into_iter().chain([hidden_ref(line.id)])
+                })
+                .collect();
+            Ok((listing(&clone)?, refs_at(&clone, &named)?))
+        })
+        .unwrap_or_else(|why| {
+            Err(RestoreStop::Refused {
+                why: plain_words(&why),
+            })
+        });
+        for line in &lines {
+            let plan = read
+                .as_ref()
+                .map_err(Clone::clone)
+                .and_then(|(rows, refs)| {
+                    plan_from(line, rows, &|full| Ok(refs.get(full).cloned()))
+                });
+            drop(plan);
+            judged.insert(line.id, (RemovedRestore::Can, false));
+        }
+    }
+    judged
+}
+
+/// `line`, where a Restore of it passes every check before git's: its mark ended, no other
+/// removal of its folder open, and nothing at its place.
+///
+/// Its own open marker is passed over: a mark's `removed` is told before its marker is taken
+/// away, and the line is heard in between.
+fn may_start(records: &StateRecords, state: &Path, line: Line) -> Result<Line, RestoreStop> {
+    mark_ended(records, &line)?;
+    match super::intent::marker_held_by(state, &line.folder()).map_err(unreadable)? {
+        Some(mark) if mark.trim() != line.id.to_string() => return Err(RestoreStop::StillRemoving),
+        _ => {}
+    }
+    if stands(&line.path)? {
+        return Err(RestoreStop::FolderThere {
+            name: line.piece.clone(),
         });
     }
-    Ok(plan)
+    Ok(line)
 }
 
 /// A line of `line`'s restore record, appended.

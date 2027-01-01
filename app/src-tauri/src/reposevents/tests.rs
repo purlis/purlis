@@ -28,6 +28,8 @@ use crate::reposmodel::tests as model;
 use crate::windows::{MAIN, REPOS_GLANCE, REPOS_MODEL_CHANGED};
 
 mod listed;
+#[cfg(unix)]
+mod removed;
 mod removing;
 mod set_aside;
 mod tracer;

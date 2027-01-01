@@ -204,3 +204,205 @@ fn a_line_with_empty_fields_still_reads_well() {
     };
     assert_eq!(why_said(&blank_title), "Removed by chat 3");
 }
+
+#[test]
+fn removed_words_name_no_pr_no_mr_and_no_command() {
+    // R-164's lint, over every sentence a line can be said with.
+    let whys = [
+        merged("github"),
+        merged("gitlab"),
+        RemovedWhy::MergedElsewhere {
+            number: 12,
+            into: "release".to_owned(),
+        },
+        RemovedWhy::MergedElsewhere {
+            number: 12,
+            into: String::new(),
+        },
+        RemovedWhy::OnBase,
+        RemovedWhy::Carried,
+        RemovedWhy::InHistory,
+        RemovedWhy::ClosedPushed { number: 9 },
+        RemovedWhy::NothingLeft,
+        RemovedWhy::NoBranch,
+        RemovedWhy::YouRemoved,
+        RemovedWhy::YouDeletedBranch,
+        RemovedWhy::YouDiscarded,
+        RemovedWhy::ByChat { chat: 3 },
+        RemovedWhy::ByChat { chat: 0 },
+        RemovedWhy::FromTerminal,
+        RemovedWhy::Fetched,
+        cleared(ClearedBecause::ReachedBase),
+        cleared(ClearedBecause::Pressure),
+        cleared(ClearedBecause::ChatEnded),
+        cleared(ClearedBecause::You),
+    ];
+    let mut said: Vec<String> = whys
+        .iter()
+        .flat_map(|why| {
+            [BranchFate::Kept, BranchFate::Deleted, BranchFate::Gone].map(|fate| {
+                let mut one = entry(why.clone(), fate);
+                one.bytes_freed = Some(28_000_000_000);
+                why_said(&one)
+            })
+        })
+        .collect();
+    said.push(clearings_said(4, 112e9));
+    for one in &said {
+        assert!(!one.is_empty());
+        for word in one.split(|c: char| !c.is_alphanumeric()) {
+            let lower = word.to_lowercase();
+            let refused = [
+                "pr", "prs", "mr", "mrs", "git", "purlis", "charter", "gh", "glab",
+            ];
+            assert!(!refused.contains(&lower.as_str()), "{word}: {one}");
+            let commands = ["worktree", "prune", "rm"];
+            assert!(!commands.contains(&lower.as_str()), "{word}: {one}");
+        }
+    }
+}
+
+#[test]
+fn a_removed_entry_is_filled_from_its_records() {
+    // R-289: the store's own files, its joined lines and its set-aside mark, read as the sweeper
+    // reads them.
+    use crate::sweep::intent::StateRecords;
+    use crate::sweep::removed::Removed;
+    use crate::sweep::{
+        Mark, Marked, Place, PlaceRoot, Records, SetAsideWhy, Step, Trigger, Writer,
+    };
+
+    let dir = tempfile::tempdir().expect("a folder");
+    let (state, plane) = (dir.path().join("state"), dir.path().join("plane"));
+    std::fs::create_dir_all(&state).expect("its app state");
+    let now: jiff::Timestamp = "2026-11-29T12:00:00Z".parse().expect("a time");
+    let id = ulid::Ulid::from_parts(
+        u64::try_from(now.as_millisecond()).expect("ms") - 9_000_000,
+        7,
+    );
+    let marked = Marked {
+        ts: "2026-11-29T09:12:03Z".to_owned(),
+        ws: "alpha".to_owned(),
+        repo: "api".to_owned(),
+        piece: "fix-the-login-1a2b".to_owned(),
+        branch: "fix-the-login".to_owned(),
+        judged_tip: "9f31e19d".to_owned(),
+        base: "develop".to_owned(),
+        fate: BranchFate::Kept,
+        last_commit: LastCommit {
+            sha: "9f31e19d".to_owned(),
+            subject: "Retry once".to_owned(),
+            at: "2026-11-28T18:00:00Z".to_owned(),
+        },
+        checkout_bytes: 1_400_000_000,
+        why: merged("gitlab"),
+        trigger: Trigger::You,
+        title: None,
+        by: "you".to_owned(),
+        writer: Writer { pid: 1 },
+    };
+    let mark = Mark {
+        id,
+        folder: marked.folder(),
+    };
+    let records = StateRecords::reading(&state, &plane);
+    records
+        .step(&mark, Step::Marked(Box::new(marked.clone())))
+        .expect("marked");
+    let removed = Removed::at(&state);
+    removed
+        .append("alpha", &marked.removed_line(id, BranchFate::Kept))
+        .expect("its line");
+    removed
+        .freed("alpha", id, 28_000_000_000, now)
+        .expect("freed");
+    removed
+        .branch_for("alpha", id, BranchFate::Deleted, now)
+        .expect("corrected");
+    let entry_at = format!("trash/{id}/fix-the-login-1a2b");
+    std::fs::create_dir_all(state.join(&entry_at)).expect("its entry");
+    for step in [
+        Step::Removed {
+            ts: "2026-11-29T09:12:04Z".to_owned(),
+        },
+        Step::SetAside {
+            ts: "2026-11-29T09:12:05Z".to_owned(),
+            at: Place {
+                at: PlaceRoot::State,
+                path: entry_at.clone(),
+            },
+            why: SetAsideWhy::ChangedAfterRemoval,
+        },
+    ] {
+        records.step(&mark, step).expect("recorded");
+    }
+
+    let (_, _, notes) = records.view_of(&["alpha"]).expect("the marks");
+    let read = removed
+        .read("alpha", now, crate::sweep::Limits::default().keep_for)
+        .expect("Removed");
+    let [(of, note)] = &notes[..] else {
+        panic!("one set-aside mark: {notes:?}");
+    };
+    assert_eq!(*of, id);
+    let line = heard("alpha", &read.entries[0], Some(note.clone()), true);
+
+    assert_eq!(line.folder, marked.folder());
+    assert_eq!(
+        line.entry,
+        RemovedEntry {
+            id: id.to_string(),
+            at: "2026-11-29T09:12:03Z".parse().expect("a time"),
+            repo: "api".to_owned(),
+            title: None,
+            branch_name: "fix-the-login".to_owned(),
+            last_commit: Some(Commit {
+                sha: "9f31e19d".to_owned(),
+                subject: "Retry once".to_owned(),
+                at: "2026-11-28T18:00:00Z".parse().expect("a time"),
+            }),
+            name: "Fix the login".to_owned(),
+            why_said: "Merge request #8015 merged · branch deleted on this machine · 28 GB"
+                .to_owned(),
+            freed: Some(28e9),
+            why: merged("gitlab"),
+            branch: BranchFate::Deleted,
+            tip_moved: false,
+            restore: RemovedRestore::Cannot(crate::reposmodel::Reason {
+                kind: crate::reposmodel::ReasonKind::CannotRestore,
+                in_window: "Delete it first.".to_owned(),
+                next_step: None,
+                act: None,
+            }),
+            set_aside: Some(SetAsideNote {
+                why: SetAsideWhy::ChangedAfterRemoval,
+                path: state.join(&entry_at).display().to_string(),
+            }),
+            busy: None,
+            row: Some("branch 3:api/fix-the-login".to_owned()),
+        }
+    );
+}
+
+#[test]
+fn a_line_a_chat_removed_is_named_by_its_folder_not_by_the_chat() {
+    let mut by_chat = entry(RemovedWhy::ByChat { chat: 3 }, BranchFate::Kept);
+    by_chat.title = Some("Tidy the repo".to_owned());
+    let line = heard("alpha", &by_chat, None, true);
+    assert_eq!(line.entry.name, "Fix the login");
+    assert!(
+        line.entry
+            .why_said
+            .starts_with("Removed by “Tidy the repo”")
+    );
+}
+
+#[test]
+fn a_clearing_has_no_restore_and_a_commit_kept_in_part_is_none() {
+    let mut line = entry(cleared(ClearedBecause::You), BranchFate::Kept);
+    line.last_commit.at = String::new();
+    let heard = heard("alpha", &line, None, false);
+    assert_eq!(heard.entry.restore, RemovedRestore::None);
+    assert_eq!(heard.entry.last_commit, None, "no time is made up (D28.11)");
+    assert!(!heard.took_the_folder());
+}

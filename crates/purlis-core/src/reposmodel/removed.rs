@@ -11,12 +11,14 @@
 //! - **A line with an empty field says less, never a guess**: one written before #8165 names no
 //!   forge and no branch its request merged into.
 
-use super::one_line;
-use super::words::gb_said;
+use super::lines::Line;
+use super::words::{folder_name, gb_said};
+use super::{Commit, RemovedEntry, RemovedRestore, RowKind, SetAsideNote, one_line, row_id};
 use crate::counts::counted;
 use crate::forge::Kind;
 use crate::sweep::removed::Entry;
-use crate::sweep::{BranchFate, ClearedBecause, RemovedWhy};
+use crate::sweep::restore::RestoreStop;
+use crate::sweep::{BranchFate, ClearedBecause, Folder, LastCommit, RemovedWhy};
 
 /// What parts a line's clauses.
 const PART: &str = " · ";
@@ -46,6 +48,78 @@ pub fn clearings_said(folders: usize, bytes: f64) -> String {
         counted(folders, "folder", "folders"),
         gb_said(bytes)
     )
+}
+
+/// **`entry` of `ws`'s Removed, as the view draws it** (R-289): every field from the records, with
+/// where purlis set its folder aside after removing it, where it did. `place_empty` is whether
+/// nothing stands at the folder's place.
+///
+/// `restore` is what the line alone says: `None` for a clearing, what to do first for a
+/// set-aside one, and else `Can`, until [`crate::sweep::restore::judge`] reads the clone.
+pub fn heard(ws: &str, entry: &Entry, set_aside: Option<SetAsideNote>, place_empty: bool) -> Line {
+    let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
+    let branch = named(&entry.branch_name);
+    // The title of a line a chat removed is that chat's, not its folder's.
+    let title = match entry.why {
+        RemovedWhy::ByChat { .. } => entry.title.as_deref(),
+        _ => None,
+    };
+    let kind = match branch {
+        Some(_) => RowKind::Branch,
+        None => RowKind::Detached,
+    };
+    let restore = match (&entry.why, &set_aside) {
+        (_, Some(note)) => RestoreStop::first(&note.why).said(),
+        (_, None) => RemovedRestore::Can,
+    };
+    Line {
+        folder: Folder {
+            ws: ws.to_owned(),
+            repo: entry.repo.clone(),
+            piece: entry.piece.clone(),
+        },
+        restored: entry.restored.clone(),
+        checkout_bytes: as_bytes(entry.checkout_bytes),
+        place_empty,
+        entry: RemovedEntry {
+            id: entry.id.to_string(),
+            at: removed_at(entry),
+            repo: entry.repo.clone(),
+            title: entry.title.clone(),
+            branch_name: entry.branch_name.clone(),
+            last_commit: commit(&entry.last_commit),
+            name: folder_name(title, branch.as_deref(), Some(&entry.piece)),
+            why_said: why_said(entry),
+            freed: None,
+            why: entry.why.clone(),
+            branch: entry.branch,
+            tip_moved: false,
+            restore,
+            set_aside,
+            // A line's own acts are M3's and M4's, which say when one is under way.
+            busy: None,
+            row: row_id(kind, &entry.repo, branch.as_deref(), Some(&entry.piece)),
+        },
+    }
+}
+
+/// When `entry` was removed: its own time, or where that does not read, its mark's.
+fn removed_at(entry: &Entry) -> jiff::Timestamp {
+    entry.ts.parse().ok().unwrap_or_else(|| {
+        i64::try_from(entry.id.timestamp_ms())
+            .ok()
+            .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+            .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+    })
+}
+
+/// The line's commit, where it keeps it whole.
+fn commit(kept: &LastCommit) -> Option<Commit> {
+    Some(Commit {
+        sha: (!kept.sha.is_empty()).then(|| kept.sha.clone())?,
+        subject: kept.subject.clone(),
+        at: kept.at.parse().ok()?,
+    })
 }
 
 /// A count of bytes as the window reads one: a `number`.

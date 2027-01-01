@@ -962,6 +962,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
                 (folder("alpha", "two"), removing.clone()),
             ],
             set_aside: Vec::new(),
+            removed: None,
         },
         at,
     );
@@ -970,6 +971,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
             ws: "beta".to_owned(),
             marks: vec![(folder("beta", "three"), removing.clone())],
             set_aside: Vec::new(),
+            removed: None,
         },
         at,
     );
@@ -978,6 +980,7 @@ fn a_workspace_s_open_marks_are_kept_as_last_heard_and_no_other_s_are_touched() 
             ws: "alpha".to_owned(),
             marks: vec![(folder("alpha", "two"), removing.clone())],
             set_aside: Vec::new(),
+            removed: None,
         },
         at,
     );
