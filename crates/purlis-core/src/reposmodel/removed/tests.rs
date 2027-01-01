@@ -169,3 +169,41 @@ fn removed_words_compose_the_branch_clause_and_the_gb_once() {
         "Build outputs cleared in 1 folder · 28 GB"
     );
 }
+
+/// Lines written before #8165 filled them hold no forge, no branch a request merged into and,
+/// where none was recorded, no base: each still reads as a whole sentence, and none guesses.
+#[test]
+fn a_line_with_empty_fields_still_reads_well() {
+    assert_eq!(sentence(merged("")), "Pull request #8015 merged");
+    let elsewhere = RemovedWhy::MergedElsewhere {
+        number: 12,
+        into: String::new(),
+    };
+    assert_eq!(
+        sentence(elsewhere),
+        "Pull request #12 merged into another branch"
+    );
+    for (why, said) in [
+        (RemovedWhy::OnBase, "Its commits are on its base branch"),
+        (
+            RemovedWhy::Carried,
+            "Its changes are in its base branch, by a squash merge",
+        ),
+        (RemovedWhy::InHistory, "Its changes are in its base branch"),
+        (
+            cleared(ClearedBecause::ReachedBase),
+            "Build outputs cleared · its commits are on its base branch",
+        ),
+    ] {
+        let no_base = Entry {
+            base: String::new(),
+            ..entry(why, BranchFate::Gone)
+        };
+        assert_eq!(why_said(&no_base), said);
+    }
+    let blank_title = Entry {
+        title: Some(" ".to_owned()),
+        ..entry(RemovedWhy::ByChat { chat: 3 }, BranchFate::Gone)
+    };
+    assert_eq!(why_said(&blank_title), "Removed by chat 3");
+}
