@@ -26,11 +26,11 @@ seen("wait61", "61.1", "61.2", "61.4")
 seen("house", "238.1", "239.1")
 seen("asks59", "59.1", "59.2", "59.4", "59.5", "59.6", "59.8", "59.9", "59.10")
 seen("ran", "64.1", "242.3")
-seen("signs", *[f"67.{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16)])
+seen("signs", *[f"67.{n}" for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 15, 16)])
 seen("after70", "67.13", "240", "245", *[f"70.{n}" for n in range(1, 10)])
 HALF = {
     "59.3": "built, no check", "59.7": "built, no check", "59.11": "built, no check; the two scenes (a command with hidden or foreign signs, a sign-in to its end) are missing",
-    "241": "built, no check", "242": "built, no check", "243": "built, no check", "244": "built, no check",
+    "67.6": "the Settings pages are drawn by another chat and joined later", "241": "built, no check", "242": "built, no check", "243": "built, no check", "244": "built, no check",
     "252.3": "built (8 px under the two addresses), no check", "37.5": "the steps of a slow push and Stop in Push's place", "38.7": "the files too large to keep, by name, in Versions and Go back",
     "45.3": "columns first, then the split, in one pass", "43.9": "the chat's letter over a pane", "F.12": "Undo under the control at text 24", "41.2": "one left edge for the words of the head",
     "50.2": "struck by 60.2: a remark's own key keeps it and sends nothing; Command-Return on the page still sends", "51.1": "\"Stopped in the middle\" is the headline and the row; the one order for all pages and its walk are missing",
