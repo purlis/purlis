@@ -7987,6 +7987,22 @@ nav.piece-files-head {
   min-width: 0;
 }
 
+/* Why no usage data is sent stands over the choice, on a line of its own (#10708). */
+.usage-data-why {
+  flex: 1 1 100%;
+}
+
+.usage-data-why > p {
+  margin: 0;
+}
+
+/* The IDs and where to write, each a block of its own. */
+.usage-data-write {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
 /* A list field (DS-10, #1842) is drawn under its name, at the row's width: its control takes a
    line of its own rather than the room beside the label. */
 .ui-setting-control:has(> .ui-setting-list) {
