@@ -191,6 +191,8 @@ export function Resting({ id }: { id: string }) {
       on.style.insetBlockStart = `${top - lift}px`;
       stoodAt.set(id, { size: `${box.clientWidth}x${box.clientHeight}`, top: on.style.insetBlockStart, start: on.style.paddingInlineStart, lift });
     };
+    // A case without a screen of its own depends on no word of the terminal: it is there in the first picture.
+    if (!it.screen && term.element?.querySelector(".xterm-screen")?.getBoundingClientRect().height) { ready = true; on.style.opacity = ""; }
     place();
     const size = sized(place);
     size.observe(box);

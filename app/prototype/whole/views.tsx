@@ -468,6 +468,7 @@ function Explorer({ groups }: Props) {
       const id = at + one.name;
       const under = one.under && made(one.under, `${id}/`);
       if (s.branch !== null && !one.changed && !under?.length) return [];
+      if (s.hidden.includes(id)) return [];
       return [{ id, name: own.renamed[id] ?? one.name, icon: under ? <Folder aria-hidden="true" /> : <FileText aria-hidden="true" />, iconOpen: <FolderOpen aria-hidden="true" />, fact: one.changed ? "changed" : undefined, under }];
     });
     // In a folder without a repo: its own files, and what its chats wrote there.
@@ -477,7 +478,7 @@ function Explorer({ groups }: Props) {
     const basket = all.find((one) => one.id === "src")?.under?.find((one) => one.id === "src/basket");
     basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
     return all;
-  }, [s.branch, own, s.first, s.chats]));
+  }, [s.branch, own, s.first, s.chats, s.hidden]));
   const at = shown ?? chosen, tree = useMemo(() => (
         <CalmTree
           files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={at}

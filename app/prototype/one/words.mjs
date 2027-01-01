@@ -27,7 +27,7 @@ if (!plant) try {
   const kept = await page.evaluate(() => window.whole.get().fin["0:9102"].comments.map((one) => `${one.from}-${one.to} ${one.says}`).join(" | ")), want = await Promise.all([3, 4].map((n) => lines.nth(n).getAttribute("data-line")));
   ok(kept === `${want[0]}-${want[0]} The first | ${want[1]}-${want[1]} The second`, `the next line in one press: ${kept}`);
   // Its tab closes, its workspace closes: what was written is there again when the chat is opened.
-  await page.getByRole("tab", { selected: true }).first().focus(); await page.keyboard.press("Meta+w"); await page.waitForTimeout(500);
+  await page.getByRole("tab", { selected: true }).first().focus(); await page.keyboard.press("Delete"); await page.waitForTimeout(500);
   const says = await page.evaluate(() => window.whole.get().result?.says ?? document.body.innerText.match(/Tab closed[^\n]*/)?.[0]); ok(/what you wrote is kept/.test(says ?? ""), `a closed tab says so: ${says}`);
   await page.evaluate(() => window.whole.open("0:9102")); await page.waitForTimeout(500); ok(/The first/.test(await page.locator(".fw").first().innerText()), "opened again, they are there");
   await page.evaluate(() => window.whole.ask({ is: "end", id: "0:9102" })); const end = page.getByRole("alertdialog").first(); await end.waitFor(); const names = await end.innerText(); ok(/2 comments/.test(names), `End names them: ${names.replaceAll("\n", " ").slice(0, 200)}`);

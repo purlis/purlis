@@ -3,7 +3,7 @@
 // a question and a destructive one start on what loses least, a grant is never found by Return, a refusal stands above the
 // answers (a field's own under the field), and a second step is the same dialog with new words.
 import { SEEN } from "./times";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "../../src/ui/button/Button";
 import { AlertDialog, Dialog, DialogInPlace, type DialogAction } from "../../src/ui/dialog/Dialog";
 import { TextArea, TextField } from "../../src/ui/field/Field";
@@ -92,7 +92,11 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   const seen = useEnd(inside, heavy && !page);
   // The other end does its part, and the next step comes by itself.
   useEffect(() => { if (!of.comesNext || at > 0 || place) return undefined; const next = setTimeout(() => setAt(1), 3000); return () => clearTimeout(next); }, [of, at, place]);
-  const lacks = face.needsAll && face.fields.some((one) => !(values[one.label] ?? one.sample));
+  // One way for every form: the button is not lit, and what is missing stands beside it (attack 40).
+  const empty = face.fields.find((one) => (one.kind === "text" || one.kind === "long text") && one.required && !(values[one.label] ?? one.sample).trim());
+  const missing = empty && (/name/i.test(empty.label) ? "Give it a name." : /^What to/.test(empty.label) ? "Write what to ask." : /answer/i.test(empty.label) ? "Write your answer." : `${empty.label} is empty.`);
+  const lacks = missing !== undefined || (face.needsAll && face.fields.some((one) => !(values[one.label] ?? one.sample)));
+  const bodyId = useId();
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const held = works || busy;
@@ -122,7 +126,7 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
   // Which step it is stands at the foot, in one place for all of them.
   const nth = face.lines.find((one) => /^Step \d+ of \d+$/.test(one)), lines = face.lines.filter((one) => one !== nth);
   const body: ReactNode = (
-    <div className="sh-body" data-shape={of.shape} ref={inside}>
+    <div className="sh-body" id={bodyId} data-shape={of.shape} ref={inside}>
       {face.facts && face.fields.length === 0 && <Allows lists={face.facts.map(([label, text]) => ({ label, rows: [{ text }] }))} />}
       {lines.length > 0 && <div className="sh-lines">{lines.map((one) => <p key={one}>{one}</p>)}</div>}
       {of.details && at === 0 && <div className="sh-told"><Button variant="ghost" size="sm" className="sh-more" icon={<ChevronRight aria-hidden="true" />} aria-expanded={told} onPress={() => setTold(!told)}>{told ? "Less" : "More"}</Button>{told && <p>{of.details}</p>}</div>}
@@ -143,7 +147,7 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
     cancel: out ? { children: out.words, onPress: () => { if (!held) onDone(out.words); } } : false as const,
     alternative: between.length > 0 ? button(between.at(-1)!) : undefined,
     main: main ? { ...button(main), byReturn: main.kind === "main" && face.returnAnswers } as DialogAction : undefined,
-    children: body, summary: seen ? nth : TO_END,
+    children: body, summary: seen ? missing ?? nth : TO_END, ...(START[of.shape] ? { "aria-describedby": bodyId } : {}),
   };
   // A page that is only read is left by its tab. One that is filled in has its way out beside the main answer.
   if (page) return <div className="sh-page">{at === 1 && <h2>{face.title}</h2>}{body}{rest.length > 0 && <footer>{[...rest].reverse().map((one) => { const { children, variant, onPress } = button(one) as { children: ReactNode; variant: "secondary"; onPress: () => void }; return <Button key={one.words} variant={variant} onPress={onPress}>{children}</Button>; })}{out && out.words !== "Close" && <Button unavailable={held} onPress={() => (at === 1 ? setAt(0) : onDone(out.words))}>{out.words}</Button>}</footer>}</div>;

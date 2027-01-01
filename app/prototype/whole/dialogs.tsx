@@ -73,7 +73,13 @@ export function comeByItself(dialog: Asked) {
 }
 /** A press of the person's own puts the one that came by itself away unanswered; it comes again after. */
 const putAway = () => { if (own && get().dialog === own) { waits = [own, ...waits]; own = null; } };
-export const askFor = (dialog: Asked) => { putAway(); came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
+const NOTHING = [70, 71, 72, 73, 74];
+export const askFor = (dialog: Asked) => {
+  if (dialog.is === "modal" && NOTHING.includes(dialog.row)) {
+    const plain = modalOf(dialog.row, dialog.name), is = plain && real(plain, dialog);
+    if (is && is.answers.length === 1 && is.shape === "Read only") return say(`${is.title}. ${is.lines.join(" ")}`);
+  }
+  putAway(); came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
 const close = () => {
   set({ dialog: null });
   setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toRow(); }, 60);
@@ -320,20 +326,19 @@ function DiscardThere({ id, at, file }: { id: string; at: string; file: string }
 function NewWorkspace() {
   const s = useAll();
   const name = useDraft("workspace");
-  const [error, refuse] = useState<string>();
+  const to = folderOf(name.value);
+  const no = !name.value.trim() ? "Give it a name." : !to ? "Its folder needs a letter or a digit, a to z or 0 to 9." : workspacesOf(s).includes(to) ? `There is a workspace ${to} already.` : undefined;
   const make = () => {
-    const to = folderOf(name.value);
-    const no = !name.value.trim() ? "Give it a name." : !to ? "Its folder needs a letter or a digit, a to z or 0 to 9." : workspacesOf(s).includes(to) ? `There is a workspace ${to} already.` : undefined;
-    if (no) return refuse(no);
+    if (no) return;
     name.done();
     close();
     makeWs(to!);
     say(`Made the workspace ${to}, only on this Mac`, undefined, "foot");
   };
   return (
-    <Dialog title="New workspace" subtitle="Chats with their own copies of your repos." onClose={close} main={{ children: "Make it", onPress: make }}>
+    <Dialog title="New workspace" subtitle="Chats with their own copies of your repos." onClose={close} summary={no} main={{ children: "Make it", unavailable: no !== undefined, onPress: make }}>
       <div className="dg-form">
-        <TextField label="Name" value={name.value} error={error} help={folderSays(name.value) ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
+        <TextField label="Name" value={name.value} help={folderSays(name.value) ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={name.set} />
       </div>
     </Dialog>
   );

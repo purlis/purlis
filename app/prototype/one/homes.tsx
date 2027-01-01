@@ -198,6 +198,9 @@ way.go = (row, on = {}) => {
   if (row === 72 && name) { const why = keepsBranch(name); return why ? say(why, undefined, "repos") : undone(`The branch ${name} is deleted. No commit is lost`, undefined, "repos", name)(); }
   if (row === 128 && name) return undone(`${name} is archived`, undefined, "skills", name)();
   if (row === 129 && name) return undone(`${name} is deprecated`, undefined, "skills", `deprecated:${name}`)();
+  // Both can be put back, so neither asks first. A file a chat works on still does.
+  if (row === 51 && (id ?? name) && !(/keep\.ts$/.test(id ?? name!) && !s.first)) return undone(`${name ?? id} is in the Trash`, undefined, "explorer", id ?? name)();
+  if (row === 127 && name) return undone(`${name} is deleted`, undefined, "skills", name)();
   if (row === 26 && chat) openChat(chat);
   // What was pressed goes along, so that the dialog speaks of it.
   if (row === 32 && name) picked = name;

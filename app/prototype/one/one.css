@@ -1229,3 +1229,5 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .n-view h2 { flex: 0 1 auto; min-inline-size: 40%; }
 .n-line-what > .calm-mark { margin-block-start: 0; }
 .sh-told { display: grid; gap: var(--d4); justify-items: start; color: var(--text-secondary); }
+/* An old question is simply there: only a new one comes in. */
+.n-line[data-old] { animation: none; }

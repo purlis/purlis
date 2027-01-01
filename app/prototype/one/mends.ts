@@ -88,8 +88,7 @@ const FIXES: Record<number, Fix> = {
     lines: [], lists: [...one.lists, { label: "The save also takes 3 other files", rows: [{ text: "purlis.toml" }, { text: "personas/builder/persona.md" }, { text: "workspaces/search-rewrite/todos.md" }] }],
   }),
   67: (one) => ({
-    refusal: "Not deleted: storefront has uncommitted changes, and web-shop has 2 commits that were not pushed.",
-    secondStep: one.secondStep && { ...one.secondStep, title: "Delete search-rewrite and the work in it?", lines: ["It was not deleted: work in it is nowhere else. Commit and push it first, or delete it with the workspace. There is no undo."], answers: last(one.secondStep, "Delete it and the work in 2 repos") },
+    title: "Delete search-rewrite and the work in it?", refusal: undefined, secondStep: undefined, answers: last(one, "Delete it and the work in 2 repos"),
   }),
   70: (one) => ({ shape: LEAVES, answers: last(one, undefined, "leaves"), facts: [["What goes", "3 commits of rename-the-column"], ["Where to", "main in storefront"]] }),
   73: (one) => ({ shape: LEAVES, title: "Push 2 repos and open their requests?", answers: last(one, "Push 2 repos", "leaves") }),

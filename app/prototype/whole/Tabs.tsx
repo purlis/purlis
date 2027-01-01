@@ -200,7 +200,8 @@ export function Joined({ actions }: { actions?: ReactNode }) {
   if (whole !== undefined) { acts = whole; out = all; widths = fitting(all, room - REST - whole, 144)!; }
   else {
     const wide = seek(spare - 92, 120), tight = (wide?.some.length ?? 0) < 2 ? seek(spare + ACTS[2] - FEWEST - 60, 90) : undefined;
-    short = tight !== undefined && tight.some.length > (wide?.some.length ?? 0);
+    // One order, once: the buttons, then the word "more", then the tabs. The word never comes back in a narrower window.
+    short = (wide?.some.length ?? 0) < 2;
     const now = (short ? tight : wide) ?? { some: ranked.slice(0, 1), got: [Math.max(120, spare + ACTS[2] - FEWEST - 60)] };
     if (short || wide === undefined) acts = FEWEST;
     // The tabs fill what they have, so that "3 more" and + stand where they stood when another comes out of the menu.

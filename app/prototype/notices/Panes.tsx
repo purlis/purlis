@@ -199,7 +199,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
       {s.refused?.id === id && <RefusedSplit refused={s.refused} />}
       {mode === "float" && shown && (place === "high" || place === "low") && !card && (
         <div
-          ref={line} className="n-line" data-at={place} data-over={!first || undefined} role="group" aria-label="Asked in this chat"
+          ref={line} className="n-line" data-old={(mine[0] && Date.now() - mine[0].since > 2500) || undefined} data-at={place} data-over={!first || undefined} role="group" aria-label="Asked in this chat"
           onPointerEnter={() => setKept(first ? { id: first.id, more: told.length - 1 } : null)} onPointerLeave={() => setKept(null)}
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (first) put({ folded: [...q().folded, first.id] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >

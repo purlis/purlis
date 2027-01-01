@@ -7,7 +7,7 @@ import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
 import { get, under, wsOf } from "../whole/store";
 import { changedIn } from "../whole/pages";
-import { PROJECTS } from "../world";
+import { PERSONAS, PROJECTS } from "../world";
 import { factsOf } from "../settings/data";
 
 /** What the question to publish says at this moment: its yes writes exactly that down. */
@@ -109,7 +109,10 @@ export function real(one: Modal, of: Of): Modal {
     const mine = nameOf(chat), all = under(s, chat.id).map((id) => s.chats[id]), work = all.filter((each) => ["working", "needs", "stuck"].includes(each.state));
     const from = chat.from === undefined ? undefined : s.chats[chat.from], place = worksOn(chat);
     const goes = (label: string, some: Chat[]): Listed[] => [{ label, rows: some.map(row) }];
-    if (one.row === 25) return swap(one, "Make the basket survive a reload", mine);
+    if (one.row === 25) {
+      const form = swap(one, "Make the basket survive a reload", mine), who: (typeof form.fields)[number] = { label: "Who", kind: "select", sample: "reviewer", help: "", required: true, choices: PERSONAS.map((each) => ({ label: each })) };
+      return { ...form, title: "Ask a persona", fields: [who, ...form.fields], startsOn: "Who", turn: (values) => ({ fields: [who, ...swap(form.fields, "reviewer", values.Who)], answers: swap(form.answers, "reviewer", values.Who) }) };
+    }
     if (one.row === 42) return swap(one, "Make the basket survive a reload", mine);
     if (one.row === 41) return swap(one, "Rename the column", mine);
     if (one.row === 27) return { ...one, title: `Brief of ${mine}`, lines: [`Sent by ${from ? nameOf(from) : "you"}, to ${chat.who}. It works in ${chat.ws}${place ? `, on ${place[1]} in ${place[0]}` : ""}.`, from ? "The brief, as the chat wrote it. purlis did not write it." : "The brief, as you wrote it."], fields: one.fields.map((each) => ({ ...each, sample: `${mine}. Say what you changed, and what is still open.` })) };
@@ -141,9 +144,9 @@ export function real(one: Modal, of: Of): Modal {
       return [...lossLists(has, [], false).map((list) => ({ text: `${where}: ${list.label[0].toLowerCase()}${list.label.slice(1)}` })), ...(is.commits && !is.pushed ? [{ text: `${where}: ${many(is.commits, "commit")} not pushed` }] : []), ...(unreadSays(has).length ? [{ text: `${where}: could not be read whole` }] : [])];
     });
     if (open.length === 0 && s.holds === "unread") risk.push({ text: `${name}: could not be read whole` });
-    if (risk.length === 0) return { ...one, lists: [], lines: [...one.lines, "purlis read all of it and found nothing that is not committed or not pushed."], refusal: undefined, secondStep: undefined };
+    if (risk.length === 0) return { ...one, title: `Delete workspace ${name}?`, answers: last(one, "Delete workspace"), lists: [], lines: [...one.lines, "purlis read all of it and found nothing that is not committed or not pushed."], refusal: undefined, secondStep: undefined };
     const lists = [{ label: "What is nowhere else, as far as purlis could read", rows: risk }];
-    return { ...one, lists, refusal: "Not deleted: work in it is nowhere else.", secondStep: one.secondStep && { ...one.secondStep, title: `Delete ${name} and the work in it?`, lists, answers: last(one, "Delete it and this work") } };
+    return { ...one, title: `Delete ${name} and the work in it?`, lists, refusal: undefined, secondStep: undefined, answers: last(one, "Delete it and this work") };
   }
   if (one.row === 66) {
     const reads = s.holds === "unread" ? "unknown" : READS[s.project] ?? "private", to = `forge.example.com/${project}/${project}`;
