@@ -4709,8 +4709,17 @@ export const commands = {
 	 *  their behalf, and the window asks for it only after showing them what the refusal said.
 	 */
 	worktreeRemove: (plane: PlaneId, workspace: string, repo: string, piece: string, force: boolean) => typedError<null, string>(__TAURI_INVOKE("worktree_remove", { plane, workspace, repo, piece, force })),
-	/**  Land a piece in its clone, fast-forward only. Never pushes. */
-	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece })),
+	/**
+	 *  What merging the branch folder `piece` would land (#11264), for the question the window asks
+	 *  before it merges. Reads and changes nothing. Refused where the merge would be for a reason
+	 *  already visible: a task's own folder, a change's branch, a folder on no branch.
+	 */
+	worktreeMergeQuestion: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<BranchMerge, string>(__TAURI_INVOKE("worktree_merge_question", { plane, workspace, repo, piece })),
+	/**
+	 *  Land a piece in its clone, fast-forward only, where it is still what `seen` says the person
+	 *  was shown. Never pushes.
+	 */
+	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string, seen: BranchMerge) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece, seen })),
 	/**
 	 *  Declare a piece done, from its row (charter#368).
 	 * 
@@ -8719,23 +8728,23 @@ export type BranchFolder = {
 };
 
 /**
- *  What merging a task's own branch would land, as the window shows it before it asks, and as
- *  the window hands it back with the answer: **what is merged is what the person was shown,
+ *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
  *  or nothing is.**
  */
 export type BranchMerge = {
-	/**  The task, by the name its row has. */
-	task: string,
+	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */
+	task: string | null,
 	/**  The repo the branch is in. */
 	repo: string,
-	/**  The branch purlis cut for the task. */
+	/**  The branch its folder is on. */
 	branch: string,
 	/**
 	 *  The branch it was cut from, which is where it lands; `null` where purlis has no record
 	 *  of one, and the merge is then refused with that reason.
 	 */
 	into: string | null,
-	/**  The commit the task's branch is at. */
+	/**  The commit that branch is at. */
 	tip: string,
 	/**  How many commits it would land. */
 	ahead: number,
@@ -8744,7 +8753,7 @@ export type BranchMerge = {
 	 *  refused: purlis fast-forwards or does nothing.
 	 */
 	behind: number,
-	/**  The uncommitted paths in the task's folder. Any, and the merge is refused. */
+	/**  The uncommitted paths in its folder. Any, and the merge is refused. */
 	uncommitted: string[],
 };
 

@@ -2078,6 +2078,7 @@ export const commands = {
 	 */
 	worktreeAdd: (plane: PlaneId, workspace: string, repo: string, branch: string | null) => typedError<NewBranch, string>(__TAURI_INVOKE("worktree_add", { plane, workspace, repo, branch })),
 	worktreeRemove: __WINDOW_ONLY_RESULT,
+	worktreeMergeQuestion: __WINDOW_ONLY_RESULT,
 	worktreeMerge: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Declare a piece done, from its row (charter#368).
@@ -4623,23 +4624,23 @@ export type BranchFolder = {
 };
 
 /**
- *  What merging a task's own branch would land, as the window shows it before it asks, and as
- *  the window hands it back with the answer: **what is merged is what the person was shown,
+ *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
  *  or nothing is.**
  */
 export type BranchMerge = {
-	/**  The task, by the name its row has. */
-	task: string,
+	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */
+	task: string | null,
 	/**  The repo the branch is in. */
 	repo: string,
-	/**  The branch purlis cut for the task. */
+	/**  The branch its folder is on. */
 	branch: string,
 	/**
 	 *  The branch it was cut from, which is where it lands; `null` where purlis has no record
 	 *  of one, and the merge is then refused with that reason.
 	 */
 	into: string | null,
-	/**  The commit the task's branch is at. */
+	/**  The commit that branch is at. */
 	tip: string,
 	/**  How many commits it would land. */
 	ahead: number,
@@ -4648,7 +4649,7 @@ export type BranchMerge = {
 	 *  refused: purlis fast-forwards or does nothing.
 	 */
 	behind: number,
-	/**  The uncommitted paths in the task's folder. Any, and the merge is refused. */
+	/**  The uncommitted paths in its folder. Any, and the merge is refused. */
 	uncommitted: string[],
 };
 

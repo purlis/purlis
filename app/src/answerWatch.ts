@@ -80,6 +80,7 @@ export const WAITS_BY_DESIGN: ReadonlySet<string> = new Set([
   "lookAtSaveRequest",
   "changePushQuestion",
   "taskBranchMergeQuestion",
+  "worktreeMergeQuestion",
   // A runner image pulled onto the pool's engine: the pool's row says where it has got to (#10241).
   "poolSetupMoveRunner",
   // The old runner hands its code on before it goes, for up to the pool's Longest code send (#10425).

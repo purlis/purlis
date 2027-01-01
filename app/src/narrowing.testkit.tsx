@@ -265,7 +265,7 @@ function offersOf(workspace: string, state: WorkspaceState): ReadonlyMap<string,
           verb === "merge"
             ? {
                 id,
-                title: "Merge into main",
+                title: "Merge into main…",
                 available: true,
                 reason: "",
                 does: { verb: "mergeWorktree", cut },

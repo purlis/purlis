@@ -109,12 +109,25 @@ function commits(count: number): string {
 }
 
 /**
+ * What a branch folder's merge question warns of: the chats open in it. Merging does not stop
+ * one, and what it commits afterwards is not in what lands.
+ */
+export function stillOpenSays(chats: readonly string[]): string | undefined {
+  if (chats.length === 0) return undefined;
+  const names =
+    chats.length === 1 ? chats[0] : `${chats.slice(0, -1).join(", ")} and ${chats.at(-1)}`;
+  return `${names} ${chats.length === 1 ? "is" : "are"} still open in this branch's folder. A commit made after this one is not merged.`;
+}
+
+/**
  * What the merge question says will happen, or why it will not: purlis lands the branch in the
  * branch it was cut from as a fast-forward, or does nothing.
  */
 export function mergeSays(merge: BranchMerge): string {
   const into = merge.into ?? "the branch it was cut from";
-  return `This lands ${commits(merge.ahead)} of ${merge.branch}, which purlis cut for ${merge.task}, in ${into} in ${merge.repo}. purlis only fast-forwards: it writes no merge commit and never forces one.`;
+  // A task's branch is one purlis cut for it; another branch folder's need not be.
+  const cut = merge.task === null ? "" : `, which purlis cut for ${merge.task},`;
+  return `This lands ${commits(merge.ahead)} of ${merge.branch}${cut} in ${into} in ${merge.repo}. purlis only fast-forwards: it writes no merge commit and never forces one.`;
 }
 
 /**
@@ -125,9 +138,11 @@ export function mergeBlocked(merge: BranchMerge): string | undefined {
   if (merge.into === null)
     return "purlis has no record of the branch this one was cut from, so it does not know where to merge it.";
   if (merge.uncommitted.length > 0)
-    return "Its folder holds changes that are not committed, so purlis will not merge it. Ask the task, or commit them yourself, first.";
+    return merge.task === null
+      ? "Its folder holds changes that are not committed, so purlis will not merge it. Commit them first."
+      : "Its folder holds changes that are not committed, so purlis will not merge it. Ask the task, or commit them yourself, first.";
   if (merge.behind > 0)
-    return `${merge.into} has ${commits(merge.behind)} the task's branch does not have, so the branch no longer fast-forwards. Merge ${merge.into} into ${merge.branch} where its conflicts belong, then merge again.`;
+    return `${merge.into} has ${commits(merge.behind)} ${merge.task === null ? "this branch" : "the task's branch"} does not have, so the branch no longer fast-forwards. Merge ${merge.into} into ${merge.branch} where its conflicts belong, then merge again.`;
   if (merge.ahead === 0) return `${merge.branch} has nothing to land in ${merge.into}.`;
   return undefined;
 }

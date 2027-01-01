@@ -823,6 +823,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "worktree_done",
             "worktree_list",
             "worktree_merge",
+            "worktree_merge_question",
             "worktree_of_chat",
             "worktree_remove",
             "worktree_states",

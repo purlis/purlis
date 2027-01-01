@@ -345,7 +345,7 @@ describe("the branch cockpit", () => {
 
   it("runs the explorer's own Merge into main and Mark done rows from its head", async () => {
     core({ ahead: 1, behind: 0, base: "main" });
-    const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
+    const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc…");
     const done = offer("worktree.done:svc/one", "Mark branch fix/one done", false);
     const onPress = vi.fn();
     draw({
@@ -356,7 +356,7 @@ describe("the branch cockpit", () => {
       onPress,
     });
 
-    await userEvent.click(within(header()).getByRole("button", { name: "Merge into main" }));
+    await userEvent.click(within(header()).getByRole("button", { name: "Merge into main…" }));
     const doneButton = within(header()).getByRole("button", { name: "Mark done" });
 
     expect(onPress).toHaveBeenCalledWith(merge);
@@ -623,7 +623,7 @@ describe("a repo's own folder's cockpit (#1152)", () => {
 
   it("narrows the explorer to the clone: its branch, its files, and no Merge or Done", async () => {
     core({ ahead: 1, behind: 0, base: "origin/main" });
-    const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc");
+    const merge = offer("worktree.merge:svc/one", "Merge branch fix/one into svc…");
     drawRepo(REPO_STATE, new Map([[merge.id, merge]]));
 
     const head = screen.getByRole("region", { name: "Explorer: only svc" });
@@ -632,7 +632,7 @@ describe("a repo's own folder's cockpit (#1152)", () => {
     await waitFor(() =>
       expect(head.querySelector('[data-part-of="facts"]')).toHaveTextContent(/^svc · on main/),
     );
-    for (const name of ["Merge into main", "Mark done", "Copy branch name"])
+    for (const name of ["Merge into main…", "Mark done", "Copy branch name"])
       expect(within(head).queryByRole("button", { name })).toBeNull();
 
     const tree = screen.getByRole("treegrid", { name: "Files of svc" });

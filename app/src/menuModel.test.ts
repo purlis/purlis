@@ -338,7 +338,7 @@ describe("every menu", () => {
     // The chat its work was handed to is another chat, and the row goes to it.
     expect(rows.map((row) => row.said)).toContain("Go to qa 12");
     const branch = rowsOf(menuOf({ on: "worktree", repo: "svc", piece: "fix-it" }, offers));
-    expect(branch.map((row) => row.said)).toContain("Merge into svc");
+    expect(branch.map((row) => row.said)).toContain("Merge into svc…");
   });
 
   it("gives a row an ellipsis exactly when the catalogue's title has one", () => {

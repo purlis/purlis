@@ -2657,25 +2657,14 @@ fn full_commit_id(commit: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// [`merge`], landing exactly `commit` where one is given, and not whatever the piece's branch
-/// points at by the time git runs (#1511): the person's merge of a task's branch lands the
-/// commit they were shown, so a commit made on the branch since is not taken with it.
-/// `commit` must be a full commit id; anything else is refused before git is asked.
-pub fn merge_at(
+/// **The folder, the clone and the branch a merge of `piece` is about**, refused as the merge
+/// refuses them: one rule for [`merge_at`] and the question asked before it ([`merge_asked`]).
+fn to_merge(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
-    commit: Option<&str>,
-) -> Result<Merged, Refusal> {
-    if let Some(commit) = commit.filter(|commit| !full_commit_id(commit)) {
-        return Err(Refusal::Stuck {
-            what: "merge".into(),
-            terminal: format!("'{commit}' is not a full commit id, so nothing was merged"),
-            window: "purlis was not given a commit it can merge exactly. Nothing was merged."
-                .to_owned(),
-        });
-    }
+) -> Result<(PathBuf, PathBuf, String), Refusal> {
     relocation_refusal(plane)?;
     let path = path_for(plane, ws, repo, piece)?;
     let path = within_workspace(plane, ws, &path)?;
@@ -2716,6 +2705,70 @@ pub fn merge_at(
             window: refused,
         });
     }
+    Ok((path, clone, branch))
+}
+
+/// What a merge of a piece would land, read before the person is asked (#11264).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeAsked {
+    /// The branch the folder is on.
+    pub branch: String,
+    /// The commit that branch is at, by its full id: what [`merge_at`] is to be given.
+    pub tip: String,
+    /// The uncommitted paths in the folder. A merge is refused while there are any.
+    pub uncommitted: Vec<String>,
+}
+
+/// What [`merge`] of `piece` would land, read now and nothing changed.
+pub fn merge_asked(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<MergeAsked, Refusal> {
+    let (path, _, branch) = to_merge(plane, ws, repo, piece)?;
+    let unread = || Refusal::Stuck {
+        what: "merge".into(),
+        terminal: format!("git would not say what '{piece}' holds, so nothing was merged"),
+        window: format!(
+            "purlis could not read what the folder of '{branch}' holds, so it will not merge \
+             it. Nothing was merged."
+        ),
+    };
+    let uncommitted = standing::at_risk(plane, ws, repo, piece)?
+        .and_then(|risk| risk.changes)
+        .ok_or_else(unread)?;
+    let head = git::run(
+        &path,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        git::READ,
+    )?;
+    let tip = head.line().to_string();
+    if !head.ok() || !full_commit_id(&tip) {
+        return Err(unread());
+    }
+    Ok(MergeAsked {
+        branch,
+        tip,
+        uncommitted,
+    })
+}
+
+/// [`merge`], landing exactly `commit` where one is given, and not whatever the piece's branch
+/// points at by the time git runs (#1511): the person's merge of a task's branch lands the
+/// commit they were shown, so a commit made on the branch since is not taken with it.
+/// `commit` must be a full commit id; anything else is refused before git is asked.
+pub fn merge_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    commit: Option<&str>,
+) -> Result<Merged, Refusal> {
+    if let Some(commit) = commit.filter(|commit| !full_commit_id(commit)) {
+        return Err(Refusal::Stuck {
+            what: "merge".into(),
+            terminal: format!("'{commit}' is not a full commit id, so nothing was merged"),
+            window: "purlis was not given a commit it can merge exactly. Nothing was merged."
+                .to_owned(),
+        });
+    }
+    let (path, clone, branch) = to_merge(plane, ws, repo, piece)?;
 
     // `--get-all`, never `--get`: a key can hold more than one value, `--get` returns the
     // LAST with exit 0 and no warning, and `.git/config` is writable by anything in the
