@@ -654,8 +654,8 @@ fn the_pool_made_names_its_image_by_digest_and_nothing_else() {
     );
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    assert!(create_pool(&kubectl, "team", "ghcr.io/purlis/purlis-runner:latest").is_err());
-    assert!(create_pool(&kubectl, "Team!", &image).is_err());
+    assert!(create_pool(&kubectl, "team", "ghcr.io/purlis/purlis-runner:latest", &[]).is_err());
+    assert!(create_pool(&kubectl, "Team!", &image, &[]).is_err());
     // Nothing reached the cluster.
     assert!(!dir.path().join("ran").exists());
 }
@@ -1604,4 +1604,88 @@ fn check_the_cluster_says_which_kubectl_is_used_and_why_not_the_one_before() {
         "purlis uses the kubectl at /usr/bin/kubectl"
     );
     assert_eq!(checks[0].more.as_deref(), Some("/opt is open"));
+}
+
+/// A stand-in kubectl in `dir` on a cluster that has the Pool `there` and nothing else of its name:
+/// it makes one only with `create`, and keeps what it was handed in `handed`.
+#[cfg(unix)]
+fn with_the_pool(dir: &Path, there: Option<&serde_json::Value>) -> Kubectl {
+    if let Some(there) = there {
+        std::fs::write(dir.join("pool"), there.to_string()).unwrap();
+    }
+    let script = stand_in::program(
+        dir,
+        "kubectl",
+        &format!(
+            r#"#!/bin/sh
+cd '{dir}' || exit 9
+case "$*" in
+  "create -f -")
+    cat > handed
+    if [ -e pool ]; then
+      echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
+      exit 1
+    fi
+    if [ -e refuses ]; then cat refuses >&2; exit 1; fi ;;
+  "get pools.runners.purlis.dev team --ignore-not-found --output json") [ -e pool ] && cat pool ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+exit 0
+"#,
+            dir = dir.display()
+        ),
+    );
+    Kubectl::at(script)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pool_that_is_there_is_never_changed_and_is_said_with_whose_it_is() {
+    const CLUSTER: &str = "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f";
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let theirs = format!("registry.example.com/runner@sha256:{}", "b".repeat(64));
+    let there = serde_json::json!({
+        "kind": "Pool", "metadata": {"name": "team"},
+        "spec": {"image": theirs}, "status": {"cluster": CLUSTER},
+    });
+    let pool_of = |cluster: &str| {
+        let pin = crate::clusterpool::PoolPin {
+            key: crate::clusterpool::OperatorKey::of_public([7; 32]),
+            cluster: cluster.into(),
+        };
+        let file = Path::new("/nowhere/kubeconfig");
+        crate::runners::ClusterPool::new("mine", file, "oke", "team", "ada", pin).unwrap()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), Some(&there));
+    let refused = |kept: &[crate::runners::ClusterPool]| {
+        create_pool(&kubectl, "team", &image, kept)
+            .unwrap_err()
+            .to_string()
+    };
+    let said = refused(&[]);
+    assert!(said.contains("has a pool named team already"), "{said}");
+    assert!(said.contains("registry.example.com/runner"), "{said}");
+    assert!(
+        refused(&[pool_of(CLUSTER)]).contains("Your pool mine on this machine uses it"),
+        "{said}"
+    );
+    // A pool here of the same name in another cluster isn't it.
+    let another = pool_of("00000000-8a4b-4c1d-9e2f-3a5b7c9d1e0f");
+    assert!(refused(&[another]).contains("No pool on this machine uses it"));
+
+    // Where there is none, it is made, and another refusal is said in the cluster's words.
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    create_pool(&kubectl, "team", &image, &[]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("handed")).unwrap(),
+        pool_definition("team", &image)
+    );
+    std::fs::write(dir.path().join("refuses"), "a policy says no").unwrap();
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("a policy says no"), "{said}");
 }

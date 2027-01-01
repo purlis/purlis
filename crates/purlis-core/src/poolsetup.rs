@@ -3108,7 +3108,7 @@ pub fn create_cluster_pool(
         config,
         name,
         &format!("cluster:{context}"),
-        cluster::create_pool(&on, name, image),
+        cluster::create_pool(&on, name, image, &runners::cluster_pools(config)?),
         |()| true,
     )
 }
