@@ -208,7 +208,7 @@ fn goes(found: Option<Found>, unused_before: Option<jiff::Timestamp>) -> Result<
         Outputs::OtherDisk => return Err(Stays::OtherDisk),
         Outputs::Unread => return Err(Stays::Unread),
     };
-    let unused_before = unused_before.unwrap_or(jiff::Timestamp::MAX);
+    let unused_before = unused_before.ok_or(Stays::ClockMoved)?;
     let (first, last) = used.ok_or(Stays::Unread)?;
     if first > unused_before {
         return Err(Stays::UsedLately);

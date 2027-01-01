@@ -159,10 +159,9 @@ fn on_another_disk(volume: &dyn Volume, root: &Path, places: &Places<'_>) -> io:
 /// **Clears the build outputs of each of `folders`** that `with`'s run read, for the person: what
 /// came of each, in order.
 pub fn chosen(with: &Clears<'_>, folders: &[Folder], now: Timestamp) -> Vec<(Folder, Went)> {
-    let _ = folders;
-    with.folders
+    folders
         .iter()
-        .map(|read| (read.folder.clone(), one(with, &read.folder, now)))
+        .map(|folder| (folder.clone(), one(with, folder, now)))
         .collect()
 }
 

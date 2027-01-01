@@ -68,21 +68,12 @@ pub(super) fn carry_out(
             let Some((folder, row)) = folder_at(&now, at) else {
                 continue;
             };
-            let by_a_chat = |row: &FolderRow| (works_in(row) && false).then_some(Stays::ChatWorking);
+            let by_a_chat = |row: &FolderRow| works_in(row).then_some(Stays::ChatWorking);
             match row_stays(&row, &by_a_chat) {
                 Some(why) => {
                     went.insert(at.clone(), Went::stays(why));
                 }
-                None => {
-                    let to = crate::sweep::AgreedTo {
-                        branch: row.branch.clone(),
-                        fate: crate::sweep::BranchFate::Kept,
-                    };
-                    let agreed = [(folder.clone(), to)].into();
-                    with.steps
-                        .remove(&agreed, with.limiter, with.stopped, with.heard);
-                    ready.push((folder, at.clone()));
-                }
+                None => ready.push((folder, at.clone())),
             }
         }
         let each: Vec<Folder> = ready.iter().map(|(folder, _)| folder.clone()).collect();

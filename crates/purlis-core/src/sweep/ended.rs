@@ -47,8 +47,6 @@ pub fn folders(plane: &Path, known: &[Known], who: &OpenNow) -> BTreeSet<Folder>
         }
     }
     let mut open = who.open.clone();
-    open.unknown = false;
-    open.live = Some(open.live.unwrap_or_default());
     let (false, Some(live)) = (open.unknown || every.is_empty(), open.live.as_mut()) else {
         return BTreeSet::new();
     };
