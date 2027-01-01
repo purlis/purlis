@@ -215,6 +215,10 @@ pub enum Trial {
     NotTried,
     /// The person's sign-in may not apply it, so it can't be compared either.
     NotAllowed,
+    /// An admission webhook there takes no dry run, of it or of one applied with it, so the cluster
+    /// refused to try: kubectl's words. Applying it may well pass, and whether it is the same isn't
+    /// known.
+    CantBeTried(String),
     /// The cluster answers, and refused it, or one applied with it: kubectl's words.
     Refused(String),
     NoAnswer(String),
@@ -354,6 +358,8 @@ impl Right {
 struct Printed {
     objects: Vec<Value>,
     failed: Option<String>,
+    /// Whether it failed only as an admission webhook takes no dry run ([`takes_no_dry_run`]).
+    no_dry_run: bool,
 }
 
 /// The cluster, as a look asks it.
@@ -373,15 +379,17 @@ impl Asking<'_> {
 
     /// A run about many things, as the objects it printed: one after another, or in a list.
     fn json(&self, args: &[&str], input: Option<&str>) -> Printed {
-        let (printed, mut failed) = match ran(&self.many, args, input) {
+        let (printed, said) = match answered(&self.many, args, input) {
             Ok(answered) => answered,
             Err(why) => {
                 return Printed {
-                    objects: Vec::new(),
                     failed: Some(why),
+                    ..Printed::default()
                 };
             }
         };
+        let no_dry_run = said.as_deref().is_some_and(takes_no_dry_run);
+        let mut failed = said.as_deref().map(crate::shown::short);
         let mut objects = Vec::new();
         for one in serde_json::Deserializer::from_str(&printed).into_iter::<Value>() {
             match one {
@@ -396,12 +404,27 @@ impl Asking<'_> {
                 }
             }
         }
-        Printed { objects, failed }
+        Printed {
+            objects,
+            failed,
+            no_dry_run,
+        }
     }
 }
 
-/// What a run printed, and what it said where it failed; else why there was no run to speak of.
+/// What a run printed, and what it said where it failed, cut to be shown; else why there was no
+/// run to speak of.
 fn ran(
+    on: &Kubectl,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    let (printed, said) = answered(on, args, input)?;
+    Ok((printed, said.as_deref().map(crate::shown::short)))
+}
+
+/// [`ran`], with all a failed run said.
+fn answered(
     on: &Kubectl,
     args: &[&str],
     input: Option<&str>,
@@ -413,10 +436,38 @@ fn ran(
         if answer.said.is_empty() {
             format!("kubectl {} failed, and didn't say why", args[0])
         } else {
-            crate::shown::short(&answer.said)
+            answer.said
         }
     });
     Ok((answer.printed, failed))
+}
+
+/// **Whether `said`, all a failed dry run said, is only that an admission webhook takes none**:
+/// the API server then asks it nothing and refuses the dry run, which says nothing of the apply
+/// itself. Every error must be that one, a line each, whole: a webhook's own refusal says
+/// `denied the request` after its name, whatever words follow.
+///
+/// The words are as remembered of Kubernetes, and weren't checked against its source or a cluster.
+/// Should they differ, it stays a refusal.
+fn takes_no_dry_run(said: &str) -> bool {
+    const WEBHOOK: &str = "admission webhook \"";
+    let is = |line: &str| {
+        let Some(said) = line.strip_prefix("Error from server (BadRequest): ") else {
+            return false;
+        };
+        // kubectl may say first what it was doing: `error when creating "STDIN": `.
+        said.split_once(WEBHOOK).is_some_and(|(before, named)| {
+            (before.is_empty() || before.starts_with("error when "))
+                && named
+                    .split_once('"')
+                    .is_some_and(|(_, after)| after.trim_end() == " does not support dry run")
+        })
+    };
+    let mut errors = said
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with("Warning: "))
+        .peekable();
+    errors.peek().is_some() && errors.all(is)
 }
 
 fn listed_in(items: Vec<Value>) -> String {
@@ -985,6 +1036,7 @@ fn trials(
             let made =
                 printed.and_then(|printed| printed.objects.iter().find(|object| one.is(object)));
             let failed = printed.and_then(|printed| printed.failed.clone());
+            let no_dry_run = printed.is_some_and(|printed| printed.no_dry_run);
             match (made, failed, live) {
                 (Some(made), _, Answer::Told(Some(live))) => {
                     let mut changes = compare::changes(live, made);
@@ -999,6 +1051,7 @@ fn trials(
                     }
                 }
                 (Some(_), _, _) => Trial::Takes,
+                (None, Some(why), _) if no_dry_run => Trial::CantBeTried(why),
                 (None, Some(why), _) if still_answers => Trial::Refused(why),
                 (None, Some(why), _) => Trial::NoAnswer(why),
                 (None, None, _) => {
@@ -1135,7 +1188,7 @@ fn image_named(there: &Value) -> ImageNamed {
         .and_then(|one| one.get("image"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let by_tag = format!("{}:{}", install::UPSTREAM_CONTROLLER, doctor::VERSION);
+    let by_tag = format!("{}:{}", install::SANDBOX_CONTROLLER, doctor::VERSION);
     match controller.split_once('@') {
         Some((_, digest)) if digest == doctor::CONTROLLER_DIGEST => ImageNamed::ByDigest,
         None if controller == by_tag => ImageNamed::ByTag,

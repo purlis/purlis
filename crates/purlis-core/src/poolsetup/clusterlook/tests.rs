@@ -1301,3 +1301,74 @@ fn a_namespace_that_does_not_tell_whose_it_is_is_unknown_and_not_in_the_way() {
     let not_allowed = || Answer::NotAllowed;
     assert_eq!(whose(&cluster.look()), [not_allowed(), not_allowed()]);
 }
+
+const NO_DRY_RUN: &str = "Error from server (BadRequest): error when patching \"STDIN\": \
+     admission webhook \"old.example.com\" does not support dry run";
+
+#[test]
+fn a_webhook_that_takes_no_dry_run_is_no_refusal_and_hides_none() {
+    let cluster = Cluster::with(installed());
+    let denied = "Error from server (Forbidden): admission webhook \"policy.example.com\" denied \
+                  the request: no";
+    cluster.tries("all", Vec::new());
+    cluster.fails("tried-all", &format!("{NO_DRY_RUN}\n{denied}"));
+    cluster.tries("upstream", installed());
+    // Once for each object, after a warning, and past what is shown of it.
+    cluster.fails(
+        "tried-definitions",
+        &format!("Warning: an old version\n{NO_DRY_RUN}\n{NO_DRY_RUN}\n{NO_DRY_RUN}\n"),
+    );
+    cluster.fails("tried-operator", denied);
+    let look = cluster.look();
+    let trial = |kind, name| seen(&look, kind, name).trial.clone();
+    assert_eq!(
+        trial("ClusterRole", "agent-sandbox-controller"),
+        Trial::Same
+    );
+    let Trial::CantBeTried(said) = trial("ValidatingAdmissionPolicy", "purlis-forge") else {
+        panic!("{look:?}")
+    };
+    assert!(said.contains("old.example.com"), "{said}");
+    assert!(matches!(
+        trial("ClusterRole", "purlis-runner-owner"),
+        Trial::Refused(_)
+    ));
+    let in_the_way = look.in_the_way();
+    assert!(
+        matches!(
+            in_the_way.as_slice(),
+            [InTheWay::Refused {
+                part: PartId::Operator,
+                ..
+            }]
+        ),
+        "{in_the_way:?}"
+    );
+
+    // Beside it alone, nothing is in the way.
+    cluster.tries("operator", installed());
+    assert_eq!(cluster.look().in_the_way(), []);
+}
+
+#[test]
+fn only_the_api_servers_own_words_say_a_webhook_takes_no_dry_run() {
+    assert!(takes_no_dry_run(NO_DRY_RUN));
+    assert!(takes_no_dry_run(
+        "Error from server (BadRequest): admission webhook \"a\" does not support dry run"
+    ));
+    for other in [
+        "",
+        "Warning: admission webhook \"a\" does not support dry run",
+        // A webhook's own refusal, whatever it says.
+        "Error from server (BadRequest): admission webhook \"a\" denied the request: admission \
+         webhook \"b\" does not support dry run",
+        "Error from server (BadRequest): admission webhook \"a\" does not support dry run here",
+        "Error from server (Forbidden): admission webhook \"a\" does not support dry run",
+        "admission webhook \"a\" does not support dry run",
+        // Beside another failure, the part has that one too.
+        &format!("{NO_DRY_RUN}\nerror: the connection was reset"),
+        &format!("{NO_DRY_RUN}\nError from server (Forbidden): no"),
+    ] {
+        assert!(!takes_no_dry_run(other), "{other}");
+    }
+}

@@ -157,7 +157,7 @@ fn operator_from(image: &str) -> Option<String> {
 }
 
 /// agent-sandbox's controller image, as its release's manifest names it before the tag.
-pub(super) const UPSTREAM_CONTROLLER: &str =
+pub(super) const SANDBOX_CONTROLLER: &str =
     "registry.k8s.io/agent-sandbox/agent-sandbox-controller";
 
 /// **What part `id` applies, as one manifest**, for a look that compares it with the cluster
@@ -167,7 +167,7 @@ pub(super) const UPSTREAM_CONTROLLER: &str =
 pub(super) fn manifest(id: PartId, image: Option<&str>) -> Option<String> {
     match id {
         PartId::Upstream => {
-            let tagged = format!("image: {UPSTREAM_CONTROLLER}:{}\n", doctor_version());
+            let tagged = format!("image: {SANDBOX_CONTROLLER}:{}\n", doctor_version());
             let by_digest = format!(
                 "{}@{}\n",
                 tagged.trim_end(),
