@@ -1221,8 +1221,12 @@ impl Records for StateRecords {
             self.aside.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         // The walk kept of it is of before this line: the next one is made after it (D24.10).
-        if matches!(kind, StepKind::SetAside | StepKind::DeleteAsked) {
-            self.forget_walk(mark)?;
+        // `set_aside` is what keeps the folder, so no walk that stays stops it: a walk that is out
+        // of date deletes nothing, since the press walks again (R-125).
+        match kind {
+            StepKind::SetAside => drop(self.forget_walk(mark)),
+            StepKind::DeleteAsked => self.forget_walk(mark)?,
+            _ => {}
         }
         let line = IntentLine {
             v: STORE_V,

@@ -1489,7 +1489,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     (
         "setaside.rs",
         "reveals a folder purlis set aside, puts it back, or deletes it",
-        &["folder_reveal", "folder_put_back", "set_aside_delete"],
+        &[
+            "folder_reveal",
+            "folder_put_back",
+            "set_aside_delete_question",
+            "set_aside_delete",
+        ],
     ),
     (
         "foldersapply.rs",

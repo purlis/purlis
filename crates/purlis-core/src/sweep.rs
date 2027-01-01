@@ -2738,6 +2738,13 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
+/// Counts a folder's walk for its manifest, for the tests that hold a question to none. It is here
+/// so that the manifest's own module names nothing that could start a process.
+#[cfg(unix)]
+fn note_a_manifest_walk() {
+    crate::forklock::counting::note_a_manifest_walk();
+}
+
 #[cfg(unix)]
 pub mod caches;
 #[cfg(unix)]

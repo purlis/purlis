@@ -351,7 +351,7 @@ impl<'a> Walk<'a> {
     /// Walks the folder `name` in the held folder `above`: its own identity, then everything
     /// below it, every part reached through `above`'s descriptor and never by a path.
     fn root_in(&mut self, above: HeldDirectory, name: &str) -> io::Result<()> {
-        crate::forklock::counting::note_a_manifest_walk();
+        super::note_a_manifest_walk();
         let read = above.stat(name)?;
         if read.kind != EntryKind::Folder {
             return Err(io::Error::other(format!(

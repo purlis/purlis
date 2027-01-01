@@ -9,7 +9,6 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
 
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
@@ -71,10 +70,9 @@ fn told() -> (TellAside, Receiver<Result<(), Stop>>) {
     (Box::new(move |came_to| to.send(came_to).unwrap()), from)
 }
 
-/// What came, within a bound no working thread reaches.
+/// What came.
 fn came(from: &Receiver<Result<(), Stop>>) -> Result<(), Stop> {
-    from.recv_timeout(Duration::from_secs(60))
-        .expect("the thread says what it came to")
+    from.recv().expect("the thread says what it came to")
 }
 
 #[test]

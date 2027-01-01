@@ -107,7 +107,13 @@ fn folder_reveal_shows_the_place_the_mark_names_and_nothing_else() {
 
 /// `mark` set aside at `place`, whose folder is made.
 fn set_aside(records: &StateRecords, one: &Mark, place: Place, folder: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+
     std::fs::create_dir_all(folder).unwrap();
+    // The trash is this user's alone, as purlis makes it.
+    if let Some(trash) = folder.ancestors().find(|at| at.ends_with("trash")) {
+        std::fs::set_permissions(trash, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     records.step(one, marked(one)).unwrap();
     let aside = Step::SetAside {
         ts: TS.to_owned(),
