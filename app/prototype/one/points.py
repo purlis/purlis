@@ -24,7 +24,13 @@ seen("strata 1", "57.1"); seen("strata 2", "57.2"); seen("strata 3", "57.3")
 seen("day60", "60.3", "60.4", "60.5", "60.6", "60.7", "60.8", "60.9")
 seen("wait61", "61.1", "61.2", "61.4")
 seen("house", "238.1", "239.1")
+seen("asks59", "59.1", "59.2", "59.4", "59.5", "59.6", "59.8", "59.9", "59.10")
+seen("ran", "64.1", "242.3")
+seen("signs", *[f"67.{n}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16)])
+seen("after70", "67.13", "240", "245", *[f"70.{n}" for n in range(1, 10)])
 HALF = {
+    "59.3": "built, no check", "59.7": "built, no check", "59.11": "built, no check; the two scenes (a command with hidden or foreign signs, a sign-in to its end) are missing",
+    "241": "built, no check", "242": "built, no check", "243": "built, no check", "244": "built, no check",
     "252.3": "built (8 px under the two addresses), no check", "37.5": "the steps of a slow push and Stop in Push's place", "38.7": "the files too large to keep, by name, in Versions and Go back",
     "45.3": "columns first, then the split, in one pass", "43.9": "the chat's letter over a pane", "F.12": "Undo under the control at text 24", "41.2": "one left edge for the words of the head",
     "50.2": "struck by 60.2: a remark's own key keeps it and sends nothing; Command-Return on the page still sends", "51.1": "\"Stopped in the middle\" is the headline and the row; the one order for all pages and its walk are missing",
@@ -32,7 +38,7 @@ HALF = {
     "238.2": "the new tab is drawn anew by another chat (new-tab.md); here only 60.1 is kept",
     "61.3": "headline, row, tick and doubt are checked (wait61); the words in the Merge question have no check", "63.1": "Repos and Explorer (held63), Chats, Log and Notices for new rows (hands); Search uses the part without a check, and a row that goes from Log or Notices goes at once",
 }
-NOT = ["47.8", "38.6", "45.6", "226.3", "40.15", "47.11", "226.1"] + [f"51.{n}" for n in range(2, 16)] + ["55.6", "55.7", "55.8"] + [f"56.{n}" for n in range(1, 12)] + [f"59.{n}" for n in range(1, 12)] + [f"61.{n}" for n in range(5, 13)] + [f"63.{n}" for n in range(2, 10)]
+NOT = ["47.8", "38.6", "45.6", "226.3", "40.15", "47.11", "226.1"] + [f"51.{n}" for n in range(2, 16)] + ["55.6", "55.7", "55.8"] + [f"56.{n}" for n in range(1, 12)] + [f"61.{n}" for n in range(5, 13)] + [f"63.{n}" for n in range(2, 10)] + [f"70.{n}" for n in range(10, 16)]
 NEWER = ["46.4", "46.1", "44.5", "44.4", "44.6", "46.6", "46.8", "46.5", "44.3", "45.5", "45.4", "44.9", "44.10", "44.8", "46.11", "44.11"]
 def says(point):
     if point in HALF: return "half " + HALF[point]
@@ -45,7 +51,7 @@ points = sorted([*S, *HALF, *NOT], key=order)
 assert len(points) == len(set(points)), [one for one in points if points.count(one) > 1]
 build = json.load(open(os.path.join(root, "one", "build.json")))["n"]
 lines = [f"Build {build}. One line for every taken point. Seen: its check passed on this build. Half: what is missing. Not yet: nothing is built, or nothing shows it.", ""] + [f"{one} {says(one)}" for one in points]
-lines += ["", "238.1 is the house, 239.1 the numbers of the three views of Asks. Other switches of views, and why they carry no number:",
+lines += ["", "238.1 is the house, 239.1 the numbers of the three views of Asks, 240 to 245 the remarks of those numbers, 242.3 the question before Merge in the Explorer. 67.14 was refused. Other switches of views, and why they carry no number:",
   "Changes / Terminal: two faces of one chat, nothing to count; the files stand beside it in the head.", "Since you looked / Everything: the line of files under it counts what is shown.", "Log and Notices have no switch of views."]
 lines += ["", "Counted under a newer number (points.md): " + ", ".join(NEWER) + "."]
 open(os.path.join(root, "ready", "points.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
