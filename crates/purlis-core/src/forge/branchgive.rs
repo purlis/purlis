@@ -198,9 +198,6 @@ pub enum Unread {
 
 /// **Whether the give `facts` are of may be made.**
 pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
-    if true {
-        return Ok(());
-    }
     let branch = || facts.branch.clone();
     let owner = || facts.owner_name.clone();
     let receiver = || facts.receiver_name.clone();
