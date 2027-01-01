@@ -206,6 +206,16 @@ pub(super) fn queue_list_unread(list: &std::path::Path) -> String {
     )
 }
 
+/// What a chat is told of a retarget refused while the list of queued requests, the file `list`,
+/// does not read (#11212).
+pub(super) fn retarget_list_unread(list: &std::path::Path) -> String {
+    format!(
+        "purlis can't read its list of requests in a merge queue ({}), and this request may be in \
+         it, so its base was not changed. Only the person can repair it; tell them so.",
+        crate::forge::mergeending::quoted(&list.display().to_string(), MOST_LIST)
+    )
+}
+
 /// The most of a file's path a sentence shows.
 const MOST_LIST: usize = 400;
 

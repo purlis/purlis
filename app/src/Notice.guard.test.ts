@@ -270,8 +270,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: ACTION,
   },
   "DeleteWorkspace.tsx": {
-    count: 2,
-    why: ACTION,
+    count: 3,
+    why:
+      `${ACTION}; and, for a screen reader alone, how much git found that would be discarded, ` +
+      "which lands after the question opened: part of the question, answered by it (#11105)",
   },
   "DrawingBoundary.tsx": {
     count: 1,
@@ -928,11 +930,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "ended, so it is read on the computer",
   },
   "phone/Reading.tsx": {
-    count: 4,
+    count: 5,
     why:
-      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, with " +
-      "its Try again, or holding what could not be masked or too large to send (#9913), which " +
-      "is read on the computer",
+      "a read of the home's, in the place it is drawn in (#9763): under way, not answered, or " +
+      "not shown yet (#10619), each with its Try again, or holding what could not be masked or " +
+      "too large to send (#9913), which is read on the computer",
   },
   "phone/ScreenPage.tsx": {
     count: 6,

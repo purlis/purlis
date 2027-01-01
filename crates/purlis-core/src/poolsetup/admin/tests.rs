@@ -53,6 +53,7 @@ fn on_the_cluster(report: doctor::Report) -> Facts {
                 operator: cluster::Operator::Absent,
                 claims: Some((0, 0)),
                 claims_in_force_in: None,
+                found: None,
             })),
             ..cluster::ClusterFacts::default()
         },
@@ -215,7 +216,7 @@ fn a_cluster_answering(dir: &std::path::Path, may: &str) -> crate::clusterpool::
         format!(
             r#"#!/bin/sh
 case "$*" in
-  *"config view --minify --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
+  *"config view --minify --output json" | *"config view --minify --raw --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
   *"config view --output json") printf '%s' '{{"contexts":[{{"name":"kind-team"}}],"current-context":"kind-team"}}' ;;
   *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
   *"auth can-i"*) echo {may}; exit {exit} ;;

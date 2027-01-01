@@ -37,7 +37,7 @@
 
 use std::path::Path;
 
-use purlis_core::dispatchgrant::{self, InForce};
+use purlis_core::dispatchgrant;
 use purlis_core::dispatchunattended::{self, Answer, Attendance};
 use purlis_core::sandbox::policy::Locks;
 
@@ -121,12 +121,6 @@ pub struct Runs {
     pub sandboxed: bool,
 }
 
-/// What a chat that holds another persona's grants is told (#1362): what it runs with is not
-/// yet its own persona's, and only the person's Allow makes it so.
-pub const HOLDS_ANOTHERS: &str = "this chat still runs on the grants of the chat that opened \
-     it, and it runs with its harness's permission prompts off, so nobody is here to allow it \
-     its own. It dispatches to nobody until a person allows them.";
-
 /// **What an unattended chat, `asking`, is answered when it asks to dispatch to `target`** in
 /// the project at `root` under `locks`. `runs` is how this app started and records the chat.
 ///
@@ -191,57 +185,18 @@ fn answered(
     target: &str,
     works_in: Option<&str>,
 ) -> Result<(Answer, purlis_core::enforcement::Mode), String> {
-    if !purlis_core::personas::valid_name(target) {
-        return Err(format!(
-            "{} is not a persona's name, so there is nothing to dispatch to.",
-            purlis_core::shown::short(target)
-        ));
-    }
-    if runs.holds_anothers {
-        return Err(HOLDS_ANOTHERS.to_owned());
-    }
-    // No grant of one chat is read, so none can count.
-    // For the workspace the task is to work in (#1505): a standing grant limited to one
-    // workspace counts for a task there, and for no other.
-    let standing = InForce::read(root, Vec::new()).for_task_in(works_in);
-    let persona = asking.persona.as_deref();
-    // A pair the project's file names counts on this machine only once someone here allowed
-    // it (D-1437-R1), so what is in force no longer says whether the file names it. The file
-    // is asked: a pair it names that still needs a grant is one nobody here has reviewed. So
-    // is the project's "any persona" for the asking persona that waits for a yes here, and a
-    // grant of the project's limited to the task's workspace that nobody here accepted
-    // (#1464): each covers the pair once a person accepts it, under Settings.
-    let named_by_the_project = persona.is_some_and(|persona| {
-        dispatchgrant::committed_at(root)
-            .iter()
-            .any(|pair| pair.asking == persona && pair.target == target)
-            || dispatchgrant::any_unaccepted(root)
-                .iter()
-                .any(|asking| asking == persona)
-            || purlis_core::dispatchwithin::unaccepted(root)
-                .iter()
-                .any(|one| {
-                    one.asking == persona
-                        && (one.any() || one.target == target)
-                        && Some(one.workspace.as_str()) == works_in
-                })
-    });
-    // The core's own answer, so the window's and the command's cannot drift (#1586). The
-    // caller runs it as the project's `[policy]` runs `dispatch` (Q308): off or log covers what
-    // only a grant or a sandbox stood in the way of.
-    Ok((
-        dispatchunattended::covers(
-            persona,
-            target,
-            &standing,
-            locks,
-            named_by_the_project,
-            runs.sandboxed,
-        ),
-        purlis_core::enforcement::in_force(root)
-            .for_chat(asking.policy.as_deref())
-            .mode(purlis_core::enforcement::Family::Dispatch),
-    ))
+    purlis_core::dispatchstanding::standing(
+        root,
+        locks,
+        purlis_core::dispatchstanding::Runs {
+            persona: asking.persona.as_deref(),
+            policy: asking.policy.as_deref(),
+            holds_anothers: runs.holds_anothers,
+            sandboxed: runs.sandboxed,
+        },
+        target,
+        works_in,
+    )
 }
 
 #[cfg(test)]

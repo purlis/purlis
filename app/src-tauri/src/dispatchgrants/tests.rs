@@ -2386,7 +2386,7 @@ fn a_chat_still_running_as_a_persona_that_is_gone_is_covered_by_no_grant_and_ask
     for ask in [request_dispatch_grant, request_dispatch_grant_or_refuse] {
         assert_eq!(
             ask(&held, session, "devops", BRIEF, None),
-            Requested::Refused(gone_persona_said("steward"))
+            Requested::Refused(purlis_core::dispatchstanding::gone_persona_said("steward"))
         );
     }
     assert!(

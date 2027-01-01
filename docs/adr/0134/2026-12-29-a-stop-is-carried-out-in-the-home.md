@@ -163,8 +163,9 @@ on either side.
   the chat and the run of it, as a chat's ask to start one is decided.
 - **A chat the home starts itself for a chat is refused by the same rule.** `start_as_home` is told which
   chat asks, and starts nothing where that one, or one it is below, is being stopped there, or where no
-  window told the home of it. It is asked again once the new chat runs, and a stop that began meanwhile
-  closes that chat.
+  window told the home of it. Once the new chat runs, the home keeps who asked for it until a window is
+  told of it. A stop that began meanwhile closes it, and so does one a window presses before it knows of
+  it. A window that only takes the project meanwhile closes nothing.
 
 **Not here:** a stop or a cancel asked for while no window is there. Neither is taken, as today. The
 clock of the limits the person set stays with the window.

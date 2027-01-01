@@ -180,7 +180,10 @@ pub fn text(facts: &Facts, choices: &Choices) -> Option<String> {
          \n\
          Sent from purlis {version}. It holds no password, token, key or credential.",
         check = super::cluster::doctor_by_hand(""),
-        install = super::install::all_by_hand(choices.operator_image.as_deref(), ""),
+        install = super::install::all_by_hand(
+            super::install::image_for(choices.operator_image.as_deref()),
+            ""
+        ),
     );
     Some(held_free_of_secrets(&words))
 }
@@ -250,7 +253,8 @@ pub fn recheck(
         context: Some(&asked.context),
         plugin_dir: asked.plugin_dir.as_deref(),
     };
-    let reaching = kubectl.map(|kubectl| super::cluster::reaching(kubectl, way, home.as_deref()));
+    let reaching =
+        kubectl.map(|kubectl| super::cluster::reaching(config, kubectl, way, home.as_deref()));
     let cluster = super::cluster::read(
         reaching
             .as_ref()

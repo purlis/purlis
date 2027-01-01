@@ -1003,7 +1003,7 @@ impl FakeCluster {
              *'exec -i'*) cat \"$d/paired.txt\";;\n\
              *'delete claims'*) echo deleted;;\n\
              *'patch claims'*) echo patched;;\n\
-             *'--raw'*) cat \"$d/context.yaml\";;\n\
+             *'--flatten'*) cat \"$d/context.yaml\";;\n\
              *'--minify'*) cat \"$d/minify.json\";;\n\
              *'config view'*) cat \"$d/view.json\";;\n\
              *) exit 1;;\nesac\n"

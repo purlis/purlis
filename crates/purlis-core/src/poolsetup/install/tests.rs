@@ -12,6 +12,7 @@ fn nothing() -> Installed {
         operator: Operator::Absent,
         claims: Some((0, 0)),
         claims_in_force_in: None,
+        found: None,
     }
 }
 
@@ -88,6 +89,76 @@ fn the_operator_waits_for_its_image_by_digest() {
     }
 }
 
+/// The operator's part where one from `image` runs, or is starting, applied by purlis `version`.
+fn the_part_over(image: &str, version: Option<&str>, runs: bool, this: Option<&str>) -> Part {
+    let there = operator::tests::a_deployment(image, &[("kubectl", "Apply")], version);
+    let installed = Installed {
+        definitions: true,
+        key: true,
+        operator: if runs {
+            Operator::Running {
+                image: image.to_owned(),
+            }
+        } else {
+            Operator::Starting
+        },
+        found: operator::Found::of(&there),
+        ..nothing()
+    };
+    parts(true, &installed, this, "").remove(3)
+}
+
+fn another_image() -> String {
+    format!("{OPERATOR_REPOSITORY}@sha256:{}", "1".repeat(64))
+}
+
+#[test]
+fn an_operator_of_another_image_is_offered_an_update_that_says_who_shares_it() {
+    for (version, says) in [
+        (None, "its age can't be told"),
+        (Some("0.0.1"), "purlis 0.0.1 installed it"),
+    ] {
+        for runs in [true, false] {
+            let part = the_part_over(&another_image(), version, runs, Some(IMAGE));
+            assert_eq!(part.done, runs);
+            assert!(part.line.ends_with('.'), "{}", part.line);
+            let next = part.next.unwrap();
+            assert_eq!(next.id, ActionId::InstallOperator);
+            assert_eq!(next.label, "Update the operator");
+            for said in [says, IMAGE, "running pools of this cluster share"] {
+                assert!(next.does.contains(said), "{}", next.does);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_operator_that_is_newer_or_somebody_elses_is_left_alone_and_the_part_says_why() {
+    let elsewhere = format!("registry.example.com/own@sha256:{}", "1".repeat(64));
+    for (image, version, says) in [
+        (
+            another_image(),
+            Some("999.0.0"),
+            "Update purlis to change it",
+        ),
+        (elsewhere, None, "whoever installed it updates it"),
+    ] {
+        let part = the_part_over(&image, version, true, Some(IMAGE));
+        assert!(part.done && part.next.is_none(), "{part:?}");
+        assert!(part.line.contains(says), "{}", part.line);
+    }
+}
+
+#[test]
+fn this_builds_own_operator_is_offered_again_only_while_it_isnt_running() {
+    let ran = the_part_over(IMAGE, None, true, Some(IMAGE));
+    assert!(ran.done && ran.next.is_none(), "{ran:?}");
+    let next = |runs, this| the_part_over(IMAGE, None, runs, this).next.unwrap();
+    assert_eq!(next(false, Some(IMAGE)).label, "Install the operator");
+    // A build that names no image takes the one the person names.
+    assert_eq!(next(true, None).id, ActionId::ChooseOperatorImage);
+}
+
 #[test]
 fn each_button_says_what_it_runs_from_the_same_source_as_see_what_this_does() {
     let installed = Installed {
@@ -99,12 +170,29 @@ fn each_button_says_what_it_runs_from_the_same_source_as_see_what_this_does() {
     let parts = parts(true, &installed, Some(IMAGE), on);
     let command = parts[3].next.as_ref().unwrap().command.clone().unwrap();
     assert_eq!(command, by_hand(PartId::Operator, Some(IMAGE), on));
-    assert!(
-        command.contains(&format!("sed 's|image: .*|image: {IMAGE}|'")),
-        "{command}"
-    );
     assert_eq!(OPERATOR.matches("image:").count(), 1, "sed names one image");
     assert!(all_by_hand(Some(IMAGE), on).contains(&command));
+}
+
+/// Run by hand, the operator is applied with the same image and version as the button's, so an
+/// older purlis knows it is newer.
+#[cfg(unix)]
+#[test]
+fn the_commands_by_hand_apply_what_the_button_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("operator.yaml");
+    std::fs::write(&manifest, OPERATOR).unwrap();
+    let command = by_hand(PartId::Operator, Some(IMAGE), "");
+    let sed = &command[command.find("sed -e").unwrap()..command.find(" |\n").unwrap()];
+    // Its last word is the manifest in a checkout: here, a copy of the one this build carries.
+    let (sed, _) = sed.rsplit_once(' ').unwrap();
+    let made = crate::forklock::output(
+        std::process::Command::new("sh").args(["-c", &format!("{sed} '{}'", manifest.display())]),
+    )
+    .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let applied = operator::with_version(&operator_from(IMAGE).unwrap()).unwrap();
+    assert_eq!(String::from_utf8(made.stdout).unwrap(), applied);
 }
 
 #[test]
@@ -203,11 +291,9 @@ esac
 #[test]
 fn a_signing_key_that_is_there_is_kept_and_no_key_is_made() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(
-        apply(&recording(dir.path(), true), PartId::SigningKey, None).unwrap(),
-        None,
-        "a key that is there was made by no one here"
-    );
+    let keep = |_: &OperatorKey| panic!("a key that is there was made by no one here");
+    let kubectl = recording(dir.path(), true);
+    apply(&kubectl, PartId::SigningKey, None, &keep).unwrap();
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     assert!(!ran.contains("create secret"), "{ran}");
     assert!(!dir.path().join("handed").exists());
@@ -217,8 +303,16 @@ fn a_signing_key_that_is_there_is_kept_and_no_key_is_made() {
 #[test]
 fn a_new_signing_key_goes_to_the_cluster_on_stdin_and_nowhere_else() {
     let dir = tempfile::tempdir().unwrap();
-    let made = apply(&recording(dir.path(), false), PartId::SigningKey, None).unwrap();
-    assert!(made.is_some(), "the key made here is said");
+    let kept = std::cell::Cell::new(false);
+    let keep = |_: &OperatorKey| {
+        // Kept before the key is on the cluster, so nothing in between can lose it.
+        assert!(!dir.path().join("handed").exists());
+        kept.set(true);
+        Ok(())
+    };
+    let kubectl = recording(dir.path(), false);
+    apply(&kubectl, PartId::SigningKey, None, &keep).unwrap();
+    assert!(kept.get(), "the key made here is said");
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let create = ran
         .lines()
@@ -245,9 +339,25 @@ fn a_new_signing_key_goes_to_the_cluster_on_stdin_and_nowhere_else() {
 
 #[cfg(unix)]
 #[test]
+fn no_signing_key_is_made_where_its_public_half_cant_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let keep = |_: &OperatorKey| Err(Refused::Other("the disk is full".to_owned()));
+    let kubectl = recording(dir.path(), false);
+    let why = apply(&kubectl, PartId::SigningKey, None, &keep).unwrap_err();
+    assert!(why.to_string().contains("the disk is full"), "{why}");
+    assert!(!dir.path().join("handed").exists());
+}
+
+/// Keeps nothing: for the parts that make no key.
+#[cfg(unix)]
+const NO_KEY: &dyn Fn(&OperatorKey) -> Result<(), Refused> = &|_| Ok(());
+
+#[cfg(unix)]
+#[test]
 fn the_operator_is_refused_without_its_image_and_nothing_is_applied() {
     let dir = tempfile::tempdir().unwrap();
-    let refused = apply(&recording(dir.path(), false), PartId::Operator, None).unwrap_err();
+    let kubectl = recording(dir.path(), false);
+    let refused = apply(&kubectl, PartId::Operator, None, NO_KEY).unwrap_err();
     assert!(
         refused.to_string().contains("nothing was applied"),
         "{refused}"
@@ -259,7 +369,8 @@ fn the_operator_is_refused_without_its_image_and_nothing_is_applied() {
 #[test]
 fn upstream_is_applied_from_the_release_this_build_carries_and_waited_on() {
     let dir = tempfile::tempdir().unwrap();
-    apply(&recording(dir.path(), false), PartId::Upstream, None).unwrap();
+    let kubectl = recording(dir.path(), false);
+    apply(&kubectl, PartId::Upstream, None, NO_KEY).unwrap();
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let lines: Vec<&str> = ran.lines().collect();
     assert!(
@@ -376,10 +487,19 @@ fn only_set_images_hold_on_the_image_alone_is_given_up() {
     }
 }
 
-/// The runs of installing the operator on a cluster that answers `deployment` for the one there,
-/// and the manifest it was handed.
+/// What no run's words hold.
 #[cfg(unix)]
-fn installing_over(deployment: &str) -> (Vec<String>, String) {
+const NOTHING: &str = "no run says this";
+
+/// The runs of applying `part` on a cluster that answers `deployment` for the operator there and
+/// a ready pod for it, all that was handed over, and the answer. A run with `failing` in its words
+/// fails.
+#[cfg(unix)]
+fn applying_over(
+    part: PartId,
+    deployment: &str,
+    failing: &str,
+) -> (Vec<String>, String, Result<(), Refused>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
@@ -390,7 +510,9 @@ fn installing_over(deployment: &str) -> (Vec<String>, String) {
             r#"#!/bin/sh
 printf '%s\n' "$*" >> '{ran}'
 case "$*" in
+  *"{failing}"*) echo refused >&2; exit 1 ;;
   *" get deployment/"*) cat '{there}' ;;
+  *" get pods "*) printf '%s' '{{"items":[{{"metadata":{{"name":"o"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true}}]}}}}]}}' ;;
   *"-f -"*) cat >> '{handed}' ;;
 esac
 "#,
@@ -401,24 +523,23 @@ esac
     )
     .unwrap();
     std::fs::set_permissions(at("kubectl"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    apply(
-        &Kubectl::at(at("kubectl")).with_context("kind-team"),
-        PartId::Operator,
-        Some(IMAGE),
-    )
-    .unwrap();
+    let kubectl = Kubectl::at(at("kubectl")).with_context("kind-team");
+    let answer = apply(&kubectl, part, Some(IMAGE), NO_KEY);
     let ran = std::fs::read_to_string(at("ran")).unwrap();
     (
         ran.lines().map(str::to_owned).collect(),
-        std::fs::read_to_string(at("handed")).unwrap(),
+        std::fs::read_to_string(at("handed")).unwrap_or_default(),
+        answer,
     )
 }
 
 #[cfg(unix)]
 #[test]
 fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
-    let (ran, manifest) = installing_over("");
-    assert_eq!(ran.len(), 3, "{ran:?}");
+    let (ran, manifest, answer) = applying_over(PartId::Operator, "", NOTHING);
+    answer.unwrap();
+    // The look before, the apply, the rollout, and two looks at its pod.
+    assert_eq!(ran.len(), 5, "{ran:?}");
     assert!(ran[1].ends_with("apply --server-side -f -"), "{ran:?}");
     assert!(ran[2].contains("rollout status"), "{ran:?}");
     assert_eq!(
@@ -427,23 +548,82 @@ fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
         "{manifest}"
     );
     assert!(!manifest.contains(&"0".repeat(64)), "{manifest}");
+    let version = format!(
+        "kind: Deployment\nmetadata:\n  annotations:\n    {}: \"{}\"\n  name: {OPERATOR_DEPLOYMENT}\n",
+        operator::VERSION_ANNOTATION,
+        operator::ours()
+    );
+    assert!(manifest.contains(&version), "{manifest}");
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_applied_over_an_operator_that_is_left_alone() {
+    let own = [("kubectl", "Apply")];
+    let newer = operator::tests::a_deployment(&another_image(), &own, Some("999.0.0"));
+    let charts = operator::tests::a_deployment(&another_image(), &[("helm", "Update")], None);
+    for (there, says) in [
+        (newer, "purlis 999.0.0 installed it. Update purlis"),
+        (charts, "whoever installed it updates it"),
+    ] {
+        for part in [PartId::Operator, PartId::Definitions] {
+            let (ran, handed, answer) = applying_over(part, &there.to_string(), NOTHING);
+            let why = answer.unwrap_err().to_string();
+            assert!(why.contains("nothing was applied"), "{why}");
+            assert!(why.contains(says), "{why}");
+            assert_eq!((ran.len(), handed.as_str()), (1, ""), "{ran:?}");
+        }
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn an_operator_whose_image_was_set_by_hand_is_installed_again() {
-    let there = held_by(serde_json::json!([set_image_holds()])).to_string();
-    let (ran, _) = installing_over(&there);
-    assert_eq!(ran.len(), 4, "{ran:?}");
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let (ran, handed, answer) = applying_over(PartId::Operator, &there, NOTHING);
+    answer.unwrap();
+    // The look, the try, the policies, the definitions, a new look, the hold released, the
+    // operator, then the wait.
+    assert_eq!(ran.len(), 10, "{ran:?}");
+    assert!(ran[1].contains("--dry-run=server"), "{ran:?}");
+    for at in [2, 3, 6] {
+        assert!(ran[at].ends_with("apply --server-side -f -"), "{ran:?}");
+    }
     assert!(
-        ran[1].contains("patch deployment/purlis-cluster-operator --type=json"),
+        ran[5].contains("patch deployment/purlis-cluster-operator --type=json"),
         "{ran:?}"
     );
-    assert!(ran[2].ends_with("apply --server-side -f -"), "{ran:?}");
+    // Tried with the image that is there, which `kubectl set image` holds.
+    let tried = handed.split(POLICY).next().unwrap();
+    assert!(tried.contains(&another_image()), "{tried}");
+    assert!(handed.contains(&format!("{POLICY}{CRDS}")), "the order");
     assert!(
         ran.iter().all(|line| !line.contains("force")),
         "nobody's field is forced: {ran:?}"
     );
+}
+
+/// **An update that failed on the way is offered again, and taken**: the hold on the image is
+/// released last, and an operator whose image nobody holds is still purlis's own.
+#[cfg(unix)]
+#[test]
+fn an_update_that_stopped_on_the_way_can_be_made_again() {
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let (ran, _, answer) = applying_over(PartId::Operator, &there, "--dry-run=server");
+    assert!(answer.unwrap_err().to_string().contains("refused"));
+    // Nothing was changed: the hold is as it was.
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    applying_over(PartId::Operator, &there, NOTHING).2.unwrap();
+
+    // Stopped between the release of the hold and the apply.
+    let stopped = operator::tests::a_deployment(&another_image(), &[], None);
+    let found = operator::Found::of(&stopped).unwrap();
+    assert_eq!(found.left_alone(Some(IMAGE)), None);
+    let (ran, _, answer) = applying_over(PartId::Operator, &stopped.to_string(), NOTHING);
+    answer.unwrap();
+    assert!(ran.iter().all(|line| !line.contains("patch")), "{ran:?}");
 }
 
 #[cfg(unix)]
@@ -458,9 +638,10 @@ fn a_refused_run_is_said_by_what_it_was_for() {
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE)).unwrap_err();
+    let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE), NO_KEY).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "kubectl couldn't see the operator start: timed out"
+        "the operator was applied, and it isn't running: kubectl couldn't see the operator start: \
+         timed out. Try again."
     );
 }

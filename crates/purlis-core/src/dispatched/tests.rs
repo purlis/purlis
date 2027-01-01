@@ -558,6 +558,23 @@ fn a_line_is_coming_while_something_landed_that_the_chat_will_be_typed_about() {
     assert!(!ledger.line_coming(ASKER, WAITING, false));
 }
 
+/// What landed is taken before the line is typed, and typing waits on the session host: an end of
+/// turn looked at in between is still not the person's.
+#[test]
+fn a_line_is_coming_while_it_is_being_typed() {
+    let mut ledger = Ledger::default();
+    ledger.landed(ASKER, Landed::Question(TASK));
+
+    assert_eq!(ledger.nudge_step(ASKER, WAITING).len(), 1);
+
+    assert!(ledger.line_coming(ASKER, WAITING, false));
+    assert!(ledger.line_coming(ASKER, RUNNING, true));
+
+    // It could not be typed: none is coming.
+    ledger.line_refused(ASKER);
+    assert!(!ledger.line_coming(ASKER, WAITING, false));
+}
+
 #[test]
 fn a_typed_line_is_coming_until_its_turn_is_heard_or_it_is_given_up_on() {
     let mut ledger = Ledger::default();

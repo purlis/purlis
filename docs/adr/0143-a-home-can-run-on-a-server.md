@@ -5,6 +5,8 @@ accepted when the pull request that adds it is merged. It is the record
 [ADR 0134](0134-a-project-has-one-home-and-every-client-attaches-to-it.md) left for later work.
 The spec is [`docs/server-home.md`](../server-home.md). Nothing here changes code.
 
+Amendments are files of their own, in [`0143/`](0143/).
+
 ## Context
 
 ADR 0134 gave each project one home and made it the person's computer. A chat then runs only while

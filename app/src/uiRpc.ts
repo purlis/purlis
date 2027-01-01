@@ -696,6 +696,13 @@ export const commands = {
 	 *  on `chats-reconnecting`.
 	 */
 	runnerLinkNow: (plane: PlaneId, pool: string) => typedError<null, string>(__TAURI_INVOKE("runner_link_now", { plane, pool })),
+	/**  Whether `plane`'s home was not heard yet, since when and why (#10619). */
+	homeWaits: (plane: PlaneId) => typedError<{
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+} | null, string>(__TAURI_INVOKE("home_waits", { plane })),
 	/**  The fresh runners of `plane` kept now: what the window's Notice starts from. */
 	freshRunnersKept: (plane: PlaneId) => typedError<FreshKept[], string>(__TAURI_INVOKE("fresh_runners_kept", { plane })),
 	fetchFreshRunnerAgain: __WINDOW_ONLY_RESULT,
@@ -2266,6 +2273,8 @@ export const commands = {
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolContext: __WINDOW_ONLY_RESULT,
+	signInProgram: __WINDOW_ONLY_RESULT,
+	signInProgramConfirm: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
@@ -2966,6 +2975,7 @@ export const commands = {
 	drawNativeWindow: __WINDOW_ONLY_RESULT,
 	vaultSecretReveal: __WINDOW_ONLY_RESULT,
 	vaultSecretCopy: __WINDOW_ONLY_RESULT,
+	signInProgramValue: __WINDOW_ONLY_RESULT,
 	vaultSetupAccounts: __WINDOW_ONLY_RESULT,
 	vaultSetupBegin: __WINDOW_ONLY_RESULT,
 	vaultSetupTest: __WINDOW_ONLY_RESULT,
@@ -3602,13 +3612,17 @@ export type AnswerSpread = {
 /**
  *  **What an act carried out did** (design §7.3): the rows it removed, those it kept and why,
  *  the Removed lines it wrote (the after-act line's Restore names them), and those that failed.
- *  The after-act line, its refusal and the partial-act sentence are U5's drawing.
+ *  The after-act line, its refusal and the partial-act sentence are U5's drawing. A Clear build
+ *  outputs removes no row: those that lost some are `cleared`, and one that lost some and kept
+ *  others is in `kept` or `failed` too.
  */
 export type Applied = {
 	removed: InWorkspace[],
 	kept: ([InWorkspace, Reason])[],
 	lines: InWorkspace[],
 	failed: ([InWorkspace, FailWhy])[],
+	/**  The rows whose build outputs went (#10750). Each folder stays. */
+	cleared: InWorkspace[],
 };
 
 /**
@@ -6185,15 +6199,19 @@ export type Commit = {
 };
 
 /**
- *  **What a list is asked for** (R-311). Only `Remove` is built; each other is refused by name
- *  until its own ticket.
+ *  **What a list is asked for** (R-311). `Remove` and `ClearBuildOutputs` are built; each other
+ *  is refused by name until its own ticket.
  */
 export type ConfirmAction = 
 /**  Finished folders alone. */
-"remove" | "put_away" | "clear_build_outputs" | "mark_done" | "can_go";
+"remove" | "put_away" | 
+/**  The build outputs of any folder, which stays. */
+"clear_build_outputs" | "mark_done" | "can_go";
 
 /**  **What goes, what stays, and what comes back** (R-312, design §7.3). */
 export type ConfirmList = {
+	/**  What it is a list for: the act does this and nothing else. */
+	action: ConfirmAction,
 	/**  By workspace, in the model's order; in each, the largest first and unknown sizes last. */
 	goes: Going[],
 	/**  By workspace, in the order they were asked. */
@@ -9181,6 +9199,17 @@ export type Hibernation =
 { outcome: "hibernated" } | 
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
+
+/**
+ *  **That a paired phone shows none of a project's chats, until its home was heard** (#10619): what the
+ *  window says where that takes a while.
+ */
+export type HomeWaits = {
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+};
 
 /**  What came of giving a machine a token. */
 export type HostForgeGiven = {
@@ -13809,6 +13838,11 @@ export type PoolSetupContexts = {
 	 *  isn't sent: it is shown only once the key pasted from the admin matched it.
 	 */
 	key_changed: boolean,
+	/**
+	 *  The program the chosen context signs in with, where the person hasn't said yes to it:
+	 *  nothing is asked of the cluster until they do.
+	 */
+	signs_in: SignInProgram | null,
 };
 
 /**
@@ -18186,6 +18220,84 @@ export type SidebarWorkspace = {
 export type SignInNeeded = {
 	host: string,
 	ended: boolean,
+};
+
+/**
+ *  **The program a context signs in with, as the person is asked about it**: nothing runs on the
+ *  context until they say yes. Values that may be a credential aren't in it.
+ */
+export type SignInProgram = {
+	/**  Names exactly this question, for the yes to it. */
+	id: string,
+	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
+	/**  The program's whole path. */
+	program: string,
+	arguments: SignInProgramText[],
+	variables: SignInProgramVariable[],
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
+	certificate: string | null,
+	/**  The name the server's certificate is checked for, where it isn't the server's own. */
+	certificate_name: string | null,
+	/**  Whether the server's certificate isn't checked. */
+	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
+	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
+	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
+	 */
+	changed: string[],
+};
+
+/**  What [`sign_in_program`] answers. */
+export type SignInProgramAsked = {
+	/**  None where there is nothing to ask. */
+	asks: SignInProgram | null,
+};
+
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
+/**  Text of a sign-in program, and what of it isn't sent. */
+export type SignInProgramText = {
+	text: string,
+	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
+	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
+};
+
+/**  A variable a sign-in program is handed. */
+export type SignInProgramVariable = {
+	name: string,
+	value: SignInProgramText,
 };
 
 /**  A forge account setup adds the key to. */

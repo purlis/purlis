@@ -36,7 +36,7 @@ impl Home {
     ) -> Option<Answer> {
         if !matches!(
             ask,
-            Ask::Ticket { .. } | Ask::Report(_) | Ask::SessionRecord(_)
+            Ask::Ticket { .. } | Ask::Report(_) | Ask::SessionRecord(_) | Ask::Dispatch(_)
         ) {
             return None;
         }
@@ -48,11 +48,28 @@ impl Home {
         let stopped_here = under_a_stop.is_some();
         let me = under_a_stop.or_else(|| self.alone_with(ask.chat()))?;
         let answer = match ask {
-            // Only a report is settled here, so only a task's ticket is worth one.
-            Ask::Ticket { chat } if me.from.is_some() && (me.settles_here || stopped_here) => self
-                .tickets
-                .mint(*chat, connection, Instant::now())
-                .map(|ticket| Answer::Ticket { ticket }),
+            // Worth one only for a report settled here or a dispatch decided here.
+            Ask::Ticket { chat }
+                if me.from.is_some() && (me.settles_here || stopped_here)
+                    || me.as_asker.is_some() && self.alone_with(*chat).is_some() =>
+            {
+                self.tickets
+                    .mint(*chat, connection, Instant::now())
+                    .map(|ticket| Answer::Ticket { ticket })
+            }
+            // Its ticket is spent under the hold, and it is decided without it, as a record is
+            // written.
+            Ask::Dispatch(ask) if me.as_asker.is_some() && self.alone_with(ask.chat).is_some() => {
+                let spent = self
+                    .tickets
+                    .spend(ask.chat, connection, &ask.ticket, Instant::now());
+                drop(settling);
+                return Some(
+                    spent
+                        .and_then(|()| self.dispatched(&me, ask, board))
+                        .unwrap_or_else(|why| Answer::No { why }),
+                );
+            }
             Ask::Report(back) if me.settles_here || stopped_here => self
                 .tickets
                 .spend(back.chat, connection, &back.ticket, Instant::now())
@@ -121,7 +138,7 @@ impl Home {
     }
 
     /// Chat `chat`, where no window holds the project and one told the home of it.
-    fn alone_with(&self, chat: u32) -> Option<ChatFacts> {
+    pub(super) fn alone_with(&self, chat: u32) -> Option<ChatFacts> {
         let holds = lock(&self.holds);
         if !holds.links.is_empty() {
             return None;

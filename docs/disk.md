@@ -107,6 +107,12 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
   waits until this computer's clock has been steady for half an hour. A chat standing in a folder
   cleared for low disk is told at its next turn.
+- **The person can have the build outputs of chosen folders cleared** (#10750,
+  `sweep/clearing/chosen.rs`), of any kind and whatever the free space. The list says first what goes
+  and what stays, and each folder is judged again before anything goes. The rules above hold for the
+  person too: a chat or a build in the folder, a use within the hour, another folder's link into an
+  output, and the half hour after purlis starts each keep it, with a sentence. A folder on another
+  disk stays. The window does not show it yet (#8219).
 - **An idle project's caches go last** (#10751, `sweep/caches.rs`), by one function for the Mac and
   a runner. Once a run read every folder on the disk and cleared what may go, and the disk is still
   low, the cache home of a project goes if no chat of it started for 30 days and none is open: the
@@ -137,8 +143,11 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   in one Notice for the pool (`poolroom.rs`), and a start's wait for its answer leaves out the time
   the runner says it makes room.
 - An older runner is removed with its home once no chat is on it, its work is fetched and its home
-  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
-  home holds a conversation waits for the person.
+  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One whose
+  home holds a conversation that could not be carried waits for the person, and so does a home left
+  by a container removed outside purlis, even with every conversation carried: nothing can say what
+  work it holds. Of several older runners of a pool, the newest one's conversations go first, for a
+  look and for Bring back (#10831).
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).

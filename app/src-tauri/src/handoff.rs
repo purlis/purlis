@@ -72,6 +72,8 @@ use std::time::Instant;
 
 use purlis_core::active::Place;
 use purlis_core::dispatchdecision::{self, Mode};
+pub use purlis_core::dispatchroad::Moved;
+use purlis_core::dispatchroad::{self, Moving, moving, profile_for};
 use purlis_core::engine::Size;
 use purlis_core::hookwire::{Answer, Ask, DispatchAsk, OpenChat, TaskReport, Tickets};
 use purlis_core::reopen::{Chat, HandedFrom, Owed};
@@ -1675,6 +1677,76 @@ fn same_name_open(
     )
 }
 
+/// **What this window answers as a dispatch of chat `from` is decided** ([`dispatchroad::decided`]).
+struct AtTheWindow<'a> {
+    held: &'a Held,
+    from: u32,
+    asking_as: &'a crate::dispatchgrants::Asking,
+    attended: purlis_core::dispatchunattended::Attendance,
+    works_in: Option<&'a str>,
+    /// Held while it is decided and its slot is reserved.
+    deciding: &'a Deciding<'a>,
+}
+
+impl dispatchroad::Holder for AtTheWindow<'_> {
+    fn same_name_open(&self, name: &str) -> Option<String> {
+        same_name_open(self.held, self.from, name, self.deciding)
+    }
+
+    fn starts_nothing(&self) -> Option<String> {
+        crate::stopping::refuses_a_start(self.held, self.from)
+            .then(|| crate::stopping::STARTS_NOTHING.to_owned())
+    }
+
+    fn grants(&self) -> purlis_core::dispatchgrant::InForce {
+        use purlis_core::dispatchunattended::Attendance;
+        let root = self.held.root();
+        match self.attended {
+            Attendance::Attended => {
+                self.held
+                    .dispatch_grants()
+                    .in_force_for(root, self.asking_as, self.works_in)
+            }
+            Attendance::Unattended => purlis_core::dispatchgrant::InForce::read(root, Vec::new())
+                .for_task_in(self.works_in),
+        }
+    }
+
+    fn over(&self, decide: &mut dispatchroad::Decide<'_>) {
+        let at_work = crate::dispatched::at_work(self.held);
+        self.held.chats().deciding_over(|open, starting| {
+            decide(open, &|chat| starting(chat) || at_work(chat));
+        });
+    }
+
+    fn session_tokens(&self, open: &[(u32, &Chat)]) -> u64 {
+        crate::overlimit::session_tokens_now(self.held.root(), open, self.from)
+    }
+
+    fn says_unsandboxed(&self, to: &str) -> Option<String> {
+        use purlis_core::dispatchunattended::Refusal;
+        let root = self.held.root();
+        crate::dispatchunattended::refusal_of(
+            root,
+            &purlis_core::sandbox::policy::Locks::of(root),
+            self.asking_as,
+            crate::dispatchunattended::Runs {
+                holds_anothers: self.asking_as.held,
+                sandboxed: false,
+            },
+            to,
+            self.works_in,
+        )
+        .filter(|refusal| matches!(refusal, Refusal::Unsandboxed(_)))
+        .map(|refusal| refusal.say())
+    }
+
+    fn let_past_the_limits(&self) {
+        // A slot is free for it, and a line its last refusal put on its row goes (#1498).
+        self.held.at_limits().clear(self.from);
+    }
+}
+
 /// Where chat `chat`, a persona chat with lineage record `from`, stands: read from the app's
 /// records of it and nothing it says.
 ///
@@ -2028,60 +2100,6 @@ const STARTING: Size = Size {
     rows: 24,
 };
 
-/// What a handoff's request says, read and held to its rules before anything is decided.
-struct Moving {
-    /// The folder the new chat stands in: the workspace's, which exists or is about to.
-    dir: std::path::PathBuf,
-    /// Where the stamp says the handoff left from, which the new chat's record keeps.
-    left_from: Place,
-}
-
-/// What the handoff `moved` asks of the project at `root`, for the chat `from`, or why it
-/// cannot be opened in a sentence the asker prints.
-///
-/// The order is `charter/commands_handoff.py`'s after its frame check, and every question
-/// here is asked before anything is decided or written: the stamp, the place it left from,
-/// the workspace it names. **Nothing is created here**: a handoff that waits on the person
-/// creates its workspace when they allow it, and never before ([`dispatch_it`]).
-fn moving(root: &std::path::Path, from: u32, moved: &Moved) -> Result<Moving, String> {
-    use purlis_core::{handoff, wscmd};
-
-    let Some(stamp) = handoff::stamped(&moved.message).filter(|read| read.chat == from.to_string())
-    else {
-        return Err(format!(
-            "the first message does not open with the stamp of a handoff from chat {from}, \
-             and a chat the app opens on request always says where it came from"
-        ));
-    };
-    // A workspace's name, or the plane root (SI-1b): a chat at the root is in no workspace,
-    // and its stamp says so rather than naming the one the ladder would have picked.
-    let Some(left_from) = stamp.place() else {
-        return Err(format!(
-            "the stamp names '{}' as the workspace the handoff left from, which cannot be one",
-            purlis_core::shown::short(stamp.workspace)
-        ));
-    };
-    let ws = moved.workspace.as_str();
-    let dir = wscmd::workspace_dir(root, ws).ok_or_else(|| {
-        format!(
-            "'{}' cannot name a workspace",
-            purlis_core::shown::short(ws)
-        )
-    })?;
-    match moved.create_vision {
-        Some(_) if wscmd::workspace_dir_exists(root, ws) => {
-            return Err(format!("workspace '{ws}' already exists"));
-        }
-        None if !dir.is_dir() => {
-            return Err(format!(
-                "workspace '{ws}' has no directory to open a chat in"
-            ));
-        }
-        _ => {}
-    }
-    Ok(Moving { dir, left_from })
-}
-
 /// Creates the workspace a handoff with `--create` names, with its vision: `create`'s own two
 /// calls, in its order. Only once the handoff is allowed to start.
 fn create_it(root: &std::path::Path, ws: &str, vision: &str) -> Result<(), String> {
@@ -2296,19 +2314,6 @@ enum Dispatched {
     },
 }
 
-/// What a handoff's request says beyond a task's ([`OpenChat`]): where the work moves to, and
-/// the message the command stamped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Moved {
-    /// The workspace the work moves to, where the new chat stands for life.
-    pub workspace: String,
-    /// The vision of that workspace, where this handoff creates it (`--create --vision`).
-    pub create_vision: Option<String>,
-    /// The whole first message as the command stamped it: the stamp line, a blank line, the
-    /// brief. The app checks the stamp and writes the asking chat's shown name into it.
-    pub message: String,
-}
-
 /// A dispatch the app is asked for, a task ([`DispatchAsk`]) or a handoff ([`OpenChat`]): what
 /// the request says, and who says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2421,6 +2426,21 @@ impl Wanted {
     /// asks for none. What its lineage record keeps and its stamp says, read once.
     fn long_task(&self) -> bool {
         self.long && self.moved.is_none() && self.by == dispatchdecision::By::Chat
+    }
+
+    /// It, as every holder of an asking chat decides one ([`dispatchroad`]).
+    fn asks(&self) -> dispatchroad::Asks<'_> {
+        dispatchroad::Asks {
+            chat: self.chat,
+            to: self.to.as_deref(),
+            name: &self.name,
+            brief: &self.brief,
+            profile: self.profile.as_deref(),
+            place: self.place.as_deref(),
+            by: self.by,
+            moved: self.moved.as_ref(),
+            long: self.long_task(),
+        }
     }
 
     /// Which mode this dispatch is.
@@ -2914,21 +2934,6 @@ fn dispatch_it(
     dispatch_noting(held, plane, wanted, size).map_err(|not| not.why)
 }
 
-/// **Whether the crossing rule stands aside for a chat nobody is at** (#1543): it was started
-/// with no sandbox and asks for a persona other than the one it runs with (`runs_with`, as
-/// `dispatchgrants::asking_from` read it), so the no-sandbox refusal answers instead
-/// ([`purlis_core::dispatchunattended::answer_of`]). The same comparison that refusal makes,
-/// so the rule never stands aside for a dispatch the refusal would let through.
-///
-/// **Only where no seal keeps a grant out of the chat's reach** (ticket T1.1-73): where one
-/// does (`dispatchunattended::sealed_here`), a sealed grant covers such a chat, so the
-/// refusal does not answer and the crossing rule holds as for a sandboxed chat.
-fn crossing_stands_aside(to: Option<&str>, runs_with: Option<&str>, sandboxed: bool) -> bool {
-    !sandboxed
-        && !purlis_core::dispatchunattended::sealed_here()
-        && to.is_some_and(|to| runs_with != Some(to))
-}
-
 /// Why a dispatch started nothing ([`dispatch_noting`]).
 struct NotDispatched {
     /// The sentence for whoever is on the line for it.
@@ -2969,258 +2974,48 @@ fn dispatch_telling(
     let_through: &dyn Fn(u32, Option<&str>),
 ) -> Result<Dispatched, NotDispatched> {
     use crate::dispatchgrants::Requested;
-    use purlis_core::dispatchdecision::{By, Decision, Moment};
-    use purlis_core::dispatchplace::{self, Ground};
-    use purlis_core::dispatchunattended::{self, Attendance};
-    use purlis_core::{dispatchgrant, dispatchrecord, handoff, start};
+    use purlis_core::dispatchdecision::By;
+    use purlis_core::dispatchgrant;
 
     let root = held.root();
     let from = wanted.chat;
     let not_open = || format!("chat {from} is not one this app has open");
     let asking = held.chats().recorded_chat(from).ok_or_else(not_open)?;
-    // What a handoff's request says, held to its rules before anything else is asked.
-    let moving = wanted
-        .moved
-        .as_ref()
-        .map(|moved| moving(root, from, moved))
-        .transpose()?;
     // The asking chat as the person sees it, which is what the new chat is told (never its
     // number), and a copy, so the note still reads once that chat is closed.
     let asker = held.chats().shown_name(from).ok_or_else(not_open)?;
-    // Held to its own rule. The command asked already; asked again because the request is
-    // what arrived here, and this name is drawn in a tree and on purlis's own lines. A task
-    // needs one; a handoff may go without, and its chat is then called by its number.
-    let label = match &wanted.moved {
-        None => Some(dispatchdecision::task_name(&wanted.name)?),
-        Some(_) => purlis_core::reopen::label(&wanted.name)?,
-    };
-    // Where the asking chat works, from this app's record of it: what the stamp says, and
-    // where the report goes when that chat is gone.
-    let workspace = asking
-        .cwd
-        .as_deref()
-        .and_then(|cwd| workspace_of(root, cwd));
-    let place = workspace.clone().map_or(Place::PlaneRoot, Place::Workspace);
-    // The persona a new chat adopts by default, which a chat that names none runs as.
-    let default = start::persona_for_a_new_chat(root);
-    let pair = dispatchdecision::pair_of(&asking, wanted.to.as_deref(), default.as_deref());
-    // **Where it works** (#1453): the word the dispatch gave, else the persona's own default,
-    // against this app's record of where the asking chat stands. Every question that needs no
-    // git, asked before anything is decided.
-    // A refused place is said to whoever asked, in their words: a chat reads of `--in`, the
-    // person of the choice they made in the dialog.
-    let said_of_place = |refused: dispatchplace::Refused| match wanted.by {
-        By::Chat => refused.say(),
-        By::Person => refused.in_window(),
-    };
-    //
-    // **A handoff's workspace is the one it names** (D-T61-2): where its work moves is its own
-    // word, checked by [`moving`], and it is given no `--in`. Its persona's default worktree
-    // is cut there (#1472). The rule for a chat nobody is at that crosses workspaces is a
-    // task's (D-1453-16): a handoff's own is ruling V99f's.
-    let ground = match &wanted.moved {
-        Some(moved) => dispatchplace::ground_of_a_handoff(
-            root,
-            &moved.workspace,
-            pair.to.as_deref(),
-            asking.cwd.as_deref(),
-        ),
-        None => dispatchplace::asked(wanted.place.as_deref())
-            .and_then(|asked| {
-                dispatchplace::ground(root, asked, pair.to.as_deref(), asking.cwd.as_deref())
-            })
-            .map_err(said_of_place)?,
-    };
-    // A worktree's folder and branch are named for the dispatch, so its record's id is minted
-    // now and the record is opened under it once the chat has started.
-    // A task has a name; a handoff may give none, and its branch is then called `handoff`.
-    let named_for = match &ground {
-        Ground::Worktree(repo) => {
-            let id = dispatchrecord::mint();
-            let task = label.clone().unwrap_or_else(|| "handoff".to_owned());
-            let piece = dispatchplace::piece_name(&task, &id);
-            Some((id, repo.clone(), piece, task))
-        }
-        _ => None,
-    };
-    // **A handoff is held to the limits of the workspace it moves into, as a task sent into
-    // one is** (D-T61-7, D-1453-17): they are the project's own configuration, and a handoff
-    // has always named a workspace. By the name the folder itself has, where it is there, so
-    // a spelling that differs only in case reads the same limits; one a handoff is about to
-    // create is read by the name it gives.
-    let moves_into = wanted.moved.as_ref().map(|moved| {
-        dispatchplace::workspace_folder(root, &moved.workspace)
-            .map_or_else(|_| moved.workspace.clone(), |(name, _)| name)
-    });
-    // **The profile**: the one the dispatch names, else the persona's own, else the asking
-    // chat's (#1445). Chosen before the decision, which refuses where there is none, and kept
-    // with the read it was chosen from, which is the read the chat is then started from.
-    let on = profile_for(
-        root,
-        asking.profile.as_deref(),
-        pair.to.as_deref(),
-        wanted.profile.as_deref(),
-    );
-    // Where the persona's own profile is not offered on this machine, the chat runs on the
-    // asking chat's: it is told so under its stamp, and the asking chat in the answer.
-    let note = on.chosen.as_ref().ok().and_then(|chosen| chosen.note());
-    // And a chat given a worktree is told the branch it is on and that only the person merges
-    // it, in purlis's own line under its stamp. **Where it starts sandboxed it is told it cannot
-    // commit there** (#1055): a worktree's git data is outside the folder it may write. Read
-    // only for a worktree task, which is the one it changes anything for.
-    let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
-    let mut on_a_branch: Vec<String> = named_for
-        .iter()
-        .map(|(_, repo, piece, _)| match (&wanted.moved, &repo.on) {
-            (None, Some(branch)) => dispatchplace::told_on_a_branch(&repo.repo, branch, sandboxed),
-            (None, None) => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
-            (Some(_), _) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
-        })
-        .collect();
-    // And one started in another workspace than its asker's is told which is its own: the
-    // stamp names the asking chat's (D-1453-28).
-    if wanted.moved.is_none()
-        && let Some(name) = ground.workspace()
-        && workspace.as_deref() != Some(name)
-    {
-        on_a_branch.push(dispatchplace::told_of_its_workspace(
-            name,
-            workspace.as_deref(),
-        ));
-    }
-    // A long-running task is told what is different about its report (#3905), in purlis's
-    // own line under its stamp.
-    if wanted.long_task() {
-        on_a_branch.push(handoff::LONG_RUNNING_NOTE.to_owned());
-    }
-    // Who asked is the one thing the first message says differently on the roads: a chat's
-    // brief is a request from that chat, and the person's is what they typed (#1438). A
-    // handoff's is the command's own stamp, with the asking chat named the way the person
-    // sees it; where it works is the workspace that stamp's command named, so it has no line
-    // of `on_a_branch` (D-T61-2).
-    let when = jiff::Zoned::now().datetime();
-    let message = match (&wanted.moved, wanted.by) {
-        (Some(moved), _) => on_a_branch.iter().fold(
-            handoff::delivered_noting(&moved.message, &asker, note.as_deref())
-                .expect("the stamp was read a moment ago"),
-            |message, line| dispatchplace::under_the_stamp(&message, line),
-        ),
-        (None, By::Chat) => handoff::task_message_telling(
-            &asker,
-            &place,
-            when,
-            &wanted.brief,
-            note.as_deref(),
-            &on_a_branch,
-        ),
-        (None, By::Person) => handoff::person_task_message_telling(
-            &asker,
-            &place,
-            when,
-            &wanted.brief,
-            note.as_deref(),
-            &on_a_branch,
-        ),
-    };
-    // The command measured this already, with a name standing in for the one written here;
-    // measured again because these bytes are about to become a harness's argv.
-    if let Some(bad) = handoff::bad_message(&message) {
-        return Err(bad.say().into());
-    }
-    // **A brief is not dispatched a second time across a restart** (#1513): a chat started
-    // again since it dispatched a task, which sends the same brief to the same persona while
-    // that task still works, is told it is running.
-    if wanted.by == By::Chat && wanted.moved.is_none() {
-        crate::restored::refuse_twice(held, from, &asking, pair.to.as_deref(), &wanted.brief)?;
-    }
-    let attended = attendance(held, from);
-    // **A chat nobody is at makes no workspace** (D-1444-13): its handoff goes into one that
-    // exists. Said before anything is decided, and nothing is created.
-    if matches!(attended, Attendance::Unattended)
-        && wanted
-            .moved
-            .as_ref()
-            .is_some_and(|moved| moved.create_vision.is_some())
-    {
-        return Err(dispatchunattended::NO_WORKSPACE_IS_MADE.to_owned().into());
-    }
     let asking_as = crate::dispatchgrants::asking_from(&asking, from, asker.clone(), root);
-    // **Where the task works** (#1505): the workspace a handoff moves into, else the one the
-    // dispatch names or cuts its worktree in, else the asking chat's own; none at the
-    // project's root. Each from this app's own record, and it is where the chat is then
-    // started, so a grant limited to one workspace is judged against where the work runs.
-    let works_in = purlis_core::dispatchwithin::works_in(
-        moves_into.as_deref(),
-        ground.workspace(),
-        workspace.as_deref(),
+    let asks = wanted.asks();
+    let ready = dispatchroad::ready(
+        root,
+        &asks,
+        &dispatchroad::AskingChat {
+            chat: &asking,
+            name: &asker,
+            attended: &|| attendance(held, from),
+            sandboxed: held.chats().runs_sandboxed(from),
+            runs_with: asking_as.persona.as_deref(),
+        },
+        &|to| crate::restored::refuse_twice(held, from, &asking, to, &wanted.brief),
     )
-    .map(str::to_owned);
-    // **Before the lock the dispatch is decided under** (#1506): this machine's acceptances
-    // of the project's grants are settled against git's history here, where a slow history
-    // holds nothing else. Under the lock the grants in force are read by this settling's
-    // verdict, and no git runs. One settling per project at a time: asks that arrive
-    // together share one.
-    purlis_core::dispatcharrival::settle(root);
-    // **A chat nobody is at crosses into another workspace only under a grant that already
-    // stands** (D-1453-16): the person's on this machine or the project's acknowledged one,
-    // read here with no grant of one chat. Its own persona's rule does not carry it across:
-    // with nobody to see it, a chat confined to one workspace is not let into another on that
-    // rule alone. The person dispatching from its tab is at it.
-    //
-    // **A handoff that moves the work into another workspace as another persona crosses
-    // too**, under the same rule (ADR 0090 items 4 and 13): "any persona" carries a handoff no
-    // further than it carries a task. A handoff to the chat's own persona keeps its own rule
-    // (it goes into a workspace that exists). Refused, the crossing is kept for the person to
-    // read afterwards, as a refusal for lack of a grant is.
-    let to_another = pair.to.is_some() && pair.to != pair.asking;
-    let crosses_into = match (&wanted.moved, &ground) {
-        (None, Ground::Workspace { name, .. }) => Some(name.as_str()),
-        // A branch cut in another workspace is a crossing too (#1472).
-        (None, Ground::Worktree(repo)) => Some(repo.workspace.as_str()),
-        (Some(_), _) if to_another => moves_into.as_deref(),
-        _ => None,
-    };
-    // **A chat this app started with no sandbox is told that first** (#1543): it dispatches
-    // to no other persona whatever the grants say (`dispatchunattended`, said in the decision
-    // below), so the crossing's sentence, which says a grant naming the pair would carry it,
-    // would send it after a grant that carries nothing. The crossing rule still answers for
-    // its own persona, which needs no sandbox.
-    //
-    // **"Another persona" is what that refusal itself compares** (`dispatchunattended`'s
-    // `answer_of`): the target against the persona the asking chat runs with, as
-    // `asking_as` read it. Never a second read of the project's default persona, which
-    // could differ from the one the refusal goes by and let a dispatch the refusal reads as
-    // to its own persona past the crossing rule.
-    let unsandboxed_to_another = crossing_stands_aside(
-        pair.to.as_deref(),
-        asking_as.persona.as_deref(),
-        held.chats().runs_sandboxed(from),
-    );
-    if let (Attendance::Unattended, By::Chat, Some(name)) = (attended, wanted.by, crosses_into)
-        && workspace.as_deref() != Some(name)
-        && !unsandboxed_to_another
-    {
-        let standing = dispatchgrant::InForce::read(root, Vec::new());
-        if let Some(refused) = dispatchplace::nobody_to_ask(
-            pair.asking.as_deref(),
-            pair.to.as_deref(),
-            &standing,
-            name,
-        ) {
+    .map_err(|not| match not {
+        dispatchroad::NotReady::Said(why) => why,
+        dispatchroad::NotReady::Crosses { why, workspace, to } => {
             let road = match wanted.mode() {
                 Mode::Task => purlis_core::dispatchaway::Road::Task,
                 Mode::Handoff => purlis_core::dispatchaway::Road::Handoff,
             };
-            return Err(crate::dispatchaway::refused_crossing(
+            crate::dispatchaway::refused_crossing(
                 held,
                 &asking_as,
-                pair.to.as_deref(),
-                refused.say(),
-                (name, road),
+                to.as_deref(),
+                why,
+                (&workspace, road),
             )
-            .into());
         }
-    }
+    })?;
+    let attended = ready.attended;
+    let works_in = ready.works_in.as_deref();
 
     // **What the asking chat passes on of its start without the sandbox** (#7612 part 2): where
     // it stands, read here, outside the lock, as the project's policy is; decided below, once the
@@ -3243,7 +3038,7 @@ fn dispatch_telling(
     if held_by_policy {
         pass_on.policy_holds();
     }
-    let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in.as_deref());
+    let on_a_pool = may_pass_on && runs_on_a_pool(held, wanted, works_in);
     // The root whose answer starts it without the sandbox, where one does.
     let mut passed: Option<u32> = None;
 
@@ -3253,133 +3048,42 @@ fn dispatch_telling(
     // are one step, and the lock is let go before anything starts.
     let (to, profile, its, lineage_of_it, number, slot) = {
         let deciding = held.chats().deciding();
-        // **Nor under the name of a task of this chat's still open** (#3788): a parent that
-        // lost track of a task it unblocked is told the task's number and state, and what to do
-        // with it. Under this lock (#3795), so a task let through and still starting counts.
-        if let (By::Chat, None, Some(name)) = (wanted.by, &wanted.moved, label.as_deref())
-            && let Some(why) = same_name_open(held, from, name, &deciding)
-        {
-            return Err(why.into());
-        }
-        // A chat the person is stopping, or one below it, starts no chat (#1448). Under the
-        // lock the decision is made under, so it is part of that decision.
-        // **A chat's own ask.** The person asking from that chat's tab is not that chat
-        // starting one, and may still ask (D-T59-j4).
-        if wanted.by == By::Chat && crate::stopping::refuses_a_start(held, from) {
-            return Err(crate::stopping::STARTS_NOTHING.to_owned().into());
-        }
-        // What the decision reads of grants only orders its answer: a limit before a question
-        // to the person. A chat nobody is at has no grant of one chat read for it.
-        let grants = match attended {
-            Attendance::Attended => {
-                held.dispatch_grants()
-                    .in_force_for(root, &asking_as, works_in.as_deref())
-            }
-            Attendance::Unattended => {
-                dispatchgrant::InForce::read(root, Vec::new()).for_task_in(works_in.as_deref())
-            }
-        };
-        let at_work = crate::dispatched::at_work(held);
-        let asked = held.chats().deciding_over(|open, starting| {
-            dispatchdecision::asked_by_a_chat(
-                root,
+        let asked = dispatchroad::decided(
+            root,
+            &asks,
+            &ready,
+            &AtTheWindow {
+                held,
                 from,
-                wanted.to.as_deref(),
-                &Moment {
-                    open,
-                    working: &|chat| starting(chat) || at_work(chat),
-                    default: default.as_deref(),
-                    grants: &grants,
-                    profile: on.chosen.as_ref().err(),
-                    by: wanted.by,
-                    mode: wanted.mode(),
-                    // For a chat nobody is at, a handoff counts toward its running-per-chat
-                    // limit as a task does (D-1444-13): nothing else bounds what it opens.
-                    counted: match attended {
-                        Attendance::Attended => dispatchdecision::Counted::Tasks,
-                        Attendance::Unattended => dispatchdecision::Counted::HandoffsToo,
-                    },
-                    works_in: moves_into.as_deref().or(ground.workspace()),
-                    // Read only where a token limit is set, from where no sandboxed chat can
-                    // write (#1457).
-                    session_tokens: &|| crate::overlimit::session_tokens_now(root, open, from),
-                },
-            )
-        });
-        if let Decision::Refused(why) = &asked.decision {
-            // **No sandbox is said before a limit** (#1543 l3): a chat nobody is at, started
-            // with no sandbox, that asks for another persona is refused that whatever the
-            // limits say, so a limit's sentence (wait for a slot) would send it after a slot
-            // that carries nothing. Only where the grants' own answer is that refusal: a lock,
-            // the person's never and an unread list of nevers keep their places, and a
-            // refusal of the policy file is policy's. It refuses the same calls; only the
-            // sentence moves.
-            if let (dispatchdecision::Refused::Limit(limit), Attendance::Unattended, By::Chat) =
-                (why, attended, wanted.by)
-                && unsandboxed_to_another
-                && !matches!(
-                    limit,
-                    purlis_core::dispatchlimits::Refused::Off {
-                        by: purlis_core::dispatchlimits::Source::PolicyRefused,
-                        ..
-                    }
-                )
-                && let Some(to) = asked.to.as_deref()
-                && let Some(unsandboxed @ dispatchunattended::Refusal::Unsandboxed(_)) =
-                    crate::dispatchunattended::refusal_of(
-                        root,
-                        &purlis_core::sandbox::policy::Locks::of(root),
-                        &asking_as,
-                        crate::dispatchunattended::Runs {
-                            holds_anothers: asking_as.held,
-                            sandboxed: false,
-                        },
-                        to,
-                        works_in.as_deref(),
-                    )
-            {
-                return Err(unsandboxed.say().into());
-            }
-            // A limit a slot frees is said on the asking chat's row too, until one does
-            // (#1498): the person sees why a chat they are not reading dispatched nothing.
-            let counted = match attended {
-                Attendance::Attended => dispatchdecision::Counted::Tasks,
-                Attendance::Unattended => dispatchdecision::Counted::HandoffsToo,
-            };
-            let works_in = moves_into.as_deref().or(ground.workspace());
-            if held.at_limits().refused(
-                from,
-                (asked.to.clone(), works_in.map(str::to_owned)),
-                counted,
-                why,
-            ) {
-                held.rows_changed();
-            }
-            // Said to whoever asked: a chat reads what to do instead, and the person
-            // reading the dialog is not that chat.
-            return Err(match (wanted.by, why, &wanted.moved) {
-                (By::Person, _, _) => said_to_the_person(why),
-                // A handoff names no profile, so a profile the project does not list for
-                // the persona is said in a handoff's own words (#1509).
-                (By::Chat, dispatchdecision::Refused::Profile(profile), Some(_)) => {
-                    profile.said_on(purlis_core::personaprofile::Road::Handoff)
+                asking_as: &asking_as,
+                attended,
+                works_in,
+                deciding: &deciding,
+            },
+        )
+        .map_err(|not| match not {
+            dispatchroad::NotLet::Said(why) => why,
+            dispatchroad::NotLet::Decided { why, to } => {
+                // A limit a slot frees is said on the asking chat's row too, until one does
+                // (#1498): the person sees why a chat they are not reading dispatched nothing.
+                if held.at_limits().refused(
+                    from,
+                    (to, ready.names_a_workspace().map(str::to_owned)),
+                    dispatchroad::counted_for(attended),
+                    &why,
+                ) {
+                    held.rows_changed();
                 }
-                (By::Chat, _, _) => why.say(),
+                // Said to whoever asked: a chat reads what to do instead, and the person
+                // reading the dialog is not that chat.
+                match wanted.by {
+                    By::Person => said_to_the_person(&why),
+                    By::Chat => dispatchroad::said_to_the_chat(&why, wanted.mode()),
+                }
             }
-            .into());
-        }
-        // Let past every limit: a slot is free for it, and a line its last refusal put on its
-        // row goes (#1498).
-        held.at_limits().clear(from);
+        })?;
         // The decision refused where no profile was chosen.
-        let chosen = on.chosen.as_ref().map_err(|refused| refused.say())?;
-        // **No chat is started for another chat on a profile whose own command switches the
-        // harness's prompts off**, whoever named it: the dispatch, the persona's definition
-        // (which a chat can write), or nobody, where it is the asking chat's own. Said now,
-        // before the person is asked for anything.
-        if let Some(refused) = asks_nobody(root, &on, chosen, asked.to.as_deref()) {
-            return Err(refused.into());
-        }
+        let chosen = ready.on.chosen.as_ref().map_err(|refused| refused.say())?;
         // **The grant**, where a chat asks for a persona. The person needs none, and a chat
         // on no persona dispatching to none has no pair to grant.
         let its = match (wanted.by, asked.to.as_deref()) {
@@ -3391,12 +3095,12 @@ fn dispatch_telling(
                     asking_as.clone(),
                     attended,
                     (to, &wanted.brief),
-                    works_in.as_deref(),
+                    works_in,
                     // What the grant Notice names besides the pair (#1456): the task's name
                     // as the chat gave it, and the profile chosen for it here.
                     // The name is the one checked above, never the request's own.
                     crate::dispatchgrants::Task {
-                        name: label.clone(),
+                        name: ready.label.clone(),
                         profile: Some(chosen.profile.clone()),
                         asking_profile: asking.profile.clone(),
                         named_profile: wanted.profile.clone(),
@@ -3412,7 +3116,7 @@ fn dispatch_telling(
                     Requested::Covered(its) => Some(*its),
                     Requested::NeedsGrant { pending } => {
                         return Ok(Dispatched::Held {
-                            from: pair.asking.clone(),
+                            from: ready.pair.asking.clone(),
                             to: to.to_owned(),
                             waiting: held.held_dispatches().keep(pending, wanted),
                             pending,
@@ -3428,12 +3132,7 @@ fn dispatch_telling(
                     // limited to; never the asking chat's own, where the two differ.
                     Requested::Refused(why) => {
                         return Err(crate::dispatchaway::refused(
-                            held,
-                            attended,
-                            &asking_as,
-                            to,
-                            why,
-                            works_in.as_deref(),
+                            held, attended, &asking_as, to, why, works_in,
                         )
                         .into());
                     }
@@ -3476,7 +3175,7 @@ fn dispatch_telling(
             );
             match verdict {
                 Verdict::Waits { root } => {
-                    let name = label.as_deref().unwrap_or(&wanted.name);
+                    let name = ready.label.as_deref().unwrap_or(&wanted.name);
                     // Its root's run may have ended since: then it is no question, and the task
                     // starts sandboxed.
                     if pass_on.wait(root, wanted, name, now) {
@@ -3508,9 +3207,15 @@ fn dispatch_telling(
             name: asker,
             // A task is filed where the asking chat works, by this app's record of it. A
             // handoff says where it left from in its stamp, which was read and held above.
-            workspace: moving
-                .as_ref()
-                .map_or(place, |moving| moving.left_from.clone()),
+            workspace: ready.moving.as_ref().map_or_else(
+                || {
+                    ready
+                        .workspace
+                        .clone()
+                        .map_or(Place::PlaneRoot, Place::Workspace)
+                },
+                |moving| moving.left_from.clone(),
+            ),
             // A handoff owes nothing: one that asked for a report was dispatched as a task
             // (#1519).
             report: match &wanted.moved {
@@ -3537,7 +3242,7 @@ fn dispatch_telling(
                 name: number.to_string(),
                 // Its task's name, so a dispatch under the same name while it starts is
                 // refused as one it already has open (#3795).
-                label: label.clone(),
+                label: ready.label.clone(),
                 profile: Some(chosen.profile.clone()),
                 persona: asked.to.clone(),
                 from: Some(its_lineage.clone()),
@@ -3553,6 +3258,18 @@ fn dispatch_telling(
             slot,
         )
     };
+    let dispatchroad::Ready {
+        label,
+        workspace,
+        moving,
+        ground,
+        named_for,
+        on,
+        message,
+        note,
+        sandboxed,
+        ..
+    } = ready;
     let through = LetThrough {
         asking,
         workspace,
@@ -5265,27 +4982,6 @@ pub(crate) fn tell_chat(
     }
 }
 
-/// **Why no chat is started on the profile `chosen`**, where its own command switches the
-/// harness's permission prompts off (`purlis_core::dispatchunattended::bypass_refusal`), in
-/// the words for whoever named it. `persona` is the persona the new chat runs as. A handoff
-/// and a task are held to it alike, as `[policy] mode` runs for the project at `root` (Q308b).
-fn asks_nobody(
-    root: &std::path::Path,
-    on: &On,
-    chosen: &purlis_core::personaprofile::Chosen,
-    persona: Option<&str>,
-) -> Option<String> {
-    use purlis_core::dispatchunattended::{NamedBy, bypass_refusal_in};
-    use purlis_core::personaprofile::Who;
-    let profile = on.launch.0.get(&chosen.profile)?;
-    let by = match chosen.by {
-        Who::Asker => NamedBy::TheDispatch,
-        Who::Persona | Who::PersonaModel => NamedBy::ThePersona(persona.unwrap_or_default()),
-        Who::AskingChat => NamedBy::TheAskingChat,
-    };
-    bypass_refusal_in(root, None, &profile.name, &profile.command, by)
-}
-
 /// Whether chat `chat`'s program still runs, by the board: one that has ended, with or
 /// without a report, owes no more work and is not counted against a limit (D-1436-18).
 pub(crate) fn still_working(held: &Held, chat: u32) -> bool {
@@ -5293,47 +4989,6 @@ pub(crate) fn still_working(held: &Held, chat: u32) -> bool {
         held.board().glance(chat).state,
         purlis_core::state::State::Done | purlis_core::state::State::Failed
     )
-}
-
-/// The profile a dispatched chat starts on, or why none, with the one read of the project's
-/// profiles it was chosen from, which is the read the chat is then started from.
-struct On {
-    chosen: Result<purlis_core::personaprofile::Chosen, purlis_core::personaprofile::Refused>,
-    declared: purlis_core::harness_declaration::Declarations,
-    launch: (
-        purlis_core::profiles::ProfileSet,
-        purlis_core::profiles::IgnoreCheck,
-    ),
-}
-
-/// **The profile a chat dispatched to `persona` starts on**, a handoff or a task (#1445): the
-/// one the asking chat `named` in its dispatch, else the persona's own where its definition
-/// names one, else `asking`, the profile of the chat that asked as this app recorded it. Held
-/// to the profiles the project offers on this machine, approved
-/// (`purlis_core::personaprofile::for_dispatch`). A persona's own profile this machine does
-/// not offer falls back to `asking`, and the answer says so (D-1445-8).
-fn profile_for(
-    root: &std::path::Path,
-    asking: Option<&str>,
-    persona: Option<&str>,
-    named: Option<&str>,
-) -> On {
-    use purlis_core::personaprofile;
-    let declared = purlis_core::harness_declaration::read(root);
-    let launch = launch_profiles(root, &declared);
-    let chosen = personaprofile::for_dispatch(
-        &persona
-            .map(|who| personaprofile::named_by(root, who))
-            .unwrap_or_default(),
-        asking,
-        named.map(str::trim).filter(|named| !named.is_empty()),
-        &personaprofile::offers_of(root, &launch.0, &declared),
-    );
-    On {
-        chosen,
-        declared,
-        launch,
-    }
 }
 
 /// **The profile a dispatch to `target` would start its chat on now** ([`profile_for`]), or

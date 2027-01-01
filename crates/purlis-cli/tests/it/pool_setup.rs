@@ -271,6 +271,20 @@ fn the_doctor_and_setup_refused_in_a_chat_name_a_terminal_outside_purlis_and_the
     }
 }
 
+/// Whether a kubeconfig's program may run is the person's to say, so no chat says it.
+#[test]
+fn a_chat_never_says_yes_to_a_sign_in_program() {
+    let said = refused_in_a_chat(&[
+        "setup",
+        "--run-program",
+        "/bin/sh",
+        "--as-shown",
+        "abcd1234",
+    ]);
+    assert!(said.contains("the person's choice"), "{said}");
+    assert!(said.contains("a terminal outside purlis"), "{said}");
+}
+
 /// Keeps pool `builds` on this machine's Docker, with one runner.
 #[cfg(unix)]
 fn keep_a_pool(config: &Path) {

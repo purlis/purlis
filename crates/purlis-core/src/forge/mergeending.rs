@@ -319,7 +319,23 @@ pub fn update_at_the_end(
              still merge."
         ),
     };
-    kept_as(merge, names, ":ended", says, session, at)
+    kept_as(merge, names, ENDED, says, session, at)
+}
+
+/// **What the person's Update says of a request their own press queued**, or that purlis found queued
+/// with no merge of a chat's behind it, **said not ready at that head since** (#11212), as
+/// [`AtTheEnd::SaidNotReady`] says it of a chat's, and the key it is kept under: as a merge to check,
+/// since one the person pressed is not one merged without them.
+#[must_use]
+pub fn queued_by_no_chat_said_not_ready(request: &CarriedMerge<'_>) -> (String, String) {
+    let says = format!(
+        "{}, queued at {}, was said not ready after it was queued. It can still merge.",
+        request_of(request),
+        short(request.head)
+    );
+    let repo = path_of(request.repo);
+    let key = key_from(TO_CHECK, repo, request.request, request.head, ENDED);
+    (key, says)
 }
 
 /// **What the chat that merged and the chat that pushed the head are told** of a request the merge
@@ -385,6 +401,12 @@ fn kept_as(
 /// What a key of a merge's Update starts with.
 const KEY: &str = "merge-carried:";
 
+/// What a key of an Update of a merge the person pressed starts with.
+const TO_CHECK: &str = "merge-to-check:";
+
+/// Which of its Updates one that says how a queued request ended, or was said not ready, is.
+const ENDED: &str = ":ended";
+
 /// The longest that may follow a merge's own key: which of its Updates it is, and its count where
 /// the same head was merged before ([`crate::inboxupdates::Store::note`]).
 const LONGEST_AFTER: usize = ":no-answer:200".len();
@@ -393,11 +415,16 @@ const LONGEST_AFTER: usize = ":no-answer:200".len();
 /// the commit is, so of a repo too long for one the end of its path is kept instead: the same of
 /// each of its Updates.
 fn key(repo: &str, request: u64, head: &str, of_its_own: &str) -> String {
+    key_from(KEY, repo, request, head, of_its_own)
+}
+
+/// [`key`], starting with `start`.
+fn key_from(start: &str, repo: &str, request: u64, head: &str, of_its_own: &str) -> String {
     let rest = format!(":{request}:{head}");
-    let room = inboxupdates::MOST_KEY - KEY.len() - rest.len() - LONGEST_AFTER;
+    let room = inboxupdates::MOST_KEY - start.len() - rest.len() - LONGEST_AFTER;
     let skipped = repo.chars().count().saturating_sub(room);
     let repo: String = repo.chars().skip(skipped).collect();
-    format!("{KEY}{repo}{rest}{of_its_own}")
+    format!("{start}{repo}{rest}{of_its_own}")
 }
 
 /// **The merge `key` is of an Update of**: its repo, request and commit, whichever of its Updates
@@ -523,6 +550,19 @@ mod tests {
             "Request 7 of `acme/app`, queued at `1234567890ab` by `steward`, was said not ready \
              after it was queued. It can still merge."
         );
+    }
+
+    /// #11212: the same words for one the person's press queued, which names no chat that merged.
+    #[test]
+    fn a_pressed_requests_not_ready_is_said_without_a_chat() {
+        let merge = merge("github.com/acme/app", None);
+        let (key, says) = queued_by_no_chat_said_not_ready(&merge);
+        assert_eq!(
+            says,
+            "Request 7 of `acme/app`, queued at `1234567890ab`, was said not ready after it was \
+             queued. It can still merge."
+        );
+        assert_eq!(key, format!("merge-to-check:acme/app:7:{HEAD}:ended"));
     }
 
     /// An Update is cut at its end, so a name of any length or shape leaves the sentence whole.

@@ -26,7 +26,8 @@ not mask is marked, and a phone reads nothing of a marked chat. It is told to op
   window that is back, its reader waits to be judged, as [the amendment of 2026-12-29 to ADR
   0134](../0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md) says.
 - **What the phone says** is what it says of any chat it can't read: to open the chat on the computer to
-  read it. It gives no reason.
+  read it. It gives no reason. Of one that waits it says that it can't be shown yet ([as amended
+  2026-12-31](2026-12-31-a-phone-is-told-where-a-chat-may-be-shown-soon.md)).
 - **For how long:** for the chat's life, over restarts, on every platform. A file of their own,
   `remembered/marked-chats`, keeps the ids of these chats and nothing else of them, the newest 4,096. It
   has no key, as an id is no secret, and a mark is written before anything that rests on it is given.

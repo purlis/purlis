@@ -1605,6 +1605,34 @@ pub fn compose_ready(
     composed(starting, ready, kit, beside).map(|(launch, _)| launch)
 }
 
+/// **A chat started with no window runs in the sandbox or is not started**, as one started from a phone
+/// is ([`crate::sandbox::decide_granted`]): one its project's home starts itself, and one started over
+/// any link but a window's, this machine's or its desktop's. Only who started it may choose otherwise.
+fn with_no_window_in_the_sandbox(
+    starting: &Starting<'_>,
+    ready: &crate::start::Ready,
+) -> Result<(), String> {
+    use purlis_session_protocol::auth::Scope;
+    let from_a_window = [Scope::LocalUi, Scope::RemoteLink]
+        .iter()
+        .any(|scope| scope.word() == starting.started_by);
+    if from_a_window || ready.sandbox.is_some() || starting.start.without_sandbox {
+        return Ok(());
+    }
+    let why =
+        ready
+            .floorless
+            .as_deref()
+            .map_or("purlis could not apply the sandbox here.", |why| {
+                why.strip_prefix("This chat runs with no sandbox: ")
+                    .unwrap_or(why)
+            });
+    Err(format!(
+        "A chat started with no window runs only in the sandbox: {} Nothing was started.",
+        why.trim_end()
+    ))
+}
+
 /// The launch of the chat `starting` starts, and, beside it, what its profile hands its program:
 /// its caller has checked that this host may read any.
 fn composed(
@@ -1618,6 +1646,7 @@ fn composed(
         return compose_probe(starting, ready, kit, beside)
             .map(|launch| (launch, crate::profilesignin::Handed::default()));
     }
+    with_no_window_in_the_sandbox(starting, &ready)?;
     let cwd = ready.cwd.clone().unwrap_or_else(|| root.to_path_buf());
     let mut ready = told_first(ready, start.first_message.as_deref())?;
     ready.env.extend(studio_env_of(starting));

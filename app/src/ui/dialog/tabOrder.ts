@@ -15,6 +15,8 @@
  * - **What is not drawn is not a stop**: a closed `<details>` but for its `<summary>`, anything
  *   hidden, inert, disabled or out of the tab order.
  * - **A native radio group is one stop**, its checked radio, or its first while none is.
+ * - **What scrolls is a stop before what is in it** (`ScrollBox.tsx`, #11105), and never the group
+ *   of what is in it.
  */
 
 /** What can take the keyboard, before what is out of the order is left out. */
@@ -97,6 +99,9 @@ export function entryOf(stop: HTMLElement): HTMLElement {
   );
 }
 
+/** Whether `stop` is one only so that the keyboard can scroll it (`ScrollBox.tsx`). */
+export const isScrollStop = (stop: Element): boolean => stop.hasAttribute("data-scroll-stop");
+
 /** Every stop of `dialog`, in reading order. */
 export function stopsIn(dialog: HTMLElement): HTMLElement[] {
   return [...dialog.querySelectorAll<HTMLElement>(CANDIDATES)].filter((element) => {
@@ -121,11 +126,12 @@ export function nextStop(dialog: HTMLElement, from: Element, back: boolean): HTM
   const at = stops.indexOf(from as HTMLElement);
   if (at >= 0) return entryOf(stops[(at + (back ? -1 : 1) + stops.length) % stops.length]);
   // From inside a group (an item that is not its stop yet), past the group.
-  const group = stops.find((stop) => stop !== from && stop.contains(from));
+  const group = stops.find((stop) => stop !== from && !isScrollStop(stop) && stop.contains(from));
   const after = group ?? from;
   const side = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const beyond = stops.filter(
-    (stop) => !stop.contains(after) && after.compareDocumentPosition(stop) & side,
+    (stop) =>
+      (isScrollStop(stop) || !stop.contains(after)) && after.compareDocumentPosition(stop) & side,
   );
   if (beyond.length === 0) return entryOf(back ? stops[stops.length - 1] : stops[0]);
   return entryOf(back ? beyond[beyond.length - 1] : beyond[0]);

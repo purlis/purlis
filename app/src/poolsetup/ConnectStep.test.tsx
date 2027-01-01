@@ -93,6 +93,7 @@ const shown = (one: PoolSetupStep): PoolSetupShown => ({
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [one],

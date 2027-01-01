@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { LoaderCircle, Send } from "lucide-react";
 import type { Catalogued, Offer } from "./actions";
 import { ChatAsk } from "./ChatAsk";
@@ -51,6 +51,7 @@ import { SigningRefusal, useSigningWaiting } from "./SigningRefusal";
 import { Twist } from "./ui/disclosure/Disclosure";
 import { Tooltip } from "./ui/tooltip/Tooltip";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 
 /** How often the list is read again while a dispatch in it is still running, and the window is
  *  shown. */
@@ -566,54 +567,63 @@ export function Loss({ loss }: { loss: WorktreeLoss }) {
         </p>
       )}
       {loss.changes.length > 0 && (
-        <>
-          <p className="honest">
-            {`${counted(loss.changes.length, "uncommitted file", "uncommitted files")} would be lost:`}
-          </p>
-          <pre>{loss.changes.join("\n")}</pre>
-        </>
+        <LossList
+          says={`${counted(loss.changes.length, "uncommitted file", "uncommitted files")} would be lost:`}
+          lines={loss.changes}
+        />
       )}
       {nested !== undefined && (
-        <>
-          <p className="honest" data-testid="discard-loses-repositories">
-            {nested}
-          </p>
-          <pre>{loss.nested.join("\n")}</pre>
-        </>
+        <LossList says={nested} lines={loss.nested} testId="discard-loses-repositories" />
       )}
       {loss.ignored.length > 0 && (
-        <>
-          <p className="honest">
-            {`${counted(loss.ignored.length, "ignored path goes", "ignored paths go")} with it:`}
-          </p>
-          <pre>{loss.ignored.join("\n")}</pre>
-        </>
+        <LossList
+          says={`${counted(loss.ignored.length, "ignored path goes", "ignored paths go")} with it:`}
+          lines={loss.ignored}
+        />
       )}
       {lost !== undefined && (
-        <>
-          <p className="honest" data-testid="discard-loses-commits">
-            {lost}
-          </p>
-          <pre>
-            {loss.lost.join("\n")}
-            {loss.unmerged > loss.lost.length
-              ? `\n… and ${loss.unmerged - loss.lost.length} more`
-              : ""}
-          </pre>
-        </>
+        <LossList
+          says={lost}
+          lines={
+            loss.unmerged > loss.lost.length
+              ? [...loss.lost, `… and ${loss.unmerged - loss.lost.length} more`]
+              : loss.lost
+          }
+          testId="discard-loses-commits"
+        />
       )}
       {own !== undefined && (
-        <>
-          <p className="honest" data-testid="discard-loses-own">
-            {own}
-          </p>
-          {loss.own && loss.own.length > 0 && <pre>{loss.own.join("\n")}</pre>}
-        </>
+        <LossList says={own} lines={loss.own ?? []} testId="discard-loses-own" />
       )}
       <p className="honest" data-testid="discard-branch">
         {branchSaid(loss)}
       </p>
     </div>
+  );
+}
+
+/** One kind of what is lost: the sentence that says it, and its lines, which that sentence names. */
+function LossList({
+  says,
+  lines,
+  testId,
+}: {
+  says: string;
+  lines: readonly string[];
+  testId?: string;
+}) {
+  const id = useId();
+  return (
+    <>
+      <p className="honest" id={id} data-testid={testId}>
+        {says}
+      </p>
+      {lines.length > 0 && (
+        <ScrollBox as="pre" aria-labelledby={id}>
+          {lines.join("\n")}
+        </ScrollBox>
+      )}
+    </>
   );
 }
 

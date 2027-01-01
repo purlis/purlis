@@ -1253,6 +1253,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Which kubeconfig context a cluster pool signs in by (#10265): it runs this machine's kubectl
     // with the person's credentials, so only their own press in their window does.
     "set_cluster_pool_context",
+    // The program a kubeconfig's context signs in with, and the person's yes to it: no chat or link
+    // says yes for them.
+    "sign_in_program",
+    "sign_in_program_confirm",
     // The person's mark that a cluster pool is their own (#4071): half of what lets its runner
     // receive vault values and tokens, so only their own press in their window sets it.
     "set_cluster_pool_owned",
@@ -1576,6 +1580,9 @@ pub const WINDOW_ONLY_CREDENTIALS: &[&str] = &[
     "vault_setup_cancel",
     // A forge token pasted for a sign-in (#1814, ADR 0077 §4): the same rule.
     "forge_sign_in_with_token",
+    // One value of a kubeconfig's sign-in program, which may be a credential, on the person's press
+    // of Show (ADR 0052 as amended 2026-12-31).
+    "sign_in_program_value",
 ];
 
 /// **A part of a reply that is the window's alone** (#1146): a link is served the method, and
@@ -1825,6 +1832,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "harness_cards",
     "harness_setup_found",
     "hide_window",
+    // Why a paired phone shows none of a project's chats for now (#10619): a read.
+    "home_waits",
     "ignore_needs_you",
     "import_instructions",
     "inbox_shown",

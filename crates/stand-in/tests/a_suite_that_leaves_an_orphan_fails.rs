@@ -303,6 +303,68 @@ fn on_macos_an_agent_launchd_starts_for_this_user_is_not_the_suites() {
 }
 
 #[test]
+fn a_process_that_ended_while_the_check_read_it_is_not_left_running() {
+    // On a macOS runner the system's own MusicCacheExtension was listed while it was exiting,
+    // and was gone before its program was read: "comm unread", and counted as the suite's. A
+    // `ps` of the test's own answers plays that out: pid 9000001 is in the first list after the
+    // command and in none later, and neither process's program can be read. One that is still
+    // there counts all the same, and so does every one when the last look cannot be taken.
+    const GONE: &str = "pid 9000001 (ppid 1, comm unread): (MusicCacheExtens)";
+    const STAYED: &str = "pid 9000002 (ppid 1, comm unread): (still-here)";
+    let dir = tempfile::tempdir().expect("a directory");
+    for (name, stays, last_look, status, named) in [
+        ("only-one-that-ended", "false", "true", 0, &[][..]),
+        ("one-that-stays-too", "true", "true", 1, &[STAYED][..]),
+        ("no-last-look", "true", "false", 1, &[GONE, STAYED][..]),
+    ] {
+        let bin = dir.path().join(name);
+        std::fs::create_dir(&bin).expect("a bin directory");
+        stand_in::program(&bin, "uname", "#!/bin/sh\necho Darwin\n");
+        stand_in::program(&bin, "lsof", "#!/bin/sh\nexit 1\n");
+        stand_in::program(
+            &bin,
+            "ps",
+            &format!(
+                "#!/bin/sh\n\
+                 case \"$*\" in *comm=*) echo '1 /sbin/launchd'; exit 0 ;; esac\n\
+                 calls=$(dirname \"$0\")/calls\n\
+                 n=$(cat \"$calls\" 2>/dev/null || echo 0)\n\
+                 echo $((n + 1)) > \"$calls\"\n\
+                 [ \"$n\" -lt 2 ] || {last_look} || exit 1\n\
+                 me=$(id -u)\n\
+                 echo '1 0 0 Fri Jan 1 05:00:00 2027 /sbin/launchd'\n\
+                 [ \"$n\" -eq 1 ] &&\n\
+                 echo \"9000001 1 $me Fri Jan 1 06:00:00 2027 (MusicCacheExtens)\"\n\
+                 [ \"$n\" -ge 1 ] && {stays} &&\n\
+                 echo \"9000002 1 $me Fri Jan 1 06:00:00 2027 (still-here)\"\n\
+                 exit 0\n"
+            ),
+        );
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+
+        let said = Command::new(the_check())
+            .args(["--grace", "0", "--", "true"])
+            .env("PATH", path)
+            .env_remove("GITHUB_ACTIONS")
+            .output()
+            .expect("the check runs");
+
+        let stderr = String::from_utf8_lossy(&said.stderr);
+        let listed: Vec<&str> = stderr
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("pid "))
+            .collect();
+        assert_eq!(listed, named, "{name}: {stderr}");
+        assert_eq!(said.status.code(), Some(status), "{name}: {stderr}");
+    }
+}
+
+#[test]
 fn a_grace_with_no_value_is_a_usage_error() {
     let said = Command::new(the_check())
         .arg("--grace")

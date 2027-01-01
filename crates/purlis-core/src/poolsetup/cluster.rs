@@ -65,6 +65,8 @@ pub struct Installed {
     pub definitions: bool,
     pub key: bool,
     pub operator: Operator,
+    /// The operator that is there, running or not: its image, and what installed it.
+    pub found: Option<super::install::operator::Found>,
     /// How many Claims there are, and how many people made them, where they could be counted:
     /// what an uninstall would end.
     pub claims: Option<(usize, usize)>,
@@ -127,6 +129,11 @@ pub struct ClusterFacts {
     pub plugin: Option<PluginFacts>,
     /// Why nothing was asked of the chosen context's cluster ([`Reaching::on`]), where it wasn't.
     pub held_back: Option<String>,
+    /// The program the chosen context signs in with, where nothing was asked of its cluster
+    /// because the person hasn't said yes to it ([`super::signin`]).
+    pub asks: Option<super::signin::Question>,
+    /// Why the chosen context's sign-in is never run, whatever the person says.
+    pub never: Option<super::plugin::Unusable>,
     /// Whether the chosen context's cluster didn't answer in time (#11087), so what it holds and
     /// lacks isn't known.
     pub no_answer: bool,
@@ -465,14 +472,17 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         "--namespace",
         SYSTEM_NAMESPACE,
         "--ignore-not-found",
+        "--show-managed-fields",
         "--output",
         "json",
     ])?;
+    let mut found = None;
     let operator = if deployment.trim().is_empty() {
         Operator::Absent
     } else {
         let deployment: serde_json::Value = serde_json::from_str(&deployment)
             .map_err(|_| "kubectl get deployments did not answer JSON".to_owned())?;
+        found = super::install::operator::Found::of(&deployment);
         match (
             ready_of(&deployment),
             images_of(&deployment).into_iter().next(),
@@ -535,6 +545,7 @@ pub fn installed(kubectl: &Kubectl) -> Result<Installed, String> {
         definitions,
         key,
         operator,
+        found,
         claims,
         claims_in_force_in,
     })
@@ -584,6 +595,22 @@ pub struct Reaching {
     /// The credential plugin the way's context signs in with, where it signs in with one, or why
     /// that couldn't be read.
     pub plugin: Result<Option<PluginFacts>, String>,
+    /// Why that sign-in is never run, where it isn't.
+    pub never: Option<super::plugin::Unusable>,
+    /// All the kubeconfig says of that sign-in, for the question about it.
+    wanted: Option<super::plugin::Wanted>,
+    /// The kubeconfig file its runs read, where there is one.
+    kubeconfig: Option<std::path::PathBuf>,
+    /// The config home the person's yeses are kept in.
+    config: std::path::PathBuf,
+}
+
+/// Why nothing runs on a context.
+enum Held {
+    /// Something has to be put right first, in a sentence.
+    Refused(Refused),
+    /// The person hasn't said yes to the program it signs in with.
+    Unasked(Box<super::signin::SignsIn>),
 }
 
 impl Reaching {
@@ -598,15 +625,44 @@ impl Reaching {
 
     /// **The same kubectl, on `context`, once it may reach the cluster** (#11088): how the context
     /// signs in was read, the program it signs in with was found, and only the person and the
-    /// system can change that program and kubectl ([`crate::programtrust`]). Else a sentence that
-    /// says what to do, and nothing ran on the cluster.
+    /// system can change that program, kubectl and the kubeconfig ([`crate::programtrust`]), and
+    /// the person said yes to the program ([`super::signin`]). Else a sentence that says what to
+    /// do, and nothing ran on the cluster.
     pub fn on(&self, context: &str) -> Result<Kubectl, Refused> {
+        self.checked(context).map_err(|held| match held {
+            Held::Refused(why) => why,
+            Held::Unasked(signs_in) => Refused::Other(ask_first(&signs_in)),
+        })
+    }
+
+    /// **The question about the program `context` signs in with**, where the person's yes to it is
+    /// all that is missing.
+    #[must_use]
+    pub fn asks(&self, context: &str) -> Option<super::signin::Question> {
+        let signs_in = self.unasked(context)?;
+        match super::signin::asked(&self.config, &signs_in) {
+            Ok(question) => question,
+            Err(why) => {
+                tracing::warn!("purlis: a sign-in program can't be asked about: {why:?}");
+                None
+            }
+        }
+    }
+
+    /// What `context` signs in with, where the person's yes to it is all that is missing.
+    #[must_use]
+    pub fn unasked(&self, context: &str) -> Option<super::signin::SignsIn> {
+        match self.checked(context) {
+            Err(Held::Unasked(signs_in)) => Some(*signs_in),
+            Ok(_) | Err(Held::Refused(_)) => None,
+        }
+    }
+
+    fn checked(&self, context: &str) -> Result<Kubectl, Held> {
+        let refused = |why: String| Held::Refused(Refused::Other(why));
         let on = self.kubectl.clone().with_context(context);
-        let on = match self
-            .plugin
-            .as_ref()
-            .map_err(|why| Refused::Other(why.clone()))?
-        {
+        let mut signs_in = None;
+        let on = match self.plugin.as_ref().map_err(|why| refused(why.clone()))? {
             None => on,
             Some(plugin) => {
                 // By the path a run of this kubectl finds it at, which is the one it starts.
@@ -614,32 +670,80 @@ impl Reaching {
                     .found
                     .as_ref()
                     .and_then(|_| on.plugin_at(&plugin.command))
-                    .ok_or_else(|| Refused::Other(super::plugin::needs(&plugin.command)))?;
+                    .ok_or_else(|| refused(super::plugin::needs(&plugin.command)))?;
+                signs_in = Some(super::signin::SignsIn {
+                    kubeconfig: self.kubeconfig.clone().unwrap_or_default(),
+                    context: context.to_owned(),
+                    program: program.clone(),
+                    wanted: self.wanted.clone().unwrap_or_default(),
+                });
                 on.holding([program])
             }
         };
-        on.trusted()
-            .map_err(|why| Refused::Other(why.to_string()))?;
-        Ok(on)
+        on.trusted().map_err(|why| refused(why.to_string()))?;
+        if let Some(file) = &self.kubeconfig {
+            on.trusted_to_read(file)
+                .map_err(|why| refused(why.to_string()))?;
+        }
+        match signs_in {
+            Some(signs_in) if !super::signin::confirmed(&self.config, &signs_in) => {
+                Err(Held::Unasked(Box::new(signs_in)))
+            }
+            _ => Ok(on),
+        }
     }
+}
+
+/// What a run on a context whose program the person hasn't said yes to is refused with.
+fn ask_first(signs_in: &super::signin::SignsIn) -> String {
+    format!(
+        "context {} signs in with a program, {}, that you haven't said purlis may run. Look at what \
+         it is, say yes to it if you expected it, then try again.",
+        crate::shown::short(&signs_in.context),
+        crate::shown::readable(&signs_in.program.to_string_lossy(), MOST_OF_A_REFUSAL),
+    )
 }
 
 /// **This machine's kubectl, by `way`** (#11086): every read and every write of a cluster's setup
 /// goes through here. Only the way's kubeconfig is read, `KUBECONFIG` is never inherited (#3292),
 /// and the folder its context's credential plugin was found in joins the runs' `PATH` (#7192).
 #[must_use]
-pub fn reaching(kubectl: &Kubectl, way: Way<'_>, home: Option<&std::path::Path>) -> Reaching {
+pub fn reaching(
+    config: &std::path::Path,
+    kubectl: &Kubectl,
+    way: Way<'_>,
+    home: Option<&std::path::Path>,
+) -> Reaching {
+    let kubeconfig = way
+        .kubeconfig
+        .map(std::path::Path::to_path_buf)
+        .or_else(|| Some(home?.join(".kube").join("config")));
     let pointed = pointed(kubectl, way.kubeconfig);
-    let plugin = match way.context {
-        Some(context) => plugin_facts(&pointed, context, way.plugin_dir, home),
+    let wanted = match way.context {
+        Some(context) => wanted_from(&pointed, context, kubeconfig.as_deref()),
         None => Ok(None),
     };
+    let plugin = wanted.as_ref().map_err(Unread::said).map(|wanted| {
+        wanted
+            .as_ref()
+            .map(|wanted| plugin_facts(wanted, way.plugin_dir, home))
+    });
     let found = plugin.as_ref().ok().and_then(Option::as_ref);
     let kubectl = match found.and_then(|plugin| plugin.found.as_deref()) {
         Some(folder) => pointed.with_plugin_folder(folder),
         None => pointed,
     };
-    Reaching { kubectl, plugin }
+    Reaching {
+        kubectl,
+        plugin,
+        never: match &wanted {
+            Err(Unread::Never(why)) => Some(*why),
+            _ => None,
+        },
+        wanted: wanted.ok().flatten(),
+        kubeconfig,
+        config: config.to_path_buf(),
+    }
 }
 
 /// `kubectl`, reading `kubeconfig` alone, where one is named.
@@ -663,26 +767,75 @@ pub fn kubeconfig_shown(
     })
 }
 
-/// **The credential plugin `context` signs in with, and where it is** (#7192), read through
-/// kubectl, which leaves every credential out: none where the context signs in another way, and
-/// why, where how it signs in couldn't be read.
-pub fn plugin_facts(
-    kubectl: &Kubectl,
-    context: &str,
+/// **Where the credential plugin a context signs in with is** (#7192), with the names of its
+/// variables alone.
+fn plugin_facts(
+    wanted: &super::plugin::Wanted,
     named: Option<&std::path::Path>,
     home: Option<&std::path::Path>,
-) -> Result<Option<PluginFacts>, String> {
+) -> PluginFacts {
+    PluginFacts {
+        command: wanted.command.clone(),
+        env: wanted.names().into_iter().map(str::to_owned).collect(),
+        found: match super::plugin::find(&wanted.command, named, home) {
+            super::plugin::Where::In(folder) => Some(folder),
+            super::plugin::Where::Missing => None,
+        },
+    }
+}
+
+/// Why what a context signs in with can't be said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unread {
+    /// It couldn't be read, in a sentence.
+    Why(String),
+    Never(super::plugin::Unusable),
+}
+
+impl Unread {
+    #[must_use]
+    pub fn said(&self) -> String {
+        match self {
+            Unread::Why(why) => why.clone(),
+            Unread::Never(why) => never_run(*why).to_owned(),
+        }
+    }
+}
+
+/// **What `context` signs in with**, read through `kubectl config view`, which starts nothing, for
+/// [`RUN_WITHIN`] at most. It is read raw, since the certificate is one of its parts, and only
+/// [`super::plugin::Wanted`] is kept of it:
+/// none where the context signs in without a program, and why, where how it signs in couldn't be
+/// read or is never run.
+pub fn wanted_by(
+    kubectl: &Kubectl,
+    context: &str,
+) -> Result<Option<super::plugin::Wanted>, Unread> {
+    wanted_from(kubectl, context, None)
+}
+
+/// [`wanted_by`], where `default` is the file `kubectl` reads if it is pointed at none: only what
+/// that file names from its own folder is found by it, and `kubectl` is pointed nowhere else.
+fn wanted_from(
+    kubectl: &Kubectl,
+    context: &str,
+    default: Option<&std::path::Path>,
+) -> Result<Option<super::plugin::Wanted>, Unread> {
     let unread = |why: &str| {
-        format!(
+        Unread::Why(format!(
             "purlis couldn't read how context {} signs in, so it asked nothing of the cluster: {}",
             crate::shown::short(context),
             crate::shown::readable(why, MOST_OF_A_REFUSAL)
-        )
+        ))
     };
     let view = kubectl
         .clone()
         .with_context(context)
-        .asked(&["config", "view", "--minify", "--output", "json"], None)
+        .within(RUN_WITHIN)
+        .asked(
+            &["config", "view", "--minify", "--raw", "--output", "json"],
+            None,
+        )
         .map_err(|why| unread(&why.to_string()))?;
     if !view.ok {
         return Err(unread(&view.said));
@@ -693,18 +846,76 @@ pub fn plugin_facts(
     }
     let view: serde_json::Value = serde_json::from_str(&view.printed)
         .map_err(|_| unread("kubectl config view did not answer JSON"))?;
-    let Some(wanted) = super::plugin::wanted(&view) else {
+    let Some(mut wanted) = super::plugin::wanted(&view).map_err(Unread::Never)? else {
         return Ok(None);
     };
-    let found = match super::plugin::find(&wanted.command, named, home) {
-        super::plugin::Where::In(folder) => Some(folder),
-        super::plugin::Where::Missing => None,
+    if wanted.certificate.is_none()
+        && let Some(file) = &wanted.certificate_file
+    {
+        let not_read = |why: &str| {
+            unread(&format!(
+                "its certificate file {file} can't be read ({why})"
+            ))
+        };
+        let at = kubectl
+            .beside_the_kubeconfig(std::path::Path::new(file), default)
+            .ok_or_else(|| not_read("it isn't named by its whole path"))?;
+        let held = certificate_in(&at, RUN_WITHIN).map_err(|why| not_read(&why.to_string()))?;
+        wanted.certificate = Some(super::plugin::sha256(&held));
+        wanted.certificate_file = Some(at.display().to_string());
+    }
+    Ok(Some(wanted))
+}
+
+/// The most of a certificate file that is read.
+const MOST_OF_A_CERTIFICATE: u64 = 1_000_000;
+
+/// What the certificate file `file` holds, waited for as long as `within`: a folder on a network may
+/// never answer. Only a plain file is read, since a pipe would never end.
+fn certificate_in(file: &std::path::Path, within: std::time::Duration) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let file = file.to_path_buf();
+    let read = move || {
+        let not = |why: &str| Err(std::io::Error::other(why.to_owned()));
+        if !std::fs::metadata(&file)?.is_file() {
+            return not("it isn't a file");
+        }
+        let mut held = Vec::new();
+        std::fs::File::open(&file)?
+            .take(MOST_OF_A_CERTIFICATE + 1)
+            .read_to_end(&mut held)?;
+        if held.len() as u64 > MOST_OF_A_CERTIFICATE {
+            return not("it is too large for a certificate");
+        }
+        Ok(held)
     };
-    Ok(Some(PluginFacts {
-        command: wanted.command,
-        env: wanted.env,
-        found,
-    }))
+    let (done, answer) = std::sync::mpsc::channel();
+    // One that never answers is left behind, with nothing waiting on it.
+    std::thread::Builder::new()
+        .name("certificate".to_owned())
+        .spawn(move || done.send(read()))?;
+    answer
+        .recv_timeout(within)
+        .unwrap_or_else(|_| Err(std::io::Error::other("reading it took too long")))
+}
+
+/// What a sign-in that is never run is refused with.
+fn never_run(why: super::plugin::Unusable) -> &'static str {
+    match why {
+        super::plugin::Unusable::LineBreak => {
+            "purlis doesn't run the sign-in program in this kubeconfig: its name has a line break \
+             in it. Ask whoever gave you the file for a correct one, or choose another context."
+        }
+        super::plugin::Unusable::OldWay => {
+            "purlis doesn't use this kubeconfig's old way to sign in. Ask whoever gave you the file \
+             for a current one, or choose another context."
+        }
+        super::plugin::Unusable::Address => {
+            "purlis can't read the server's or the proxy's address in this kubeconfig, so it doesn't \
+             sign in there. Ask whoever gave you the file for a correct one, or choose another \
+             context."
+        }
+    }
 }
 
 /// The most of a refusal that is shown: the command that puts it right is its end.
@@ -915,6 +1126,21 @@ pub(super) fn where_reading(facts: &Facts, choices: &Choices) -> Reading {
                 "Use Docker instead",
                 "Saves your choice. Nothing on this machine changes yet.",
             ),
+        );
+    }
+    if let Some(why) = cluster.never {
+        return Reading::attention(never_run(why), None);
+    }
+    // Before the pool this machine keeps, too: a pool made before the person was asked is asked
+    // about where it is set up.
+    if let Some(asks) = &cluster.asks {
+        return Reading::attention(
+            if asks.changed.is_empty() {
+                format!("Context {} signs in with a program.", asks.context)
+            } else {
+                format!("How context {} signs in changed.", asks.context)
+            } + " Setup asks nothing of the cluster until you say purlis may run it.",
+            None,
         );
     }
     if let Some(kept) = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref()) {
@@ -1174,7 +1400,16 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         Some(Ok(_)) => {
             let parts = parts_of(facts, choices);
             if parts.iter().all(|part| part.done) {
-                return Reading::done("Installed");
+                return if an_update(&parts) {
+                    Reading {
+                        findings: vec![format!(
+                            "{ANOTHER_RUNS} Update the operator, below, puts this one in its place."
+                        )],
+                        ..Reading::done("Installed. The operator can be updated")
+                    }
+                } else {
+                    Reading::done("Installed")
+                };
             }
             Reading::to_do(
                 "Install puts purlis's cluster operator on the cluster with your own sign-in, a \
@@ -1189,6 +1424,35 @@ pub(super) fn install_reading(facts: &Facts, choices: &Choices) -> Reading {
         ),
         None => Reading::to_do("", None),
     }
+}
+
+const ANOTHER_RUNS: &str = "The operator that runs on this cluster isn't the one this purlis \
+                            installs. An older one can refuse a new runner's pod.";
+
+/// Whether another operator runs than the one this purlis installs, and may be updated: never by
+/// itself, and nothing waits for it.
+fn an_update(parts: &[super::install::Part]) -> bool {
+    parts.iter().any(|part| {
+        part.done
+            && part
+                .next
+                .as_ref()
+                .is_some_and(|next| next.id == ActionId::InstallOperator)
+    })
+}
+
+/// **The way from the Pool step to the operator's update**, where there is one: a setup whose
+/// install is done opens past Install.
+pub(super) fn to_the_update(facts: &Facts, choices: &Choices) -> Option<super::Action> {
+    an_update(&parts_of(facts, choices))
+        .then(|| {
+            action(
+                ActionId::OpenInstall,
+                "See the update",
+                format!("{ANOTHER_RUNS} Install can update it."),
+            )
+        })
+        .flatten()
 }
 
 /// The words that point a command by hand at the kubeconfig file the setup reads
@@ -1221,7 +1485,7 @@ pub(super) fn parts_of(facts: &Facts, choices: &Choices) -> Vec<super::install::
         Some(Ok(installed)) => super::install::parts(
             facts.cluster.upstream_installed(),
             installed,
-            choices.operator_image.as_deref(),
+            super::install::image_for(choices.operator_image.as_deref()),
             &on_of(facts),
         ),
         _ => Vec::new(),
@@ -1293,7 +1557,10 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
                    them, from a checkout of purlis at this version. Run them yourself if you \
                    prefer, and purlis marks each part done."
                 .to_owned(),
-            text: super::install::all_by_hand(choices.operator_image.as_deref(), &on),
+            text: super::install::all_by_hand(
+                super::install::image_for(choices.operator_image.as_deref()),
+                &on,
+            ),
         }),
         _ => None,
     }

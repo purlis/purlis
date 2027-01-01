@@ -247,7 +247,11 @@ openssl genpkey -algorithm ed25519 |
 
 # 4. The operator, with its image named by digest: the `install/operator.yaml` of a run's
 #    `operator-image` artifact, which already names it, or this one with the image set.
-sed 's|image: .*|image: ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>|' \
+#    With the version of purlis it is from, so that an older one leaves it as it is.
+sed -e 's|image: .*|image: ghcr.io/purlis/purlis-cluster-operator@sha256:<digest>|' \
+  -e '/^kind: Deployment$/,/^spec:/s|^metadata:$|metadata:\
+  annotations:\
+    runners.purlis.dev/purlis-version: "<version>"|' \
   operator/deploy/operator.yaml |
   kubectl apply --server-side -f -
 ```
@@ -262,6 +266,25 @@ kubectl -n purlis-system set image deployment/purlis-cluster-operator \
 
 A build of your own, from [`operator/Dockerfile`](../operator/Dockerfile), is installed the
 same way, with its own repository and digest.
+
+### Updating the operator
+
+An operator from before #11150 refuses to vouch for a runner's pod that the cluster labels with
+its region and zone, and must be updated to one that accepts them. To update, run steps 2 and 4 of the plain
+manifests again, from a checkout of the version you are updating to, or press **Update the
+operator** in Pool setup, on Install. The running pools of the cluster share this operator.
+
+Pool setup installs the image its own release names (or a mirror's, under Options, with the same
+digest); a build that names none takes the image you give it. It offers the update where the
+operator that is there has another digest, and never applies it by itself. It tries the operator's
+manifest with `--dry-run=server` first, so a field somebody else holds stops it before anything
+changes, then applies the policies, the definitions and the operator, and waits until the same pod
+has stayed up for ten seconds.
+
+It writes the version of purlis that applied the operator on its Deployment, as the annotation
+`runners.purlis.dev/purlis-version`, and leaves an operator a newer purlis applied as it is. It
+also leaves alone one that its own install, or the plain manifests with `kubectl`, didn't put
+there, such as the chart's: whoever installed that one updates it.
 
 ## A pool and a claim
 
@@ -640,7 +663,8 @@ kubeconfig's context for the cluster, the Pool's name and the operator key their
 them. Check its key compares that key with the one the Pool's status names, and shows it only
 where they are the same (#4495); nothing is pinned otherwise. Only Pool setup on the machine that
 made the signing key in that same setup, through the same context and in the same cluster, pins
-without a paste. Give your people the key from the signing key's own Secret, never from a Pool's
+without a paste. Where the context signs in with a program, the window shows that program first and
+reaches the cluster only once the person says yes to it. Give your people the key from the signing key's own Secret, never from a Pool's
 status, which is what their purlis checks it against:
 
 ```bash
