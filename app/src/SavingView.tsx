@@ -382,6 +382,11 @@ export function SavingView({
           {saving.pushFailed !== null && (
             <p className="saving-note">{`The last push did not land: ${saving.pushFailed}`}</p>
           )}
+          {saving.waiting != null && (
+            <p className="saving-note" data-testid="saving-waiting">
+              {saving.waiting}
+            </p>
+          )}
           {saving.stale != null && (
             <p className="saving-note" data-testid="saving-stale">
               {`${staleSaid(saving.stale)}. The next look tries again.`}

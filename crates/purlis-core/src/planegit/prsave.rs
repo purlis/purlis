@@ -216,6 +216,8 @@ pub(super) struct Kept {
     /// A fetch of the target failed while the request was open, and none has gone through
     /// since (#5824 F8): what the standing says, until the next look's fetch goes through.
     pub stale: Option<super::Stale>,
+    /// Why the remote's target is not in the plane yet, as a sentence ([`waits`]).
+    pub waiting: Option<String>,
     /// The keys a newer build put here ([`Unknown`]).
     pub rest: Unknown,
 }
@@ -336,7 +338,11 @@ impl Kept {
                     rest: Unknown::of(stale, &["since", "why"]),
                 })
             }),
-            rest: Unknown::of(&doc, &["branch", "pushed", "pr", "held", "stale"]),
+            waiting: text(&doc, "waiting").map(|why| super::merging::bounded(&why)),
+            rest: Unknown::of(
+                &doc,
+                &["branch", "pushed", "pr", "held", "stale", "waiting"],
+            ),
         }
     }
 
@@ -369,6 +375,9 @@ impl Kept {
         let mut doc = doc;
         if self.held {
             doc["held"] = serde_json::Value::Bool(true);
+        }
+        if let Some(why) = &self.waiting {
+            doc["waiting"] = serde_json::json!(why);
         }
         if let Some(stale) = &self.stale {
             doc["stale"] = serde_json::json!({
@@ -459,12 +468,26 @@ pub(super) fn push(
     caller: &Caller,
     say: Sink,
 ) -> PushResult {
-    let res = push_unsaid(root, plane, sign, caller, say);
+    let mut out = None;
+    let res = push_unsaid(root, plane, sign, caller, &mut out, say);
+    // The last thing said, so a save never ends on "pushed" while the target is still out. Kept
+    // here too: the request this save opened was not there to keep it beside.
+    if let Some(why) = out {
+        waits(root, Some(&why));
+        say(Say::Warn(why.into()));
+    }
     super::said_if_unrecorded(res, say)
 }
 
 /// [`push`], before what it could not record is said.
-fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sink) -> PushResult {
+fn push_unsaid(
+    root: &Path,
+    plane: &Plane,
+    sign: bool,
+    caller: &Caller,
+    still_out: &mut Option<String>,
+    say: Sink,
+) -> PushResult {
     let mode = plane.mode.value.unwrap_or(Mode::Pr);
     let refused = |why: String, say: Sink| {
         say(Say::Warn(format!("Not pushed: {why}.").into()));
@@ -564,7 +587,10 @@ fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sin
         fetch_target(root, &https, &helper, &target);
     }
     let head = match brought_in(root, &target, sign, say) {
-        Ok(_) => resolve(root, "HEAD").unwrap_or(head),
+        Ok(why) => {
+            *still_out = why;
+            resolve(root, "HEAD").unwrap_or(head)
+        }
         Err(res) => return record_push(root, *res, &head),
     };
     if count(root, &format!("refs/remotes/origin/{target}..HEAD")) == Some(0) {
@@ -761,13 +787,22 @@ fn when_for(root: &Path) -> super::bringin::When<'static> {
     }
 }
 
-/// Bring the fetched target in, and say what it came to. `Ok` is whether the plane moved; the
-/// line of commits it stands on is pushed either way. `Err` is a conflict in what a person wrote,
+/// Bring the fetched target in, and say what it came to. `Ok` is why it is still
+/// out, where it is; the line of commits it stands on is pushed either way. `Err` is a conflict in what a person wrote,
 /// as the record that stops the save.
-fn brought_in(root: &Path, target: &str, sign: bool, say: Sink) -> Result<bool, Box<PushResult>> {
+fn brought_in(
+    root: &Path,
+    target: &str,
+    sign: bool,
+    say: Sink,
+) -> Result<Option<String>, Box<PushResult>> {
     match super::bringin::bring_in(root, target, sign, when_for(root)) {
-        BroughtIn::Nothing => Ok(false),
+        BroughtIn::Nothing => {
+            waits(root, None);
+            Ok(None)
+        }
         BroughtIn::Moved(commits) => {
+            waits(root, None);
             say(Say::Done(
                 format!(
                     "Brought {} from {target} on the remote into this machine's saves.",
@@ -775,19 +810,13 @@ fn brought_in(root: &Path, target: &str, sign: bool, say: Sink) -> Result<bool, 
                 )
                 .into(),
             ));
-            Ok(true)
+            Ok(None)
         }
-        BroughtIn::Waiting(why) => {
-            say(Say::Info(why.into()));
-            Ok(false)
-        }
-        BroughtIn::Failed(why) => {
-            say(Say::Warn(
-                format!("{target} on the remote was not brought in: {why}").into(),
-            ));
-            Ok(false)
-        }
+        // Said at the end of the save, after what it did push ([`push`]).
+        BroughtIn::Waiting(why) => Ok(Some(why)),
+        BroughtIn::Failed(why) => Ok(Some(not_brought_in(target, &why))),
         BroughtIn::Conflict(conflict) => {
+            waits(root, None);
             let res = PushResult::conflicted(target, conflict);
             say(Say::Fail(
                 format!("Committed, not pushed: {}.", res.detail).into(),
@@ -795,6 +824,11 @@ fn brought_in(root: &Path, target: &str, sign: bool, say: Sink) -> Result<bool, 
             Err(Box::new(res))
         }
     }
+}
+
+/// What is said where git could not bring `target` in.
+fn not_brought_in(target: &str, why: &str) -> String {
+    format!("{target} on the remote was not brought in: {why}")
 }
 
 /// **The look's half of bringing a target in**: fetch it and, when it moved, bring it in and push
@@ -817,12 +851,16 @@ pub(super) fn bring_in_for_a_look(
         return Ok((false, false));
     }
     match super::bringin::bring_in(root, target, plane.sign.value, when_for(root)) {
-        BroughtIn::Nothing | BroughtIn::Waiting(_) | BroughtIn::Failed(_) => Ok((false, false)),
+        BroughtIn::Nothing => Ok((false, waits(root, None))),
+        BroughtIn::Waiting(why) => Ok((false, waits(root, Some(&why)))),
+        BroughtIn::Failed(why) => Ok((false, waits(root, Some(&not_brought_in(target, &why))))),
         BroughtIn::Moved(_) => {
+            waits(root, None);
             let _ = push(root, plane, plane.sign.value, caller, say);
             Ok((true, true))
         }
         BroughtIn::Conflict(conflict) => {
+            waits(root, None);
             let res = PushResult::conflicted(target, conflict);
             // The same files and the same words: the same conflict, already recorded.
             let already = push_record(root).is_some_and(|rec| {
@@ -1318,11 +1356,14 @@ pub(super) fn settle(
     // the plane waits, and the window's own look, under no sandbox, makes it.
     let stops = super::sandbox_would_stop(root, &theirs);
     if !stops.is_empty() {
-        return Settled::Waiting(format!(
-            "{request} merged, and {target} moves onto the remote's from the window, not from \
-             this chat: {}",
-            super::said_sandbox_stops(&stops)
-        ));
+        return waiting(
+            root,
+            format!(
+                "{request} merged, and {target} moves onto the remote's from the window, not \
+                 from this chat: {}",
+                super::said_sandbox_stops(&stops)
+            ),
+        );
     }
     let newer = count(root, &format!("{head}..HEAD")).unwrap_or(0);
     if newer == 0 {
@@ -1330,21 +1371,9 @@ pub(super) fn settle(
         // then the plane waits, and the next look tries again.
         // Untimed: a reset checks out a tree, and a deadline that kills it leaves the root
         // half-written (#5824 F9).
-        match git::run_untimed(root, &["reset", "-q", "--keep", &theirs]) {
-            Ok(run) if run.ok() => {}
-            Ok(run) => {
-                return Settled::Waiting(format!(
-                    "{request} merged, and {target} moves onto the remote's once \
-                     nothing here is in the way: {}",
-                    tail(&run)
-                ));
-            }
-            Err(unavailable) => {
-                return Settled::Waiting(format!(
-                    "{request} merged, and moving {target} did not finish: \
-                     {unavailable}"
-                ));
-            }
+        // A file purlis generates is written again after the move, never in its way.
+        if let Err(why) = super::bringin::inway::move_onto(root, &theirs, target) {
+            return waiting(root, format!("{request} merged, and {why}"));
         }
     } else {
         // The newer commits are carried onto the remote's branch as one commit made off to the
@@ -1354,7 +1383,7 @@ pub(super) fn settle(
         // middle of it leaves the root part-way (#5824 F1, F2).
         match super::bringin::bring_in(root, target, sign, super::bringin::When::MergedAt(&head)) {
             BroughtIn::Moved(_) | BroughtIn::Nothing => {}
-            BroughtIn::Waiting(why) => return Settled::Waiting(why),
+            BroughtIn::Waiting(why) => return waiting(root, why),
             BroughtIn::Conflict(conflict) => {
                 let res = PushResult::conflicted(target, conflict);
                 say(Say::Fail(format!("Blocked: {}.", res.detail).into()));
@@ -1398,6 +1427,35 @@ pub(super) fn settle(
         .into(),
     ));
     Settled::Moved
+}
+
+/// A merged request's move that has to wait, kept for the standing to say ([`waits`]).
+fn waiting(root: &Path, why: String) -> Settled {
+    waits(root, Some(&why));
+    Settled::Waiting(why)
+}
+
+/// **Why the remote's target is not in the plane yet, kept while a request is open**, for the
+/// standing to say: a look has nobody else to tell. `None` clears it. Answers whether it
+/// changed.
+pub(super) fn waits(root: &Path, why: Option<&str>) -> bool {
+    let mut kept = Kept::read(root);
+    let why = why
+        .filter(|_| kept.pr.is_some())
+        .map(super::merging::bounded);
+    if kept.waiting == why {
+        return false;
+    }
+    kept.waiting = why;
+    kept.write(root);
+    true
+}
+
+/// [`Kept::waiting`], while a request is open.
+pub(super) fn known_waiting(root: &Path) -> Option<String> {
+    let kept = Kept::read(root);
+    kept.pr.as_ref()?;
+    kept.waiting
 }
 
 /// Rewrite the push record of the request `known` still open from `save`, with `detail`: what a

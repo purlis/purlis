@@ -1529,6 +1529,57 @@ mod pr_saves {
         assert_eq!(plane.remote(SAVE), plane.head());
     }
 
+    /// **A look brings the target in over generated files nobody has saved, and says what it
+    /// waits on where a person's file is in the way.**
+    #[test]
+    fn a_look_says_which_file_it_waits_on_and_moves_past_generated_ones() {
+        purlis_core::unsteered!();
+        if !in_child() {
+            return;
+        }
+        let plane = plane_with_a_workspace("moved-target-unsaved.test", "pr");
+        plane.lookup(None);
+        plane.created(12, &["first of mine"]);
+        let (code, said) = save_a_record(&plane, "20261101-100000", "first of mine");
+        assert_eq!(code, 0, "{said}");
+        let head = plane.head();
+        their_record(&plane, "20261102-100000", "theirs");
+        plane.their_commit("README.md", "their words\n");
+        record_and_todo(&plane.root, "20261103-100000", "not saved");
+        std::fs::write(plane.root.join("README.md"), "my words\n").unwrap();
+
+        plane.state(12, true);
+        let found = look(&plane);
+
+        assert!(!found.moved && found.changed, "{found:?}");
+        assert_eq!(plane.head(), head);
+        let waiting = plane.standing().waiting.expect("the look says so");
+        assert!(waiting.contains("`README.md`"), "{waiting}");
+        assert!(!waiting.contains("index.md"), "{waiting}");
+
+        git(&plane.root, &["checkout", "--", "README.md"]);
+        // Once by the look, and once by the push it makes.
+        plane.state(12, true);
+        plane.state(12, true);
+        plane.lookup(Some(12));
+        plane.updated(12, &["Bring release into this machine's saves"]);
+
+        let found = look(&plane);
+
+        assert!(found.moved, "{found:?}");
+        assert_eq!(plane.standing().waiting, None);
+        let ws = plane.root.join(ALPHA);
+        let index = std::fs::read_to_string(ws.join("sessions/index.md")).unwrap();
+        for title in ["first of mine", "theirs", "not saved"] {
+            assert!(index.contains(&format!("[{title}]")), "{index}");
+        }
+        assert!(ws.join("sessions/20261103-100000-not-saved.md").exists());
+        let todos = std::fs::read_to_string(ws.join("todos/MEMORY.md")).unwrap();
+        for title in ["first of mine", "theirs", "not saved"] {
+            assert_eq!(todos.matches(&format!("[{title}]")).count(), 1, "{todos}");
+        }
+    }
+
     /// **A `pr-merge` request the forge says cannot merge is brought up by a look.** One that
     /// can merge is not: each new head would start the wait for its checks again, so a busy
     /// target could keep it from ever merging.
@@ -2259,7 +2310,7 @@ mod pr_saves {
         assert!(
             line["detail"]
                 .as_str()
-                .is_some_and(|why| why.contains("once nothing here is in the way")),
+                .is_some_and(|why| why.contains("git would not move the project")),
             "{line} {said}"
         );
     }

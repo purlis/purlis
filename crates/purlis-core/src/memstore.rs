@@ -925,7 +925,7 @@ pub(crate) fn index_merged(
 
 /// The memory of this store a line of its index lists: the file its leading link names, where
 /// that is a file of the store itself and not one in another folder.
-fn memory_of(line: &str) -> Option<&str> {
+pub(crate) fn memory_of(line: &str) -> Option<&str> {
     leading_link(line)
         .map(|(_, file)| file)
         .filter(|file| !file.contains('/') && !file.contains('\\'))

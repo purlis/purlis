@@ -6,8 +6,6 @@
 use std::path::Path;
 
 use super::*;
-use crate::active::Place;
-use crate::sessionrecord;
 
 const PLANE_WS: &str = "workspaces/alpha";
 
@@ -990,12 +988,6 @@ fn unsaved_against_a_moved_target() -> Two {
     commit(&two.mine, "mine");
     record(&two.mine, 2);
     memory(&two.mine, "unsaved.md", "unsaved");
-    let index = format!("{PLANE_WS}/memory/MEMORY.md");
-    write(
-        &two.mine,
-        &index,
-        &format!("{}A line a person wrote.\n", read(&two.mine, &index)),
-    );
     two
 }
 
@@ -1024,7 +1016,6 @@ fn generated_files_with_uncommitted_changes_are_written_again_over_the_moved_tar
         "- [seed](seed.md)",
         "- [theirs](theirs.md)",
         "- [unsaved](unsaved.md)",
-        "A line a person wrote.",
     ] {
         assert_eq!(memories.matches(line).count(), 1, "{line}: {memories}");
     }
@@ -1051,10 +1042,43 @@ fn a_persons_uncommitted_words_in_a_charter_wait_and_are_named() {
     let BroughtIn::Waiting(why) = came else {
         panic!("{came:?}");
     };
-    assert!(why.contains(&format!("`{path}` has uncommitted")), "{why}");
+    assert!(why.contains(&format!("`{path}`")), "{why}");
     assert!(why.contains("Save the project"), "{why}");
     assert_eq!(two.head(), head);
     assert_eq!(read(&two.mine, &path), mine);
     let index = read(&two.mine, &format!("{PLANE_WS}/sessions/index.md"));
     assert!(index.contains("[unsaved]"), "nothing was put back: {index}");
+}
+
+/// `path` with `line` added at its end, uncommitted: the move waits, names it, and leaves it.
+fn waits_on_a_line_added_to(path: &str, line: &str) {
+    let two = unsaved_against_a_moved_target();
+    let mine = format!("{}{line}\n", read(&two.mine, path));
+    write(&two.mine, path, &mine);
+    let head = two.head();
+
+    let came = bring_in(&two.mine, "release", false, When::Moved);
+
+    let BroughtIn::Waiting(why) = came else {
+        panic!("{came:?}");
+    };
+    assert!(why.contains(&format!("`{path}`")), "{why}");
+    assert_eq!(two.head(), head);
+    assert_eq!(read(&two.mine, path), mine);
+}
+
+#[test]
+fn a_line_a_person_wrote_in_a_memory_index_waits_and_is_named() {
+    waits_on_a_line_added_to(
+        &format!("{PLANE_WS}/memory/MEMORY.md"),
+        "A line a person wrote.",
+    );
+}
+
+#[test]
+fn words_a_person_added_under_the_sessions_line_wait_and_are_named() {
+    waits_on_a_line_added_to(
+        &format!("{PLANE_WS}/workspace.md"),
+        "\n### Notes\n\nKept by hand.",
+    );
 }

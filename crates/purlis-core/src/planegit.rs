@@ -592,6 +592,9 @@ pub struct Standing {
     /// (#5824 F8): the plane may be behind the remote by more than [`Standing::behind`] says.
     /// Never a block: the next look tries again. `None` with no request open.
     pub stale: Option<Stale>,
+    /// Why commits on the remote's target are not in the plane yet while a request is open:
+    /// the files in the way and what to do, as a sentence. `None` once they are in.
+    pub waiting: Option<String>,
 }
 
 /// **The plane is stale** (#5824 F8): since when a fetch of its target has failed while a
@@ -643,6 +646,7 @@ pub fn standing(root: &Path) -> Standing {
             stopped_by: None,
             merge: None,
             stale: None,
+            waiting: None,
             // An unborn branch is a repository with nothing to count against, and what is
             // staged in it is still the root being worked in (FD-11: the alerts read this).
             tracked: status_of(root).1,
@@ -836,6 +840,7 @@ pub fn standing(root: &Path) -> Standing {
     conflict_keys.retain(|path, _| conflicts.contains(path));
     // Kept only while a request is open ([`prsave::fetched`]).
     let stale = prsave::known_stale(root);
+    let still_out = prsave::known_waiting(root).filter(|_| behind != Some(0));
     Standing {
         stage,
         changed,
@@ -857,6 +862,7 @@ pub fn standing(root: &Path) -> Standing {
         stopped_by,
         merge,
         stale,
+        waiting: still_out,
     }
 }
 
@@ -1008,6 +1014,8 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     let bring_in = settled == prsave::Settled::Open
         && (plane.mode.value == Some(Mode::Pr)
             || prsave::known_merging(root).is_some_and(|m| m.state == MergeState::CannotMerge));
+    // A request that merges as it is waits on nothing, whatever an earlier look met.
+    let cleared = settled == prsave::Settled::Open && !bring_in && prsave::waits(root, None);
     // What the settle above did is the look's answer whatever this comes to: a target that could
     // not be fetched is said, and the next look tries again.
     let (brought, said) = if bring_in {
@@ -1020,13 +1028,17 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     } else {
         (false, false)
     };
-    if said {
+    if said || cleared {
         touch(root);
     }
     let after = prsave::known_merging(root);
     Ok(Looked {
         open: prsave::knows_a_pr(root),
-        changed: moved || said || before != after || matches!(settled, prsave::Settled::Blocked(_)),
+        changed: moved
+            || said
+            || cleared
+            || before != after
+            || matches!(settled, prsave::Settled::Blocked(_)),
         moved: moved || brought,
     })
 }
@@ -1586,6 +1598,19 @@ pub fn pull(root: &Path, say: Sink) -> u8 {
             say(Say::Info("Nothing incoming.".into()));
             0
         }
+        // A request mode moves its branch through its request: the save that follows brings
+        // the commits in, and says what that came to.
+        (Some(Held::Ahead(_) | Held::Unsaved), false) if n > 0 && saves_by_request(root) => {
+            say(Say::Info(
+                format!(
+                    "{n} incoming {commits} not brought in yet. This project saves through a \
+                     pull request: a save that pushes brings them in where the request needs \
+                     it, and otherwise they come in when the request merges."
+                )
+                .into(),
+            ));
+            0
+        }
         (Some(held), false) => {
             let line = if n == 0 {
                 format!("Nothing incoming, but {}.", held.why())
@@ -1604,6 +1629,15 @@ pub fn pull(root: &Path, say: Sink) -> u8 {
             }
         }
     }
+}
+
+/// Whether the plane at `root` saves through a pull request.
+fn saves_by_request(root: &Path) -> bool {
+    crate::planesave::Settings::read(root)
+        .plane
+        .mode
+        .value
+        .is_some_and(crate::planesave::Mode::opens_a_pr)
 }
 
 /// Leaves git's untracked cache and its file system monitor's token in the index of the plane

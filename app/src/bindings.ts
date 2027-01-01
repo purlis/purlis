@@ -16913,6 +16913,11 @@ export type PlaneSaving = {
 	conflictKeys: { [key in string]: string[] },
 	/**  What a save cannot do here that is not a block (a request mode with no forge to open it on). */
 	notice: string | null,
+	/**
+	 *  Why the remote's commits are not in the project yet while a save's request is open: the
+	 *  files in the way and what to do; `null` when they are in.
+	 */
+	waiting?: string | null,
 	/**  `[plane] mode`, or `null` when the plane names none. */
 	mode: string | null,
 	/**
