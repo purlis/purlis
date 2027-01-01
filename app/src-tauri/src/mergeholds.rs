@@ -188,6 +188,11 @@ struct InQueue {
     /// head (#10670), by their lasting ids. They are told how it ends from that merge's line
     /// ([`crate::carriedmerges`]), so they are not among `chats` for it.
     carried: Vec<String>,
+    /// **How many merges carried without the person are asking the forge to queue it now** (#11202),
+    /// each listed before it was sent. The watch lets go of none that is on its way.
+    on_its_way: u32,
+    /// Whether it is listed for more than those: it was found queued, or an answer never came.
+    found_there: bool,
 }
 
 impl InQueue {
@@ -201,6 +206,8 @@ impl InQueue {
             open_once: false,
             seen: false,
             carried: Vec::new(),
+            on_its_way: 0,
+            found_there: true,
         }
     }
 
@@ -216,6 +223,13 @@ impl InQueue {
             carried: kept.carried,
             ..Self::new(kept.queued, found)
         }
+    }
+
+    /// Whether it is the request `at` is of, at the same head, whatever its base.
+    fn is_request_at_head(&self, at: &Queued) -> bool {
+        self.at.on == at.on
+            && self.at.key.head == at.key.head
+            && names(&self.at.key, at.key.repo.as_str(), at.key.number)
     }
 
     /// Whether `self` is the finding `was` is of.
@@ -339,6 +353,17 @@ pub(crate) fn queued_at(
         },
         on: on.clone(),
     })
+}
+
+/// The chat `chat` whose merge queues a request, and the chat that pushed its head, by their lasting
+/// ids (R-054).
+fn carried_by(chat: &str, merge: &purlis_core::enforcement::CarriedMerge<'_>) -> Vec<String> {
+    let pusher = merge.pushed_by.filter(|by| *by != chat);
+    [Some(chat), pusher]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// **Whether request `number` of `repo` on the forge at `host` and `port` is kept as queued for the
@@ -571,9 +596,18 @@ impl MergeHolds {
     /// **What waits on commit `oid` of `repo` on the forge at `host` and `port`** (#10670): it is the
     /// head of a queued request, or the list of those does not read. A request the forge took out of
     /// its queue counts until the watch next reads it, at most [`WATCH_EVERY`] later; one it never
-    /// said was queued counts until a second read says the same, as for its retarget.
+    /// said was queued counts until a second read says the same, as for its retarget. **So does the
+    /// head a press is at the forge for** (#11202), but not one an ask only waits at: a push moves
+    /// that ask, or puts it away.
     pub fn waits_on_head(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<HeadWaits> {
         let reads = self.list_reads();
+        // Before the queued ones: a press's request is among those before it leaves this.
+        let pressed = self
+            .pressing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|one| is_at_head(one, host, port, repo, oid));
         let queued = self.queued();
         let mut at_head = queued.iter().filter(|one| {
             is_at_head(&one.at, host, port, repo, oid) && !(one.seen && one.open_once)
@@ -581,6 +615,7 @@ impl MergeHolds {
         match at_head.next() {
             Some(one) if one.unread >= UNREAD_ROUNDS => Some(HeadWaits::QueueUnread),
             Some(_) => Some(HeadWaits::Queued),
+            None if pressed => Some(HeadWaits::Pressed),
             None => (!reads).then_some(HeadWaits::ListUnread),
         }
     }
@@ -653,7 +688,7 @@ impl MergeHolds {
 
     /// [`Self::queue`], in place of the earlier findings of the request that `same` says of alone:
     /// `carried`, or where it is empty those of a finding of it at the same head, are the chats whose
-    /// merge queued it.
+    /// merge queued it. **One at another head that is on its way to the queue is kept** (#11202).
     fn queue_again(
         &self,
         key: &MergeKey,
@@ -669,9 +704,14 @@ impl MergeHolds {
         let found = self.found.fetch_add(1, Ordering::SeqCst) + 1;
         self.change_queued(|queued| {
             let mut chats = Vec::new();
+            let mut on_its_way = 0;
             queued.retain(|one| {
-                let again = one.at.key.same_request(key) && one.at.on == *on && same(&one.at.key);
+                let again = one.at.key.same_request(key)
+                    && one.at.on == *on
+                    && same(&one.at.key)
+                    && (one.on_its_way == 0 || one.at.key.head == key.head);
                 if again {
+                    on_its_way += one.on_its_way;
                     for chat in &one.chats {
                         named(&mut chats, chat.clone());
                     }
@@ -687,8 +727,69 @@ impl MergeHolds {
             queued.push(InQueue {
                 chats,
                 carried,
+                on_its_way,
                 ..InQueue::new(at, found)
             });
+        });
+    }
+
+    /// **`merge`, which chat `chat` is about to ask `on`'s merge queue to take, is listed as queued
+    /// before it is sent** (#11202), with the chats [`Self::queue_carried`] lists. Whether it is, on
+    /// the disk too: a list that does not read, or can't be written, lists nothing.
+    pub(crate) fn will_queue(
+        &self,
+        on: &OnForge,
+        chat: &str,
+        merge: &purlis_core::enforcement::CarriedMerge<'_>,
+    ) -> bool {
+        let (Some(at), Some((store, root))) = (queued_at(on, merge, merge.base), &self.kept) else {
+            return false;
+        };
+        if !self.list_reads() {
+            return false;
+        }
+        // Another finding, so what the watch is reading of an earlier one does not let it go.
+        let found = self.found.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        let was = queued.clone();
+        let known = queued.iter().position(|one| one.is_request_at_head(&at));
+        let mut now = match known {
+            Some(known) => queued.remove(known),
+            None => InQueue {
+                carried: carried_by(chat, merge),
+                found_there: false,
+                ..InQueue::new(at, found)
+            },
+        };
+        now.found = found;
+        now.on_its_way += 1;
+        now.unread = 0;
+        now.open_once = false;
+        now.seen = false;
+        queued.push(now);
+        if let Err(why) = store.write(root, &kept_of(&queued)) {
+            tracing::warn!("purlis: a request was not listed as in a merge queue: {why}");
+            *queued = was;
+            return false;
+        }
+        true
+    }
+
+    /// **The forge answered a merge [`Self::will_queue`] listed**, or it was not sent (#11202): its
+    /// request is listed no more, but where it is listed for something else too.
+    pub(crate) fn queue_answered(
+        &self,
+        on: &OnForge,
+        merge: &purlis_core::enforcement::CarriedMerge<'_>,
+    ) {
+        let Some(at) = queued_at(on, merge, merge.base) else {
+            return;
+        };
+        self.change_queued(|queued| {
+            for one in queued.iter_mut().filter(|one| one.is_request_at_head(&at)) {
+                one.on_its_way = one.on_its_way.saturating_sub(1);
+            }
+            queued.retain(|one| one.found_there || one.on_its_way > 0);
         });
     }
 
@@ -705,8 +806,7 @@ impl MergeHolds {
             return false;
         };
         // One found at another head is kept: the merge that queued it there is due its own end.
-        let mut carried = vec![chat.to_owned()];
-        carried.extend(merge.pushed_by.filter(|by| *by != chat).map(str::to_owned));
+        let carried = carried_by(chat, merge);
         self.queue_again(&at.key, &at.on, None, carried, |was| {
             was.head == at.key.head
         });
@@ -715,11 +815,7 @@ impl MergeHolds {
 
     /// Whether the request of `at` is one found in a merge queue or train.
     pub(crate) fn is_queued(&self, at: &Queued) -> bool {
-        self.queued().iter().any(|one| {
-            one.at.on == at.on
-                && one.at.key.head == at.key.head
-                && names(&one.at.key, at.key.repo.as_str(), at.key.number)
-        })
+        self.queued().iter().any(|one| one.is_request_at_head(at))
     }
 
     /// **`chat` is told how `key`'s request, which its press put in `on`'s merge queue or train,
@@ -1769,6 +1865,12 @@ fn watched_once(project: &dyn Project) -> bool {
     // One the person repaired is watched from now on.
     holds.list_reads();
     for one in holds.queued() {
+        // The forge may not have it yet, so what it says of it now is no end of it. Counted as not
+        // read, so the person can let go one whose answer purlis never took in (#11202).
+        if one.on_its_way > 0 {
+            holds.looked_for(&one, false, false);
+            continue;
+        }
         match project.landed(&one.at.on, &one.at.key) {
             // Open once may be a stale read just after its enqueue (#9920): it left only where
             // the next round reads it open too, so a merge after it is still told.

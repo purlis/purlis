@@ -89,6 +89,9 @@ pub enum Refusal {
     /// [`Refusal::HeadQueued`], where the forge has not said for a while whether the request is
     /// queued still: only the person can settle it, in the window.
     HeadQueueUnread,
+    /// [`Refusal::HeadQueued`], from a commit the person's press is merging or queueing at the forge
+    /// now (#11202).
+    HeadPressed,
     /// **A write to a branch with an open request, or that may have one, while purlis's list of
     /// queued requests does not read** (#10670). What the chat is told names the file
     /// ([`super::ForgeProxy::refused_said`]).
@@ -358,6 +361,8 @@ const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab p
 const HEAD_QUEUED_ADVICE: &str = "this branch is at the head of a request in a merge queue, so nothing was sent. Leave the queue first, then push again in a minute.";
 /// What a chat refused [`Refusal::HeadQueueUnread`] is told (R-053).
 const HEAD_QUEUE_UNREAD_ADVICE: &str = "this branch was last seen in a merge queue, and the forge doesn't say if it still is, so nothing was sent. The person can let it go in the window.";
+/// What a chat refused [`Refusal::HeadPressed`] is told.
+const HEAD_PRESSED_ADVICE: &str = "the person pressed Merge for this branch's request and the forge has not answered yet, so nothing was sent. Read the request in a minute, and push again if it is still open.";
 /// What a chat refused [`Refusal::QueueListUnread`] is told where the file has no name to give.
 const QUEUE_LIST_UNREAD_ADVICE: &str = "purlis can't read its list of requests in a merge queue, so nothing was sent. Only the person can repair it; tell them so.";
 /// What a chat refused [`Refusal::RetargetWhileListUnread`] is told where the file has no name to
@@ -390,6 +395,7 @@ impl Refusal {
             Self::RetargetWhileListUnread => Some(RETARGET_LIST_UNREAD_ADVICE),
             Self::HeadQueued => Some(HEAD_QUEUED_ADVICE),
             Self::HeadQueueUnread => Some(HEAD_QUEUE_UNREAD_ADVICE),
+            Self::HeadPressed => Some(HEAD_PRESSED_ADVICE),
             Self::QueueListUnread => Some(QUEUE_LIST_UNREAD_ADVICE),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
@@ -1111,6 +1117,9 @@ pub enum HeadWaits {
     Queued,
     /// It was last seen so, and the forge has not said for a while whether it is still.
     QueueUnread,
+    /// The person's press of a merge ask at it is at the forge now (#11202). An ask that only waits
+    /// does not count: a push moves it or puts it away (ADR 0128, amended 2026-12-05).
+    Pressed,
     /// The list does not read, so whether it is queued is not known.
     ListUnread,
 }
@@ -1663,9 +1672,9 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        let at = match self.held_by_its_head(repo, &head, &base, request, deletes, objects) {
+        let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
             Ok(at) => at,
-            Err(why) => return Merging::Held(why.with_more_wanting(asks_delete)),
+            Err(why) => return Merging::Held(why),
         };
         if let (true, Some(below)) = (asks_delete, &at.below) {
             return Merging::Refused(merging::deletes_anothers(below));
@@ -1690,6 +1699,9 @@ impl ChatPolicy {
                     .zip(head_to_merge(repo, &head))
                     .and_then(|(pusher, head)| pusher(&head)),
                 base,
+                queues: matches!(&allowed.class, Class::GraphqlMutation(name)
+                    if graphql::merge_act(allowed.kind, name)
+                        == Some(crate::mergehold::LandAs::Enqueue)),
             },
             Err(stopped) => stopped,
         }
@@ -1710,7 +1722,6 @@ impl ChatPolicy {
         base: &str,
         request: u64,
         deletes: bool,
-        objects: &dyn ObjectRepo,
     ) -> Result<AtMerge, MergeHeldBy> {
         if !head.repo.eq_ignore_ascii_case(&repo.path)
             || repo.protects(&head.branch)
@@ -1733,15 +1744,16 @@ impl ChatPolicy {
                 Err(not_owned(Some(NotOwned::MovedSince)))
             }
             // Beyond one step, what else would hold it is asked now, so the person is not told
-            // that the key alone is missing where it is not.
+            // that the key alone is missing where it is not. A merge train on GitLab would hold it
+            // too, and is not read for a merge that is held anyway (#11202): up to 20 seconds.
             Standing::Not(Some(NotOwned::MoreThanOneStep {
                 owner,
                 the_key_alone: true,
             })) => Err(not_owned(Some(NotOwned::MoreThanOneStep {
                 owner: owner.clone(),
-                the_key_alone: matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
-                    && self.held_by_its_base(repo, base, &at).is_none()
-                    && Self::held_by_a_train(repo, objects).is_none(),
+                the_key_alone: repo.kind != Kind::GitLab
+                    && matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
+                    && self.held_by_its_base(repo, base, &at).is_none(),
             }))),
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
@@ -2454,6 +2466,7 @@ impl ChatPolicy {
         match queued.waits_on_head(&repo.host, repo.port, &repo.path, oid)? {
             HeadWaits::Queued => Some(Refusal::HeadQueued),
             HeadWaits::QueueUnread => Some(Refusal::HeadQueueUnread),
+            HeadWaits::Pressed => Some(Refusal::HeadPressed),
             HeadWaits::ListUnread => has_a_request().then_some(Refusal::QueueListUnread),
         }
     }
@@ -2668,10 +2681,18 @@ impl ChatPolicy {
     }
 
     /// Whether a chat below this one, ended or not, pushed `head`, as a merge that may delete it is
-    /// asked (#10670). A head whose tip is not known counts as pushed by one.
+    /// asked (#10670). A head whose tip is not known counts as pushed by one, and so does one the
+    /// chat's standing to is not known to be its own (#11202): the record of pushes, or of a
+    /// dispatch, does not read, though the tip a push reads is the chat's.
     fn a_chat_below_pushed(&self, repo: &AllowedRepo, head: &PullHead) -> bool {
-        self.standing.is_some()
-            && (head.oid.is_empty() || self.standing_on(repo, head).below.is_some())
+        if self.standing.is_none() {
+            return false;
+        }
+        if head.oid.is_empty() {
+            return true;
+        }
+        let at = self.standing_on(repo, head);
+        !matches!(at.standing, Standing::Own(_)) || at.below.is_some()
     }
 }
 

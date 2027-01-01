@@ -1361,6 +1361,7 @@ describe("a chat's tab (#5341)", () => {
       [
         "Closer",
         "FreshMark",
+        "PromptedRead",
         "QueueRead",
         "StripTab",
         "TabCell",

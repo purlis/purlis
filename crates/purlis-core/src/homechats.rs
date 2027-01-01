@@ -44,6 +44,58 @@ pub enum Sandboxed {
     None,
 }
 
+/// A process of this machine, by its number, when it started and the boot it runs in: a number is
+/// given again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Process {
+    pub pid: u32,
+    /// In the kernel's own word ([`crate::process::exact_start`]), where it said one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    /// Where the system names one ([`crate::process::this_boot`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boot: Option<String>,
+}
+
+impl Process {
+    /// Process `pid`, which runs now.
+    pub fn running(pid: u32) -> Process {
+        Process {
+            pid,
+            started: crate::process::exact_start(pid),
+            boot: crate::process::this_boot(),
+        }
+    }
+
+    /// Whether it ran in another boot than `boot`, this one: it runs no more.
+    pub fn is_of_another_boot(&self, boot: Option<&str>) -> bool {
+        self.boot
+            .as_deref()
+            .zip(boot)
+            .is_some_and(|(its, now)| its != now)
+    }
+
+    /// Whether the process of this number, which `started` in the boot `boot`, is this one. Where
+    /// either start is not known, or one boot alone is, it cannot be told.
+    pub fn is_the_one(&self, started: Option<&str>, boot: Option<&str>) -> Option<bool> {
+        if self.is_of_another_boot(boot) {
+            return Some(false);
+        }
+        if self.boot.as_deref() != boot {
+            return None;
+        }
+        Some(self.started.as_deref()? == started?)
+    }
+
+    /// [`Self::is_the_one`], of the process that has its number now.
+    pub fn runs_now(&self) -> Option<bool> {
+        self.is_the_one(
+            crate::process::exact_start(self.pid).as_deref(),
+            crate::process::this_boot().as_deref(),
+        )
+    }
+}
+
 /// **A chat the home started**, by its names alone.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HomeChat {
@@ -77,6 +129,13 @@ pub struct HomeChat {
     /// ([`Self::may_start`]).
     #[serde(default, deserialize_with = "known_or_none")]
     pub sandbox: Option<Sandboxed>,
+    /// The process its program was started as, once it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<Process>,
+    /// The process of the home that started it: until [`Self::process`] is written, its program is
+    /// known only to be below that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Process>,
 }
 
 /// Which chat it is and how far it got: where it runs and as whom is nobody's to read in a log.
@@ -120,12 +179,19 @@ impl HomeChat {
                 (RunSandbox::Off, true) => Sandboxed::Off,
                 (RunSandbox::Off, false) => Sandboxed::None,
             }),
+            process: None,
+            home: Some(Process::running(std::process::id())),
         }
+    }
+
+    /// Whether it is known to run without the sandbox.
+    pub fn runs_without_a_sandbox(&self) -> bool {
+        matches!(self.sandbox, Some(Sandboxed::Off | Sandboxed::None))
     }
 
     /// This chat as the window's record spells one, to be taken back as it runs: it is no start, so
     /// no choice is read from it.
-    fn as_open(&self, root: &Path) -> crate::reopen::Chat {
+    pub(crate) fn as_open(&self, root: &Path) -> crate::reopen::Chat {
         let declared = crate::profiles::current(root);
         let program = self
             .profile
@@ -183,8 +249,12 @@ fn unsound(why: &str) -> std::io::Error {
 }
 
 fn read_file(root: &Path) -> std::io::Result<Vec<HomeChat>> {
-    crate::fence::hold(crate::fence::Act::Read, root);
     let file = path(root);
+    // Most projects have none, and then nothing is read.
+    if std::fs::symlink_metadata(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(Vec::new());
+    }
+    crate::fence::hold(crate::fence::Act::Read, root);
     let open = match crate::contain::open_no_link(root, &file) {
         Ok(open) => open,
         Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -284,11 +354,17 @@ impl HomeChat {
     }
 }
 
-/// The program of run `run` of the chat `id` was started.
-pub fn began(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+/// The program of run `run` of the chat `id` was started, as process `pid` where it is one here. One
+/// the home does not keep is passed over, and nothing is written for it.
+pub fn began(root: &Path, id: &str, run: Option<&str>, pid: Option<u32>) -> Result<(), String> {
+    if !every(root)?.iter().any(|kept| kept.is_run(id, run)) {
+        return Ok(());
+    }
+    let process = pid.map(Process::running);
     change(root, |chats| {
         if let Some(kept) = chats.iter_mut().find(|kept| kept.is_run(id, run)) {
             kept.began = true;
+            kept.process = process;
         }
         Ok(())
     })
@@ -413,6 +489,8 @@ mod tests {
             persona: None,
             cwd: Some("/work/alpha".into()),
             sandbox: Some(Sandboxed::On),
+            process: None,
+            home: None,
         }
     }
 
@@ -426,7 +504,7 @@ mod tests {
         let (_dir, root) = project();
         starting(&root, chat(TWO, 8)).unwrap();
         starting(&root, chat(ONE, 7)).unwrap();
-        began(&root, TWO, None).unwrap();
+        began(&root, TWO, None, None).unwrap();
         let with = |root: &Path, runs: fn(&str) -> bool| -> Vec<u32> {
             open_here(&every(root).unwrap(), |_| false, |_| false, runs)
                 .iter()
@@ -440,7 +518,7 @@ mod tests {
             "chat 7's home died before its program ran"
         );
         assert_eq!(with(&root, |id| id == ONE), [7, 8], "one that runs is open");
-        began(&root, ONE, None).unwrap();
+        began(&root, ONE, None, None).unwrap();
         assert_eq!(open(&root), [7, 8]);
         forget(&root, TWO, None).unwrap();
         assert_eq!(open(&root), [7]);
@@ -486,12 +564,17 @@ mod tests {
         };
         starting(&root, next).unwrap();
 
-        began(&root, ONE, Some("first")).unwrap();
+        began(&root, ONE, Some("first"), None).unwrap();
         forget(&root, ONE, Some("first")).unwrap();
         let kept = every(&root).unwrap();
         assert_eq!((kept.len(), kept[0].began), (1, false));
 
-        began(&root, ONE, Some("next")).unwrap();
+        began(&root, ONE, Some("next"), Some(std::process::id())).unwrap();
+        let its = every(&root).unwrap()[0]
+            .process
+            .clone()
+            .expect("its process");
+        assert_eq!(its.pid, std::process::id());
         assert!(every(&root).unwrap()[0].began);
         forget(&root, ONE, Some("next")).unwrap();
         assert!(every(&root).unwrap().is_empty());
@@ -572,6 +655,54 @@ mod tests {
 
         let back: Vec<_> = back.iter().map(|chat| chat.number).collect();
         assert_eq!(back, [Some(8)]);
+    }
+
+    #[test]
+    fn a_process_given_the_number_again_is_not_the_one_kept() {
+        let kept = Process {
+            pid: 30,
+            started: Some("1000".into()),
+            boot: Some("this".into()),
+        };
+        let this = Some("this");
+        assert_eq!(kept.is_the_one(Some("1000"), this), Some(true));
+        assert_eq!(kept.is_the_one(Some("1001"), this), Some(false));
+        assert_eq!(kept.is_the_one(Some("1000"), Some("next")), Some(false));
+        assert_eq!(kept.is_the_one(None, this), None);
+        assert_eq!(kept.is_the_one(Some("1000"), None), None);
+        let unknown = Process {
+            started: None,
+            ..kept
+        };
+        assert_eq!(unknown.is_the_one(Some("1000"), this), None);
+        assert_eq!(unknown.is_the_one(None, Some("next")), Some(false));
+        let own = Process::running(std::process::id());
+        assert_eq!(own.runs_now(), Some(true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_about_to_start_is_kept_with_the_process_of_its_home() {
+        use purlis_session_protocol::session::{ProgramKind, RunSandbox};
+        let starts = purlis_host::ChatAtHome {
+            id: ONE.into(),
+            number: 7,
+            run: None,
+            kind: ProgramKind::Harness,
+            harness: None,
+            profile: None,
+            workspace: None,
+            persona: None,
+            cwd: None,
+            sandbox: RunSandbox::Off,
+            without_sandbox: false,
+        };
+
+        let kept = HomeChat::of(&starts);
+
+        let own = std::process::id();
+        assert_eq!(kept.home, Some(Process::running(own)));
+        assert_eq!(kept.process, None);
     }
 
     #[test]

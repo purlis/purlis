@@ -378,14 +378,15 @@ fn a_chats_merge_of_its_own_head_is_carried_on_a_project_with_a_merge_train() {
     }
 }
 
-/// A merge only `[merge_lineage]` holds is said to want nothing else, which one on a project with a
-/// merge train does.
+/// #11202: a merge more than one step above is held whatever the project's merge train, so GitLab is
+/// not asked of one. Whether it wants nothing but `[merge_lineage]` is then not known, and not said.
 #[test]
-fn a_merge_more_than_a_step_above_a_train_is_not_held_by_the_key_alone() {
+fn a_merge_more_than_a_step_above_is_held_without_reading_the_train() {
     purlis_core::unsteered!();
     let gitlab = GitLab::new();
-    for (trains, alone) in [(Some(false), true), (Some(true), false), (None, false)] {
+    for trains in [Some(false), Some(true), None] {
         gitlab.over.fake.gitlab_merge_trains(trains);
+        gitlab.over.reads.lock().unwrap().clear();
         let policy = ChatPolicy::new(vec![gitlab.project()]).with_standing(Arc::new(|_| {
             let two_steps = Standing::Not(Some(NotOwned::MoreThanOneStep {
                 owner: None,
@@ -399,9 +400,10 @@ fn a_merge_more_than_a_step_above_a_train_is_not_held_by_the_key_alone() {
         let (_, merging) = policy.decide_merging(&head, &body, &gitlab.objects());
         assert!(
             matches!(&merging, Merging::Held(why @ MergeHeldBy::NotOwned { .. })
-                if why.is_the_key_alone() == alone),
+                if !why.is_the_key_alone()),
             "{trains:?}: {merging:?}"
         );
+        assert_eq!(gitlab.over.reads.lock().unwrap().len(), 0, "{trains:?}");
     }
 }
 
