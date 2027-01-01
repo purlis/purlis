@@ -195,6 +195,38 @@ impl HeldDirectory {
         .map_err(io::Error::from)
     }
 
+    /// **Gives everything in this folder whose name is not UTF-8 a name that is**
+    /// (`not-utf-8-<n>`, the first that is free), by a `renameat` within the held descriptor: a
+    /// link is renamed as itself. For a folder that is being deleted, whose entries [`Self::names`]
+    /// could not list otherwise.
+    pub fn rename_to_utf8(&self) -> io::Result<()> {
+        let mut listed = nix::dir::Dir::openat(&self.opened, ".", dir_flags(), Mode::empty())
+            .map_err(io::Error::from)?;
+        let mut odd = Vec::new();
+        for entry in listed.iter() {
+            let entry = entry.map_err(io::Error::from)?;
+            if entry.file_name().to_str().is_err() {
+                odd.push(entry.file_name().to_owned());
+            }
+        }
+        let mut next = 0u64;
+        for name in odd {
+            let free = loop {
+                let free = format!("not-utf-8-{next}");
+                next += 1;
+                match self.stat(&free) {
+                    Err(why) if why.kind() == io::ErrorKind::NotFound => break free,
+                    taken => {
+                        taken?;
+                    }
+                }
+            };
+            nix::fcntl::renameat(&self.opened, name.as_c_str(), &self.opened, free.as_str())
+                .map_err(io::Error::from)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn fd(&self) -> &File {
         &self.opened
     }

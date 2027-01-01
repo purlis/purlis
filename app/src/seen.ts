@@ -16,8 +16,20 @@
  * Until the record is read nothing is New: a row drawn with its accent bar and then without it
  * would say something new came that did not.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { dequal } from "dequal";
+import { useInFront } from "./projectShown";
+import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { commands, type InboxUpdate, type PlaneId, type Shown } from "./bindings";
+import { nowStore, type NowStore } from "./nowStore";
 import { ASK, askSeenKey, isNewIn, SEEN_AFTER_MS, updateSeenKey, type SeenRows } from "./seenRows";
 
 export {
@@ -50,16 +62,35 @@ export function useSeen(
   see: (keys: readonly string[]) => void;
   rows: SeenRows;
 } {
-  const [seen, setSeen] = useState<ReadonlySet<string>>();
-  // What was last drawn, and said seen since: what `see` leaves out as told already.
-  const latest = useRef(seen);
-  useLayoutEffect(() => {
-    latest.current = seen;
-  }, [seen]);
-  const told = useCallback((answer: { status: "ok"; data: string[] } | { status: "error" }) => {
-    // Only a list is a record: anything else leaves it unread, so nothing is drawn New.
-    if (answer.status === "ok" && Array.isArray(answer.data)) setSeen(new Set(answer.data));
-  }, []);
+  const record = useSeenRecord(plane);
+  useForgetGone(plane, record, asks);
+  return useSeenNow(record);
+}
+
+/**
+ * **A project's seen record, held outside React** (#11108): an ask that is seen, or forgotten,
+ * draws what shows it as New and not the project's view, which reads the rest of the record
+ * ({@link useSeenBesideAsks}).
+ */
+export type SeenRecord = NowStore<ReadonlySet<string> | undefined> & {
+  /** Says keys were seen: held so at once, and kept by the core. Nothing before the first read. */
+  see: (keys: readonly string[]) => void;
+  /** Takes the core's answer as the record. */
+  told: (answer: { status: "ok"; data: string[] } | { status: "error" }) => void;
+  watch: SeenRows["watch"];
+};
+
+export function useSeenRecord(plane: PlaneId): SeenRecord {
+  const [store] = useState(() => nowStore<ReadonlySet<string> | undefined>(undefined));
+  const told = useCallback<SeenRecord["told"]>(
+    (answer) => {
+      // Only a list is a record: anything else leaves it unread, so nothing is drawn New.
+      if (answer.status !== "ok" || !Array.isArray(answer.data)) return;
+      const now = new Set(answer.data);
+      store.change((was) => (was !== undefined && dequal(was, now) ? was : now));
+    },
+    [store],
+  );
 
   useEffect(() => {
     let live = true;
@@ -72,28 +103,31 @@ export function useSeen(
     };
   }, [plane, told]);
 
-  const loaded = seen !== undefined;
-  /** Says `keys` were seen: drawn so at once, and kept by the core. */
   const see = useCallback(
     (keys: readonly string[]) => {
-      const was = latest.current;
-      if (!loaded || was === undefined) return;
+      const was = store.held();
+      if (was === undefined) return;
       const fresh = keys.filter((key) => !was.has(key));
       if (fresh.length === 0) return;
-      const now = new Set(was);
-      for (const key of fresh) now.add(key);
-      latest.current = now;
-      setSeen(now);
+      store.change(() => new Set([...was, ...fresh]));
       void commands
         .seeInbox(plane, fresh, null)
         .then(told)
         .catch(() => undefined);
     },
-    // Its identity changes once the record is read, so what waited on it is told again.
-    [plane, told, loaded],
+    [plane, store, told],
   );
+  const watch = useWatch(see);
+  return useMemo(() => ({ ...store, see, told, watch }), [store, see, told, watch]);
+}
 
-  // **An ask answered, or gone, is forgotten** (decision 10): asked again, it is New.
+/** **An ask answered, or gone, is forgotten** (decision 10): asked again, it is New. */
+export function useForgetGone(
+  plane: PlaneId,
+  { subscribe, held, told }: SeenRecord,
+  asks: readonly Shown[] | undefined,
+): void {
+  const seen = useSyncExternalStore(subscribe, held);
   const standing = useMemo(() => asks?.map(askSeenKey), [asks]);
   useEffect(() => {
     if (seen === undefined || standing === undefined) return;
@@ -104,8 +138,43 @@ export function useSeen(
       .then(told)
       .catch(() => undefined);
   }, [plane, seen, standing, told]);
+}
 
-  const watch = useWatch(see);
+type SeenNow = {
+  seen: ReadonlySet<string> | undefined;
+  see: (keys: readonly string[]) => void;
+  rows: SeenRows;
+};
+
+/** The whole record as it is now, or as it was when the project it is read in went behind. */
+export function useSeenNow(record: SeenRecord): SeenNow {
+  const { subscribe, held } = useInFront(record);
+  return useSeenAs(record, useSyncExternalStore(subscribe, held));
+}
+
+/** The record as it is now but for its asks: what says nothing of them reads this, and is not
+ *  drawn again as one is seen. */
+export function useSeenBesideAsks(record: SeenRecord): SeenNow {
+  const seen = useSyncExternalStoreWithSelector(
+    record.subscribe,
+    record.held,
+    record.held,
+    besideAsks,
+    dequal,
+  );
+  return useSeenAs(record, seen);
+}
+
+const besideAsks = (seen: ReadonlySet<string> | undefined): ReadonlySet<string> | undefined =>
+  seen && new Set([...seen].filter((key) => !key.startsWith(ASK)));
+
+function useSeenAs(
+  { see: say, watch }: SeenRecord,
+  seen: ReadonlySet<string> | undefined,
+): SeenNow {
+  const loaded = seen !== undefined;
+  // Its identity changes once the record is read, so what waited on it is told again.
+  const see = useMemo(() => (loaded ? say : (keys: readonly string[]) => say(keys)), [say, loaded]);
   const rows = useMemo<SeenRows>(
     () => ({ isNew: (key) => isNewIn(seen, key), watch }),
     [seen, watch],

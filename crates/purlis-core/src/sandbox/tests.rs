@@ -11016,8 +11016,8 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
 }
 
 /// The file the chat's commands read pins sccache's config to purlis's empty file, drops every
-/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder and the
-/// socket: a command that sources it reaches no team cache and no dist scheduler.
+/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder, its size
+/// limit and the socket: a command that sources it reaches no team cache and no dist scheduler.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_variable() {
@@ -11062,6 +11062,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
                 .env("SCCACHE_REDIS_ENDPOINT", "redis://team")
                 .env("SCCACHE_DIST_SCHEDULER_URL", "https://scheduler")
                 .env("SCCACHE_CONF", "/Users/op/team.conf")
+                .env("SCCACHE_CACHE_SIZE", "900G")
                 .env("RUSTC_WRAPPER", "/Users/op/project/evil"),
         )
         .expect("ran");
@@ -11074,6 +11075,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
         assert_eq!(
             sccache_vars,
             [
+                format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB),
                 format!("SCCACHE_CONF={}", declared.conf.display()),
                 format!("SCCACHE_DIR={}", declared.dir.display()),
                 format!("SCCACHE_SERVER_UDS={}", socket.display()),
@@ -11285,6 +11287,47 @@ fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_te
     );
     // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
     const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
+}
+
+/// **#10751's first box**: each command of a chat has the size limit purlis set for its project's
+/// compile caches in its environment, and so has the chat's own server, which is what keeps to it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chats_commands_see_the_size_limit_purlis_set() {
+    use std::os::unix::fs::PermissionsExt;
+    let limit = format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB);
+    for inside in [Sourced::Inside, Sourced::Outside] {
+        let tmp = tempfile::tempdir().expect("a chat's temp folder");
+        let record = tmp.path().join("started");
+        let (_dir, sccache) = program_outside_temp("bin/sccache");
+        let mode = |mode| {
+            std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(mode))
+                .expect("its mode");
+        };
+        mode(0o755);
+        std::fs::write(
+            &sccache,
+            format!(
+                "#!/bin/sh\necho \"SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE\" >> '{}'\n",
+                record.display()
+            ),
+        )
+        .expect("the program");
+        mode(0o555);
+
+        let (_, env) = sourced_in("/bin/sh", &sccache, tmp.path(), inside);
+
+        if inside == Sourced::Inside {
+            assert!(env.lines().any(|line| line == limit), "{env}");
+            assert_eq!(
+                std::fs::read_to_string(&record).expect("the server was started"),
+                format!("{limit}\n")
+            );
+        } else {
+            // The person's own command there uses no compile cache of the chat's.
+            assert!(!record.exists(), "a server outside the sandbox");
+        }
+    }
 }
 
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.

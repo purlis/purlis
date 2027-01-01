@@ -15,7 +15,7 @@ use purlis_core::measure::sizes::Sizes;
 use purlis_core::reposmodel::Pressure;
 use purlis_core::sweep::child::Found;
 use purlis_core::sweep::clearing::OpenNow;
-use purlis_core::sweep::clearing::run::{Clears, run, standing_in};
+use purlis_core::sweep::clearing::run::{Clears, OfCaches, caches_after, run, standing_in};
 use purlis_core::sweep::removed::Clocks;
 use purlis_core::sweep::sweeper::Again;
 use purlis_core::sweep::{ClearedBecause, Folder, Limits, Mode, Scope, Swept, Trigger};
@@ -50,6 +50,8 @@ pub struct Pass {
     /// The folders the run was for because their chat ended.
     pub asked: Vec<Folder>,
     pub elsewhere: Vec<Found>,
+    /// The projects whose caches went after it, with nobody open in any.
+    pub caches_went: RefCell<Vec<PathBuf>>,
 }
 
 impl Pass {
@@ -67,6 +69,7 @@ impl Pass {
             whole: true,
             asked: Vec::new(),
             elsewhere: Vec::new(),
+            caches_went: RefCell::default(),
         }
     }
 
@@ -105,47 +108,54 @@ impl Pass {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let ran = run(
-            &Clears {
-                plane: &bench.plane,
-                folders: &read.clearable,
-                asked: &self.asked,
-                ignored: &read.ignored,
-                workspaces: &workspaces,
-                was: &|_| self.was.clone(),
-                elsewhere: &self.elsewhere,
-                whole: &|_| self.whole,
-                volume: volumes,
-                trigger: Trigger::Timer,
-                who: &|| {
-                    asked.set(asked.get() + 1);
-                    match &self.who_then {
-                        Some(then) if asked.get() > 1 => then.clone(),
-                        _ => self.who.clone(),
-                    }
-                },
-                events: &|| {
-                    if self.no_events {
-                        return Err(std::io::Error::other("it cannot be read"));
-                    }
-                    Ok(self.events.clone())
-                },
-                clocks: self.clocks,
-                mounts: &MountedAt(None),
-                records: &bench.records,
-                limits: &Limits::default(),
-                trash: &trash,
-                stuck: &|_| false,
-                sizes: &self.sizes,
-                isolation: &Isolated::default(),
-                stopped: &|| false,
-                heard: &|folder: &Folder, because, _| {
-                    did.borrow_mut().push((folder.piece.clone(), because));
-                },
-                told: &|folder: &Folder, open: &OpenNow, _| {
-                    let ids = standing_in(&bench.plane, folder, open);
-                    told.borrow_mut().push((folder.piece.clone(), ids));
-                },
+        let clears = Clears {
+            plane: &bench.plane,
+            folders: &read.clearable,
+            asked: &self.asked,
+            ignored: &read.ignored,
+            workspaces: &workspaces,
+            was: &|_| self.was.clone(),
+            elsewhere: &self.elsewhere,
+            whole: &|_| self.whole,
+            volume: volumes,
+            trigger: Trigger::Timer,
+            who: &|| {
+                asked.set(asked.get() + 1);
+                match &self.who_then {
+                    Some(then) if asked.get() > 1 => then.clone(),
+                    _ => self.who.clone(),
+                }
+            },
+            events: &|| {
+                if self.no_events {
+                    return Err(std::io::Error::other("it cannot be read"));
+                }
+                Ok(self.events.clone())
+            },
+            clocks: self.clocks,
+            mounts: &MountedAt(None),
+            records: &bench.records,
+            limits: &Limits::default(),
+            trash: &trash,
+            stuck: &|_| false,
+            sizes: &self.sizes,
+            isolation: &Isolated::default(),
+            stopped: &|| false,
+            heard: &|folder: &Folder, because, _| {
+                did.borrow_mut().push((folder.piece.clone(), because));
+            },
+            told: &|folder: &Folder, open: &OpenNow, _| {
+                let ids = standing_in(&bench.plane, folder, open);
+                told.borrow_mut().push((folder.piece.clone(), ids));
+            },
+        };
+        let ran = run(&clears, now);
+        caches_after(
+            &clears,
+            &OfCaches {
+                data: &bench.data,
+                nobody: &|_| Ok(Box::new(())),
+                heard: &|went| self.caches_went.borrow_mut().push(went.project.clone()),
             },
             now,
         );

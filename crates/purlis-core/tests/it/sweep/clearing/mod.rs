@@ -47,6 +47,7 @@ mod a_link_planted_as_target_is_refused_and_the_claim_is_unchanged;
 mod a_run_clears_what_it_read;
 mod a_running_build_keeps_target_past_the_hour;
 mod an_ended_chats_build_outputs_go_by_themselves;
+mod an_idle_projects_caches_go_after_the_build_outputs;
 mod build_outputs_are_cleared_with_no_first_yes;
 mod build_outputs_stay_inside_the_folder;
 mod build_outputs_used_in_the_last_hour_are_kept;

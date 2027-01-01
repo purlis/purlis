@@ -3719,6 +3719,22 @@ impl Hooks {
         )
     }
 
+    /// **Writes that the caches of an idle project went** while the disk stayed low (#10751): of
+    /// that project, whichever one's sweeper cleared them.
+    #[cfg(unix)]
+    pub fn record_caches_cleared(
+        &self,
+        went: &purlis_core::sweep::caches::Went,
+    ) -> Result<(), String> {
+        self.audit(
+            &went.project,
+            None,
+            purlis_core::sweep::CACHES_CLEARED_KIND,
+            went.body(),
+            ("recorded", "clearing of an idle project's caches"),
+        )
+    }
+
     /// **The folder this project's event log is read from**: the log this process holds, or,
     /// where the session host holds it, this machine's. `None` where there is none.
     pub fn event_log_dir(&self) -> Option<std::path::PathBuf> {
