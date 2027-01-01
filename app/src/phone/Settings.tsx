@@ -35,6 +35,8 @@ export type Standing =
   | { is: "away"; heard?: number }
   /** The link to it is over until the person does something: its tab says why. */
   | { is: "ended" }
+  /** A server home that answers only *locked*. */
+  | { is: "locked" }
   /** Paired, and not the one whose chats this version shows. */
   | { is: "not_shown" };
 
@@ -117,6 +119,8 @@ function standingSaid(standing: Standing, now: number): string {
         : `Out of reach · heard ${heardSaid(standing.heard, now)}`;
     case "ended":
       return "Not linked. Go back to see why.";
+    case "locked":
+      return "Locked";
     case "not_shown":
       return "Paired · its chats aren't shown";
   }
@@ -133,11 +137,13 @@ function leavingSaid(
   const name = others === 0 ? "your computer" : called;
   const reached = leaving.standing.is === "reached";
   return [
-    reached
-      ? readsOnly
-        ? `This phone forgets ${name}. It is reading only, so remove this phone there too, under Settings, Phones, Paired phones.`
-        : `This phone forgets ${name}, and ${name} removes this phone.`
-      : `This phone forgets ${name}. It isn't linked to it now, so remove this phone there too, under Settings, Phones, Paired phones.`,
+    leaving.standing.is === "locked"
+      ? `This phone forgets ${name}. It is locked, so it still lists this phone until someone removes it there, under Settings, Phones, Paired phones.`
+      : reached
+        ? readsOnly
+          ? `This phone forgets ${name}. It is reading only, so remove this phone there too, under Settings, Phones, Paired phones.`
+          : `This phone forgets ${name}, and ${name} removes this phone.`
+        : `This phone forgets ${name}. It isn't linked to it now, so remove this phone there too, under Settings, Phones, Paired phones.`,
     others === 0
       ? "To use it again, pair it again."
       : others === 1

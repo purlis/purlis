@@ -23,7 +23,8 @@ import {
 } from "../stories.testkit";
 import { LockedHome, type LockedAt, type NotUnlocked } from "./LockedHome";
 import { Phone } from "./Phone";
-import { sampleHome, sampleUnlock, SHOWN } from "./sample";
+import { INSTALL, NOW, sampleHome, sampleUnlock, withAsks } from "./sample";
+import { PhoneSettings } from "./Settings";
 
 /** What the fake home answers to an unlock: it opens, says why not, or is never heard from. */
 type Answer = { is: "unlocked" } | { is: "refused"; why: NotUnlocked } | { is: "no_answer" };
@@ -36,6 +37,7 @@ function FakeHome({
   faceID,
   answer,
   onCheck,
+  chatAsks,
 }: {
   name: string;
   /** Whether this phone's preset lets it unlock the home: given. */
@@ -45,7 +47,11 @@ function FakeHome({
   /** What the home answers once it is sent the key. */
   answer: () => Promise<Answer>;
   onCheck: () => void;
+  /** When the first chat that came back raises its ask. */
+  chatAsks: () => Promise<void>;
 }) {
+  const [checked, setChecked] = useState(false);
+  const [asked, setAsked] = useState(false);
   const [at, setAt] = useState<LockedAt | { is: "unlocked" }>({ is: "locked" });
   const unlocked = useRef<HTMLDivElement>(null);
   const isOpen = at.is === "unlocked";
@@ -53,33 +59,61 @@ function FakeHome({
   useEffect(() => {
     if (isOpen) unlocked.current?.querySelector("h1")?.focus();
   }, [isOpen]);
+  useEffect(() => {
+    if (isOpen) void chatAsks().then(() => setAsked(true));
+  }, [isOpen, chatAsks]);
   const unlock = async () => {
     setAt({ is: "asking" });
     if (!(await faceID())) return setAt({ is: "declined" });
     setAt({ is: "unlocking" });
     setAt(await answer());
   };
-  if (at.is === "unlocked")
+  if (at.is === "unlocked") {
+    // An ask raised after the unlock is a new one, so its age starts then.
+    const asks = asked ? [{ ...INSTALL, since: NOW, expires: NOW + 480 }] : [];
+    const back = withAsks(asks);
     return (
       <div ref={unlocked} style={{ blockSize: "100%" }}>
         <Phone
-          shown={{ ...SHOWN, snapshot: { ...SHOWN.snapshot, home_name: name } }}
+          shown={{
+            ...back,
+            returning: true,
+            snapshot: { ...back.snapshot, home_name: name, finished: [] },
+          }}
           home={sampleHome()}
           unlock={sampleUnlock}
           settleMs={0}
         />
       </div>
     );
+  }
   return (
     <LockedHome
       home={name}
       at={at}
       unlockName="Face ID"
+      checked={checked}
+      settings={
+        <PhoneSettings
+          computers={[{ id: "studio", name, address: "192.168.8.23", standing: { is: "locked" } }]}
+          onRemove={() => {}}
+          onAdd={() => {}}
+          look="phone"
+          onLook={() => {}}
+        />
+      }
       onUnlock={mayUnlock ? () => void unlock() : undefined}
-      onCheck={onCheck}
+      onCheck={() => {
+        onCheck();
+        setChecked(true);
+      }}
     />
   );
 }
+
+/** Lets the story say when the first chat asks. */
+let letChatAsk = () => {};
+const chatAsks = () => new Promise<void>((raise) => (letChatAsk = raise));
 
 const meta = {
   title: "phone/LockedHome",
@@ -90,6 +124,7 @@ const meta = {
     faceID: () => Promise.resolve(true),
     answer: () => Promise.resolve<Answer>({ is: "unlocked" }),
     onCheck: fn(),
+    chatAsks,
   },
   decorators: [
     (Story) => (
@@ -130,38 +165,69 @@ async function onlyChecks() {
   await expect(screen.queryByRole("button", { name: /^Unlock/ })).toBeNull();
 }
 
-/** **Locked after a restart, and this phone may unlock it**: Unlock, then Check again. Nothing the
- *  home sent before is drawn. */
+const computer = button("Your computer and settings");
+
+/** **Locked after a restart, and this phone may unlock it**: this phone's Unlock first, then Check
+ *  again, and the other ways under them. Nothing the home sent before is drawn. */
 export const MayUnlock: Story = {
   play: async ({ args, canvas, userEvent }) => {
     await expect(canvas.getByText("Studio server is locked")).toBeVisible();
     await expect(canvas.queryByRole("grid")).toBeNull();
-    await reaches(unlockOf("Studio server"), "Unlock comes first");
+    await expect(canvas.getByText(/You can also unlock it/)).toBeVisible();
+    await reaches(unlockOf("Studio server"), "Unlock comes after the computer button");
     await userEvent.tab();
     await untilFocused(checkOf("Studio server"), "then Check again");
     expectFocusInSight();
+    await expect(args.onCheck).not.toHaveBeenCalled();
+  },
+};
+
+/** **Still locked after a Check**: it says that it has just looked. */
+export const CheckedStillLocked: Story = {
+  play: async ({ args, canvas, userEvent }) => {
+    await reaches(checkOf("Studio server"), "Check again");
     await userEvent.keyboard("{Enter}");
     await expect(args.onCheck).toHaveBeenCalledOnce();
+    await expect(await canvas.findByText("Checked just now")).toBeVisible();
+    await untilFocused(checkOf("Studio server"), "the keyboard stays on Check again");
   },
 };
 
 /** **This phone cannot unlock it**: every phone's screen until phone presets are built, and later one
- *  at Read and answer, or a frozen one. It says what can, and offers only Check again. */
+ *  at Read and answer, or a frozen one. It says what can, and offers no Unlock. */
 export const CannotUnlock: Story = {
   args: { mayUnlock: false },
   play: async ({ args, canvas, userEvent }) => {
     await expect(canvas.getByText(/This phone cannot unlock it\./)).toBeVisible();
     await expect(canvas.getByText("purlis home unlock").tagName).toBe("CODE");
     await expect(canvas.queryByRole("textbox")).toBeNull();
-    await expect(canvas.getAllByRole("button")).toHaveLength(1);
-    await reaches(checkOf("Studio server"), "Check again is the one button");
+    await expect(canvas.queryByRole("button", { name: /^Unlock/ })).toBeNull();
+    await reaches(checkOf("Studio server"), "Check again");
     await userEvent.keyboard("{Enter}");
     await expect(args.onCheck).toHaveBeenCalledOnce();
   },
 };
 
+/** **The computers, while the home is locked**: the list is the phone's own. Back returns the
+ *  keyboard to the computer button. */
+export const ItsComputers: Story = {
+  play: async ({ canvas, userEvent }) => {
+    await reaches(computer, "the computer button");
+    await userEvent.keyboard("{Enter}");
+    await expect(await canvas.findByText("Locked")).toBeVisible();
+    const back = button("Back to Studio server");
+    await tabInto(back);
+    await untilFocused(back, "Back");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(computer, "back where it was opened from");
+    await userEvent.keyboard("{Enter}");
+    await expect(await canvas.findByText("Locked")).toBeVisible();
+  },
+};
+
 /** **Unlocking**: Face ID went through, and the home has not answered yet. The button keeps the
- *  keyboard and its size. */
+ *  keyboard and its size. Whoever wires this ends it with a timeout to *did not answer*, since
+ *  Check again is off until then. */
 export const Unlocking: Story = {
   args: { answer: never },
   play: async ({ canvas, userEvent }) => {
@@ -183,7 +249,7 @@ export const FaceIDDeclined: Story = {
   play: async ({ canvas, userEvent }) => {
     await unlocks(userEvent);
     await expect(
-      await canvas.findByText("Face ID didn't go through, so Studio server is still locked."),
+      await canvas.findByText("Face ID did not go through, so Studio server is still locked."),
     ).toBeVisible();
     await untilFocused(unlockOf("Studio server"), "Unlock, to try again");
     expectFocusInSight();
@@ -195,37 +261,57 @@ export const NotAllowed: Story = {
   args: { answer: () => Promise.resolve({ is: "refused", why: "not_allowed" }) },
   play: async ({ canvas, userEvent }) => {
     await unlocks(userEvent);
-    await expect(await canvas.findByText(/this phone may not unlock it\./)).toBeVisible();
+    await expect(await canvas.findByText(/This phone may not unlock it\./)).toBeVisible();
     await onlyChecks();
   },
 };
 
-/** **No answer**: the home may have unlocked, so nothing here says that it is locked. */
+/** **The home could not be confirmed**: the headline claims nothing of it, and there is no Unlock. */
+export const NotThisHome: Story = {
+  args: { answer: () => Promise.resolve({ is: "refused", why: "not_this_home" }) },
+  play: async ({ canvas, userEvent }) => {
+    await unlocks(userEvent);
+    await expect(
+      await canvas.findByText("This phone cannot tell whether this is Studio server"),
+    ).toBeVisible();
+    await expect(canvas.queryByText("Studio server is locked")).toBeNull();
+    await onlyChecks();
+  },
+};
+
+/** **No answer**: the home may have unlocked, so nothing here says that it is locked. Unlock is
+ *  there to try again. */
 export const NoAnswer: Story = {
   args: { answer: () => Promise.resolve({ is: "no_answer" }) },
   play: async ({ canvas, userEvent }) => {
     await unlocks(userEvent);
-    await expect(await canvas.findByText("Studio server didn't answer")).toBeVisible();
+    await expect(await canvas.findByText("Studio server did not answer")).toBeVisible();
     await expect(canvas.queryByText("Studio server is locked")).toBeNull();
-    await onlyChecks();
+    await untilFocused(unlockOf("Studio server"), "Unlock, to try again");
+    expectFocusInSight();
   },
 };
 
-/** **Unlocked**: the Inbox takes the screen's place, with the asks that waited. The keyboard is on
- *  its title, and Tab goes on to the first of them. */
+/** **Unlocked**: the Inbox takes the screen's place and says that the chats are coming back. No ask
+ *  from before is shown as open: each is shown as its chat raises it, with its new age. The
+ *  keyboard is on the title, and Tab goes on to the ask. **#10610 settles how this is built.** */
 export const Unlocked: Story = {
   play: async ({ canvas, userEvent }) => {
     await unlocks(userEvent);
-    const waiting = await canvas.findByRole("grid", { name: "Waiting for you" });
+    // Each tab says it, and the Inbox's is the one in sight.
+    await expect((await canvas.findAllByText("Your chats are coming back."))[0]).toBeVisible();
     await untilFocused(
       () => canvas.getByRole("heading", { level: 1, name: "Inbox" }),
       "the Inbox's title",
     );
-    await expect(within(waiting).getAllByRole("row")).toHaveLength(3);
-    await expect(canvas.queryByText("Studio server is locked")).toBeNull();
+    await expect(canvas.queryByRole("grid", { name: "Waiting for you" })).toBeNull();
+    await expect(canvas.queryByText("Nothing waits for you")).toBeNull();
+    letChatAsk();
+    const waiting = await canvas.findByRole("grid", { name: "Waiting for you" });
+    await expect(within(waiting).getAllByRole("row")).toHaveLength(1);
     const first = () => within(waiting).getAllByRole("row")[0];
     await tabInto(first);
-    await untilFocused(first, "the first ask that waited");
+    await untilFocused(first, "the ask a chat has just raised");
     expectFocusInSight();
   },
 };

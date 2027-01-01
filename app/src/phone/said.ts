@@ -66,10 +66,11 @@ export function waitSaid(ask: Ask, now: number): string {
 }
 
 /** **What the home says of itself and of the person**, a line each: it cannot be reached, Quiet
- *  is on, they are away. */
-export function standingSaid({ snapshot, reached }: Shown): string[] {
+ *  is on, they are away, its chats are coming back. */
+export function standingSaid({ snapshot, reached, returning }: Shown): string[] {
   const { now, marks } = snapshot;
   const said: string[] = [];
+  if (returning === true) said.push("Your chats are coming back.");
   if (!reached)
     said.push(
       "Your computer can't be reached. This is what it last sent, and it may have changed.",

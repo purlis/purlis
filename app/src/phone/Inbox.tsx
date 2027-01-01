@@ -314,7 +314,8 @@ export function PhoneInbox({
           onClose={() => setSnoozing(undefined)}
         />
       )}
-      {waiting.length === 0 && trouble.length === 0 && finished.length === 0 && (
+      {/* While its chats come back, that nothing waits is not yet known. */}
+      {!shown.returning && waiting.length + trouble.length + finished.length === 0 && (
         <EmptyState
           variant="panel"
           headline={snoozed.length > 0 ? "Nothing else waits for you" : "Nothing waits for you"}

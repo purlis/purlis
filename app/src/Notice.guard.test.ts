@@ -951,10 +951,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "by the one that follows, beside what to do next",
   },
   "phone/LockedHome.tsx": {
-    count: 1,
+    count: 2,
     why:
       "a locked server home on a phone (#10610), the whole of its screen: that it is locked, why " +
-      "an unlock did not open it, or that it did not answer, with the ways on under it",
+      "an unlock did not open it, or that it did not answer, with the ways on under it; and that " +
+      "a Check just answered",
   },
   "phone/UnlockStep.tsx": {
     count: 1,
