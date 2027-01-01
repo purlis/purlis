@@ -131,6 +131,7 @@ fn an_ask_answered_on_a_phone_is_the_persons_use_of_it_and_a_refused_answer_tell
         // The host checks the digest, before it hands the answer on.
         digest: String::new(),
         answer: answer.to_owned(),
+        // As the host words a phone: its scope, then its device.
         by: format!("{}:a", Scope::Phone.word()),
     };
 

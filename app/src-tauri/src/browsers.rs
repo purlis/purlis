@@ -2319,9 +2319,7 @@ pub(crate) fn opened_for_the_person(
     let listing = held.browsers().listing();
     held.browsers().opened_by_the_person(&program);
     held.browsers_listed_since(listing);
-    if std::env::var_os("CUT").is_none_or(|v| v != "open") {
-        held.person_browsed(&program);
-    }
+    held.person_browsed(&program);
     Ok(program)
 }
 
@@ -2379,9 +2377,7 @@ pub(crate) fn sent_for_the_person(
     }
     let went = browsers.go(&program, &address, &reach);
     if matches!(went, Ok(Went::Went { .. })) {
-        if std::env::var_os("CUT").is_none_or(|v| v != "go") {
-            held.person_browsed(&program);
-        }
+        held.person_browsed(&program);
     }
     let Some(session) = handed else {
         // What it held back waits on the person, and only what the ask names whole,
