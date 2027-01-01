@@ -1259,7 +1259,7 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 .w-held { position: absolute; inset: 0 auto auto 0; inline-size: 1px; visibility: hidden; pointer-events: none; }
 
 /* The project itself, first in the row of places (238). Its dot lies on the house. */
-.w-root-slot { flex: 0 1 auto; min-inline-size: 72px; display: flex; margin-inline-end: var(--d4); }
+.w-root-slot { flex: none; display: flex; margin-inline-end: var(--d4); }
 .w-window .w-root { max-inline-size: 220px; min-inline-size: 0; flex: 0 1 auto; gap: var(--d4); }
 .w-window .w-root > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
 .w-root > .w-project { flex: 0 1 auto; min-inline-size: 0; margin: 0; }

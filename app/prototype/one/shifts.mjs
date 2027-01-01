@@ -137,7 +137,8 @@ function watcher() {
 // The presses. `may`: the places this press is there to change, said once, in the press table.
 const b = (name, may) => ({ name, may, at: (p) => p.getByRole("button", { name, exact: true }).first() });
 const key = (keys, name, may) => ({ name, keys, may });
-const chosen = (name) => ({ name, at: (p) => p.getByRole("button", { name, exact: true }).or(p.getByRole("radio", { name, exact: true })).or(p.getByRole("tab", { name, exact: true })).first() });
+// A view of Asks says its number in its name: "In view , 1 ask".
+const chosen = (says) => { const name = new RegExp(`^${says}( ?, |$)`); return { name: says, at: (p) => p.getByRole("button", { name }).or(p.getByRole("radio", { name })).or(p.getByRole("tab", { name })).first() }; };
 const tab = (start) => ({ name: `tab ${start}`, at: (p) => p.getByRole("tab", { name: new RegExp(`^${start}`) }).first() });
 const PRESSES = [
   chosen("Project"), chosen("In view"), chosen("Workspace"),
