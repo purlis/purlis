@@ -5956,7 +5956,10 @@ impl Lane {
             Command::Record { .. } => Some(Lane::Record),
             // A board's moves are made in the order the window made them, and a read of it
             // follows every move sent before it.
-            // And what a window takes back follows them too (1.13).
+            // And what a window takes back follows them too (1.13). Where the project's home is still
+            // starting its chats again, that answer waits for them, a third of a minute at most
+            // (#10618), and the moves after it with it: until then the window does not know which chats
+            // there are to move.
             Command::BoardMoved { project, .. }
             | Command::TellHome { project, .. }
             | Command::HomeMasks { project, .. }

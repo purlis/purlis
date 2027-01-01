@@ -119,7 +119,7 @@ pub trait Homes: Send + Sync + 'static {
         run: Option<&str>,
         process: Option<u32>,
     ) -> Result<(), String>;
-    /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. One
+    /// Run `run` of the chat `id` was closed: it is the home's no more, and is not started again. One
     /// kept in another run stays.
     fn is_over(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String>;
     /// The start of run `run` of the chat `id`, kept as about to start, failed: one that ran before
@@ -127,10 +127,17 @@ pub trait Homes: Send + Sync + 'static {
     fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         self.is_over(path, id, run)
     }
-    /// Chat `id` `started`, or this home's start of it again failed: one that fails too often in a row
-    /// is not among those that [`Self::come_back`]. May write a file, so it blocks.
-    fn start_went(&self, path: &Path, id: &str, started: bool) -> Result<(), String> {
-        let _ = (path, id, started);
+    /// Chat `id` `started`, as its run `run`, or this home's start of it again failed: one that fails
+    /// too often in a row is not among those that [`Self::come_back`], and one that was stopped in an
+    /// earlier run is again. May write a file, so it blocks.
+    fn start_went(
+        &self,
+        path: &Path,
+        id: &str,
+        run: Option<&str>,
+        started: bool,
+    ) -> Result<(), String> {
+        let _ = (path, id, run, started);
         Ok(())
     }
     /// `left` is what the last host noted of a program it left running, which this one ends. A chat
@@ -141,8 +148,9 @@ pub trait Homes: Send + Sync + 'static {
         Ok(())
     }
     /// Run `run` of the chat `id` was stopped: by a person, a hibernation or the kill switch, and not
-    /// by its host's own end. One this home does not keep is passed over.
-    fn stopped(&self, path: &Path, id: &str, run: &str) -> Result<(), String> {
+    /// by its host's own end. It is not among those that [`Self::come_back`] until it is started again,
+    /// whoever started it.
+    fn stopped(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         let _ = (path, id, run);
         Ok(())
     }

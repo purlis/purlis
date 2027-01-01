@@ -10,7 +10,7 @@
 //! is left for the window, which knows it whole ([`Left`]): it is said, and never started as less
 //! than it was.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::homechats::HomeChat;
@@ -110,7 +110,7 @@ pub fn returns(root: &Path, record: &Record, homes: &[HomeChat], known: &Known<'
         let judged = if !known.its_record {
             Err(NOT_FROM_HERE)
         } else {
-            of_the_window(root, chat, its, known.mark)
+            of_the_window(root, chat, its, known)
         };
         take(chat.number, judged);
     }
@@ -126,7 +126,7 @@ pub fn returns(root: &Path, record: &Record, homes: &[HomeChat], known: &Known<'
         .into_iter()
         .filter(|home| home.ran() && !runs_now(Some(&home.id)))
     {
-        take(Some(home.number), of_the_home(root, home, known.mark));
+        take(Some(home.number), of_the_home(root, home, known));
     }
     returns
 }
@@ -139,6 +139,9 @@ pub struct Known<'a> {
     pub its_record: bool,
     /// The chats whose starts failed too often ([`crate::homechats::given_up`]).
     pub given_up: &'a HashSet<String>,
+    /// The chats that were stopped or closed, each with the run that ended
+    /// ([`crate::homechats::is_stopped`]).
+    pub stops: &'a BTreeMap<String, String>,
     /// The chats that run now.
     pub runs: &'a HashSet<String>,
 }
@@ -182,6 +185,7 @@ pub fn come_back(
         .unwrap_or_default();
     let homes = crate::homechats::open_at_home(root)?;
     let given_up = crate::homechats::given_up(root)?;
+    let stops = crate::homechats::stops(root)?;
     let wrote = record
         .clone_seat
         .as_ref()
@@ -224,6 +228,7 @@ pub fn come_back(
         mark,
         its_record,
         given_up: &given_up,
+        stops: &stops,
         runs,
     };
     Ok(returns(root, &record, &homes, &known))
@@ -272,7 +277,7 @@ fn of_the_window(
     root: &Path,
     chat: &Chat,
     home: Option<&HomeChat>,
-    mark: Option<&str>,
+    known: &Known<'_>,
 ) -> Result<Returning, &'static str> {
     let (Some(id), Some(number)) = (chat.identity.id.clone(), chat.number) else {
         return Err(NAMELESS);
@@ -291,14 +296,20 @@ fn of_the_window(
         });
     };
     let workspace = place(root, chat.cwd.as_deref())?;
+    let runs = [
+        chat.identity.run.as_deref(),
+        home.and_then(HomeChat::last_run),
+    ];
+    let mut sandboxed = !(chat.unsandboxed || chat.no_sandbox);
     if let Some(home) = home {
-        is_from_here(home, mark)?;
-        if home.is_stopped() {
-            return Err(STOPPED);
-        }
-        if home.sandbox.is_none() {
-            return Err(UNKNOWN_SANDBOX);
-        }
+        is_from_here(home, known.mark)?;
+    }
+    if crate::homechats::is_stopped(known.stops, &id, runs) {
+        return Err(STOPPED);
+    }
+    if let Some(home) = home {
+        // By either of the two: a doubt is never read as no sandbox.
+        sandboxed |= home.ran_sandboxed().ok_or(UNKNOWN_SANDBOX)?;
         if home.number != number || home.workspace != workspace {
             return Err(DISAGREE);
         }
@@ -313,9 +324,7 @@ fn of_the_window(
         conversation: home
             .and_then(|home| home.conversation.clone())
             .or_else(|| chat.resume.as_ref().map(ToString::to_string)),
-        // By either of the two: a doubt is never read as no sandbox.
-        sandboxed: !(chat.unsandboxed || chat.no_sandbox)
-            || home.is_some_and(|home| !home.runs_without_a_sandbox()),
+        sandboxed,
     })
 }
 
@@ -331,21 +340,15 @@ fn is_from_here(home: &HomeChat, mark: Option<&str>) -> Result<(), &'static str>
 }
 
 /// A chat only the home's own file names.
-fn of_the_home(
-    root: &Path,
-    home: &HomeChat,
-    mark: Option<&str>,
-) -> Result<Returning, &'static str> {
-    is_from_here(home, mark)?;
+fn of_the_home(root: &Path, home: &HomeChat, known: &Known<'_>) -> Result<Returning, &'static str> {
+    is_from_here(home, known.mark)?;
     if home.shell {
         return Err(SHELL);
     }
-    if home.is_stopped() {
+    if crate::homechats::is_stopped(known.stops, &home.id, [home.last_run()]) {
         return Err(STOPPED);
     }
-    if home.sandbox.is_none() {
-        return Err(UNKNOWN_SANDBOX);
-    }
+    let sandboxed = home.ran_sandboxed().ok_or(UNKNOWN_SANDBOX)?;
     let Some(profile) = home.profile.clone() else {
         return Err(NO_PROFILE);
     };
@@ -359,7 +362,7 @@ fn of_the_home(
         persona: home.persona.clone(),
         profile,
         conversation: home.conversation.clone(),
-        sandboxed: !home.runs_without_a_sandbox(),
+        sandboxed,
     })
 }
 

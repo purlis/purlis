@@ -12,8 +12,19 @@ const MARK: &str = "01K6W0RKER0000000000000MRK";
 
 /// What comes back where this machine wrote both records, and no chat runs or was given up.
 fn returns(root: &Path, record: &Record, homes: &[HomeChat]) -> Returns {
+    with_stops(root, record, homes, &BTreeMap::new())
+}
+
+/// [`returns`], where the chats of `stops` were stopped, each in the run it names.
+fn with_stops(
+    root: &Path,
+    record: &Record,
+    homes: &[HomeChat],
+    stops: &BTreeMap<String, String>,
+) -> Returns {
     let none = HashSet::new();
     let known = Known {
+        stops,
         mark: Some(MARK),
         its_record: true,
         given_up: &none,
@@ -72,7 +83,6 @@ fn home(root: &Path, number: u32) -> HomeChat {
         conversation: None,
         was: None,
         kept_by: Some(MARK.into()),
-        stopped: None,
     }
 }
 
@@ -262,15 +272,84 @@ fn a_chat_its_two_records_place_apart_or_whose_sandbox_is_unknown_is_not_started
 #[test]
 fn a_chat_that_was_stopped_is_not_started() {
     let (_dir, root) = project();
-    let stopped = HomeChat {
-        run: Some("its-run".into()),
-        stopped: Some("its-run".into()),
+    let (first, second) = ("01K6W0RKER0000000000000001", "01K6W0RKER0000000000000002");
+    let at_home = |run: &str| HomeChat {
+        run: Some(run.into()),
         ..home(&root, 1)
     };
-    let homes = std::slice::from_ref(&stopped);
-    assert_eq!(left(&root, chat(&root, 1), homes), STOPPED);
-    let said = returns(&root, &record(Vec::new()), homes);
-    assert_eq!((said.back.len(), said.left[0].why), (0, STOPPED));
+    let in_the_window = |run: &str| {
+        let mut chat = chat(&root, 1);
+        chat.identity.run = Some(run.into());
+        record(vec![chat])
+    };
+    let none = record(Vec::new());
+    let stops = BTreeMap::from([(id_of(1), second.to_owned())]);
+    let why = |record: &Record, homes: &[HomeChat]| {
+        let said = with_stops(&root, record, homes, &stops);
+        assert_eq!(back(&said), [0_u32; 0]);
+        said.left[0].why
+    };
+    assert_eq!(why(&none, &[at_home(second)]), STOPPED);
+    assert_eq!(why(&in_the_window(second), &[]), STOPPED, "a window's own");
+    // The home knew it in an earlier run: a window started it since, and it was stopped after.
+    assert_eq!(why(&in_the_window(second), &[at_home(first)]), STOPPED);
+    assert_eq!(why(&in_the_window(first), &[at_home(second)]), STOPPED);
+
+    let stops = BTreeMap::from([(id_of(1), first.to_owned())]);
+    for (record, homes) in [
+        (&none, vec![at_home(second)]),
+        (&in_the_window(second), vec![]),
+        (&in_the_window(first), vec![at_home(second)]),
+    ] {
+        let said = with_stops(&root, record, &homes, &stops);
+        assert_eq!(back(&said), [1], "it was started again since");
+    }
+}
+
+/// Its home died as it was being started again: it ran as its last run did, and as that start was to.
+#[test]
+fn a_chat_whose_start_was_under_way_comes_back_as_it_last_ran() {
+    let (_dir, root) = project();
+    let under_way = |number, now, before| HomeChat {
+        began: false,
+        sandbox: now,
+        was: Some(Box::new(HomeChat {
+            sandbox: before,
+            ..home(&root, number)
+        })),
+        ..home(&root, number)
+    };
+    let (on, off, none) = (
+        Some(Sandboxed::On),
+        Some(Sandboxed::Off),
+        Some(Sandboxed::None),
+    );
+    let without = |number| Chat {
+        unsandboxed: true,
+        ..chat(&root, number)
+    };
+    // Each of both records, and then of the home's alone.
+    for record in [record((1..=5).map(without).collect()), record(Vec::new())] {
+        let said = returns(
+            &root,
+            &record,
+            &[
+                under_way(1, off, on),
+                under_way(2, none, off),
+                under_way(3, on, none),
+                under_way(4, off, None),
+                under_way(5, None, off),
+            ],
+        );
+        let ran: Vec<_> = said
+            .back
+            .iter()
+            .map(|one| (one.number, one.sandboxed))
+            .collect();
+        assert_eq!(ran, [(1, true), (2, false), (3, true)]);
+        let left: Vec<_> = said.left.iter().map(|one| (one.number, one.why)).collect();
+        assert_eq!(left, [4, 5].map(|number| (Some(number), UNKNOWN_SANDBOX)));
+    }
 }
 
 /// Both records name it still: its window ended between two writes, and no host heard the close.
@@ -443,6 +522,7 @@ fn a_chat_is_started_only_by_what_this_machine_wrote_of_it() {
 
     let none = HashSet::new();
     let unknown = Known {
+        stops: &BTreeMap::new(),
         mark: None,
         its_record: true,
         given_up: &none,
@@ -485,7 +565,7 @@ fn a_chat_whose_starts_failed_too_often_is_left_for_a_window() {
     let (_dir, root) = project();
     for _ in 0..crate::homechats::FAILS_AT_MOST {
         for number in [1, 4] {
-            crate::homechats::start_went(&root, &id_of(number), false).unwrap();
+            crate::homechats::start_went(&root, &id_of(number), None, false).unwrap();
         }
     }
     for number in [4, 5] {
@@ -511,6 +591,7 @@ fn no_two_chats_go_on_with_one_conversation_nor_one_with_that_of_a_chat_that_run
     };
     let (none, runs) = (HashSet::new(), HashSet::from([id_of(1), id_of(6)]));
     let known = Known {
+        stops: &BTreeMap::new(),
         mark: Some(MARK),
         its_record: true,
         given_up: &none,

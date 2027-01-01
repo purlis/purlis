@@ -1035,6 +1035,7 @@ impl Hosting {
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    links_came: 0,
                     home: false,
                     channel,
                 },

@@ -44,6 +44,11 @@ const ITS_STARTS_WITHIN: Duration = Duration::from_secs(20);
 /// How often it is looked whether they are over.
 const LOOKS_EVERY: Duration = Duration::from_millis(50);
 
+/// Why a window's start of a chat waits on its home's own, which was given up.
+const GIVING_UP: &str = "this chat was being started again when the project was opened, and that start \
+                         took too long: it is being ended, and then the chat can be started. Try \
+                         again in a moment";
+
 /// Why a home's start of a chat again came to nothing where a window was told of none.
 pub(super) const A_WINDOW_HAS_IT: &str =
     "a window opened its project meanwhile, and starts it itself";
@@ -189,6 +194,7 @@ impl Hosting {
             return;
         };
         let host = Arc::downgrade(&self.inner);
+        let links_came = links_that_came(&self.state(), &at);
         runtime.spawn(async move {
             let path = at.path.clone();
             let Some(inner) = host.upgrade() else {
@@ -216,13 +222,18 @@ impl Hosting {
                     return;
                 };
                 let hosting = Hosting { inner };
+                // A window that came knows the chats better than what was read before it, also where it
+                // has gone again.
+                if !no_window_came(&hosting.state(), &at, links_came) {
+                    break;
+                }
                 if !hosting.may_bring_back(&at, &chat) {
                     continue;
                 }
                 let project = at.project.clone();
                 starting.spawn(async move {
                     let number = chat.number;
-                    if let Err(why) = hosting.start_again(project, chat).await {
+                    if let Err(why) = hosting.start_again(project, chat, links_came).await {
                         crate::say(&format!("chat {number} is not started again: {}", why.why));
                     }
                 });
@@ -231,15 +242,10 @@ impl Hosting {
         });
     }
 
-    /// Whether `chat` is this home's to start again at `at` now: no window holds the project, and
-    /// the chat does not run already.
+    /// Whether `chat`, this home's to start again at `at`, does not run already.
     fn may_bring_back(&self, at: &HeldAt, chat: &crate::ComesBack) -> bool {
         let state = self.state();
-        let alone = state
-            .projects
-            .get(at)
-            .is_some_and(|held| held.home && held.links.is_empty());
-        alone && !state.programs.contains_key(&chat.id) && !is_taken(&state, at, chat.number)
+        !state.programs.contains_key(&chat.id) && !is_taken(&state, at, chat.number)
     }
 
     /// Holds `one`, which may open, as its home, or says why it stays closed, which is kept for
@@ -277,6 +283,7 @@ impl Hosting {
         };
         let held = state.projects.entry(at.clone()).or_insert_with(|| Held {
             links: HashMap::new(),
+            links_came: 0,
             home: false,
             channel: None,
         });
@@ -635,27 +642,100 @@ impl Hosting {
         &self,
         at: &HeldAt,
         id: &str,
-        run: Option<&str>,
+        run: Option<String>,
         stopped: Option<Stopped>,
+        runtime: Option<tokio::runtime::Handle>,
     ) {
         let by_an_act = matches!(
             stopped,
             Some(Stopped::Hibernated | Stopped::Operator | Stopped::Untold | Stopped::Killed)
         );
-        if let (true, Some(homes), Some(run)) = (by_an_act, self.inner.homes.get(), run)
-            && let Err(why) = homes.stopped(&at.path, id, run)
-        {
-            crate::say(&format!(
-                "chat {id} was stopped, and that is not kept: {why}"
-            ));
+        if by_an_act {
+            let over = ClosedRun {
+                at: at.clone(),
+                chat: id.to_owned(),
+                run,
+            };
+            self.keeps_its_end(over, NotToRun::Stopped, runtime);
         }
     }
 
+    /// [`Self::keeps_that_it_was_stopped`], of what the last host `left` running as every agent was
+    /// stopped: that host did not live to finish the stop. It blocks.
+    pub(super) fn keeps_the_stop_of_what_was_left(&self, left: &crate::Started) {
+        let over = ClosedRun {
+            at: HeldAt {
+                project: left.project.clone(),
+                path: left.project_path.clone(),
+            },
+            chat: left.program.clone(),
+            run: left.run.clone(),
+        };
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        self.keeps_its_end(over, NotToRun::Stopped, runtime);
+    }
+
+    /// Keeps that the run `over` names is not to be started again. Where that cannot be written it is
+    /// said, and written again on `runtime` until it is, or another run of that chat runs here. It
+    /// blocks.
+    fn keeps_its_end(
+        &self,
+        over: ClosedRun,
+        how: NotToRun,
+        runtime: Option<tokio::runtime::Handle>,
+    ) {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return;
+        };
+        let Err(why) = how.is_kept(homes.as_ref(), &over) else {
+            return;
+        };
+        crate::say(&format!(
+            "chat {} {}, and that is not kept, so it may be started again with no window: {why}",
+            over.chat,
+            how.said()
+        ));
+        let Some(runtime) = runtime else {
+            return;
+        };
+        let (host, over) = (Arc::downgrade(&self.inner), Arc::new(over));
+        runtime.spawn(async move {
+            let (mut after, longest) = WRITES_AGAIN_AFTER;
+            loop {
+                tokio::time::sleep(after).await;
+                // It ends with its host.
+                let Some(inner) = host.upgrade() else {
+                    return;
+                };
+                let runs_again = Hosting { inner }
+                    .state()
+                    .programs
+                    .get(&over.chat)
+                    .is_some_and(|hosted| hosted.run != over.run);
+                if runs_again {
+                    return;
+                }
+                let (homes, its) = (Arc::clone(&homes), Arc::clone(&over));
+                let kept = tokio::task::spawn_blocking(move || how.is_kept(homes.as_ref(), &its));
+                if matches!(kept.await, Ok(Ok(()))) {
+                    return;
+                }
+                after = (after * 2).min(longest);
+            }
+        });
+    }
+
     /// Keeps that the chat `id` at `at` `started`, or that this home's start of it again failed.
-    pub(super) async fn its_start_went(&self, at: &HeldAt, id: &str, started: bool) {
-        let (path, its) = (at.path.clone(), id.to_owned());
+    pub(super) async fn its_start_went(
+        &self,
+        at: &HeldAt,
+        id: &str,
+        run: Option<&str>,
+        started: bool,
+    ) {
+        let (path, its, run) = (at.path.clone(), id.to_owned(), run.map(str::to_owned));
         let kept = self
-            .of_its_numbers(move |homes| homes.start_went(&path, &its, started))
+            .of_its_numbers(move |homes| homes.start_went(&path, &its, run.as_deref(), started))
             .await;
         if let Err(why) = kept {
             crate::say(&format!(
@@ -697,14 +777,10 @@ impl Hosting {
     /// **What a close found is over**: its project's home keeps that run no more, also where this
     /// host is the home there no longer.
     pub(super) async fn keeps_it_no_more(&self, closed: ClosedRun) {
-        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
-            return;
-        };
+        let hosting = self.clone();
+        let runtime = tokio::runtime::Handle::current();
         let _ = tokio::task::spawn_blocking(move || {
-            let ClosedRun { at, chat, run } = closed;
-            if let Err(why) = homes.is_over(&at.path, &chat, run.as_deref()) {
-                crate::say(&format!("chat {chat} is over, and is still kept: {why}"));
-            }
+            hosting.keeps_its_end(closed, NotToRun::Closed, Some(runtime));
         })
         .await;
     }
@@ -775,6 +851,20 @@ impl Hosting {
     }
 }
 
+/// How many links ever came to hold the project at `at` here.
+fn links_that_came(state: &State, at: &HeldAt) -> u64 {
+    state.projects.get(at).map_or(0, |held| held.links_came)
+}
+
+/// Whether this host is the home of the project at `at` with no window there, and none came since
+/// `links_came` had.
+fn no_window_came(state: &State, at: &HeldAt, links_came: u64) -> bool {
+    state
+        .projects
+        .get(at)
+        .is_some_and(|held| held.home && held.links.is_empty() && held.links_came == links_came)
+}
+
 /// Whether a program is in the project at `at`, or a chat is being started in it.
 fn is_in_use(state: &State, at: &HeldAt) -> bool {
     state.programs.values().any(|hosted| hosted.at == *at)
@@ -802,6 +892,30 @@ pub(super) struct ClosedRun {
     pub(super) at: HeldAt,
     pub(super) chat: String,
     pub(super) run: Option<String>,
+}
+
+/// How a run ended that is not to be started again.
+#[derive(Clone, Copy)]
+enum NotToRun {
+    Stopped,
+    Closed,
+}
+
+impl NotToRun {
+    fn said(self) -> &'static str {
+        match self {
+            NotToRun::Stopped => "was stopped",
+            NotToRun::Closed => "was closed",
+        }
+    }
+
+    fn is_kept(self, homes: &dyn crate::Homes, over: &ClosedRun) -> Result<(), String> {
+        let (path, run) = (&over.at.path, over.run.as_deref());
+        match self {
+            NotToRun::Stopped => homes.stopped(path, &over.chat, run),
+            NotToRun::Closed => homes.is_over(path, &over.chat, run),
+        }
+    }
 }
 
 /// A chat being started, under the number it was given.
@@ -839,6 +953,8 @@ impl Starting {
 #[derive(Clone, Copy)]
 pub(super) struct AsItRan {
     pub(super) sandboxed: bool,
+    /// How many links had come to its project as its home read which chats to start.
+    pub(super) links_came: u64,
 }
 
 impl AsItRan {
@@ -854,32 +970,33 @@ impl AsItRan {
 }
 
 /// Refuses `start` where it is a second one of a chat being started at `at`, or where either it or
-/// the other `comes_back` and both go on with one conversation; and one that `comes_back` where a
-/// window holds the project.
+/// the other comes back and both go on with one conversation; and one that its home starts again,
+/// `as_it_ran`, where a window holds the project, or held it since.
 pub(super) fn is_nobodys_twice(
     state: &State,
     at: &HeldAt,
     start: &StartProgram,
-    comes_back: bool,
+    as_it_ran: Option<AsItRan>,
 ) -> Result<(), Refusal> {
-    if comes_back
-        && state
-            .projects
-            .get(at)
-            .is_none_or(|held| !held.links.is_empty())
-    {
+    let comes_back = as_it_ran.is_some();
+    if as_it_ran.is_some_and(|ran| !no_window_came(state, at, ran.links_came)) {
         return Err(not_started(A_WINDOW_HAS_IT.into()));
     }
     let same = |mine: &Option<String>, its: Option<&String>| its.is_some() && mine.as_ref() == its;
-    let twice = state.numbers_starting.iter().any(|((its, _), one)| {
+    let twice = state.numbers_starting.iter().find(|((its, _), one)| {
         same(&start.program, Some(&one.program))
             || (its == at
                 && (comes_back || one.comes_back)
                 && same(&start.resume, one.talk.as_ref()))
     });
-    if twice {
+    if let Some((_, one)) = twice {
         return Err(not_started(
-            "this chat, or another in its conversation, is being started already".into(),
+            if one.given_up {
+                GIVING_UP
+            } else {
+                "this chat, or another in its conversation, is being started already"
+            }
+            .into(),
         ));
     }
     let goes_on = |hosted: &super::Hosted| {

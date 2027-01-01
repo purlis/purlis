@@ -255,6 +255,31 @@ fn a_chat_comes_back_only_on_the_machine_whose_home_started_it() {
     assert_eq!(back(&here), []);
 }
 
+/// In a project this machine is not the home of, a window's stops and closes are its own to keep.
+#[test]
+fn a_stop_is_kept_where_this_machine_is_the_home() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (one, other) = (
+        a_project(&dir.path().join("project")),
+        a_project(&dir.path().join("other")),
+    );
+    let config = dir.path().join("config");
+    approve(&config, &one);
+    keep(&config, &one).unwrap();
+    let homes = homes(&config, Ok(false));
+    let (id, closed) = ("01K6W0RKER000000000000000A", "01K6W0RKER000000000000000B");
+    for project in [&one, &other] {
+        homes.stopped(&project.path, id, Some("its-run")).unwrap();
+        homes
+            .is_over(&project.path, closed, Some("its-run"))
+            .unwrap();
+    }
+    let stops = crate::homechats::stops(&one.path).unwrap();
+    assert_eq!(stops.into_keys().collect::<Vec<_>>(), [id, closed]);
+    assert!(!crate::homechats::path(&other.path).exists());
+}
+
 /// Whether the project is a copy, whose chats are another's, is told by that store.
 #[test]
 fn no_chat_comes_back_where_this_machines_store_cannot_be_read() {

@@ -1373,6 +1373,8 @@ fn saved_at(state: &State, project: &str, link: u64) -> Result<Option<HeldAt>, R
 struct Held {
     /// How many holds each link has on it, by the link.
     links: HashMap<u64, usize>,
+    /// How many links ever came to hold it here.
+    links_came: u64,
     /// Whether this host is its home (#10618), which holds it with no link.
     home: bool,
     /// Its hook channel, where the host hears hooks and it could be opened.
@@ -1883,7 +1885,6 @@ impl Hosting {
     /// Whether every agent is stopped, by this host's own switch or by a stop written elsewhere
     /// (`purlis stop --all`), which it may not have looked at yet: one written while no host ran
     /// is in no switch of its own.
-    #[cfg(target_os = "linux")]
     fn is_stopped_anywhere(&self) -> bool {
         self.inner.switch.is_stopped()
             || self
@@ -3237,6 +3238,7 @@ impl Hosting {
                 at.clone(),
                 Held {
                     links: HashMap::new(),
+                    links_came: 0,
                     home: false,
                     channel,
                 },
@@ -3249,6 +3251,9 @@ impl Hosting {
         // Before the link is among those a line is handed to.
         if let Some(channel) = channel.as_ref().filter(|_| !held.links.contains_key(&link)) {
             channel.link_takes(link);
+        }
+        if !held.links.contains_key(&link) {
+            held.links_came += 1;
         }
         *held.links.entry(link).or_default() += 1;
         state.unheld_since.remove(&at);
@@ -3472,6 +3477,7 @@ impl Hosting {
         &self,
         project: String,
         chat: crate::ComesBack,
+        links_came: u64,
     ) -> Result<Answer, Refusal> {
         let named = NamedChat {
             project,
@@ -3489,6 +3495,7 @@ impl Hosting {
         };
         let as_it_ran = at_home::AsItRan {
             sandboxed: chat.sandboxed,
+            links_came,
         };
         self.start_of(start, None, Some(as_it_ran)).await
     }
@@ -3581,7 +3588,7 @@ impl Hosting {
                 Some(id) => id.clone(),
                 None => ulid::Ulid::generate().to_string(),
             };
-            at_home::is_nobodys_twice(&state, &at, &start, comes_back)?;
+            at_home::is_nobodys_twice(&state, &at, &start, as_it_ran)?;
             let in_use = |number: u32, state: &State| at_home::is_taken(state, &at, number);
             // One number is one start's until its chat is listed or has failed (#10618).
             if let Some(named) = start.number
@@ -3838,7 +3845,8 @@ impl Hosting {
                 self.end_confinements_of(&program);
                 at_home::did_not_start(starting_as.as_ref()).await;
                 if comes_back {
-                    self.its_start_went(&at, &program, false).await;
+                    self.its_start_went(&at, &program, start.run.as_deref(), false)
+                        .await;
                 }
                 return Err(not_started(why));
             }
@@ -3964,7 +3972,8 @@ impl Hosting {
                 self.end_confinements_of(&program);
                 at_home::did_not_start(starting_as.as_ref()).await;
                 if comes_back {
-                    self.its_start_went(&at, &program, false).await;
+                    self.its_start_went(&at, &program, start.run.as_deref(), false)
+                        .await;
                 }
                 return Err(not_started(why));
             }
@@ -4121,7 +4130,8 @@ impl Hosting {
         }
         // Whoever started it: its home may bring it back again from here on.
         if home.is_some() {
-            self.its_start_went(&at, &program, true).await;
+            self.its_start_went(&at, &program, start.run.as_deref(), true)
+                .await;
         }
         if windowless {
             self.end_what_ends_with_its_window().await;
@@ -4158,6 +4168,8 @@ impl Hosting {
     /// the one before it (#10269).
     fn settle_its_end(&self, running: &Arc<dyn Running>, ending: Ending) {
         let hosting = self.clone();
+        // Its end is heard on a thread of no runtime.
+        let runtime = tokio::runtime::Handle::try_current().ok();
         let Ending {
             program: ended,
             run,
@@ -4215,7 +4227,7 @@ impl Hosting {
                     stopped,
                     watched,
                 });
-                hosting.keeps_that_it_was_stopped(&at, &ended, run.as_deref(), stopped);
+                hosting.keeps_that_it_was_stopped(&at, &ended, run.clone(), stopped, runtime);
             }
             // A Probe is no chat, so its end is not the last chat's.
             if !a_probe {
@@ -7443,8 +7455,9 @@ impl Hosting {
         let mut ended = Vec::new();
         // Nothing runs while every agent is stopped: a stop its host did not live to finish is
         // finished here.
+        let all_stopped = self.is_stopped_anywhere();
         #[cfg(target_os = "linux")]
-        let takes_back = self.keeps_programs() && !self.is_stopped_anywhere();
+        let takes_back = self.keeps_programs() && !all_stopped;
         #[cfg(target_os = "linux")]
         let mut ready = if takes_back {
             self.ready_to_take_back(&left)
@@ -7471,6 +7484,9 @@ impl Hosting {
             // Before it is settled, so it is settled once; each after it stays noted until it is
             // come to, for the next host where this one is killed first.
             self.keeps_what_it_ran_as(program);
+            if all_stopped {
+                self.keeps_the_stop_of_what_was_left(program);
+            }
             host_record.ended(&program.program);
             self.inner.run.end_what_was_left(program);
             self.record().left_by_its_last_host(program);

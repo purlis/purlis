@@ -155,6 +155,7 @@ mod tests {
                 at.clone(),
                 Held {
                     links: HashMap::from([(1, 1)]),
+                    links_came: 1,
                     home: false,
                     channel: None,
                 },
