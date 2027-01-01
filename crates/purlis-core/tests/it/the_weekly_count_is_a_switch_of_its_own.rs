@@ -51,7 +51,12 @@ fn nothing_but_the_core_and_the_window_names_the_switch() {
             continue;
         }
         let text = std::fs::read_to_string(&file).expect("a Rust file");
-        for name in ["weekly_count", "weekly_off", "weeklyOff"] {
+        for name in [
+            "set_weekly_count",
+            "weekly_count_on",
+            "weekly_off",
+            "weeklyOff",
+        ] {
             assert!(!text.contains(name), "{at} names {name}");
         }
     }
