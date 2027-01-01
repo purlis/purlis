@@ -3444,7 +3444,9 @@ impl Hosting {
         // begins from here on finds this one listed.
         if let Err(why) = may_start(channel, asker).await {
             if let Answer::ProgramStarted { program, .. } = &started {
-                self.close(program)?;
+                let closed = self.close(program)?;
+                // Nor does this home start it again as it next starts.
+                self.keeps_it_no_more(closed).await;
             }
             return Err(why);
         }

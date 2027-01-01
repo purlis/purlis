@@ -1175,8 +1175,11 @@ async fn a_home_starts_no_chat_for_one_that_is_being_stopped() {
     assert_eq!(home.runs.ran().len(), 1, "it had begun");
     let device = home.linked().await;
     assert!(device.list().await.unwrap().is_empty(), "and it is closed");
+    let kept = || home.keeps.0.lock().unwrap().chats.len();
+    assert_eq!(kept(), 0, "nor does it come back as the home starts again");
 
     starts(MAY_START).await.expect("a chat nobody stops may");
+    assert_eq!(kept(), 1);
 }
 
 fn a_named_chat() -> NamedChat {
