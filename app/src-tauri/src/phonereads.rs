@@ -2760,7 +2760,7 @@ mod tests {
         let cases = [
             ("as it was", None, false),
             ("emptied", Some(""), true),
-            ("another version's", Some(r#"{"v":2}"#), true),
+            ("another version's", Some(r#"{"v":3}"#), true),
             ("full", Some(full.as_str()), true),
             ("no folder", None, true),
         ];
