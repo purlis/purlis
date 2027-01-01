@@ -117,6 +117,15 @@ impl Clears for Disk {
     fn holders(&self, _: &Path) -> Option<Vec<Holder>> {
         self.0.holders.lock().unwrap().clone()
     }
+
+    fn disk_held(&self, _: &Path, measure: bool) -> session::DiskHeld {
+        let free = *self.0.free.lock().unwrap();
+        session::DiskHeld {
+            free,
+            size: free.map(|_| 387 * GB),
+            holders: self.0.holders.lock().unwrap().clone().filter(|_| measure),
+        }
+    }
 }
 
 fn holding(kind: HolderKind, gb: u64) -> Holder {
@@ -547,4 +556,49 @@ fn before_it() -> Version {
 async fn the_link_that_asked_hears_that_room_is_made_where_it_knows_the_word() {
     assert_eq!(told_to(session::VERSION).await, [true, false]);
     assert!(told_to(before_it()).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_window_that_asks_is_told_how_full_the_runners_disk_is_and_what_holds_it() {
+    let disk = Disk::of(Some(21 * GB), &[]);
+    let holders = vec![
+        holding(HolderKind::BranchFolders, 200),
+        holding(HolderKind::BuildOutputs, 168),
+    ];
+    *disk.0.holders.lock().unwrap() = Some(holders.clone());
+    let runner = on(&disk, PATIENCE);
+    let (client, _streams) = desktop(&runner).await;
+    let said = client.disk_held(true).await.unwrap();
+    assert_eq!((said.free, said.size), (Some(21 * GB), Some(387 * GB)));
+    assert_eq!(said.holders, Some(holders));
+    assert_eq!(client.disk_held(false).await.unwrap().holders, None);
+    assert!(disk.runs().is_empty(), "nothing is cleared for the asking");
+}
+
+#[tokio::test]
+async fn a_host_that_clears_nothing_knows_neither_and_says_so() {
+    let runner = a_runner();
+    let (client, _streams) = desktop(&runner).await;
+    let said = client.disk_held(true).await.unwrap();
+    assert_eq!(said, session::DiskHeld::default());
+}
+
+#[tokio::test]
+async fn a_refusal_names_no_build_outputs_beside_the_branch_folders_they_are_in() {
+    let disk = Disk::of(Some(GB), &[]);
+    *disk.0.holders.lock().unwrap() = Some(vec![
+        holding(HolderKind::BranchFolders, 200),
+        holding(HolderKind::BuildOutputs, 168),
+        holding(HolderKind::Caches, 12),
+    ]);
+    let runner = on(&disk, PATIENCE);
+    let (client, _streams) = desktop(&runner).await;
+    let refusal = sends(&client, 4).await;
+    assert_eq!(
+        refusal.data.unwrap().holders,
+        [
+            holding(HolderKind::BranchFolders, 200),
+            holding(HolderKind::Caches, 12)
+        ]
+    );
 }
