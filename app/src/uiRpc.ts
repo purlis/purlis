@@ -2197,6 +2197,8 @@ export const commands = {
 	/**  Which channel this machine takes charter from: `stable` or `dev`. */
 	updateChannel: () => __TAURI_INVOKE<string>("update_channel"),
 	setUpdateChannel: __WINDOW_ONLY_RESULT,
+	weeklyCount: __WINDOW_ONLY_RESULT,
+	setWeeklyCount: __WINDOW_ONLY_RESULT,
 	browserLimits: __WINDOW_ONLY_RESULT,
 	setBrowserLimit: __WINDOW_ONLY_RESULT,
 	engineSandbox: __WINDOW_ONLY_RESULT,
@@ -2279,6 +2281,8 @@ export const commands = {
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolContext: __WINDOW_ONLY_RESULT,
+	signInProgram: __WINDOW_ONLY_RESULT,
+	signInProgramConfirm: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
@@ -2979,6 +2983,7 @@ export const commands = {
 	drawNativeWindow: __WINDOW_ONLY_RESULT,
 	vaultSecretReveal: __WINDOW_ONLY_RESULT,
 	vaultSecretCopy: __WINDOW_ONLY_RESULT,
+	signInProgramValue: __WINDOW_ONLY_RESULT,
 	vaultSetupAccounts: __WINDOW_ONLY_RESULT,
 	vaultSetupBegin: __WINDOW_ONLY_RESULT,
 	vaultSetupTest: __WINDOW_ONLY_RESULT,
@@ -13841,6 +13846,11 @@ export type PoolSetupContexts = {
 	 *  isn't sent: it is shown only once the key pasted from the admin matched it.
 	 */
 	key_changed: boolean,
+	/**
+	 *  The program the chosen context signs in with, where the person hasn't said yes to it:
+	 *  nothing is asked of the cluster until they do.
+	 */
+	signs_in: SignInProgram | null,
 };
 
 /**
@@ -18226,6 +18236,84 @@ export type SignInNeeded = {
 	ended: boolean,
 };
 
+/**
+ *  **The program a context signs in with, as the person is asked about it**: nothing runs on the
+ *  context until they say yes. Values that may be a credential aren't in it.
+ */
+export type SignInProgram = {
+	/**  Names exactly this question, for the yes to it. */
+	id: string,
+	context: string,
+	/**  The kubeconfig file it is in. */
+	kubeconfig: string,
+	/**  The program's whole path. */
+	program: string,
+	arguments: SignInProgramText[],
+	variables: SignInProgramVariable[],
+	server: SignInProgramText | null,
+	proxy: SignInProgramText | null,
+	/**  Whether the server is reached without encryption. */
+	unencrypted: boolean,
+	/**  The file the server's certificate is checked against. */
+	certificate_file: string | null,
+	/**  The SHA-256 of that certificate, in hex. */
+	certificate: string | null,
+	/**  The name the server's certificate is checked for, where it isn't the server's own. */
+	certificate_name: string | null,
+	/**  Whether the server's certificate isn't checked. */
+	unchecked: boolean,
+	/**  Whom the cluster is asked to take the person for, each as the kubeconfig names it. */
+	acts_as: string[],
+	/**  Whether the program may ask the person itself, as the kubeconfig says it. */
+	interactive_mode: string | null,
+	/**
+	 *  What the program is handed about its cluster beyond how it is reached. Null where it is
+	 *  handed nothing of its cluster.
+	 */
+	cluster_details: SignInProgramVariable[] | null,
+	/**
+	 *  What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+	 *  `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+	 *  `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+	 *  was none.
+	 */
+	changed: string[],
+};
+
+/**  What [`sign_in_program`] answers. */
+export type SignInProgramAsked = {
+	/**  None where there is nothing to ask. */
+	asks: SignInProgram | null,
+};
+
+/**  Where in a sign-in program's question a value is. */
+export type SignInProgramPlace = 
+/**  Among its arguments. */
+"argument" | 
+/**  Among its variables. */
+"variable" | 
+/**  Among the cluster details it is handed. */
+"detail";
+
+/**  Text of a sign-in program, and what of it isn't sent. */
+export type SignInProgramText = {
+	text: string,
+	/**  Whether a value follows that only [`sign_in_program_value`] answers. */
+	hidden: boolean,
+	/**  Whether that value holds more than one word. */
+	several: boolean,
+	/**  Whether a user name or password inside an address is left out of the text. */
+	left_out: boolean,
+	/**  Whether the text is only the start of it, which [`sign_in_program_value`] answers whole. */
+	cut: boolean,
+};
+
+/**  A variable a sign-in program is handed. */
+export type SignInProgramVariable = {
+	name: string,
+	value: SignInProgramText,
+};
+
 /**  A forge account setup adds the key to. */
 export type SigningAccount = {
 	/**  `github` or `gitlab`. */
@@ -21350,6 +21438,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
@@ -21789,6 +21882,17 @@ export type Way =
 "report" | 
 /**  Its end, at once. */
 "now";
+
+/**  The weekly count as Settings shows it (#10709). */
+export type WeeklyCount = {
+	/**  What the person chose: on until they turn it off. */
+	on: boolean,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+	 *  says.
+	 */
+	do_not_track: boolean,
+};
 
 /**
  *  **Where the person's address took their browser** (#2176): the page is at `address` now, or

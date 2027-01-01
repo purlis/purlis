@@ -139,6 +139,7 @@ fn a_brokered_prune_writes_only_what_the_app_read() {
             .bytes_freed
             .filter(|_| purlis_core::sweep::removes_through_the_trash()),
         restored: None,
+        set_aside: None,
     };
     assert_eq!(lines[0], want);
     assert!(!lines[0].last_commit.subject.is_empty(), "{:?}", lines[0]);

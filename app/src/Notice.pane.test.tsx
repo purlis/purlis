@@ -1721,7 +1721,7 @@ describe("a look-alike grant drawn in the place of one that stood (#3167, D-3167
           <div ref={at}>
             <Block key={target} target={target} allowed={allowed} />
           </div>
-          {said !== undefined && <p>{said}</p>}
+          {said !== undefined && <p>{said.words}</p>}
         </NoticeWayGuard>
       );
     }
@@ -1989,13 +1989,16 @@ describe("a pane's band read only once its boxes are drawn (#3302)", () => {
 
   it("holds a press made before the band was ever read", async () => {
     laidOut();
+    // No press is landing: the clock here starts again, so the last test's would be still to come.
+    window.dispatchEvent(new FocusEvent("blur"));
     const allowed: string[] = [];
     const seen: boolean[] = [];
     function Peek() {
       const allows = useContext(NoticeWayGuard);
       useLayoutEffect(() => {
         const way = document.querySelector('[data-variant="grants"]');
-        if (way !== null) seen.push(allows(way));
+        // Once: what a held press says draws it again.
+        if (way !== null && seen.length === 0) seen.push(allows(way));
       }, [allows]);
       return null;
     }

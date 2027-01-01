@@ -14382,6 +14382,9 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 #[cfg(unix)]
 mod wake_rights;
 
+/// A push and an enqueue at one head, as their project closes or opens again (#11229).
+mod moving_heads;
+
 /// What becomes of a waiting task as the chats above it end, and who is told (#10649).
 #[cfg(unix)]
 mod wait_ends;

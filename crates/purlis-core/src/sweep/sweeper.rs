@@ -23,6 +23,8 @@
 //!   disk is low the folders on it are read again for it ([`Pressing`]): at once as it comes to a
 //!   level that clears, then every [`Limits::timer`]. Nothing goes until this computer's clock has
 //!   been steady for a while ([`super::clocks`]).
+//! - **What purlis keeps of its removals expires after a run** (R1.2, [`Steps::expire`]), once a
+//!   day at most, by the same clocks.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -671,6 +673,18 @@ pub trait Steps: Send + Sync {
         let _ = (pending, swept, clocks_agree, stopped);
         Vec::new()
     }
+    /// **The expiry of what purlis keeps of its removals** (R1.2, #8161, design §3.6), after each
+    /// run: at most once a day, and only where `expiring` and `steady` say an age can be told.
+    /// None by default.
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        let _ = (expiring, steady, stopped);
+    }
     /// **What the run that answered `swept` found of each folder's build outputs** (#10750), as they
     /// are now: what the list for Clear build outputs is made from. Cut short once `stopped`
     /// answers true. Nothing by default.
@@ -837,6 +851,36 @@ impl Steps for Real {
             return self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
         }
         Vec::new()
+    }
+
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        // As recovery: nothing is read or written in a state a move has yet to carry (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        let limits = Limits::default();
+        let Some(at) = expiring.ran(&self.state, steady, &*self.time, &limits) else {
+            return;
+        };
+        let expired = super::expiry::run(
+            &super::expiry::Expires {
+                plane: &self.plane,
+                records: &self.records(),
+                limits: &limits,
+                isolation: &self.isolation,
+                stopped: &stopped,
+            },
+            at,
+        );
+        if expired != super::expiry::Expired::default() {
+            tracing::info!(?expired, "purlis: what it keeps of its removals expired");
+        }
     }
 
     #[cfg(unix)]
@@ -2336,6 +2380,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     // The clearing of build outputs (D4.2, #8207): when an age can be told, and which disks are
     // low.
     let mut steady = Steady::begun(time, &built.limits);
+    #[cfg(unix)]
+    let mut expiring = super::Expiring::default();
     let mut pressing = Pressing::default();
     let mut leaving = Leaving::default();
     let measure = built.measure.as_deref();
@@ -2439,6 +2485,13 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                     (act.tell)(outcome);
                 }
             }
+            // The person's act is a run too (D25.2).
+            #[cfg(unix)]
+            if let Some(steps) = &steps
+                && held.standing() == Standing::Sweeps
+            {
+                counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
+            }
             if let Some(data) = &built.data {
                 keep(shared, data, &built.plane, &mut kept);
             }
@@ -2541,6 +2594,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 clocks_agree = steady.agree(time, &built.limits);
                 lock(&shared.seen).ages_from = Some(steady.at());
                 let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
+                #[cfg(unix)]
+                steps.expire(&mut expiring, &mut steady, &stopped);
                 // After the clearing: what it took is no longer there to go.
                 let outputs = steps.outputs(&swept, &stopped);
                 (swept, again, outputs)

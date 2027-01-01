@@ -8,6 +8,7 @@ import { sandboxCommandReturned } from "./sandboxAsked";
 import { RestartEndsLine } from "./RestartEnds";
 import { asksOf, inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
+import { pressBegan } from "./pressBegan";
 import { listed, type Member, type TaskBlockGroup } from "./taskAsks";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { TextField } from "./ui/field/Field";
@@ -22,9 +23,6 @@ export { SETTLE_MS };
  * (the state it is kept in changes with it), so that render and every press on it know it.
  */
 const drawnAt = () => performance.now();
-
-/** The time a press lands at, read in the handler that answers it. */
-const pressedAt = () => performance.now();
 
 /** What the window sends back for each task: the block it showed for it, exactly. */
 function seenOf(members: readonly Member[]): SeenBlock[] {
@@ -126,7 +124,7 @@ export function TaskBlocksNotice({
   const joined = drawn.joined;
   /** Whether a press now is too soon after what it is on was drawn. */
   const tooSoon = () => {
-    if (pressedAt() - drawn.at < SETTLE_MS) {
+    if (pressBegan() - drawn.at < SETTLE_MS) {
       setSaid(
         "This question was drawn or changed just now, so nothing was answered. Read the tasks " +
           "it lists and answer again.",

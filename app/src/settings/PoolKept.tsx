@@ -24,18 +24,23 @@ import type {
   PoolConnection as Connection,
   PoolMet,
   PoolRow,
+  SignInProgram as Asked,
 } from "../bindings";
 import { Notice } from "../Notice";
+import { SignInProgram } from "../poolsetup/SignInProgram";
 import { SecretField } from "../SecretField";
 import {
+  askedSignIn,
   forgetPoolContext,
   meetPoolMachine,
   readPoolConnection,
   setClusterPoolContext,
   setPoolLinkFrames,
   setPoolPrice,
+  signInOf,
   trustPoolMachine,
   useKept,
+  type SignInOf,
 } from "../pools";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { Fact, Facts } from "../ui/card/Facts";
@@ -227,6 +232,9 @@ export function PoolBrowsers({
  * **How a cluster pool signs in to its cluster** (#10265): the kubeconfig it took its copy from may
  * have changed since, or its context been renamed. Saved only where it reaches the same cluster
  * under the same operator key. Its Pool, namespace and key name its runner, so they are not fields.
+ *
+ * **The program its context signs in with is asked about here** ({@link SignInProgram}): the pool's
+ * own as this opens, and another context's before it is checked.
  */
 export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
   const [file, setFile] = useKept(pool.name, "cluster.kubeconfig", "");
@@ -234,26 +242,82 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
   const [saving, setSaving] = useKept(pool.name, "cluster.saving", false);
   const [why, setWhy] = useKept<string | undefined>(pool.name, "cluster.why", undefined);
   const [kept, setKept] = useKept(pool.name, "cluster.saved", false);
+  const [asked, setAsked] = useState<{ of: SignInOf; asks: Asked }>();
+  const contextField = useRef<HTMLInputElement>(null);
   const context = (typed ?? pool.context).trim();
-  const save = () => {
+  const readOwn = useCallback(async () => {
+    const of: SignInOf = { pool: pool.name, kubeconfig: null, context: pool.context };
+    const read = await askedSignIn(of);
+    // Why it can't be read is said by Check and save, which reads it too.
+    return "asks" in read && read.asks !== undefined ? { of, asks: read.asks } : undefined;
+  }, [pool.name, pool.context]);
+  useEffect(() => {
+    let live = true;
+    void readOwn().then((own) => {
+      // A question a save asked meanwhile stays.
+      if (live) setAsked((was) => (was?.of.pool === null ? was : own));
+    });
+    return () => {
+      live = false;
+    };
+  }, [readOwn]);
+  const save = async () => {
     if (saving || context === "") return;
     setSaving(true);
     setWhy(undefined);
     setKept(false);
-    void setClusterPoolContext(pool.name, file.trim(), context).then((refused) => {
+    const of = signInOf(file, context);
+    const read = await askedSignIn(of);
+    if ("asks" in read && read.asks !== undefined) {
       setSaving(false);
-      setWhy(refused);
-      if (refused !== undefined) return;
-      setTyped(undefined);
-      setKept(true);
-    });
+      setAsked({ of, asks: read.asks });
+      return;
+    }
+    const refused =
+      "trouble" in read
+        ? read.trouble
+        : await setClusterPoolContext(pool.name, file.trim(), context);
+    setSaving(false);
+    setWhy(refused);
+    if (refused !== undefined) return;
+    setAsked(undefined);
+    setTyped(undefined);
+    setKept(true);
+  };
+  const answered = async (yes: boolean) => {
+    if (asked === undefined) return;
+    // The pool's own is answered for once it is kept; another context is what was being saved.
+    if (asked.of.pool !== null) {
+      setAsked(await readOwn());
+      return;
+    }
+    if (yes) {
+      setAsked(undefined);
+      await save();
+      return;
+    }
+    const read = await askedSignIn(asked.of);
+    if ("asks" in read)
+      setAsked(read.asks === undefined ? undefined : { of: asked.of, asks: read.asks });
   };
   return (
     <PoolGroup title="Connection">
       <p className="ui-setting-help ui-text-secondary">
         {`The pool keeps its own copy of the context. Save again after your kubeconfig changes. Its runner is claimed from ${pool.pool} in namespace ${pool.namespace}: for another, set up a new pool.`}
       </p>
-      <Form className="pool-kept-form" onSubmit={here(save)}>
+      {asked !== undefined && (
+        <SignInProgram
+          inline
+          asks={asked.asks}
+          of={asked.of}
+          onAnswered={answered}
+          onAnother={() => {
+            setAsked(undefined);
+            contextField.current?.focus();
+          }}
+        />
+      )}
+      <Form className="pool-kept-form" onSubmit={here(() => void save())}>
         <TextField
           label="Kubeconfig"
           value={file}
@@ -266,6 +330,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
           help="The file to take the context from. Empty is kubectl's own."
         />
         <TextField
+          ref={contextField}
           label="Context"
           value={typed ?? pool.context}
           isReadOnly={saving}
@@ -289,7 +354,7 @@ export function PoolCluster({ pool }: { pool: ClusterPoolRow }) {
         <Notice
           cause={`pool-context-refused:${pool.name}`}
           tone="trouble"
-          fixes={[{ label: "Check again", onPress: save, busy: saving }]}
+          fixes={[{ label: "Check again", onPress: () => void save(), busy: saving }]}
           onDismiss={() => setWhy(undefined)}
         >
           {`Nothing changed for pool ${pool.name}: ${why}`}

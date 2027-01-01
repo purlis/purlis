@@ -1342,6 +1342,40 @@ impl Place {
         ))
     }
 
+    /// **Whether this place is gone for certain** (R-166, R-169), its root being `root`: the folder
+    /// that directly held it was reached by a held walk, and has no such name. In a trash, where
+    /// that folder is `trash/<mark>`, purlis's own for the one removal, the trash that was reached
+    /// and has no such folder says so too: a person emptied it. A root or a trash that is not there
+    /// (a disk not mounted now), a folder above it renamed, and anything that cannot be read leave
+    /// it unknown: `false`. What purlis deletes for good because a folder is gone asks this.
+    #[cfg(unix)]
+    pub(crate) fn surely_gone(&self, root: &std::path::Path) -> bool {
+        let lacks = |place: &Place| {
+            place.open_held_parent(root).is_ok_and(|(held, name)| {
+                matches!(held.stat(&name), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+            })
+        };
+        lacks(self) || self.mark_folder().is_some_and(|folder| lacks(&folder))
+    }
+
+    /// The folder `trash/<mark>` of a place in a trash; `None` for one on the plane, and for any
+    /// path of another shape.
+    #[cfg(unix)]
+    fn mark_folder(&self) -> Option<Place> {
+        if self.at == PlaceRoot::Plane {
+            return None;
+        }
+        let parts: Vec<&str> = self.path.split('/').collect();
+        let [trash::DIR, mark, _] = parts.as_slice() else {
+            return None;
+        };
+        mark.parse::<ulid::Ulid>().ok()?;
+        Some(Place {
+            at: self.at,
+            path: format!("{}/{mark}", trash::DIR),
+        })
+    }
+
     /// **The root this place is relative to, among `places`** (A4.1).
     #[cfg(unix)]
     pub fn root_in<'p>(&self, places: &trash::Places<'p>) -> &'p std::path::Path {
@@ -2452,6 +2486,15 @@ pub struct Limits {
     /// How far the wall and the monotonic clock may part before the clock is said to have moved
     /// (design §3.6, R-529).
     pub clocks_apart: Duration,
+    /// How far the wall clock may be from the one `clock.json` last saw before everything kept
+    /// waits for [`Limits::observed_after_gap`] (design §3.6, R-167).
+    pub clock_gap: Duration,
+    /// How long purlis must have run since such a gap, by the monotonic clock, before anything
+    /// kept expires.
+    pub observed_after_gap: Duration,
+    /// How often what is kept expires (R-166): a pass drops only what was already older than
+    /// [`Limits::keep_for`] less this at the pass before.
+    pub expire_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2627,6 +2670,9 @@ impl Default for Limits {
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
             clocks_apart: MINUTE,
+            clock_gap: DAY.saturating_mul(30),
+            observed_after_gap: DAY,
+            expire_every: DAY,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2672,6 +2718,8 @@ mod clocks;
 pub mod deleter;
 #[cfg(unix)]
 pub mod ended;
+#[cfg(unix)]
+pub mod expiry;
 mod fetched;
 pub mod here;
 #[cfg(unix)]
@@ -2703,6 +2751,9 @@ pub mod trash;
 
 #[cfg(unix)]
 pub use clearing::{Cleared, clear, may_clear};
+#[cfg(unix)]
+pub use clocks::Expiring;
+pub use clocks::Steady;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]
