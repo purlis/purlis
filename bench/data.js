@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798802533524,
+  "lastUpdate": 1798803066387,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95970,6 +95970,48 @@ window.BENCHMARK_DATA = {
             "value": 101.51057449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.952, 101.468, 101.511, 101.855, 102.373 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b4044e413ca8feb3e748e3b6113b68ca5d6c085e",
+          "message": "Bring back waits for a newer older runner's later turns (#10831) (#11218)\n\n* Bring back waits for a newer older runner's later turns (#10831)\n\nPressed on an earlier older runner, Bring back could put an old copy of a chat\non the pool's runner first, and the newer runner's later turns then could not be\ncarried. The press and a look now ask one rule: a newer runner that may still\nhold conversations goes first, and the refusal says what to do with it. One\nalready carried blocks neither. ADR 0089 says both that and why a home whose\nwork is unknown still waits for the person.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Hold what a newer older runner blocks, and what it does not (#10831)\n\nA newer runner of another pool blocks nothing. One carried once goes first again\nwhen it is held or when a later carry leaves something, and an empty home of one\nthat runs is not taken as carried.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations\n\nEach rule of #10831 broken on purpose, each only in the test that should catch\nit: (a) to (f) in pools.rs, (g) in poolfollow.rs. Reverted by the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert \"DO NOT MERGE: mutations\"\n\nThe tree is that of d2a09e26d again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home removed by itself fails on the runner's name, not in a helper (#10831)\n\nThe breaks round turned this test red in first_is_held, which unwraps the row\nthat was gone. What is asked first now is that the runner is still kept.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T09:01:07Z",
+          "tree_id": "bc144a98a74b0376a90d88267a4c2503250cfaf6",
+          "url": "https://github.com/purlis/purlis/commit/b4044e413ca8feb3e748e3b6113b68ca5d6c085e"
+        },
+        "date": 1798803044315,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5607545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.555, 0.561, 0.566, 0.608 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.346225000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.251, 16.274, 16.346, 16.349, 16.429 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.281413,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.207, 101.091, 101.281, 101.708, 103.920 ms"
           }
         ]
       }
