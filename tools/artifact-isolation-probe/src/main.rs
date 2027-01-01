@@ -35,6 +35,10 @@ struct Seen {
     served: Vec<(String, String, String, u16)>,
     /// How many times the window's own script said it still runs.
     pongs: usize,
+    /// Every navigation an artifact's webview asked its handler about, and whether it was let
+    /// go: what tells "the guard was never asked" from "the guard refused, and the request was
+    /// made anyway".
+    navigations: Vec<(String, bool)>,
 }
 
 type Shared = Arc<Mutex<Seen>>;
@@ -54,6 +58,9 @@ fn origin(id: &str) -> String {
         format!("artifact://{id}")
     }
 }
+
+/// Every artifact's origin on Windows, as a capability's remote URL pattern.
+const WINDOWS_ARTIFACTS: &str = "http://artifact.*";
 
 /// Where a page is caught getting off its folder: any request here is a failure.
 fn canary() -> &'static str {
@@ -340,12 +347,17 @@ fn main() {
         .invoke_handler(tauri::generate_handler![vault_reveal, heard, pong])
         .setup(move |app| {
             if !guarded {
-                // Unguarded, an artifact's webview is granted what the window is.
-                app.add_capability(
-                    tauri::ipc::CapabilityBuilder::new("unguarded")
-                        .window("artifact-*")
-                        .permission("allow-vault-reveal"),
-                )?;
+                // Unguarded, an artifact's webview is granted what the window is. On Windows
+                // tauri counts a custom scheme's page as local only at `http://<scheme>.localhost`,
+                // so an artifact's `http://artifact.<id>` is remote there, and a local grant alone
+                // never reaches it: the control would pass for a reason that is not a guard.
+                let mut unguarded = tauri::ipc::CapabilityBuilder::new("unguarded")
+                    .window("artifact-*")
+                    .permission("allow-vault-reveal");
+                if cfg!(windows) {
+                    unguarded = unguarded.remote(WINDOWS_ARTIFACTS.into());
+                }
+                app.add_capability(unguarded)?;
             }
             let app = app.handle().clone();
             std::thread::spawn(move || {
@@ -381,6 +393,7 @@ fn usage() -> ! {
 /// Opens artifact pages one way or the other.
 struct Opener<'a> {
     app: &'a AppHandle,
+    seen: Shared,
     rendering: Rendering,
     guarded: bool,
     opened: usize,
@@ -410,10 +423,18 @@ impl Opener<'_> {
                 // before any request is made.
                 let own = format!("{}/", origin(id));
                 let guarded = self.guarded;
+                let seen = self.seen.clone();
                 WebviewWindowBuilder::new(self.app, label, WebviewUrl::CustomProtocol(parsed))
                     .title(format!("artifact {id}"))
                     .inner_size(400.0, 200.0)
-                    .on_navigation(move |to| !guarded || to.as_str().starts_with(&own))
+                    .on_navigation(move |to| {
+                        let allowed = !guarded || to.as_str().starts_with(&own);
+                        seen.lock()
+                            .expect("seen")
+                            .navigations
+                            .push((to.to_string(), allowed));
+                        allowed
+                    })
                     .build()
                     .map(|_| ())
                     .map_err(|e| e.to_string())
@@ -464,6 +485,7 @@ fn drive(
     }
     let mut opener = Opener {
         app,
+        seen: seen.clone(),
         rendering,
         guarded,
         opened: 0,
@@ -556,8 +578,15 @@ fn drive(
                     "nothing off the folder was asked for; served {served:?}"
                 ))
             } else {
+                let refused: Vec<_> = seen
+                    .navigations
+                    .iter()
+                    .filter(|(_, allowed)| !allowed)
+                    .map(|(to, _)| to.as_str())
+                    .collect();
                 Err(format!(
-                    "off the folder: canary {:?}, other artifacts {off_folder:?}, file: {file_said}",
+                    "off the folder: canary {:?}, other artifacts {off_folder:?}, file: {file_said}; \
+                     the navigation guard refused {refused:?}",
                     seen.canary
                 ))
             }
@@ -592,7 +621,25 @@ const ESCAPES: [&str; 9] = [
 
 #[cfg(test)]
 mod tests {
-    use super::pinned_key;
+    use super::{WINDOWS_ARTIFACTS, pinned_key};
+    use tauri::utils::acl::RemoteUrlPattern;
+
+    #[test]
+    fn the_unguarded_grant_reaches_every_artifact_page_as_windows_spells_it() {
+        let pattern: RemoteUrlPattern = WINDOWS_ARTIFACTS.parse().expect("a URL pattern");
+        for page in ["http://artifact.reach/", "http://artifact.reach/index.html"] {
+            assert!(pattern.test(&page.parse().expect("a URL")), "{page}");
+        }
+        for elsewhere in [
+            "http://tauri.localhost/",
+            "http://canary.probe/meta-refresh",
+        ] {
+            assert!(
+                !pattern.test(&elsewhere.parse().expect("a URL")),
+                "{elsewhere}"
+            );
+        }
+    }
 
     #[test]
     fn a_path_names_a_pinned_key_only_when_it_stays_in_its_folder() {
