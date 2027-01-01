@@ -43,7 +43,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use fake_forge::FakeForge;
 use purlis_core::enforcement::{self, Family, Logged, Mode, RULE_MERGE_HOLD};
 use purlis_core::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
-use purlis_core::forge::proxy::listener::serve_plain;
+use purlis_core::forge::proxy::listener::{
+    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
+};
 use purlis_core::hookwire::{GitAsk, GitWork};
 use purlis_core::inboxupdates::{Kind, Update};
 use purlis_core::reopen::Choice;
@@ -76,6 +78,48 @@ fn an_ask_reads(asked: &str) -> bool {
             || read.ends_with("/repos/acme/app/rulesets")
             || read.ends_with("/projects/group%2Fproj/protected_tags")
     })
+}
+
+/// What a test does as a request comes to the forge, with whether the forge then answers it.
+type Midway = Box<dyn FnOnce() -> Answers + Send>;
+
+/// How the forge meets a request a test stood in the way of ([`OnItsWay`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answers {
+    /// It does what it was asked, and says so.
+    Yes,
+    /// It does what it was asked, and its answer never comes.
+    Lost,
+    /// It refuses the request.
+    No,
+}
+
+/// **The fake as the listener's upstream, met by a test on the way** (#11202): what the test does while
+/// the next enqueue is between purlis and the forge.
+struct OnItsWay {
+    fake: Arc<FakeForge>,
+    midway: Mutex<Option<Midway>>,
+}
+
+impl Upstream for OnItsWay {
+    fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        let enqueues = String::from_utf8_lossy(&request.body).contains("enqueuePullRequest");
+        let midway = enqueues
+            .then(|| self.midway.lock().unwrap().take())
+            .flatten();
+        match midway.map(|does| does()) {
+            None | Some(Answers::Yes) => self.fake.send(request),
+            Some(Answers::Lost) => {
+                self.fake.send(request)?;
+                Err(UpstreamError("the connection was reset".to_owned()))
+            }
+            Some(Answers::No) => Ok(UpstreamResponse {
+                status: 422,
+                headers: Vec::new(),
+                body: Box::new(Cursor::new(br#"{"message":"Not now"}"#.to_vec())),
+            }),
+        }
+    }
 }
 
 /// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
@@ -213,6 +257,8 @@ struct Lineage {
     over: Arc<OverTheFake>,
     routes: &'static ForgeRoutes,
     listener: Arc<CoreListenerKeeping>,
+    /// The forge as the listener reaches it.
+    on_its_way: Arc<OnItsWay>,
     sinks: Arc<OverAFake>,
     updates: Updates,
     /// How many of the next comments purlis posts the forge fails to take.
@@ -285,7 +331,11 @@ impl Lineage {
             },
         ));
         sinks.window_is(&planes);
-        let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&fake) as Arc<_>));
+        let on_its_way = Arc::new(OnItsWay {
+            fake: Arc::clone(&fake),
+            midway: Mutex::new(None),
+        });
+        let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&on_its_way) as Arc<_>));
         let comments_fail = Arc::new(FailsComments::default());
         let routes = install_for_a_test(
             dir.path().join("route"),
@@ -318,6 +368,7 @@ impl Lineage {
             over,
             routes,
             listener,
+            on_its_way,
             sinks,
             updates,
             comments_fail,
@@ -363,6 +414,13 @@ impl Lineage {
 
     /// [`Self::pushes`], whatever it is answered: the branch, the commit and the answer.
     fn asks_to_push(&self, task: u32, file: &str) -> (String, String, Answer) {
+        let (branch, head, ask) = self.commits(task, file);
+        let pushed = crate::gitbroker::answer(&self.held, &ask);
+        (branch, head, pushed)
+    }
+
+    /// Task `task` commits `file` in its folder: its branch, the commit, and its ask to push it.
+    fn commits(&self, task: u32, file: &str) -> (String, String, GitAsk) {
         let folder = self
             .held
             .chats()
@@ -376,20 +434,17 @@ impl Lineage {
 
         let tree = the_worktree(&self.held, task);
         let branch = tree.branch.expect("its branch");
-        let pushed = crate::gitbroker::answer(
-            &self.held,
-            &GitAsk {
-                chat: task,
-                workspace: "alpha".to_owned(),
-                work: GitWork::WorktreePush {
-                    repo: tree.repo,
-                    piece: tree.piece,
-                    lease: false,
-                },
-                alive: false,
+        let ask = GitAsk {
+            chat: task,
+            workspace: "alpha".to_owned(),
+            work: GitWork::WorktreePush {
+                repo: tree.repo,
+                piece: tree.piece,
+                lease: false,
             },
-        );
-        (branch, head, pushed)
+            alive: false,
+        };
+        (branch, head, ask)
     }
 
     /// Chat `chat` opens a pull request titled `title` for `branch`, at `head`, into `main`.
