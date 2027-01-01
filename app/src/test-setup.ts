@@ -99,6 +99,20 @@ afterEach(() => {
 // (`PaneNotices.window.test.tsx`, the bell's in `Notice.pane.test.tsx`).
 beforeEach(() => PANE_NOTICES.keep("expanded"));
 
+// **An event's time is on the page's clock** (#11194), `performance.now()`, as every browser's is:
+// jsdom reads the wall clock for it, which is another time origin, and the settle guards count a
+// press from its event's time (`pressBegan.ts`). Taken as the event is first asked, which is as it
+// is sent; a test that holds the page up gives its events their own (`pressMadeAt.testkit.ts`).
+const sentAt = new WeakMap<Event, number>();
+Object.defineProperty(Event.prototype, "timeStamp", {
+  configurable: true,
+  get(this: Event) {
+    const at = sentAt.get(this) ?? performance.now();
+    sentAt.set(this, at);
+    return at;
+  },
+});
+
 // jsdom's window is 1024px wide, the narrowest purlis supports, where the project rail hides
 // itself to leave the work its room (`railRoom.ts`, #3077). A test's window holds the rail beside
 // both sidebars, as the default window (1440 px) does; a test of a narrow window sets its own.
