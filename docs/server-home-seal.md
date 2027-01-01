@@ -2,7 +2,8 @@
 
 The design note for [#10610](https://github.com/purlis/purlis/issues/10610), milestone M84 · Server
 home. **Nothing here is built.** It says how the rulings in [`docs/server-home.md`](server-home.md)
-(*Locked after a reboot*) and [ADR 0143](adr/0143-a-home-can-run-on-a-server.md) §7 are carried out,
+(*Locked after a reboot*) and [ADR 0143](adr/0143-a-home-can-run-on-a-server.md) §7, [as
+amended](adr/0143/2027-01-01-how-the-seal-is-opened-and-what-stays-outside-it.md), are carried out,
 with the [decisions](#decisions) made for it. Beyond those it changes no ruling, and where this note
 and the rulings differ on anything else, the rulings are right.
 
@@ -399,8 +400,8 @@ something that is not on its disk ([decision (a)](#decisions)):
 - **A restore onto another server makes a new proof**, and the person accepts it on a full device as
   part of the restore.
 
-So a locked home gives this proof as well as what the ruling lists. The recovery code needs none: it
-is typed in a shell on the server.
+So a locked home gives this proof too, as ruled. The recovery code needs none: it is typed in a shell
+on the server.
 
 ### What the key travels in
 
@@ -979,6 +980,8 @@ there too:
 
 **After it, in the tickets that own them:** the stores and the unit (#10608), the device list (#10609),
 then the lock itself, its answers and its screens (#10610).
+
+How [a pin](#the-server-proves-which-machine-it-is) is made and shown is the build ticket's.
 
 ## The ticket's criteria
 
