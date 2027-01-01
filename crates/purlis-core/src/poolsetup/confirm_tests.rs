@@ -21,6 +21,7 @@ fn a_pin(key: &OperatorKey, cluster: &str) -> PoolPin {
     }
 }
 
+/// As a purlis before [`keysmade`] kept the one key its setup made.
 fn made_on(config: &Path, context: &str, cluster: &str, key: &OperatorKey) {
     let _locked = runners::lock(config);
     let mut choices = read_choices(config).unwrap();
@@ -32,8 +33,7 @@ fn made_on(config: &Path, context: &str, cluster: &str, key: &OperatorKey) {
     write_choices(config, choices).unwrap();
 }
 
-/// **The paste is asked for on every path** but where this machine made the signing key in this
-/// setup: a key pasted must be the Pool's, however it was copied, and with none pasted only the
+/// **The paste is asked for on every path** but where this machine made the signing key: a key pasted must be the Pool's, however it was copied, and with none pasted only the
 /// key made here, on the same context, is pinned.
 #[test]
 fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
@@ -72,20 +72,28 @@ fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
     assert!(confirm_key(config.path(), "team", &named, Some(&a_key(1).spelled())).is_err());
 }
 
-/// **A key made in one setup confirms nothing in the next** (#4495): starting a new setup
-/// forgets it, as it forgets the rest this setup chose.
+/// **A key made here is known to every later setup** (#4495), and so is the one before it: each
+/// confirms itself alone, and only in its own cluster.
 #[test]
-fn a_new_setup_forgets_the_key_the_last_one_made() {
+fn a_key_made_here_is_known_to_the_setups_after_it() {
     let config = tempfile::tempdir().unwrap();
     choose_cluster(config.path(), "team").unwrap();
-    made_on(config.path(), "team", CLUSTER, &a_key(3));
-    assert!(made_here(config.path(), "team", &a_pin(&a_key(3), CLUSTER)));
+    for byte in [3, 4] {
+        keysmade::keep(
+            config.path(),
+            MadeKey {
+                context: "team".to_owned(),
+                cluster: CLUSTER.to_owned(),
+                key: a_key(byte).spelled(),
+            },
+        )
+        .unwrap();
+    }
     start_adding(config.path()).unwrap();
-    assert!(!made_here(
-        config.path(),
-        "team",
-        &a_pin(&a_key(3), CLUSTER)
-    ));
+    let here = |byte, cluster| made_here(config.path(), "team", &a_pin(&a_key(byte), cluster));
+    assert!(here(3, CLUSTER) && here(4, CLUSTER));
+    assert!(!here(5, CLUSTER));
+    assert!(!here(4, "another-cluster-uid"));
 }
 
 /// A stand-in kubectl where no signing key is there yet, so Install's Signing key makes one, in
@@ -110,7 +118,7 @@ fn a_cluster_without_a_key(dir: &Path) -> crate::clusterpool::Kubectl {
 /// chosen, and a key that was there keeps nothing.
 #[cfg(unix)]
 #[test]
-fn making_the_signing_key_keeps_its_public_half_for_this_setup() {
+fn making_the_signing_key_keeps_its_public_half() {
     let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     choose_cluster(config.path(), "team").unwrap();
     install_part(
@@ -119,7 +127,7 @@ fn making_the_signing_key_keeps_its_public_half_for_this_setup() {
         install::PartId::SigningKey,
     )
     .unwrap();
-    let made = read_choices(config.path()).unwrap().made.expect("kept");
+    let made = keysmade::read(config.path()).unwrap().remove(0);
     assert_eq!(made.context, "team");
     assert_eq!(made.cluster, CLUSTER);
     let key = OperatorKey::from_spelled(&made.key).unwrap();
@@ -131,7 +139,8 @@ fn making_the_signing_key_keeps_its_public_half_for_this_setup() {
     ));
     // Only the public half: nothing in the file is a private key.
     let text =
-        std::fs::read_to_string(crate::machine::dir(config.path()).join(CHOICES_FILE)).unwrap();
+        std::fs::read_to_string(crate::machine::dir(config.path()).join("cluster-keys-made.json"))
+            .unwrap();
     assert!(!text.contains("PRIVATE"), "{text}");
 }
 
@@ -153,6 +162,6 @@ fn the_public_half_is_still_kept_where_making_the_key_fails() {
     });
     let why = install_part(config.path(), &kubectl, install::PartId::SigningKey).unwrap_err();
     assert!(why.to_string().contains("timed out"), "{why}");
-    let made = read_choices(config.path()).unwrap().made.expect("kept");
+    let made = keysmade::read(config.path()).unwrap().remove(0);
     assert_eq!(made.cluster, CLUSTER);
 }

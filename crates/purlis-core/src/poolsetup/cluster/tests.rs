@@ -1050,14 +1050,18 @@ fn each_part_of_the_install_reads_the_kubeconfig_chosen_on_where() {
         install_part(config.path(), &kubectl, part).unwrap_or_else(|why| panic!("{part:?}: {why}"));
         // The key it made is kept with the cluster it was made in, asked of the same file.
         assert_eq!(
-            read_choices(config.path())
+            keysmade::read(config.path())
                 .unwrap()
-                .made
-                .map(|made| (made.context, made.cluster)),
-            (part == PartId::SigningKey).then(|| (
-                "team".to_owned(),
-                "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
-            )),
+                .into_iter()
+                .map(|made| (made.context, made.cluster))
+                .collect::<Vec<_>>(),
+            (part == PartId::SigningKey)
+                .then(|| (
+                    "team".to_owned(),
+                    "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
+                ))
+                .into_iter()
+                .collect::<Vec<_>>(),
             "{part:?}"
         );
     }

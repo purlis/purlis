@@ -1,0 +1,134 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The signing keys this machine made in clusters** (#4495), each by its public half and the
+//! cluster it was made in: `<config>/cluster-keys-made.json`, `{"version": 1, "keys": [{"context",
+//! "cluster", "key"}]}`, oldest first. What lets a pool of such a cluster pin its operator's key
+//! without a paste ([`super::made_here`]), in this setup and in every later one.
+//!
+//! - **A key is kept before it is made**, and where it can't be, none is made: one the cluster
+//!   took without saying so is known all the same, and one it didn't take confirms nothing.
+//! - **Nothing here is ever taken back or written over**: a new key in a cluster stands beside the
+//!   one before it, and a list that can't be read is left as it is.
+//! - **Only public halves**: the keys themselves went to their clusters alone.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::MadeKey;
+use crate::runners::{self, Refused};
+
+/// The file, in the machine store's folder.
+const FILE: &str = "cluster-keys-made.json";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Held {
+    version: u32,
+    keys: Vec<MadeKey>,
+}
+
+/// **The keys made here**, oldest first: none where none was; refused where the list can't be read
+/// safely or isn't as purlis writes it.
+pub fn read(config: &Path) -> Result<Vec<MadeKey>, Refused> {
+    let path = crate::machine::dir(config).join(FILE);
+    let text = match purlis_same_user::read_private_file(&path) {
+        Ok(text) => text,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(why) => {
+            return Err(Refused::Other(format!(
+                "the signing keys made on this machine could not be read safely ({}): {why}",
+                path.display()
+            )));
+        }
+    };
+    serde_json::from_str::<Held>(&text)
+        .ok()
+        .filter(|held| held.version == 1)
+        .map(|held| held.keys)
+        .ok_or_else(|| {
+            Refused::Other(format!(
+                "{} is not as purlis writes it, so purlis leaves it as it is and keeps no more \
+                 keys in it",
+                path.display()
+            ))
+        })
+}
+
+/// **Keeps `key`**, which is about to be made, beside those before it. Refused, with nothing
+/// written, where it names no cluster or the list can't be read.
+pub(super) fn keep(config: &Path, key: MadeKey) -> Result<(), Refused> {
+    if key.cluster.is_empty() {
+        return Err(Refused::Other(
+            "purlis couldn't tell which cluster the signing key is for".to_owned(),
+        ));
+    }
+    let _locked = runners::lock(config);
+    let mut keys = read(config)?;
+    if keys.contains(&key) {
+        return Ok(());
+    }
+    keys.push(key);
+    let not_written = |why: String| {
+        Refused::Other(format!(
+            "the signing key's public half could not be kept: {why}"
+        ))
+    };
+    let text = serde_json::to_string_pretty(&Held { version: 1, keys })
+        .map_err(|why| not_written(why.to_string()))?;
+    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config))
+        .and_then(|folder| folder.replace_file(FILE, format!("{text}\n").as_bytes()))
+        .map_err(|why| not_written(why.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_key(cluster: &str, byte: u8) -> MadeKey {
+        MadeKey {
+            context: "team".to_owned(),
+            cluster: cluster.to_owned(),
+            key: crate::clusterpool::OperatorKey::of_public([byte; 32]).spelled(),
+        }
+    }
+
+    #[test]
+    fn every_key_made_is_kept_beside_those_before_it() {
+        let config = tempfile::tempdir().unwrap();
+        assert_eq!(read(config.path()).unwrap(), []);
+        let keys = [a_key("one", 1), a_key("one", 2), a_key("other", 3)];
+        for key in &keys {
+            keep(config.path(), key.clone()).unwrap();
+        }
+        keep(config.path(), keys[0].clone()).unwrap();
+        assert_eq!(read(config.path()).unwrap(), keys);
+    }
+
+    #[test]
+    fn a_key_of_no_known_cluster_is_not_kept() {
+        let config = tempfile::tempdir().unwrap();
+        keep(config.path(), a_key("", 1)).unwrap_err();
+        assert_eq!(read(config.path()).unwrap(), []);
+    }
+
+    #[test]
+    fn a_list_that_cant_be_read_is_left_as_it_is_and_no_key_is_kept() {
+        let config = tempfile::tempdir().unwrap();
+        keep(config.path(), a_key("one", 1)).unwrap();
+        let path = crate::machine::dir(config.path()).join(FILE);
+        for text in [
+            "{",
+            r#"{"version": 2, "keys": []}"#,
+            r#"{"version": 1, "keys": [], "more": 1}"#,
+        ] {
+            purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+                .and_then(|folder| folder.replace_file(FILE, text.as_bytes()))
+                .unwrap();
+            let why = keep(config.path(), a_key("one", 2)).unwrap_err();
+            assert!(why.to_string().contains("leaves it as it is"), "{why}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+}

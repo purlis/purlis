@@ -44,6 +44,7 @@ pub mod declined;
 pub mod doctoring;
 pub mod help;
 pub mod install;
+pub mod keysmade;
 pub mod native;
 pub mod pinchange;
 pub mod plugin;
@@ -618,7 +619,8 @@ pub struct Choices {
     pub tried_from_chats: Option<u64>,
     /// That the person sent the words to their cluster's admin, and waits (#4496).
     pub admin: Option<admin::Asked>,
-    /// The signing key this setup made, by its public half (#4495).
+    /// The signing key this setup made, by its public half (#4495), as a purlis before
+    /// [`keysmade`] kept it: read, and never written anew.
     pub made: Option<MadeKey>,
     /// **The machine Connect read, and the pin the person trusted there** (#6266), for a pool on
     /// another machine before it is made.
@@ -2994,31 +2996,28 @@ pub fn install_part(
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
     let on = reaching.on(context)?.within(reaching.within());
-    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Kept before the key is made, and left there where making it fails: the
-    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
-    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
-    // its write after it.
+    // The signing key made here (#4495): the cluster's Pools' key is then pinned without a paste.
+    // Kept before the key is made ([`keysmade`]).
     let keep = |key: &crate::clusterpool::OperatorKey| {
         let cluster = on.cluster_uid().map_err(|why| {
             Refused::Other(format!(
                 "no signing key was made: purlis couldn't tell which cluster this is. {why}"
             ))
         })?;
-        let _locked = runners::lock(config);
-        let mut choices = read_choices(config)?;
-        choices.made = Some(MadeKey {
-            context: context.to_owned(),
-            cluster,
-            key: key.spelled(),
-        });
-        write_choices(config, choices)
+        keysmade::keep(
+            config,
+            MadeKey {
+                context: context.to_owned(),
+                cluster,
+                key: key.spelled(),
+            },
+        )
     };
     let image = install::image_for(choices.operator_image.as_deref());
     install::apply(&on, part, image, &keep)
 }
 
-/// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
+/// **A signing key this machine made** (#4495): on which context, in which cluster (the uid of
 /// its `kube-system` namespace, as a Pool's `status.cluster` names it), and its public half, as
 /// `ed25519:` and 64 hex digits. Only the public half: the key itself went to the cluster alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3032,8 +3031,8 @@ pub struct MadeKey {
 
 /// **How the cluster operator key a Pool names (`named`, with its cluster) is confirmed before it
 /// is pinned** (#4495): by the key the person `pasted`, as their cluster's admin gave it, which
-/// must be the same; or, with nothing pasted, only where this machine made the signing key in
-/// this setup, on `context`, in the same cluster, and `named` names its public half
+/// must be the same; or, with nothing pasted, only where this machine made the signing key,
+/// on `context`, in the same cluster, and `named` names its public half
 /// ([`made_here`]). Anything else pins nothing.
 pub fn confirm_key(
     config: &Path,
@@ -3066,17 +3065,19 @@ pub fn confirm_key(
     ))
 }
 
-/// **Whether this machine made the signing key the Pool names (`named`), in this setup, on
-/// `context`, in the cluster it names** (#4495): then no paste is asked for. The context's name
+/// **Whether this machine made the signing key the Pool names (`named`), on `context`, in the
+/// cluster it names** (#4495), in this setup or an earlier one ([`keysmade`]): then no paste is asked for. The context's name
 /// alone is not enough: a context renamed, or pointed at another cluster since, names another
 /// cluster's `kube-system` uid, and confirms nothing. Pool setup's Pool step, Settings' Add a
 /// pool and [`crate::pools::add_cluster`] all ask this, through [`confirm_key`].
 #[must_use]
 pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolPin) -> bool {
-    read_choices(config)
-        .ok()
-        .and_then(|choices| choices.made)
-        .is_some_and(|made| {
+    let before = read_choices(config).ok().and_then(|choices| choices.made);
+    keysmade::read(config)
+        .unwrap_or_default()
+        .into_iter()
+        .chain(before)
+        .any(|made| {
             made.context == context
                 && !made.cluster.is_empty()
                 && made.cluster == named.cluster
