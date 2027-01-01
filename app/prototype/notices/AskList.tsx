@@ -96,13 +96,15 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   const next: Slot[] = [];
   if (held) {
     const live = new Map(asks.map((one) => [one.id, one]));
+    // The answer just given stays under the hand that gave it; only older ones make room (70.3).
+    const newest = PLANT === "slidesunder" ? undefined : all.ended.filter((two) => two.how === "answered" && was.some((one) => idOf(one) === two.ask.id)).sort((a, b) => b.at - a.at)[0]?.ask.id;
     for (const one of was) {
       const now = live.get(idOf(one));
       live.delete(idOf(one));
       if (now) { next.push({ ...one, ask: now, gone: undefined }); continue; }
       const gone = all.ended.find((two) => two.ask.id === idOf(one)) ?? (one.gone && { ...one.gone, says: "Dismissed", how: "answered" as const });
       // However it went, also dismissed: its room stays while the hand is here.
-      if (full.current && gone?.how === "answered" && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement)) continue;
+      if (full.current && gone?.how === "answered" && idOf(one) !== newest && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement)) continue;
       const shuts = close.current && gone?.how === "answered" && Date.now() - gone.at > SEEN && !box.current?.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement);
       if (gone && !shuts) next.push({ ...one, gone, high: one.high ?? heights.current.get(idOf(one)) });
     }
@@ -161,7 +163,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   useLayoutEffect(() => {
     const at = PLANT === "keepsroom" ? -1 : lastAt(next, (one) => one.gone?.how === "answered") >= 0 ? next.findIndex((one) => !one.gone) : -1, to = at < 0 ? undefined : next.slice(lastAt(next, (one) => one.gone?.how === "answered") + 1).find((one) => !one.gone) ?? next[at];
     const row = to && box.current!.querySelector(`[data-ask="${idOf(to)}"]`)?.getBoundingClientRect(), view = box.current!.getBoundingClientRect();
-    const room = next.filter((one) => one.gone?.how === "answered" && !slim.current.has(idOf(one))).length;
+    const rooms = next.filter((one) => one.gone?.how === "answered"), newest = PLANT === "slidesunder" ? undefined : rooms.reduce<Slot | undefined>((last, one) => !last || (one.gone as { at: number }).at > (last.gone as { at: number }).at ? one : last, undefined);
+    const room = rooms.filter((one) => one !== newest && !slim.current.has(idOf(one)) && !box.current!.querySelector(`[data-ghost="${idOf(one)}"]`)?.contains(document.activeElement)).length;
     if (!row || room === 0 || row.top < view.bottom - 72) return;
     full.current = true;
     redraw();

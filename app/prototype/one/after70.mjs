@@ -1,5 +1,5 @@
 // PROTOTYPE (#10909), throwaway. What the fresh tester found on 277 (after-70.md, 70.1 to 70.9 and 245). Each part has to fail on 277.
-//   node one/after70.mjs [dark|light]      ONLY=counts|stop|stopped|away|room|own|gone|form|names
+//   node one/after70.mjs [dark|light]      ONLY=counts|stop|stopped|away|room|own|gone|form|low|names
 //   PLANT=elsewhere|onlyworks|stillasks|keepsroom|ownwaits has to fail
 const { open } = await import(process.env.LOOK ?? "./look.mjs");
 const theme = process.argv[2] ?? "dark", only = process.env.ONLY, plant = process.env.PLANT ? `&plant=${process.env.PLANT}` : "", bad = [];
@@ -118,6 +118,12 @@ await part("form", async ({ page, wait }) => {
   await page.evaluate(() => window.whole.ask({ is: "workspace" })); const field = page.getByRole("dialog").locator("input").first(); await field.waitFor();
   await field.fill("zebra-stripes"); await page.keyboard.press("Enter"); await wait(600);
   ok(await page.evaluate(() => window.whole.get().ws[window.whole.get().project]) === "zebra-stripes", "245 a form sends at the first Return", await page.evaluate(() => [document.querySelector(".n-told")?.textContent, document.querySelector('[role="dialog"]')?.innerText?.slice(0, 120)]));
+});
+await part("low", async ({ page, wait }) => {
+  const low = page.locator('.w-side [data-ask="question-4"]').first(); await low.click(); await wait(2100);
+  const button = low.locator(".w-answers[data-choices] button").first(), box = await button.boundingBox(); await button.click();
+  const under = () => page.evaluate(([x, y]) => { const at = document.elementFromPoint(x, y)?.closest("[data-ghost], [data-ask]"); return at?.dataset.ghost ?? at?.dataset.ask ?? null; }, [box.x + 20, box.y + 10]);
+  for (const ms of [200, 500, 900]) { await wait(ms); ok((await page.locator('[data-ghost="question-4"]').count()) === 1 && (await under()) === "question-4", "70.3 the answer just given stays under the hand, also low in the column", await under()); }
 });
 await part("names", async ({ page, wait }) => {
   const bar = await page.evaluate(() => { const at = (one) => { const el = document.querySelector(one), box = el?.getBoundingClientRect(); return { says: el?.innerText.trim(), left: box?.left, weight: el && getComputedStyle(el).fontWeight }; }; return { title: at(".w-title-name .w-project"), root: at(".w-root"), first: at(".w-workspaces .w-ws") }; });
