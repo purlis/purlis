@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798768252826,
+  "lastUpdate": 1798768392576,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95382,6 +95382,48 @@ window.BENCHMARK_DATA = {
             "value": 102.7755635,
             "unit": "ms",
             "extra": "median of 5 runs: 100.466, 101.396, 102.776, 103.345, 103.619 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "020fc6718c2fc7ff54f609eb941e632161f3b9f0",
+          "message": "Caches have a size limit, and an idle project's go when the disk stays low (#10751) (#11155)\n\n* Caches have a size limit, and an idle project's go when the disk stays low (#10751)\n\nThe file a chat's commands read sets SCCACHE_CACHE_SIZE: the project's limit\nshared out over its personas' and levels' cache folders. Once the build outputs\nthat may go have gone and the disk is still low, sweep::caches clears the cache\nhome of a project no chat was started in for 30 days, with none open. The app's\nsweeper and a runner's session host call the same function.\n\nThe two sizes are placeholders until they are measured.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The size limits are measured, and a test's record is spelt right (#10751)\n\nOne build of this repo's tests leaves 775 MB of compressed libraries and a check\nbuild adds at most 287 MB, so one folder's floor is 2 GiB, not 1.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The cache tests compare without a clone (#10751)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sweeper asks for the config folder only to judge another project's caches (#10751)\n\nIt was read at every run, which a fenced test build refuses, so the sweeper's\nthread ended there in three of the app's tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A compile cache a build adds to counts as in use (#10751)\n\nThe last write was looked for three folders down, and sccache keeps its entries\nseven down, so a build that only added compiled crates was not seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The tests of who has a project open use the host's own folder (#10751)\n\nOne wrote its record where no host keeps one. Another is new: a program a\nsession host runs in the project keeps its caches.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The look for a recent write stops at the first, and the floor's total is said (#10751)\n\nUp to five folders stay within the project's 10 GiB. From the sixth on the 2 GiB\nfloor wins, which the docs and a test now say.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A command that reads the chat's file is seen to have the size limit, on Linux too (#10751)\n\nThe test of it on macOS runs only in the nights, after a merge. This one runs the\nreal file in a shell, with a stand-in for the program that finds the sandbox.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* No start waits while a project's caches are looked through, and a stopped clearing ends that look (#10751)\n\nWho is open is asked before the look and let go, then asked again after it and kept until the rename. A name that is not UTF-8 no longer keeps a home set aside from being deleted. A test shows the tools mise installed are had again after the caches went.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, one per rule of the caches' clearing and size limit (#10751)\n\nShows each rule's test red in CI. Reverted next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutation, two looks judge caches at once (#10751)\n\nThe first mutations are out again. This one alone, since the test that shows it hung on one of them. Reverted next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutation, a start in the future is old, with the case that shows it (#10751)\n\nThe case stays: a start in the future that only the record of a closed chat gives. The mutation is reverted next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The mutations are out again: the source is that of 4c112543d (#10751)\n\nWhat stays is one test case: a start in the future that only the record of a closed chat gives keeps the caches.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-31T23:52:39Z",
+          "tree_id": "4b1845212fdcd33f33ce280dad03844cd5ef536b",
+          "url": "https://github.com/purlis/purlis/commit/020fc6718c2fc7ff54f609eb941e632161f3b9f0"
+        },
+        "date": 1798768373708,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3455175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.327, 0.338, 0.346, 0.347, 0.348 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.60275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.236, 16.490, 16.603, 16.761, 16.813 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6582235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.674, 101.466, 101.658, 101.711, 101.759 ms"
           }
         ]
       }
