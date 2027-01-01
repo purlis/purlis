@@ -8,5 +8,4 @@
 ### Changed
 
 - **Where purlis can't read which chats are open, it says so and does nothing.** A rename, a removal
-  or a move into `repos/` names the file to look at. In a terminal, another project's record of open
-  chats that can't be read makes purlis say it can't tell where it runs, and what to do about it.
+  or a move into `repos/` names the file to look at.

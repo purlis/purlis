@@ -6949,6 +6949,48 @@ fn a_rename_waits_for_a_chat_the_projects_home_runs_that_the_window_does_not_hol
     crate::workspaces::rename_in(&held, None, "alpha", "beta").expect("renamed");
 }
 
+/// #10618: this window recorded it and could not start it, and the project's home runs it all the same.
+#[cfg(unix)]
+#[test]
+fn a_rename_waits_for_a_chat_the_home_runs_that_the_window_recorded_and_has_not_open() {
+    const ITS_ID: &str = "01K6W0RKER000000000000000A";
+    let dir = tempfile::tempdir().expect("a directory");
+    let (planes, _config) = planes_with_a_config_home(dir.path());
+    planes.stop_every_agent(Actor::Window).expect("kept");
+    let root = a_plane(&dir.path().join("one"));
+    let alpha = root.join("workspaces/alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("held");
+    let mut chat = an_agent_that_will_not_go_quietly();
+    chat.identity.id = Some(ITS_ID.to_owned());
+    chat.number = Some(7);
+    chat.cwd = Some(alpha.clone());
+    held.chats().put_back(
+        &reopen::Record {
+            chats: vec![chat],
+            ..one_chat_on("/bin/sh")
+        },
+        A_PANE,
+    );
+    assert!(held.chats().open_now().is_empty(), "the premise: not open");
+    let recorded = held.chats().recorded_chats();
+    assert_eq!(recorded[0].identity.id.as_deref(), Some(ITS_ID));
+    let file = purlis_core::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let process = purlis_core::homechats::Process::running(std::process::id());
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": ITS_ID, "number": 7, "began": true, "cwd": alpha, "process": process,
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+
+    let refused = crate::workspaces::rename_in(&held, None, "alpha", "beta")
+        .expect_err("a chat of the home runs in alpha");
+
+    assert!(refused.contains("chat 7"), "{refused}");
+    assert!(alpha.is_dir());
+}
+
 /// charter#367: a chat running in a workspace refuses its rename, named as its tab
 /// names it; once it is closed the rename goes through, and the window's own view tabs
 /// follow in what the record is written from, so the next write does not put the old name back.

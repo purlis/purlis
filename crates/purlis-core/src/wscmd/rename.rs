@@ -1522,7 +1522,7 @@ pub fn adopting_in_app(root: &Path, persona: &str) -> Vec<String> {
 /// The chats the app's record holds that `keep` keeps, by the name each is shown under, while
 /// an app listens on this plane; none otherwise. And the tasks waiting for disk that `waits` keeps
 /// (#8208), by name: the app holds each, and is to cut its folder and start it. And the chats of the
-/// project's home that `at_home` keeps and that record does not name.
+/// project's home that `at_home` keeps and that are not named by that record already.
 fn open_in_app_where(
     root: &Path,
     keep: impl Fn(&crate::reopen::Chat) -> bool,
@@ -1540,15 +1540,14 @@ fn open_in_app_where(
     } else {
         (Vec::new(), crate::reopen::Record::default())
     };
-    let held: Vec<String> = record
-        .chats
+    let kept: Vec<&crate::reopen::Chat> = record.chats.iter().filter(|chat| keep(chat)).collect();
+    // Named already. One the record has elsewhere is named where the home runs it.
+    let held: Vec<String> = kept
         .iter()
         .filter_map(|chat| chat.identity.id.clone())
         .collect();
-    let recorded = record
-        .chats
+    let recorded = kept
         .iter()
-        .filter(|chat| keep(chat))
         .map(|chat| crate::reopen::shown_name(chat, chat.harness().map(|h| h.name())))
         .chain(
             record

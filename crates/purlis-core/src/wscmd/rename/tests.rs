@@ -1600,3 +1600,34 @@ fn where_an_apps_record_cannot_be_read_while_it_listens_a_rename_is_refused_and_
     assert_eq!(named.len(), 1, "{named:?}");
     assert!(named[0].contains("reopen.json"), "{named:?}");
 }
+
+/// The app's record has it in another workspace, and the home runs it in this one.
+#[test]
+fn a_chat_the_record_has_elsewhere_is_named_where_the_home_runs_it() {
+    const ITS_ID: &str = "01K6W0RKER000000000000000A";
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([]));
+    let chats = serde_json::json!({"v": 1, "chats": [{
+        "id": ITS_ID, "number": 7, "began": true,
+        "cwd": root.join("workspaces/alpha"), "process": this_process(),
+    }]});
+    std::fs::write(crate::homechats::path(&root), chats.to_string()).unwrap();
+    let mut elsewhere = crate::reopen::Chat {
+        name: "chat 7".into(),
+        number: Some(7),
+        cwd: Some(root.join("workspaces/other")),
+        ..Default::default()
+    };
+    elsewhere.identity.id = Some(ITS_ID.into());
+    let record = crate::reopen::Record {
+        chats: vec![elsewhere],
+        ..Default::default()
+    };
+    crate::reopen::write(&root, &record).unwrap();
+    let socket = crate::names::state(&root).join("app/hooks.sock");
+    let _app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    let named = open_in_app(&root, &["alpha"]);
+
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("chat 7"), "{named:?}");
+}

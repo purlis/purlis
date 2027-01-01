@@ -225,7 +225,8 @@ impl HomeChat {
     }
 
     /// Whether its program runs, or may: one whose process is not kept may until the machine starts
-    /// again, and always where its home is not kept either.
+    /// again, and always where its home is not kept either. Starting the project's host again clears that:
+    /// one that never ran goes, and one the last host left is given its process.
     fn may_run(&self) -> bool {
         match (&self.process, &self.home) {
             (Some(its), _) => crate::process::alive(its.pid) && its.runs_now() != Some(false),

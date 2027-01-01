@@ -2614,7 +2614,7 @@ fn in_a_terminal(_: u32) -> Option<u32> {
 }
 
 #[test]
-fn another_projects_record_it_cannot_read_is_a_doubt_in_a_terminal_and_a_garbled_store_is_none() {
+fn another_projects_record_it_cannot_read_is_a_doubt_in_a_terminal() {
     let config = tempfile::tempdir().unwrap();
     let home = config.path().to_string_lossy().into_owned();
     let set = Set::with_env("unused", &[("PURLIS_CONFIG_HOME", &home)]);
