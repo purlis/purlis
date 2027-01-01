@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798830251209,
+  "lastUpdate": 1798834548350,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -72134,6 +72134,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 127, 118, 113, 115, 137, 115, 131, 128, 155 ms; worst 155 ms; commit 3dccd949305f93a80a6cc94e8fe8a1e2faee2ca3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a7283403e705a8db7c76f56a2079878b44add81f",
+          "message": "Pool setup is tested to the end for every kind of pool, and still says a pool is being made when Settings is reopened (#11242)\n\n* test(operator): Pool setup's kind cluster gives every container the runtime's seccomp profile\n\nkind.sh's second cluster sets the kubelet's seccompDefault, as a hardened cluster does, and asks\nthe kubelet that it took. Upstream's controller names no profile, so it runs under the default one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(operator): every image the install runs names its registry\n\ncri-o may refuse a short image name that containerd, and so kind, completes to Docker Hub. The\nplain manifest, upstream's release and its kustomization are held to whole names. None was short.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): an older published cluster operator is updated while its runner runs\n\nkind.sh installs the manifests and the image main published at a6f40e483 on a cluster of its own,\nmakes a runner with them, and has Pool setup update the operator. The runner's pod stays the same\none, not started again, and the updated operator makes another. An older image that can't be\npulled fails the test by name. It is not run on a push to main.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a pool being made is still said to be when Settings is left and opened again\n\nLeaving Settings took the page away with what it knew of the make, so coming back showed the\nempty step with Create to press again, and nothing read it again once the pool was made. What is\nbeing made is now held with the pools, which outlive the page.\n\nThe Docker walk leaves Settings while its pool is being made and opens it again. Its registry is\nheld meanwhile, so the page is looked at while the make is under way however fast the machine is.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(ci): a change to what Pool setup's run imports runs it on its pull request\n\nThe gate named the run's config and its specs, and not the files of app/e2e they import, so a\nchange that breaks the walks through one was first seen in the merge queue. The gate's test now\nfollows those imports itself (#9620).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(ci): the two files Pool setup's config is about to import run it too\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): a refused step is put right in the window, and the pool is then made\n\nAn image its registry doesn't have, a daemon certificate from another authority and an account that\ncan't use Docker are each refused first, in the real window, and the second try works.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): two chats at once on each kind of pool each run a typed command there\n\nDocker here, Docker elsewhere over SSH and over TLS, rootless Podman and the kind cluster. What the\ncommand wrote is read on the runner itself. The stand-in claude runs each line typed to it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): each kind of pool is removed in Settings, and nothing of it is left where it ran\n\nAsked of the engine or the cluster itself: no container, volume, claim, pod or volume claim of the\npool's. A failed try's pool is taken away, so the next try starts without it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): a cluster is uninstalled by the commands purlis shows, with nothing of purlis's left\n\nThey are read from Install's Uninstalling and run as shown, on the job's kind cluster alone. A try\nthat failed part way leaves the cluster bare, so the next one can pass. Add a pool begins anew on\nits own now, so the press of Start over, which no page has any more, goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* TEMPORARY, to be reverted: the older operator's test without its update, to see it fail\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs(changes): a pool being made is still said to be when Settings is opened again\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): Settings is never called a tab in the removal's message\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a pool for a machine reached over TLS is made on that machine, not on this one\n\nCreate named the machine only where a host key was trusted. Over Docker's TLS API what is trusted is\nthe CA, so the pool was asked for with no machine and made with this machine's Docker, silently. The\nmachine is now always named, and the core refuses one that isn't trusted.\n\nFound by the TLS walk once it looked for the pool's runner on the machine itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* docs(changes): how to tell a pool over TLS that was made on this computer, and what to do\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): updating the operator goes on when the cluster writes to its Deployment meanwhile\n\nTaking the image back from kubectl set image holds only for the Deployment as it was read, and the\ncluster writes its status there as its pods come and go: the patch was then refused with a Conflict\nand the update stopped. It is read and judged again, at most five times, and the last refusal is\nsaid. Seen in the kind job.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): an operator that became somebody else's while it was taken back is left alone\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(pool setup): the older operator's update is back, after the test was seen failing without it\n\nReverts cb8551aa7. Without the update the test failed on the older image still running and its update\nstill offered.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(pool setup): a refusal goes with its page, and with the place it was about\n\nWhat a Create says is held with the pools, so it outlived the page that showed it: a refusal read\nonce stood there again when Settings was opened again. It now goes with the page; only what a make\nsays while the page is gone waits for the next one. And a refusal no longer stands once another\nkind, cluster or machine is chosen in the same setup.\n\nEach Pool setup story starts without what the one before it left.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T17:30:43Z",
+          "tree_id": "3c287abc032e4e653c51667757e0caf86104950e",
+          "url": "https://github.com/purlis/purlis/commit/a7283403e705a8db7c76f56a2079878b44add81f"
+        },
+        "date": 1798834524237,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 45, 45, 40, 48, 45, 39, 44, 56, 48 ms; worst 56 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 57, 45, 47, 43, 40, 42, 46, 43, 45 ms; worst 57 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 50, 49, 53, 48, 50, 48, 52, 47, 52 ms; worst 53 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 49, 51, 49, 50, 51, 51, 48, 49, 50 ms; worst 51 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 39, 47, 46, 52, 38, 43, 44, 51, 36 ms; worst 52 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 93,
+            "unit": "ms",
+            "extra": "median of 10 switches: 107, 94, 89, 107, 89, 84, 96, 85, 107, 92 ms; worst 107 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 42, 48, 43, 43, 47, 45, 41, 51, 41 ms; worst 51 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 140, 128, 126, 137, 131, 124, 130, 113, 134, 124 ms; worst 140 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 41, 42, 43, 38, 38, 39, 44, 46, 42 ms; worst 49 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 41, 41, 41, 40, 39, 39, 38, 39, 46 ms; worst 46 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 41, 43, 39, 45, 43, 45, 42, 45 ms; worst 45 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 35, 39, 44, 41, 44, 38, 41, 39, 44 ms; worst 44 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 43, 40, 54, 50, 45, 41, 47, 41 ms; worst 54 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 80,
+            "unit": "ms",
+            "extra": "median of 10 switches: 89, 80, 80, 79, 78, 80, 78, 103, 84, 78 ms; worst 103 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 43, 51, 55, 37, 54, 54, 53, 53 ms; worst 55 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 133.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 134, 134, 120, 136, 133, 127, 149, 131, 124, 135 ms; worst 149 ms; commit a7283403e705a8db7c76f56a2079878b44add81f, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
