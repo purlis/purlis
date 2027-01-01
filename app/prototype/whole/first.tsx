@@ -121,7 +121,7 @@ function Create({ enter }: { enter: In }) {
       <Step title="New project" back={["Back", backFrom("create")]} main={<Button type="submit" variant="primary">Make it</Button>}>
         <TextField label="Name" value={name.value} error={error} help={folderSays(name.value, "~/Projects/") ?? "Any name. Its folder is made from it."} spellCheck={false} onChange={(to) => { name.set(to); refuse(undefined); }} />
         <p className="wi-quiet">It is only on this Mac until you publish it. Chats work in its folder. You can add a repo later.</p>
-        <dl className="pg-sheet wi-facts"><div className="pg-fact"><dt>Leaves this Mac</dt><dd>{leaves(["Claude"])}</dd></div></dl>
+        <dl className="pg-sheet wi-facts"><div className="pg-fact"><dt>Leaves this Mac</dt><dd>{leaves(["Claude"])}</dd></div><div className="pg-fact"><dt>Rules</dt><dd><Rules /></dd></div></dl>
       </Step>
     </form>
   );
@@ -182,6 +182,12 @@ const Pick = () => (
     </div>
   </Step>
 );
+/** New projects start on "watch" (the maintainer, 1 January): what is not stopped is said before the yes, with one press to the other way. */
+const strict = { is: false };
+function Rules() {
+  const [on, turn] = useState(strict.is);
+  return <><span>{on ? "Strict. What a rule forbids is stopped." : "Watch. Most rules only write down what a chat does, and stop nothing. Passwords and keys are still held back, and a merge waits for your yes."}</span><span><Button inline variant="ghost" className="wi-link" onPress={() => { strict.is = !on; turn(!on); }}>{on ? "Only watch" : "Stop what a rule forbids"}</Button></span></>;
+}
 /** Everything the yes is for, whole: a yes never covers something that is not there to be read. */
 function Trust({ enter }: { enter: In }) {
   const { name, at, repos, isRepo, cloned } = chosen, facts_ = factsFrom(chosen), { runs, hosts, own } = facts_;
@@ -193,6 +199,7 @@ function Trust({ enter }: { enter: In }) {
     ["Leaves this Mac", leaves([...facts_.makers])],
     // Purlis's own list is named too: Settings shows it, so the yes has to (the first hour, fourth time, 2).
     ["Chats may reach", <><span>{presets().slice(0, -1).join(", ")} and {presets().at(-1)!.toLowerCase()}, as in every project</span>{hosts.map((one) => <code key={one}>{one}</code>)}</>],
+    ["Rules", <Rules key="rules" />],
     // What a yes lets happen, in plain words; the file's own words small below.
     ...(!own ? [] : [
       ["Starts by itself", <><span>One Claude chat, on your account {small("steward on claude")}</span><span>Its server, when you open it {small("npm run dev")}</span><span>Its install, when a chat starts {small(runs[0] ?? "npm install")}</span></>],

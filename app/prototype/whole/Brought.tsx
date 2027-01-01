@@ -20,8 +20,8 @@ import { More, Parts, useAll } from "./ui";
 const count = (all: Changed[], sign: string) => all.flatMap((one) => one.hunks).flatMap((one) => one.lines).filter((one) => one.startsWith(sign)).length;
 const some = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** What was in sight, what is folded and how far it was read, by chat: Undo and coming back find it so. */
-const kept = new Map<string, { top: number; shut: string[]; viewed: string[] }>();
-const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, shut: shutFirst(id), viewed: [] }; kept.set(id, had); return had; };
+const kept = new Map<string, { top: number; shut: string[] }>();
+const keptOf = (id: string) => { const had = kept.get(id) ?? { top: 0, shut: shutFirst(id) }; kept.set(id, had); return had; };
 const changedFor = (id: string) => { const s = get(); return changesOf(s, s.chats[id], (name) => changedIn(name, s.discarded)); };
 /** The next piece is another page, and its button stands at the same place. So a press counts by when the hand made it, not by when a busy
  *  page came to it: none that was made before the next piece had stood there for half a second. A key that is held down is one press. */
@@ -64,11 +64,11 @@ export function FinishedWork({ id }: { id: string }) {
   const files = since ? [...fin.since!, ...now.filter((one) => fin.left?.includes(one.file) && !fin.since!.some((two) => two.file === one.file))] : now;
   const mine = keptOf(id);
   const box = useRef<HTMLDivElement>(null);
-  const [shut, setShut] = useState(mine.shut), [viewed, setViewed] = useState(mine.viewed), [rest, setRest] = useState(false), [made_, setMade] = useState(0), [whole, setWhole] = useState(false);
+  const [shut, setShut] = useState(mine.shut), [rest, setRest] = useState(false), [made_, setMade] = useState(0), [whole, setWhole] = useState(false);
   const [seen, setSeen] = useState(0), [note, setNote] = useState("");
   const [field, setField] = useState<{ file: string; hunk: string; line: string; from: number; to: number; had?: Comment } | null>(null);
   const [marked, setMarked] = useState<{ hunk: string; from: number; to: number } | null>(null);
-  Object.assign(mine, { shut, viewed });
+  Object.assign(mine, { shut });
   useEffect(() => { said = setNote; return () => { said = null; }; }, []);
   useLayoutEffect(() => { box.current!.scrollTop = mine.top; }, [mine]);
   // What was read, by the one reader of "in view": a file counts once every line of it could be read.
@@ -87,7 +87,7 @@ export function FinishedWork({ id }: { id: string }) {
   const unsent = n > 0 || words !== "";
   const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
-  const done_ = s.saysRead ? "Read" : "Done";
+  const done_ = "Read";
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
@@ -204,8 +204,7 @@ export function FinishedWork({ id }: { id: string }) {
           const is = !shut.includes(one.file);
           return (
             <section key={one.file} className="pg-file" data-of={one.file} aria-label={one.file}>
-              <h3><button type="button" disabled={one.hard?.is === "none"} aria-expanded={one.hard?.is === "none" ? undefined : is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !(piece.proof.is !== "after" && /^Edited after/.test(one.note)) && !(since && fin.since!.includes(one)) && <em>{one.note}</em>}{one.hard?.is !== "none" && <small>+{(count([one], "+") + undrawn([one], 0)).toLocaleString("en")} −{(count([one], "-") + undrawn([one], 1)).toLocaleString("en")}</small>}</button>
-                {s.ticks && <label className="fw-tick"><input type="checkbox" checked={viewed.includes(one.file)} onChange={(event) => { const on = event.target.checked; setViewed(on ? [...viewed, one.file] : viewed.filter((two) => two !== one.file)); if (on === is) fold(one.file); }} />Viewed</label>}</h3>
+              <h3><button type="button" disabled={one.hard?.is === "none"} aria-expanded={one.hard?.is === "none" ? undefined : is} onClick={() => fold(one.file)}><ChevronRight aria-hidden="true" /><span>{one.file}</span>{one.note && !(piece.proof.is !== "after" && /^Edited after/.test(one.note)) && !(since && fin.since!.includes(one)) && <em>{one.note}</em>}{one.hard?.is !== "none" && <small>+{(count([one], "+") + undrawn([one], 0)).toLocaleString("en")} −{(count([one], "-") + undrawn([one], 1)).toLocaleString("en")}</small>}</button></h3>
               {one.hard && <HardLine id={id} one={one} open={() => { seenOf(id).add(one.file); setSeen((n) => n + 1); setNote(`${one.file.split("/").at(-1)} opens in its own app.`); }} />}
               {is && one.hard?.is === "picture" && <Pictures file={one.file} />}{is && one.hard?.rows && <Table file={one.file} rows={one.hard.rows} />}
               {is && one.hunks.map((hunk) => {

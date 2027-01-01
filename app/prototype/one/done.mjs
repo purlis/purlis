@@ -1,4 +1,4 @@
-// PROTOTYPE (#10909), throwaway: never merged. Finished work by real presses: five pieces, comments, "Done, next", Undo, a refused merge, and
+// PROTOTYPE (#10909), throwaway: never merged. Finished work by real presses: five pieces, comments, "Read, next", Undo, a refused merge, and
 // a chat that finishes in front of the person. node one/done.mjs [theme] [width]
 import { mkdirSync } from "node:fs";
 import { open } from "./look.mjs";
@@ -19,7 +19,7 @@ await step("opens", async () => {
   const row = page.locator('[data-view="chats"] [data-row="0:9101"]').first(); if (!await page.locator('[data-view="chats"]').first().isVisible()) { await page.getByRole("button", { name: /^Chats/ }).first().click(); await wait(400); }
   await page.locator('[data-view="chats"] [data-row]').first().hover(); for (let n = 0; n < 12 && !await row.count(); n += 1) { await page.mouse.wheel(0, 160); await wait(120); }
   await row.click(); await wait(700); await shot("1-passed");
-  const now = await state(); check("1 from the list it shows its change, one honest sentence, no triangle", now.front === "0:9101" && now.proof === "npm test passed after the last edit" && !now.warn && now.main === "Done, next", now);
+  const now = await state(); check("1 from the list it shows its change, one honest sentence, no triangle", now.front === "0:9101" && now.proof === "npm test passed after the last edit" && !now.warn && now.main === "Read, next", now);
   check("the next one is named", now.under.startsWith("Next: Round tax"), now.under);
 });
 const spot = await mainAt().catch(() => "");
@@ -51,14 +51,14 @@ await step("failed", async () => {
   await main.click(); await wait(800); const now = await state(); await shot("7-failed");
   check("failed tests: Show what failed first", now.front === "0:9103" && now.proof === "npm test failed" && now.main === "Show what failed", now);
   await page.keyboard.press("Meta+Shift+D"); await wait(400); const key = await state(); await shot("8-what-failed");
-  check("⌘⇧D opens the failure and stops", key.front === "0:9103" && await fw.locator(".fw-out").count() === 1 && key.main === "Ask it to fix" && await fw.locator("[data-done]").innerText() === "Done, next", key);
+  check("⌘⇧D opens the failure and stops", key.front === "0:9103" && await fw.locator(".fw-out").count() === 1 && key.main === "Ask it to fix" && await fw.locator("[data-done]").innerText() === "Read, next", key);
   await wait(700); await fw.locator("[data-done]").click(); await wait(800);
 });
 await step("41 files", async () => {
   const now = await state(); await shot("9-41-files");
   check("41 files: 30 generated ones in one line, the lock file beside them", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("30 generated files", { exact: true }).count() === 1 && await fw.locator('section[aria-label="package-lock.json"]').count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(500); const no = await state(); await shot("11-not-merged");
-  check("what would surely be refused is said in the line under the field, before any question, and no button changes", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-foot > p").innerText()) && /^Done/.test(no.main) && await fw.getByRole("button", { name: "Merge…" }).count() === 1, no);
+  check("what would surely be refused is said in the line under the field, before any question, and no button changes", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-foot > p").innerText()) && /^Read/.test(no.main) && await fw.getByRole("button", { name: "Merge…" }).count() === 1, no);
   await fw.getByRole("button", { name: "Ask it to fix" }).click(); await wait(400); check("it fills the field and sends nothing", /Merge main into .*then run npm test again/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
   await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false, upToDate: true } } }))); await wait(200);
@@ -70,7 +70,7 @@ await step("no repo", async () => {
   const now = await state(); await shot("12-no-repo");
   check("no repo, only a text: it says what changed and speaks of no tests", now.front === "0:9105" && now.proof === "1 file changed while this chat worked" && !now.warn && await fw.getByRole("button", { name: "Versions", exact: true }).count() === 1 && /1 file/.test(await fw.locator(".fw-files").innerText()), now);
   await page.keyboard.press("Meta+Shift+D"); await wait(800); const on = await state();
-  await page.keyboard.press("Meta+z"); await wait(700); const undone = await state(); check("⌘Z brings it back to read, in its place", undone.front === "0:9105" && /^Done/.test(undone.main), { on, undone });
+  await page.keyboard.press("Meta+z"); await wait(700); const undone = await state(); check("⌘Z brings it back to read, in its place", undone.front === "0:9105" && /^Read/.test(undone.main), { on, undone });
   const text = await fw.innerText(); check("never Accept, Approve, Done at or a score", !/Accept|Approve|Done at|score/i.test(text), text.slice(0, 200));
 });
 await step("in front", async () => {

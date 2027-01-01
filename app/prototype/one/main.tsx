@@ -73,7 +73,7 @@ fetchFacesWith(async (asset) => {
 });
 const asked = new URLSearchParams(location.search);
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
-Object.assign(document.documentElement.dataset, { second: "true", ground: "lifted", round: "two", press: switches.press });
+Object.assign(document.documentElement.dataset, { quieter: "", fewEdges: "", question: "line", second: "true", ground: "lifted", round: "two", press: switches.press });
 Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
 switches.count = "nine";
 if (asked.get("motion") === "reduced") switches.motion = "reduced";

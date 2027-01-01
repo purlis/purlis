@@ -820,7 +820,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .sf-settings[data-v="c"] .sf-control:has(> button:only-child) { align-items: flex-end; }
 .lp-acts + p { margin-block-start: var(--d16); }
 
-.pg-new form { inline-size: min(560px, 100%); }
+.pg-new form { inline-size: min(576px, 100%); }
 /* A refusal takes the place of the asker's line, or in a pane's card of its title (182). What has the keyboard keeps it. */
 .n-asker[data-told]:not(:focus-within) { visibility: hidden; }
 .n-asker[data-told]:focus-within { opacity: 0; }
@@ -1231,3 +1231,16 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .sh-told { display: grid; gap: var(--d4); justify-items: start; color: var(--text-secondary); }
 /* An old question is simply there: only a new one comes in. */
 .n-line[data-old] { animation: none; }
+
+/* Motion A, "at once" (the maintainer, 1 January): menus, dialogs, text and sides are simply there. The edge of what is chosen glides (glide.ts), the ring turns, the hand hops. */
+.w-window .w-scrim, .w-window .w-palette, .w-window .w-peek, .w-window .n-line, .w-foot > .w-result, .w-window .n-over { animation: none; }
+.w-window :is(button, a, svg, span, i, [data-scope], .w-on-hover, .calm-more, .w-pane-buttons, .w-tile-name), body > :not(#root), body > :not(#root) * { transition: none !important; }
+body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tooltip"], [data-part]) { animation: none !important; }
+/* The new chat page: who, on what, where, in one row that wraps. */
+.pg-new { inline-size: 100%; box-sizing: border-box; }
+.pg-new-picks { display: flex; flex-wrap: wrap; gap: var(--d8); inline-size: 100%; max-inline-size: 760px; }
+.pg-new-picks > .dg-field { flex: 0 1 auto; min-inline-size: 104px; max-inline-size: 200px; }
+.pg-new-picks > .dg-field > span { font-size: var(--t12); font-weight: var(--w4, 400); color: var(--text-muted); }
+/* The rail says what is open by its ground alone. */
+[data-few-edges] .w-window .w-view-icon[data-lit="away"]::after { content: none; }
+.pg-new-warns { margin: 0; color: var(--text-secondary); font-size: var(--t12); }

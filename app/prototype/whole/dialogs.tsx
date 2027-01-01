@@ -32,7 +32,7 @@ import { useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 
-export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
+export type Asked = { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt; picked?: { who: string; harness: string; where: string } } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string };
 /** Where the keyboard was: it goes back there, and to the terminal where that is gone. */
 let came: Element | null = null;
 /** What comes by itself: one at a time, over nothing else, and not while a key was just down. What is in hand is never swapped. */
@@ -97,12 +97,26 @@ const MODELS: Record<string, string[]> = { "Claude Code": ["Claude Code's defaul
  *  "Without the sandbox" is never kept, and neither is a runner that does not answer. */
 const last = { who: "steward", harness: "Claude Code", model: MODELS["Claude Code"][0], where: "mac" };
 const RUNNERS: { id: string; says: string; dead?: boolean }[] = [{ id: "runner-1", says: "4 of 8 chats run there" }, { id: "runner-2", says: "No answer since 11:20, so it can't be chosen.", dead: true }];
-export const lastSays = () => `${last.who}, ${last.harness}, ${last.where === "mac" ? "on this Mac" : `on ${last.where}`}`;
+export type Choices = { who: string; harness: string; where: string };
+export const lastChoices = (): Choices => ({ who: get().first ? "steward" : last.who, harness: last.harness, where: get().first ? "mac" : last.where });
+export const keepChoices = (to: Choices) => Object.assign(last, to, to.harness === last.harness ? {} : { model: MODELS[to.harness][0] ?? "" });
+/** A program nobody has approved here yet is a grant: it is pressed in the whole window, never started by Return. */
+export const isNewHere = (harness: string) => harness === "Codex";
+/** Who, on what and where, each a picker: the new chat page has them in one row. */
+export function WhoPicks({ value, onChange }: { value: Choices; onChange: (to: Choices) => void }) {
+  const { first } = get();
+  return <>
+    <Choose label="Persona"><Select aria-label="Persona" value={value.who} options={all(first ? ["steward"] : PERSONAS)} onValueChange={(who) => onChange({ ...value, who })} /></Choose>
+    <Choose label="Harness"><Select aria-label="Harness" value={value.harness} options={all(Object.keys(MODELS))} onValueChange={(harness) => onChange({ ...value, harness })} /></Choose>
+    <Choose label="Where"><Select aria-label="Where" value={value.where} options={[{ value: "mac", label: "This Mac" }, ...(first ? [] : RUNNERS).map((one) => ({ value: one.id, label: one.id, isDisabled: one.dead, tooltip: one.dead ? one.says : undefined }))]} onValueChange={(where) => onChange({ ...value, where })} /></Choose>
+  </>;
+}
 /** Starts a chat with the last choices, and sends it these words. */
-export function startWith(says: string, name = "", at: StartsAt = placeInHand(), who = last.who) {
+export function startWith(says: string, name = "", at: StartsAt = placeInHand(), who = last.who, harness = last.harness) {
   startChat(who);
   const id = tabOf(get())?.focus;
   if (!id) return id;
+  if (harness !== "Claude Code") set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], harness } } }));
   if (!get().first || at.apart) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
   if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
   // Two chats of one name never share a branch.
@@ -110,15 +124,15 @@ export function startWith(says: string, name = "", at: StartsAt = placeInHand(),
   if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
   return id;
 }
-function Start({ program = last.harness, at: asked }: { program?: string; at?: StartsAt }) {
-  const [who, setWho] = useState(last.who);
+function Start({ program = last.harness, at: asked, picked }: { program?: string; at?: StartsAt; picked?: Choices }) {
+  const [who, setWho] = useState(picked?.who ?? last.who);
   const [harness, setHarness] = useState(program);
   const [model, setModel] = useState(program === last.harness ? last.model : MODELS[program][0] ?? "");
-  const [where, setWhere] = useState(last.where);
+  const [where, setWhere] = useState(picked?.where ?? last.where);
   const [name, setName] = useState("");
   const words = useDraft("first-words");
   const [at, setAt] = useState<StartsAt>(() => asked ?? placeInHand(came));
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(picked !== undefined);
   const first = words.value;
   const models = MODELS[harness];
   const [bare, setOpen] = useState(false), [reason, setReason] = useState("");
@@ -225,7 +239,7 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
   return (
-    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: `Stop all ${wouldStop(s, false).length}`, onPress: () => { close(); stopAll(false); } }}>
+    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: `Stop everything, ${wouldStop(s, false).length}`, onPress: () => { close(); stopAll(false); } }}>
       <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Browsers they opened close too. Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
@@ -405,7 +419,7 @@ export function Dialogs() {
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);
     }} /> : null;
   }
-  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
+  return dialog.is === "help" ? <Help close={close} /> : dialog.is === "versions" ? <Versions close={close} drop={dialog.drop} /> : dialog.is === "hand" ? <HandTo id={dialog.id} close={close} /> : dialog.is === "start" ? <Start program={dialog.harness} at={dialog.at} picked={dialog.picked} /> : dialog.is === "end" ? <End id={dialog.id} /> : dialog.is === "leave" ? <Leave id={dialog.id} /> : dialog.is === "stopping" ? <Stopping {...dialog} /> : dialog.is === "stop" ? <StopThese key={dialog.ids.join()} {...dialog} /> : dialog.is === "repo" ? <AddRepo /> : <NewWorkspace />;
 }
 /** Asked only where something would stop: else closing a chat is a press with Undo. */
 export const endAsks = (id: string) => [id, ...under(get(), id)].some((one) => ["working", "needs", "stuck"].includes(get().chats[one].state));

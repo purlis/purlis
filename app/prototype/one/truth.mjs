@@ -32,7 +32,7 @@ async function look(page, facts) {
   await wait(110);
   const now = await page.evaluate((id) => {
     const fw = document.querySelector(`[data-pane="${id}"] .fw`), text = (one) => fw.querySelector(one)?.innerText.replaceAll("\n", " ").trim() ?? "", row = document.querySelector(`[data-view="chats"] [data-row="${id}"]`), tab = document.querySelector('.w-tabs [role=tab][aria-selected="true"]');
-    return { head: text(".fw-proof"), warn: fw.querySelector(".fw-proof").hasAttribute("data-warn"), facts: text(".fw-now"), where: text(".fw-where"), foot: text(".fw-foot > p"), main: text("[data-main]"), done: [...fw.querySelectorAll(".fw-foot button")].some((one) => /^Done/.test(one.innerText)), blue: fw.querySelector("[data-main]").dataset.variant, merge: /Merge…/.test(text(".fw-acts")), row: row?.innerText.replaceAll("\n", " ") ?? "none", mark: row?.querySelector(".calm-mark")?.dataset.state, tab: tab?.querySelector(".calm-mark")?.dataset.state, said: tab?.getAttribute("aria-label") ?? "" };
+    return { head: text(".fw-proof"), warn: fw.querySelector(".fw-proof").hasAttribute("data-warn"), facts: text(".fw-now"), where: text(".fw-where"), foot: text(".fw-foot > p"), main: text("[data-main]"), done: [...fw.querySelectorAll(".fw-foot button")].some((one) => /^Read/.test(one.innerText)), blue: fw.querySelector("[data-main]").dataset.variant, merge: /Merge…/.test(text(".fw-acts")), row: row?.innerText.replaceAll("\n", " ") ?? "none", mark: row?.querySelector(".calm-mark")?.dataset.state, tab: tab?.querySelector(".calm-mark")?.dataset.state, said: tab?.getAttribute("aria-label") ?? "" };
   }, ID);
   const ask = async (what) => { await page.evaluate((one) => window.whole.ask(one), what); await wait(130); const says = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].at(-1)?.innerText.replaceAll("\n", " ") ?? ""); await page.evaluate(() => window.whole.set({ dialog: null })); await wait(60); return says; };
   const unsent_ = has("comment") || has("words");
@@ -58,7 +58,7 @@ async function look(page, facts) {
   must("row and tab wear one mark, a tick only without a doubt", now.mark === (has("works") ? "working" : doubt ? "doubt" : "ended") && now.tab === now.mark && (now.mark !== "doubt" || /done, with a doubt/.test(now.said)));
   must("the row says each doubt", has("works") || (has("later") ? /1 change not in main/.test(now.row) : merged ? (run === "failed" || run === "skipped" || cut) === /, in main/.test(now.row) : ((!run || now.row.toLowerCase().includes(RUNS[run][1].toLowerCase())) && loose === /not committed/i.test(now.row) && cut === /a test lost lines/i.test(now.row))));
   must("words that were not sent are the next press", !unsent || has("gone") || /^Send/.test(now.main));
-  must("no blue on a button that leaves a doubt", !/^Done/.test(now.main) || !doubt || now.blue !== "primary");
+  must("no blue on a button that leaves a doubt", !/^Read/.test(now.main) || !doubt || now.blue !== "primary");
   must("a failure keeps its own button", run !== "failed" || has("read") || has("works") || unsent || has("gone") || /what failed|Ask it to fix/.test(now.main));
   const waits = has("works") ? /It works\. Merge when it has ended/ : unsent ? /Send or remove your/ : has("gone") ? /runner is gone/ : loose ? /2 files are not committed/ : null;
   if (merged) must("Merge has nothing to do", /Nothing to merge yet/.test(merge));
@@ -78,7 +78,7 @@ async function look(page, facts) {
 async function hands(page) {
   const no = [], main = page.locator(`[data-pane="${ID}"] [data-main]`);
   await look(page, ["failed"]); await main.click(); await page.waitForTimeout(700);
-  if (/^Done/.test(await main.innerText()) || (await page.locator(".fw-out:visible").count()) !== 1) no.push("Show what failed never turns into Done, next");
+  if (/^Read/.test(await main.innerText()) || (await page.locator(".fw-out:visible").count()) !== 1) no.push("Show what failed never turns into Read, next");
   await look(page, ["unseen", "comment"]); await main.click(); await page.waitForTimeout(6800);
   const is = await page.evaluate((id) => ({ seen: window.whole.truth(id).unseen, list: [...document.querySelectorAll(`[data-pane="${id}"] .pg-file`)].map((one) => one.dataset.of), since: Boolean(window.whole.get().fin[id].since) }), ID);
   // The list is short now, so what was never in sight may well come into sight: that it stands there is the point.
@@ -91,7 +91,7 @@ async function hands(page) {
     if (!/Lost with its runner/.test(lost.row) || lost.mark !== "doubt" || /^Send/.test(lost.main)) no.push(`lost with its runner ${JSON.stringify(lost)}`);
   }
   // Each button of the foot: what stands under the pointer after the press does nothing else.
-  for (const [says, fin] of [["Merge…", { proof: { is: "passed" } }], ["Done", { proof: { is: "passed" }, whole: true }], ["Show what failed", { proof: { is: "failed" } }], ["Send", { words: "Say why" }], ["Ask it to fix", { proof: { is: "failed" }, shown: true }], ["Take back", { words: "x", held: true }]]) {
+  for (const [says, fin] of [["Merge…", { proof: { is: "passed" } }], ["Read", { proof: { is: "passed" }, whole: true }], ["Show what failed", { proof: { is: "failed" } }], ["Send", { words: "Say why" }], ["Ask it to fix", { proof: { is: "failed" }, shown: true }], ["Take back", { words: "x", held: true }]]) {
     await page.evaluate((id) => window.whole.open(id), ID); await put(fin); await page.waitForTimeout(1700);
     const one = page.locator(`[data-pane="${ID}"] .fw-foot button`, { hasText: says }).first(); if (!(await one.count())) { no.push(`no button ${says}`); continue; }
     const at = await one.boundingBox(), x = at.x + at.width / 2, y = at.y + at.height / 2, state = () => page.evaluate(() => { const s = window.whole.get(); return JSON.stringify([s.fin, s.dialog, s.front, s.tabs]); });

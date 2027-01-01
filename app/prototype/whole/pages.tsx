@@ -13,8 +13,8 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { branchNamed, branchOf, type Chat } from "./data";
 import { closeTab, frontOf, inPlace, get, openChat, say, set, split, startChat, tabOf, panesOf, toTerminal, wsOf } from "./store";
 import { SaveNow, Saving, Studio, Versions } from "./listpage";
-import { askFor, lastSays, startWith } from "./dialogs";
-import { keepPlace, placeInHand, StartsAtChoice } from "./startat";
+import { askFor, isNewHere, keepChoices, lastChoices, startWith, WhoPicks } from "./dialogs";
+import { keepPlace, placeInHand, PlacePicks, placeWarns } from "./startat";
 import { useDraft } from "./drafts";
 import { TextField } from "../../src/ui/field/Field";
 import { Nothing } from "./rests";
@@ -97,16 +97,22 @@ const count = (hunks: Hunk[], sign: string) => hunks.flatMap((one) => one.lines)
 
 /** What an empty tab offers: it starts nothing before it is pressed. */
 function EmptyIn() {
-  const words = useDraft("first-words"), [at, setAt] = useState(() => placeInHand());
-  const go = () => { const says = words.value; if (!says.trim()) return; words.done(); keepPlace(at); startWith(says, "", at); };
+  const words = useDraft("first-words"), [at, setAt] = useState(() => placeInHand()), [by, setBy] = useState(lastChoices);
+  const fresh = isNewHere(by.harness), warns = placeWarns(at);
+  const whole = () => askFor({ is: "start", harness: by.harness, at, picked: by });
+  const go = () => { const says = words.value; if (!says.trim()) return undefined; if (fresh) return whole(); words.done(); keepPlace(at); keepChoices(by); startWith(says, "", at, by.who, by.harness); return undefined; };
   return (
     <div className="pg-new" role="group" aria-label="What goes in this tab">
       <form onSubmit={(event) => { event.preventDefault(); go(); }}>
-        <TextField label="What should it do?" value={words.value} onChange={words.set} spellCheck={false} help={`Return starts a chat with your last choices: ${lastSays()}.`} />
+        <TextField label="What should it do?" value={words.value} onChange={words.set} spellCheck={false} help={fresh ? `${by.harness} is new here. Return shows what it would run, before it starts.` : "Return starts it."} />
       </form>
-      <StartsAtChoice value={at} onChange={(to) => { keepPlace(to); setAt(to); }} />
+      <div className="pg-new-picks" role="group" aria-label="Who does it, and where">
+        <WhoPicks value={by} onChange={setBy} />
+        <PlacePicks value={at} onChange={setAt} />
+      </div>
+      {warns && <p className="pg-new-warns" role="status">{warns}</p>}
       <div className="pg-new-acts">
-        <Button variant="secondary" onPress={() => askFor({ is: "start" })}>More choices…</Button>
+        <Button variant="secondary" onPress={whole}>More choices…</Button>
         <Button variant="ghost" onPress={() => openPage("shell", "zsh")}>New shell</Button>
       </div>
     </div>

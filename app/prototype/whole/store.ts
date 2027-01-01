@@ -77,7 +77,7 @@ export type S = {
   /** The step of the way in that is up; whether this project is only here; what was kept of the file changed twice. */
   way: "launch" | "reopen" | "welcome" | "create" | "clone" | "signin" | "pick" | "trust" | null; first: First | null; local: boolean; kept: string | null;
   /** The dialog that is up, and the pane whose find bar is out. */
-  dialog: { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
+  dialog: { is: "help" } | { is: "versions"; drop?: boolean } | { is: "hand"; id: string } | { is: "start"; harness?: string; at?: StartsAt; picked?: { who: string; harness: string; where: string } } | { is: "end"; id: string } | { is: "leave"; id: string } | { is: "stop"; id: string; ids: string[]; more?: boolean } | { is: "stopping"; ids: string[]; here: boolean | "ws" } | { is: "workspace" } | { is: "repo" } | { is: "modal"; row: number; name?: string; chat?: string; ask?: string; at?: number; of?: number } | { is: "discard"; id: string; at: string; file: string } | null; finds: { id: string; asked: number } | null;
   rest: Record<string, How>; bad: Bad | null; drop: { pane: string; dir: "row" | "column" } | null;
   answered: Answered | null; refused: Refused | null;
   past: Past[]; made: Record<number, string[]>; gone: Record<number, string[]>;
@@ -551,8 +551,8 @@ export function typeInto(id: string, key: string) {
 export const ends = { on: false, tall: true };
 export const lowsOf = (s: S, side: Side) => s.lows[side];
 /** Open while there is room, unless the person said otherwise. */
-export const lowOpen = (s: S, side: Side, tall = ends.tall) => s.byHand[side] ?? tall;
-const setHand = (side: Side, open: boolean) => ({ byHand: { ...state.byHand, [side]: open === ends.tall ? null : open } });
+export const lowOpen = (s: S, side: Side, tall = ends.tall) => s.byHand[side] ?? (tall && side === "left");
+const setHand = (side: Side, open: boolean) => ({ byHand: { ...state.byHand, [side]: open === (ends.tall && side === "left") ? null : open } });
 const lowKey = (s: S, side: Side) => `${s.project}/${side}`;
 /** The lower part's share of its column: this project's own, in every workspace, else the first one. */
 export const lowShare = (s: S, side: Side) => s.lowAt[lowKey(s, side)] ?? s.low[side];

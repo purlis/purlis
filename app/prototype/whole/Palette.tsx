@@ -75,7 +75,7 @@ export function Palette() {
     ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Hand this chat to…", "", () => askFor({ is: "hand", id: front })], ...branchLines(front), ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
-    ...(front && s.chats[front]?.news ? [["Done with this chat", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
+    ...(front && s.chats[front]?.news ? [["Read this chat, and go on", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
     ...(front ? ([
       ["Split to the right", "", () => split(front, "row")], ["Split below", "", () => split(front, "column")], ...(front.startsWith("page:") ? [] : [["Stop this chat", "", () => stopChat(front)] as [string, string, () => void]]),
       ...(two && under(s, front).length > 0 ? [["Stop this chat and everything under it", `${under(s, front).length} under it`, () => stopAsks(front)]] : []),
