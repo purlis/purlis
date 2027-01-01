@@ -152,3 +152,29 @@ fn an_enqueue_of_a_project_since_opened_again_is_held() {
     );
     assert_eq!(waits(&planes, &root), None, "not listed");
 }
+
+/// The forge refused an enqueue after its project opened again: the opening that sent it no longer
+/// writes the list, which is the latest one's, and whose watch lets the request go.
+#[test]
+fn an_answer_that_outlives_its_projects_opening_leaves_the_list_of_the_latest_one() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let (planes, id, root) = a_window_with_a_project(dir.path());
+    let before = planes.held(&id).expect("held");
+    let sent = before
+        .merge_holds()
+        .will_queue(&on_github(), STEWARD, &ENQUEUE);
+    assert_eq!(sent, Ok(()));
+    planes.close(&id).expect("it closes");
+    planes.open(&root);
+    assert_eq!(waits(&planes, &root), Some(HeadWaits::Queued));
+
+    before.merge_holds().queue_answered(&on_github(), &ENQUEUE);
+
+    planes.close(&id).expect("it closes");
+    assert_eq!(
+        waits(&planes, &root),
+        Some(HeadWaits::Queued),
+        "read from the disk"
+    );
+}
