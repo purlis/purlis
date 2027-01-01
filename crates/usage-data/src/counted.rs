@@ -9,6 +9,8 @@
 //!   working by themselves, or purlis left open, make no summary.
 //! - **A count is of different things**, each once a day, so nothing told twice, by a restart or a
 //!   crash, counts twice. It stops at [`Range::MOST`]: the device never keeps more.
+//! - **Where the person got stuck is counted by how often** (#10805), as nothing says which control
+//!   it was. It stops at the same number, and goes with its day where that was not active.
 //! - **Days only go forward.** While the clock is behind the last day counted, nothing is counted:
 //!   that day may have had its summary. A day later, the clock is believed.
 
@@ -19,7 +21,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::OLD_FOR;
-use crate::fact::{Agent, DailySummary, Feature, Range, Thing, Used};
+use crate::fact::{Agent, DailySummary, Feature, Range, Screen, Stuck, Thing, Used};
 use crate::kept::{Entry, Kept};
 
 /// One day's counts.
@@ -30,6 +32,9 @@ pub(crate) struct Day {
     pub active: bool,
     pub agents: BTreeSet<Agent>,
     pub features: BTreeMap<Feature, BTreeSet<Thing>>,
+    /// Not written while it is empty, so that a day from before this was counted reads whole.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stuck: BTreeMap<Screen, BTreeMap<Stuck, usize>>,
 }
 
 /// What one fact adds to its day.
@@ -37,6 +42,7 @@ pub(crate) struct Day {
 pub(crate) enum Counts {
     Active,
     Used(Used),
+    Stuck(Screen, Stuck),
 }
 
 impl Day {
@@ -46,6 +52,7 @@ impl Day {
             active: false,
             agents: BTreeSet::new(),
             features: BTreeMap::new(),
+            stuck: BTreeMap::new(),
         }
     }
 
@@ -61,13 +68,27 @@ impl Day {
                     things.insert(thing);
                 }
             }
+            Counts::Stuck(screen, stuck) => {
+                let times = self
+                    .stuck
+                    .entry(screen)
+                    .or_default()
+                    .entry(stuck)
+                    .or_default();
+                *times = Range::MOST.min(*times + 1);
+            }
         }
     }
 
     fn summary(&self) -> DailySummary {
-        DailySummary::of(&self.agents, |feature| {
-            self.features.get(&feature).map_or(0, BTreeSet::len)
-        })
+        DailySummary::of(
+            &self.agents,
+            |feature| self.features.get(&feature).map_or(0, BTreeSet::len),
+            |screen, stuck| {
+                let on = self.stuck.get(&screen);
+                on.and_then(|on| on.get(&stuck)).copied().unwrap_or(0)
+            },
+        )
     }
 }
 

@@ -951,9 +951,27 @@ use crate::view::{Limits, Views};
 /// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
 /// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.140 reads
 /// that refusal as before and is pushed no word of it.
+///
+/// 1.141 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
+/// runner may let that branch folder go (#10328, ADR 0078 as amended 2026-12-30,
+/// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
+/// why a folder stays. A host before 1.141 is never asked and keeps its folders; a window before
+/// it asks for none, so nothing goes.
+///
+/// 1.142 has a runner's host say how full its disk is and what holds it, when its window asks
+/// (#10756, D-DISK-13, [`Command::DiskHeld`], [`KNOWS_DISK_HELD`]), with the build outputs in its
+/// branch folders beside them ([`HolderKind::BuildOutputs`]). A host before it refuses the ask
+/// `unknown_command`, which the window reads as not known.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 140,
+    minor: 142,
+};
+
+/// The version that first lets a branch folder go once its desktop has fetched its work
+/// ([`Command::LetFolderGo`], #10328): a window asks nothing of a host before.
+pub const LETS_FOLDERS_GO: Version = Version {
+    major: 1,
+    minor: 141,
 };
 
 /// The version that first says whether a chat's prompt is empty (#10601).
@@ -979,6 +997,13 @@ pub const GIVES_MASKS: Version = Version {
 pub const MAKES_ROOM: Version = Version {
     major: 1,
     minor: 140,
+};
+
+/// The version whose host first says how full its disk is and what holds it
+/// ([`Command::DiskHeld`], #10756).
+pub const KNOWS_DISK_HELD: Version = Version {
+    major: 1,
+    minor: 142,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -2427,6 +2452,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **How full the host's disk is, and what holds it** (1.142, #10756): answered
+    /// [`Answer::DiskHeld`] at once, with what is known now. `measure` has the host measure what
+    /// holds it, where it did not lately, for a later ask to be told; without it nothing is walked,
+    /// so what only asks how much is free costs nothing. The window's alone
+    /// ([`crate::grants::Power::Code`]), relayed for it.
+    DiskHeld {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        measure: bool,
+    },
     /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
     /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
     /// after it, and none where the host holds no such repository yet. Only of a project the host
@@ -2438,6 +2472,14 @@ pub enum Command {
         /// As [`Command::TakeCode`]'s `waits` (1.110, #9352).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
+    },
+    /// **The window has fetched the work of a branch folder of `project`** (1.141, #10328): the
+    /// host removes that folder, and its branch, where nothing in it would be lost with it, as it
+    /// reads it then on its own disk. Answered [`Answer::FolderLetGo`]. Only of a project the host
+    /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
+    LetFolderGo {
+        project: String,
+        fetched: FetchedFolder,
     },
     /// **Fetch proven commits from a forge into the runner's quarantine, then into a clone**
     /// (1.113, #9362, D6 of #9337): `address` is the confirmed forge repository's (https, a host
@@ -3310,6 +3352,38 @@ pub struct BranchFolder {
     pub base: Option<String>,
 }
 
+/// **A branch folder whose work a window has fetched** (1.141, #10328), as [`Command::LetFolderGo`]
+/// names it. No path: the host finds it among its own branch folders, by names alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchedFolder {
+    pub workspace: String,
+    pub repo: String,
+    /// The folder's name. Absent, the folder its branch is checked out in: what a start asks,
+    /// which knows the branch and not who had it before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// A folder that is not to go: the one the chat about to start will stand in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub but: Option<String>,
+    pub branch: String,
+    /// The commit the window holds of `branch`, by its whole name: the folder goes only where its
+    /// branch is at exactly this one.
+    pub commit: String,
+}
+
+/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.141).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderCameTo {
+    /// It is gone from the host, and its branch with it.
+    Gone { folder: String },
+    /// The host has no such folder.
+    NotThere {},
+    /// It stays as it is, and why, as a clause: "it holds uncommitted changes (`a.md`)". It names
+    /// files at most, and never what is in one.
+    Kept { folder: String, why: String },
+}
+
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartProgram {
@@ -3983,6 +4057,8 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
     },
+    /// What became of a folder whose work the window fetched (1.141): [`Command::LetFolderGo`].
+    FolderLetGo { came_to: FolderCameTo },
     /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
     ForgeFetched { held: Vec<ForgeWant> },
     /// What a host holds of a send that was cut off (1.114): [`Command::CodeResume`].
@@ -4011,6 +4087,8 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unread: Vec<String>,
     },
+    /// How full the host's disk is, and what holds it: [`Command::DiskHeld`] (1.142).
+    DiskHeld(DiskHeld),
     /// A turn's files are back: [`Command::UndoTurn`] (1.78). `edit` is the record of what was
     /// put back, the human edit the window keeps and tells the chat of, as the core writes it;
     /// `unmarked` why the turn could not be marked undone, if it could not.
@@ -4545,12 +4623,31 @@ pub struct Holder {
     pub bytes: u64,
 }
 
+/// **How full a host's disk is, and what holds it** (1.142, #10756), as [`Command::DiskHeld`]
+/// answers it: numbers and kinds, never a path, a folder, a branch or a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskHeld {
+    /// The bytes free on the disk its projects are on, where that could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<u64>,
+    /// That disk's size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// What holds it, as it was measured last: absent while it never was. **A kind that is left out
+    /// could not be measured**; one that holds nothing says 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holders: Option<Vec<Holder>>,
+}
+
 /// What holds a runner's disk, as a word ([`Holder`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HolderKind {
     /// The branch folders of its projects, with the build outputs in them.
     BranchFolders,
+    /// The build outputs in its branch folders (1.142): part of [`HolderKind::BranchFolders`],
+    /// never beside it in a sum. Said only in answer to [`Command::DiskHeld`].
+    BuildOutputs,
     /// The package and compile caches of its projects.
     Caches,
     /// The rest of its projects: their clones, and what they keep.
@@ -5072,7 +5169,9 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     HeadsHeld => "heads_held",
+    LetFolderGo => "let_folder_go",
     FetchForge => "fetch_forge",
     CodeResume => "code_resume",
     CodeDrop => "code_drop",
@@ -5187,7 +5286,9 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
+            | Command::LetFolderGo { .. }
             | Command::FetchForge { .. }
             | Command::CodeResume { .. }
             | Command::CodeDrop { .. }
@@ -5286,11 +5387,13 @@ wire_words!(Answer {
     Driving => "driving",
     TakenBack => "taken_back",
     Code => "code",
+    FolderLetGo => "folder_let_go",
     ForgeFetched => "forge_fetched",
     Resume => "resume",
     Conversation => "conversation",
     Clones => "clones",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     TurnUndone => "turn_undone",
     File => "file",
     UndoWaits => "undo_waits",
@@ -5834,7 +5937,9 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
+            | Command::LetFolderGo { .. }
             // Waits on the forge; and a drop is never behind the fetch it ends.
             | Command::FetchForge { .. }
             // Ends a send that is still coming, so never behind it.
@@ -7166,6 +7271,25 @@ impl Client {
         }
     }
 
+    /// **Say that the work of a branch folder of `project` is fetched** (1.141, #10328), so the
+    /// host may let it go. Answers what became of it.
+    pub async fn let_folder_go(
+        &self,
+        project: &str,
+        fetched: FetchedFolder,
+    ) -> Result<FolderCameTo, CallError> {
+        match self
+            .call(Command::LetFolderGo {
+                project: project.to_owned(),
+                fetched,
+            })
+            .await?
+        {
+            Answer::FolderLetGo { came_to } => Ok(came_to),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// **Fetch from a forge into the runner's quarantine, then into a clone** (1.113, #9362):
     /// `fetch` is a [`Command::FetchForge`]. Answers the wants the clone holds after it.
     pub async fn fetch_forge(&self, fetch: Command) -> Result<Vec<ForgeWant>, CallError> {
@@ -7241,6 +7365,15 @@ impl Client {
     pub async fn repos_held(&self) -> Result<(Vec<RepoHeld>, Vec<String>), CallError> {
         match self.call(Command::ReposHeld).await? {
             Answer::ReposHeld { repos, unread } => Ok((repos, unread)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **How full the host's disk is, and what holds it** (1.142, #10756), measured anew where
+    /// `measure` says so and it was not lately.
+    pub async fn disk_held(&self, measure: bool) -> Result<DiskHeld, CallError> {
+        match self.call(Command::DiskHeld { measure }).await? {
+            Answer::DiskHeld(said) => Ok(said),
             other => Err(unexpected(&other)),
         }
     }

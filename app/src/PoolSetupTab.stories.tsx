@@ -690,7 +690,7 @@ export const ARunnerBeingMade: Story = {
       DONE_WHERE,
       step("pool", "Pool", "attention", {
         findings: [
-          "Pool dev-box has no runner yet. If it is being made, this clears by itself. If not, remove the pool in Settings › Pools and add it again.",
+          "Pool dev-box has no runner yet. If it is being made, this clears by itself. If purlis was closed while it was being made, nothing makes it now: remove the pool in Settings › Pools and add it again.",
         ],
         next: {
           id: "check-again",

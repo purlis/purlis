@@ -336,7 +336,7 @@ pub(super) fn committed_on(
 }
 
 /// `after` before `now`, in nanoseconds since the epoch: what changed later than this is used.
-fn before(now: Timestamp, after: Duration) -> i128 {
+pub(super) fn before(now: Timestamp, after: Duration) -> i128 {
     now.as_nanosecond()
         .saturating_sub(i128::try_from(after.as_nanos()).unwrap_or(i128::MAX))
 }
@@ -745,6 +745,22 @@ fn quiet(at: &Reached, kind: Kind, changed_after: i128) -> Result<Vec<File>, Not
         Kind::Target => cargo_locks(&output).map_err(|NotHad| used(InUse::Building)),
         Kind::NodeModules | Kind::Dist | Kind::Harness | Kind::Other => Ok(Vec::new()),
     }
+}
+
+/// **Whether no build holds Cargo's locks in the output of `kind` at `path`** in `folder`, which
+/// is at `root`: each is taken and let go of at once. What cannot be read is in use.
+pub(super) fn nobody_builds(
+    plane: &Path,
+    folder: &Folder,
+    root: &Path,
+    (path, kind): (&Path, Kind),
+) -> Result<(), NotCleared> {
+    let below = path
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or(NotCleared::Outside)?;
+    quiet(&reach(plane, folder, below)?, kind, i128::MAX).map(drop)
 }
 
 /// **How many folders below an output what a build of its writes is looked for.** A build that

@@ -287,6 +287,21 @@ describe("PoolSetup", () => {
     expect(calls.some((call) => call.cmd === "pool_setup_choose_docker")).toBe(true);
   });
 
+  it("says on the Pool step which Docker is used, where another was passed over", async () => {
+    const none = "A pool is a named place your chats run. There isn't one yet.";
+    const used = "purlis uses the Docker at /home/me/.colima/default/docker.sock.";
+    core(() => ({
+      ...CHOSEN,
+      steps: CHOSEN.steps.map((one) =>
+        one.id === "pool" ? { ...one, findings: [none, used] } : one,
+      ),
+    }));
+    render(<PoolSetup plane="p" />);
+    await screen.findByRole("heading", { name: "Name your pool" });
+    expect(screen.getByText(used)).toBeInTheDocument();
+    expect(screen.queryByText(none)).not.toBeInTheDocument();
+  });
+
   /** The tab on Where with Continue pressed twice, each reading left for the test to answer. */
   const pressedTwice = async () => {
     const answers: ((shown: PoolSetupShown) => void)[] = [];

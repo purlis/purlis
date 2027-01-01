@@ -1340,6 +1340,16 @@ impl Hosting {
         Ok(Answer::ReposHeld { repos, unread })
     }
 
+    /// **How full the disk of the projects this host keeps is, and what holds it** (1.142, #10756),
+    /// by kind and size alone. A host that keeps none, or measures nothing, knows neither.
+    pub(crate) async fn disk_held(&self, measure: bool) -> Result<Answer, Refusal> {
+        let (Some(clears), Some(projects)) = (self.clears(), self.projects_kept_in()) else {
+            return Ok(Answer::DiskHeld(session::DiskHeld::default()));
+        };
+        let said = blocking(move || Ok(clears.disk_held(&projects, measure))).await?;
+        Ok(Answer::DiskHeld(said))
+    }
+
     /// Where a transfer's bundle is kept while it moves: beside the projects the host keeps, so
     /// a large one fills no small temporary folder, and never inside the project itself.
     fn code_scratch(&self, project: &Path) -> PathBuf {

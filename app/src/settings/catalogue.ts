@@ -13,6 +13,16 @@ export const REPORTS_ALSO: readonly string[] = [
   "privacy",
 ];
 
+/** What else a person calls You › Usage data (#10708): the palette and the filter find it by each. */
+export const USAGE_DATA_ALSO: readonly string[] = [
+  "telemetry",
+  "usage",
+  "analytics",
+  "privacy",
+  "tracking",
+  "do not track",
+];
+
 /** What else a person calls You › Diagnostics (#7864): the palette and the filter find it by each. */
 export const DIAGNOSTICS_ALSO: readonly string[] = [
   "log",
@@ -82,6 +92,7 @@ export const SETTINGS_GROUPS: Readonly<
     { id: "you.chats", label: "Chats list" },
     { id: "you.notifications", label: "Attention", also: ATTENTION_ALSO },
     { id: "you.reports", label: "Reports", also: REPORTS_ALSO },
+    { id: "you.usage", label: "Usage data", also: USAGE_DATA_ALSO },
     { id: "you.diagnostics", label: "Diagnostics", also: DIAGNOSTICS_ALSO },
     { id: "you.machine", label: "This machine" },
     { id: "you.machine.browsers", label: "Browsers" },

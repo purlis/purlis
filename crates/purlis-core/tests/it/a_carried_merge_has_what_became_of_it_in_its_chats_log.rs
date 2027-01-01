@@ -14,7 +14,7 @@ use std::time::Duration;
 use purlis_core::enforcement::{self, CarriedMerge, Mode};
 use purlis_core::forge::createdbranches::{AtMerge, OwnedTip, Standing};
 use purlis_core::forge::mergeending::MergeEnding;
-use purlis_core::forge::mergestance::{ChatFloors, MergeTeller, PolicyMergeStance};
+use purlis_core::forge::mergestance::{ChatFloors, MergeTeller, PolicyMergeStance, Unlisted};
 use purlis_core::forge::proxy::listener::{
     ChatCa, Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
 };
@@ -85,9 +85,10 @@ impl CredentialSource for SignIn {
     }
 }
 
-/// Someone to tell of every merge, who keeps how each ended.
+/// Someone to tell of every merge, who keeps how each ended, and what the list of queued requests
+/// was told: `None` for one about to be sent, and how the forge answered it.
 #[derive(Default)]
-struct Told(Mutex<Vec<MergeEnding>>);
+struct Told(Mutex<Vec<MergeEnding>>, Mutex<Vec<Option<MergeEnding>>>);
 
 impl MergeTeller for Told {
     fn can_tell(&self) -> bool {
@@ -97,6 +98,15 @@ impl MergeTeller for Told {
     fn tell(&self, _: &str, _: &CarriedMerge<'_>, ending: &MergeEnding) -> bool {
         self.0.lock().unwrap().push(ending.clone());
         true
+    }
+
+    fn will_queue(&self, _: &str, _: &CarriedMerge<'_>) -> Result<(), Unlisted> {
+        self.1.lock().unwrap().push(None);
+        Ok(())
+    }
+
+    fn queue_answered(&self, _: &str, _: &CarriedMerge<'_>, ending: &MergeEnding) {
+        self.1.lock().unwrap().push(Some(ending.clone()));
     }
 }
 
@@ -314,6 +324,32 @@ fn a_merge_the_forge_did_not_answer_ends_so_and_the_chat_is_told_to_read_the_req
          of the same head changes nothing."
     );
     assert_eq!(ending(root.path()), "no answer");
+}
+
+/// #11202: an enqueue is listed once before it is sent and answered once after, where the forge took
+/// it, refused it, did not answer, or answered only once the credential was renewed.
+#[test]
+fn an_enqueue_is_listed_once_and_answered_once_however_the_forge_answers() {
+    purlis_core::unsteered!();
+    let did = || Answer::ok(r#"{"data":{"did":{"clientMutationId":null}}}"#);
+    let bad = || Answer::ok(r#"{"message":"Bad credentials"}"#).status(401);
+    let refused = MergeEnding::refused_with(401);
+    for (what, renews, answers, ending) in [
+        ("queued", false, vec![did()], MergeEnding::Queued),
+        ("no answer", false, vec![], MergeEnding::NoAnswer),
+        ("a 401", false, vec![bad()], refused.clone()),
+        ("renewed", true, vec![bad(), did()], MergeEnding::Queued),
+        ("two 401s", true, vec![bad(), bad()], refused),
+    ] {
+        let root = tempfile::tempdir().expect("a project");
+        let told = Arc::new(Told::default());
+        let world = carrying_and_telling(root.path(), renews, Arc::clone(&told), false);
+        for answer in answers {
+            world.fake.answer(answer);
+        }
+        plain(&world, &graphql(&world, "enqueuePullRequest"));
+        assert_eq!(*told.1.lock().unwrap(), [None, Some(ending)], "{what}");
+    }
 }
 
 #[test]

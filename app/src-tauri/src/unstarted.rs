@@ -482,13 +482,17 @@ fn waits_on_its_request(held: &Held, id: &str) -> bool {
 
 /// [`end`], of a task that waited on its request: it had reported, so it did not fail to start, it
 /// is closed (#10653). It is no row of [`waiting`], which lists tasks that owe their report
-/// (#11059). Put back where its dispatch's record does not end.
+/// (#11059). Put back where its dispatch's running record does not end. **Where it has none there is
+/// nothing to end** (#11132): it is let go, as a Forget of it lets it go
+/// ([`crate::restored::forgetting`]).
 fn end_waiting(held: &Held, id: &str) -> Result<(), String> {
     let taken = held
         .chats()
         .take_waiting(id)
         .ok_or_else(|| "That task is no longer waiting to start.".to_owned())?;
-    if !crate::waitback::let_go_unopened(held, &taken.chat) {
+    if !crate::waitback::let_go_unopened(held, &taken.chat)
+        && crate::waitback::has_a_running_record(held, &taken.chat)
+    {
         held.chats().keep_waiting(taken);
         return Err(
             "That task was not ended: its dispatch's record could not be ended.".to_owned(),

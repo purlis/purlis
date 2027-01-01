@@ -170,7 +170,12 @@ export function GetProject({
   }, []);
 
   return (
-    <DoorPage title="Get a project from your forge" className="get-project" onBack={onBack}>
+    <DoorPage
+      title="Get a project from your forge"
+      className="get-project"
+      screen="setup"
+      onBack={onBack}
+    >
       <Form
         className="get-project-form"
         aria-busy={getting}

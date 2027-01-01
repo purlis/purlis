@@ -1,20 +1,29 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PersonaHosts, SandboxState } from "./bindings";
+import { SETTLE_MS } from "./noticeSettle";
 import { PersonaHostsNotice } from "./PersonaHostsNotice";
 import { PersonaLines } from "./PersonaLines";
 
 /** What a press on a persona's line says when it changed nothing, and to whom (#10177). */
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date", "performance"] });
+});
+
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
 });
+
+/** The person reads what is drawn for longer than an answer that grants waits (#11115). */
+const read = () => act(() => vi.advanceTimersByTime(SETTLE_MS + 1));
 
 const PLANE = "/home/dev/plane";
 const WHY = "purlis changed nothing: devops's tool sentry changed after it was shown.";
@@ -65,6 +74,7 @@ describe("a press on a persona's line that changed nothing (#10177)", () => {
     render(<PersonaLines plane={PLANE} one={DEVOPS} revoke onPressed={onPressed} />);
     const region = screen.getByRole("status");
     expect(region).toBeEmptyDOMElement();
+    read();
     await userEvent.setup().click(screen.getByRole("button", { name: "Allow devops's sentry" }));
     await waitFor(() => expect(region).toHaveTextContent(WHY));
     expect(onPressed).not.toHaveBeenCalled();
@@ -82,6 +92,7 @@ describe("a press on a persona's line that changed nothing (#10177)", () => {
       subtree: true,
     });
     const allow = screen.getByRole("button", { name: "Allow devops's sentry" });
+    read();
     await user.click(allow);
     await waitFor(() => expect(heard).toEqual([WHY]));
     await user.click(allow);

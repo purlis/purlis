@@ -426,6 +426,7 @@ export const commands = {
 	usageData: __WINDOW_ONLY_RESULT,
 	answerUsageData: __WINDOW_ONLY_RESULT,
 	changesLookedAt: __WINDOW_ONLY_RESULT,
+	gotStuck: __WINDOW_ONLY,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
 	timeTyping: __WINDOW_ONLY,
@@ -2249,6 +2250,7 @@ export const commands = {
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
 	poolsPinChanged: __WINDOW_ONLY_RESULT,
 	poolsNoRoom: __WINDOW_ONLY_RESULT,
+	poolsDisk: __WINDOW_ONLY_RESULT,
 	poolsSignInAgain: __WINDOW_ONLY_RESULT,
 	dockerPoolsRemoved: __WINDOW_ONLY_RESULT,
 	dockerPoolMakeAgain: __WINDOW_ONLY_RESULT,
@@ -2991,6 +2993,8 @@ export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: bui
 export const PERSONA_SCOPE_KEY = "persona/" as const;
 
 export const PHONES_CHANGED = "phones-changed" as const;
+
+export const POOL_DISK = "pool-disk" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
@@ -4279,7 +4283,7 @@ export type AtLimit = {
 export type AtRisk = {
 	/**  What to look at: a clone's name, or `<repo>/<piece>` for a worktree. */
 	what: string,
-	/**  charter's own sentence about it, name included: `svc: 2 unpushed commit(s)`. */
+	/**  charter's own sentence about it, name included: `svc: 2 stashes`. */
 	said: string,
 };
 
@@ -10570,6 +10574,11 @@ export type MergeShown = {
 	 */
 	lock_changed: boolean,
 	/**
+	 *  **Merge is offered while the lock is still to be read** (#11125): the forge has not
+	 *  given it, so the press may do nothing yet, and the row says so.
+	 */
+	lock_late: boolean,
+	/**
 	 *  What the person has seen of its head (T1-41, R-122): viewed in purlis, approved on the
 	 *  forge by someone else, or neither. A merge takes two presses whichever it is (Q268).
 	 */
@@ -10857,6 +10866,10 @@ export type NativeHostAdding = {
 export type NativeHostKey = {
 	fingerprint: string,
 	algorithm: string,
+	/**  The file the machine keeps it in, for the check there. */
+	file: string,
+	/**  What the person's own ssh knows of it, and what to check, in a sentence or two. */
+	says: string,
 };
 
 /**  One native SSH host, as its row draws it. */
@@ -13246,6 +13259,50 @@ export type PoolDisk = {
 	size_not_known: number,
 };
 
+/**
+ *  **A low disk, as its one Notice says it** (#10756): one for each disk, whatever number of pools
+ *  are on it.
+ */
+export type PoolDiskLow = {
+	/**  Every pool on it. */
+	pools: string[],
+	said: string,
+	almost_full: boolean,
+	/**  Its older runners hold the most, so its way out is where each can be removed. */
+	older: boolean,
+	/**  The pool its way out leads to. */
+	pool: string,
+	/**  Which fall it is: one put away is drawn again only for a later one. */
+	fall: number,
+	/**  When what is free was read, where no runner on that disk says it now. */
+	at: string | null,
+};
+
+/**  One kind of what holds a pool's disk. */
+export type PoolDiskRow = {
+	label: string,
+	/**  Its size, or that it is being measured or was not read. */
+	said: string,
+	/**  When that was read, where the page's other numbers are newer. */
+	at: string | null,
+};
+
+/**  **A pool's disk, as its page says it** (#10756), in the core's words. */
+export type PoolDiskShown = {
+	pool: string,
+	/**  What is free of how much, and whether that is low, or that it was not read. */
+	free: string,
+	/**  What holds the rest: the largest first, then what is not known. */
+	rows: PoolDiskRow[],
+	/**  Why its runner's half is missing, or is from before. */
+	why: string | null,
+	/**  When its runner last said its half, where it did. */
+	at: string | null,
+	/**  A few words for the pool's line in the list, while its disk is low. */
+	low: string | null,
+	almost_full: boolean,
+};
+
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
 export type PoolImageKind = 
 /**  purlis's runner image: it runs chats. */
@@ -14238,6 +14295,17 @@ export type PoolVersion = {
 	 *  engine could not be asked.
 	 */
 	other_desktops?: string | null,
+};
+
+/**  **The disks of this machine's pools** (#10756). */
+export type PoolsDisk = {
+	/**  Every pool that was looked at. */
+	pools: PoolDiskShown[],
+	/**
+	 *  Each low disk to give a Notice of: none where a pool on it had no room, whose own Notice
+	 *  ([`pools_no_room`]) says so.
+	 */
+	low: PoolDiskLow[],
 };
 
 /**  What the Pools group draws: the pools, and the limits a new pool gets by default. */
@@ -15392,6 +15460,8 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
 export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+/**  A runner removed it once its desktop had fetched its work (#10328). */
+{ kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */
 { kind: "build_outputs_cleared"; because: ClearedBecause };
 
@@ -21215,6 +21285,9 @@ export type UsageDataQuestion = {
 	sample: string,
 };
 
+/**  A screen of purlis's own, as the window names it to [`got_stuck`]: `usagedata::Screen`'s own list. */
+export type UsageDataScreen = "setup" | "start_chat" | "dispatch_task" | "pair_phone" | "change_review" | "settings";
+
 /**  Whether this machine keeps and sends Usage data, and why not. */
 export type UsageDataSends = "yes" | 
 /**  This build has nobody to send it to. */
@@ -21255,6 +21328,9 @@ export type UsageDataStanding = {
 	 */
 	question: UsageDataQuestion | null,
 };
+
+/**  How the person got stuck, as the window names it to [`got_stuck`]: `usagedata::Stuck`'s own list. */
+export type UsageDataStuck = "left_unfinished" | "pressed_again" | "refused";
 
 export type UsageDataTerms = {
 	company: string,

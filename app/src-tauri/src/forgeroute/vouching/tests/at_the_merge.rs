@@ -313,6 +313,32 @@ fn a_chat_above_merges_its_tasks_head_only_once_it_is_vouched_for() {
     assert_eq!(world.merges(STEWARD), Came::Carried);
 }
 
+/// #10668: the record names the chat below that pushed the head, and none for its own pusher.
+#[test]
+fn a_chat_above_is_told_whose_head_it_merges_and_the_pusher_is_not() {
+    let world = tasks_head().titled(TASK, "the builder");
+    let below = |chat: &str| {
+        let sha = head_sha();
+        let head = HeadToMerge {
+            host: HOST,
+            repo_id: REPO_ID,
+            branch: BRANCH,
+            sha: &sha,
+            request: Some(REQUEST),
+            base_ref: Some("main"),
+        };
+        ConfirmedRecorded::new(world.config.path().to_owned())
+            .standing(&world.project, chat, &head, &world.open)
+            .below
+    };
+    assert_eq!(
+        below(STEWARD).map(|by| by.owner),
+        Some(Some("the builder".to_owned()))
+    );
+    assert_eq!(below(TASK), None);
+    assert_eq!(below(ANOTHER), None);
+}
+
 /// The steward's task gave a task of its own, which pushed the head: the steward is two steps above
 /// it.
 fn two_steps_below() -> World {
@@ -689,6 +715,91 @@ fn a_merge_held_for_another_reason_still_asks_and_says_nothing_of_a_vouch() {
         assert!(
             matches!(&came, Came::Asked(said) if said.contains("the branch moved since")),
             "vouched: {vouched}: {came:?}"
+        );
+    }
+}
+
+/// #11202: whether a chat below pushed a head is read for the source branch's stored delete as for the
+/// merge, from the app's own records. The steward may push its ended task's branch, and sets no
+/// request to delete it: not while the record of pushes places the head, and not once a line of it
+/// does not read, when the steward's standing to that head is not known.
+#[test]
+fn a_chat_above_never_sets_an_ended_tasks_branch_to_be_deleted_whatever_the_record_says() {
+    const GITLAB: &str = "gitlab.com";
+    let world = tasks_head();
+    let made = CreatedBranch {
+        host: GITLAB.to_owned(),
+        repo: REPO.to_owned(),
+        repo_id: Some(REPO_ID),
+        branch: BRANCH.to_owned(),
+        tip: head_sha(),
+        fast_forward_only: false,
+    };
+    createdbranches::record_via(
+        world.config.path(),
+        &world.project_id(),
+        TASK,
+        &[made],
+        Some(Via::Route),
+    )
+    .expect("recorded");
+    for record in dispatchrecord::list(&world.project) {
+        let ended = dispatchrecord::Ending::default();
+        dispatchrecord::close(&world.project, &record.id, ended, jiff::Timestamp::now())
+            .expect("the task has ended");
+    }
+    let recorded: Arc<dyn Recorded> =
+        Arc::new(ConfirmedRecorded::new(world.config.path().to_owned()));
+    let edits = |body: &str| {
+        let proxy = owning_by_the_record(
+            ForgeProxy::new(Box::new(SignedIn), Box::new(Stands::at(&head_sha()))),
+            &recorded,
+            &world.project,
+            STEWARD,
+            {
+                let open = world.open.clone();
+                Arc::new(move || open.clone())
+            },
+        );
+        let repo = AllowedRepo::new(Kind::GitLab, GITLAB, 443, REPO, "main")
+            .expect("a repo")
+            .with_forge_id(ForgeRepoId::for_a_test(REPO_ID));
+        let run = ChatId::new("run-of-the-edit");
+        let sentinel = proxy.enrol(&run, vec![repo]);
+        let target = format!("/api/v4/projects/{REPO_ID}/merge_requests/{REQUEST}");
+        let head = RequestHead::new("PUT", GITLAB, 443, &target)
+            .with_content_type(Some("application/json"));
+        let headers = [
+            ("Host", GITLAB.to_owned()),
+            ("Authorization", format!("Bearer {}", sentinel.expose())),
+            ("Content-Type", "application/json".to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
+        let inbound = Inbound {
+            head: &head,
+            headers: &headers,
+            body: body.as_bytes(),
+        };
+        proxy.handle(&run, &inbound)
+    };
+    let own_tip = || recorded.own_tip(&world.project, STEWARD, GITLAB, REPO_ID, BRANCH);
+    for damaged in [false, true] {
+        if damaged {
+            let record = createdbranches::file_in(world.config.path());
+            let mut text = std::fs::read_to_string(&record).expect("the record");
+            text.push_str("{\"host\n");
+            std::fs::write(&record, text).expect("a line cut short");
+        }
+        assert!(own_tip().is_some(), "its to push, damaged: {damaged}");
+        let out = edits(r#"{"title":"The parser"}"#);
+        assert!(matches!(out, Outcome::Forward(_)), "{damaged}: {out:?}");
+        let out = edits(r#"{"remove_source_branch":true}"#);
+        assert!(
+            matches!(
+                out,
+                Outcome::Refused(purlis_core::forge::proxy::Refusal::UnownedPullHead)
+            ),
+            "{damaged}: {out:?}"
         );
     }
 }

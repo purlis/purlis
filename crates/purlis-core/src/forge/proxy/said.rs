@@ -196,6 +196,19 @@ pub(super) fn is_said(refusal: Refusal) -> bool {
     )
 }
 
+/// What a chat is told of a push that waits while purlis's list of queued requests does not read
+/// (R-055), which only the person can repair: the file is `list`.
+pub(super) fn queue_list_unread(list: &std::path::Path) -> String {
+    format!(
+        "purlis can't read its list of requests in a merge queue ({}), and this branch has an open \
+         request, or may have one, so nothing was sent. Only the person can repair it; tell them so.",
+        crate::forge::mergeending::quoted(&list.display().to_string(), MOST_LIST)
+    )
+}
+
+/// The most of a file's path a sentence shows.
+const MOST_LIST: usize = 400;
+
 /// How `refusal`, of a request at `place`, is counted; `None` for a refusal of neither kind.
 pub(super) fn counted(refusal: Refusal, place: &Place) -> Option<Refused> {
     Act::of(refusal, place).map(|act| Refused {

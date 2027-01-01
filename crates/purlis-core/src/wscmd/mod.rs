@@ -53,7 +53,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::counts::{counted, plural};
+use crate::counts::counted;
 use crate::names;
 use crate::repocmd::{Say, Sink};
 use crate::scaffold::text::{GitLine, git_lines};
@@ -63,6 +63,7 @@ pub mod drop;
 pub mod ensure;
 pub mod fork;
 pub mod live;
+pub(crate) mod lost;
 pub mod memory;
 pub mod reinit;
 pub mod remove;
@@ -587,7 +588,7 @@ pub fn workspace_dir(root: &Path, name: &str) -> Option<PathBuf> {
 pub struct AtRisk {
     /// What to look at: a clone's name, or `<repo>/<piece>` for a worktree.
     pub what: String,
-    /// The sentence, already joined to the name: `alpha: 2 unpushed commit(s)`.
+    /// The sentence, already joined to the name: `alpha: 2 stashes`.
     pub said: String,
 }
 
@@ -597,8 +598,8 @@ impl std::fmt::Display for AtRisk {
     }
 }
 
-/// Clones **and worktrees** in the workspace holding uncommitted or unpushed work —
-/// `commands_workspace._work_at_risk`.
+/// Everything in the workspace that would cease to exist with it: in each clone, and in each
+/// branch folder cut from one ([`clone_at_risk`]).
 ///
 /// **Only that.** Open todos are deliberately not here, though `remove` reports them: this
 /// list is what is *unrecoverable*, and a todo is a note about the future, not work that
@@ -611,144 +612,157 @@ impl std::fmt::Display for AtRisk {
 /// [`remove`] hands to a recursive delete. Reading a `git status` that FAILED as "no
 /// uncommitted changes" makes a clone charter could not look at indistinguishable from one it
 /// looked at and found empty — and then deletes it.
+///
+/// **More than the workspace's clones** ([`crate::repos::clones`]): a repository beside the repo of
+/// its name in `repos/`, and one in `repos/` under a name purlis keeps, go with the folder all the
+/// same. Not every repository: one whose folder's name starts with a dot, a bare one, and one
+/// whose `.git` is a file are not read (#11209).
 pub fn work_at_risk(root: &Path, ws: &str) -> Vec<AtRisk> {
-    let mut out = Vec::new();
-    let found = match crate::repos::clones(root, ws) {
-        Ok(found) => found,
+    work_at_risk_by(root, ws, lost::Proofs::New)
+}
+
+/// [`work_at_risk`], by `proofs` of what is on a remote already.
+pub(crate) fn work_at_risk_by(root: &Path, ws: &str, proofs: lost::Proofs) -> Vec<AtRisk> {
+    use crate::repofolder::{self, Git, Layout, REPOS};
+    let read = crate::repos::clones(root, ws)
+        .and_then(|found| Ok((found, repofolder::holdings(root, ws)?)));
+    let (found, walked) = match read {
+        Ok(read) => read,
         // The workspace directory itself could not be read or is not contained. Nothing below
         // can be checked, so the whole workspace is at risk rather than empty.
-        Err(why) => {
-            return vec![AtRisk {
-                what: ws.to_string(),
-                said: format!("{ws}: could not be read — {why}"),
-            }];
-        }
+        Err(why) => return vec![at_risk(ws, format!("could not be read — {why}"))],
     };
+    let gone = root.join("workspaces").join(ws);
     // A clone charter refused to look at is one it cannot say anything about, and `remove`
     // is about to delete it. Said, never dropped — `repos::clones`' own rule.
-    for (name, why) in &found.refused {
-        out.push(AtRisk {
-            what: name.clone(),
-            said: format!("{name}: could not be read — {why}"),
-        });
+    let refused = found
+        .refused
+        .iter()
+        .map(|(name, why)| at_risk(name, format!("could not be read — {why}")));
+    let mut out: Vec<AtRisk> = refused.collect();
+    for said in &walked.unreadable {
+        let what = match (said.layout, said.name.as_str()) {
+            (_, "") => ws.to_owned(),
+            (Layout::Repos, name) => format!("{REPOS}/{name}"),
+            (Layout::Root, name) => name.to_owned(),
+        };
+        out.push(at_risk(&what, format!("could not be read — {}", said.why)));
     }
     for repo in &found.repos {
-        match crate::repos::state_of(&repo.path) {
-            Err(why) => out.push(AtRisk {
-                what: repo.name.clone(),
-                said: format!("{}: could not be read — {why}", repo.name),
-            }),
-            Ok(state) if !state.clean() => out.push(AtRisk {
-                what: repo.name.clone(),
-                said: format!("{}: uncommitted changes", repo.name),
-            }),
-            // Unpushed only where git names an upstream — a branch with none is not "ahead
-            // of" anything, and charter does not call a fresh local branch work at risk.
-            Ok(state) if state.upstream.is_some() && state.ahead > 0 => out.push(AtRisk {
-                what: repo.name.clone(),
-                said: format!(
-                    "{}: {}",
-                    repo.name,
-                    counted(state.ahead, "unpushed commit", "unpushed commits")
-                ),
-            }),
-            Ok(_) => {}
+        out.extend(clone_at_risk(root, ws, repo, &repo.name, &gone, proofs));
+    }
+    let beside = walked.shadowed.iter().map(|row| {
+        let name = &row.repo.name;
+        (row, format!("{name} beside {REPOS}/{name}"))
+    });
+    let kept = walked
+        .others
+        .iter()
+        .filter(|row| row.layout == Layout::Repos && row.git == Git::Directory)
+        .map(|row| (row, format!("{REPOS}/{}", row.repo.name)));
+    for (row, called) in beside.chain(kept) {
+        match row.git {
+            Git::Directory => {
+                out.extend(clone_at_risk(root, ws, &row.repo, &called, &gone, proofs))
+            }
+            Git::Link => out.push(at_risk(&called, "could not be read — its .git is a link")),
+            // A worktree of some other repository, which keeps its commits.
+            Git::File => {}
         }
     }
-    out.extend(worktrees_at_risk(root, ws, &found.repos));
     out
 }
 
-/// Worktrees of this workspace holding work that removing it would destroy (charter#91): their
-/// uncommitted changes, their commits no other ref reaches, and the git state each folder alone
-/// holds (#1472).
+/// `said` of `what`, its name first.
+fn at_risk(what: &str, said: impl std::fmt::Display) -> AtRisk {
+    AtRisk {
+        what: what.to_string(),
+        said: format!("{what}: {said}"),
+    }
+}
+
+/// **What deleting the clone `repo` would destroy** (#11201), for every act that deletes one:
+/// removing its workspace and taking it out of the workspace. What is uncommitted in it, what
+/// is uncommitted in each branch folder cut from it and the git state that folder alone holds
+/// (charter#91, #1472), and every commit and stash that only the clone keeps
+/// ([`lost::with_clone`]).
 ///
-/// The clone loop cannot see these and never could: it iterates the CLONES, and a clone's
-/// `.git` is a directory where a linked worktree's is a FILE. That exclusion is right for
-/// counting repos, and it is exactly what left worktrees unguarded while the delete took them
-/// anyway.
+/// The commits are read once, from the clone, for its branch folders too: a linked worktree
+/// keeps its objects in the clone's store, so they go with the clone wherever the folder is. A
+/// commit is named by the folder its branch is open in, `<repo>/<piece>`, else by the clone.
 ///
-/// **The rule differs from the clone rule, not just the paths.** A worktree is at risk when
-/// it holds commits reachable from no other ref — the work that would actually cease to exist
-/// — which `charter wt remove` uses too, so the two guards refuse on identical grounds.
-/// Keeping them identical is the point: a workspace that removed what a worktree refused to
-/// would be the original bug again.
-///
-/// Not "has no upstream", which is what this was first written as (charter#91) and then
-/// narrowed (charter#104): a parallel agent's piece has no upstream from the moment it is
-/// created, so that reading refused over pieces with nothing to lose.
-///
-/// This fires even when the worktree directory lives outside the workspace — a relocated
-/// worktree root, which a recursive delete of `workspaces/<ws>` never touches. That is not an
-/// oversight: a linked worktree keeps its objects in the CLONE's object store, so removing
-/// the clone destroys those commits whether or not the directory survives.
-fn worktrees_at_risk(root: &Path, ws: &str, repos: &[crate::repos::Repo]) -> Vec<AtRisk> {
+/// `name` is what the clone is called in what is said, and `gone` the folder being deleted.
+pub(crate) fn clone_at_risk(
+    root: &Path,
+    ws: &str,
+    repo: &crate::repos::Repo,
+    name: &str,
+    gone: &Path,
+    proofs: lost::Proofs,
+) -> Vec<AtRisk> {
+    // First, and of its own `.git`: where that is broken, a repository above the clone answers
+    // the plain questions below.
+    let held = match lost::with_clone(&repo.path, gone, proofs) {
+        Ok(held) => held,
+        Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
+    };
     let mut out = Vec::new();
-    for repo in repos {
-        let pieces = match crate::worktree::list(root, ws, &repo.name) {
-            Ok(pieces) => pieces,
-            // git would not list them, so charter does not know what is there. Named in the
-            // shape this function already uses for its other "could not be checked".
-            Err(why) => {
-                out.push(AtRisk {
-                    what: repo.name.clone(),
-                    said: format!("{}: could not be checked for worktrees — {why}", repo.name),
-                });
-                continue;
-            }
-        };
-        for piece in pieces {
-            let label = format!("{}/{}", repo.name, piece.piece);
-            // A registration whose directory is gone holds nothing.
-            if piece.prunable.is_some() {
-                continue;
-            }
-            match crate::worktree::dirt_of(&piece.path) {
-                crate::worktree::Dirt::Unknown => {
-                    out.push(AtRisk {
-                        what: label.clone(),
-                        said: format!("{label}: could not be checked for uncommitted changes"),
-                    });
-                    continue;
-                }
-                crate::worktree::Dirt::Dirty => {
-                    out.push(AtRisk {
-                        what: label.clone(),
-                        said: format!("{label}: uncommitted changes"),
-                    });
-                    continue;
-                }
-                crate::worktree::Dirt::Clean => {}
-            }
-            match crate::worktree::unique_commits_of(&piece.path, piece.branch.as_deref()) {
-                None => out.push(AtRisk {
-                    what: label.clone(),
-                    said: format!("{label}: could not be checked for unique commits"),
-                }),
-                Some(0) => {}
-                Some(alone) => out.push(AtRisk {
-                    what: label.clone(),
-                    said: format!(
-                        "{label}: {} that {} nowhere else",
-                        counted(alone, "commit", "commits"),
-                        plural(alone, "exists", "exist")
-                    ),
-                }),
-            }
-            // What git keeps for the folder alone, which `wt remove` refuses over too (#1472):
-            // removing the workspace deletes it with the folder.
-            match crate::worktree::standing::own_state(&piece.path) {
-                None => out.push(AtRisk {
-                    what: label.clone(),
-                    said: format!("{label}: could not be checked for git state of its own"),
-                }),
-                Some(own) if own.is_empty() => {}
-                Some(own) => out.push(AtRisk {
-                    what: label.clone(),
-                    said: format!("{label}: {}", own.said().join("; ")),
-                }),
-            }
+    match crate::repos::state_of(&repo.path) {
+        Err(why) => return vec![at_risk(name, format!("could not be read — {why}"))],
+        Ok(state) if !state.clean() => out.push(at_risk(name, "uncommitted changes")),
+        Ok(_) => {}
+    }
+    let pieces = match crate::worktree::list_of(root, ws, &repo.name, &repo.path) {
+        // A registration whose directory is gone holds nothing of its own.
+        Ok(pieces) => pieces
+            .into_iter()
+            .filter(|piece| piece.prunable.is_none())
+            .collect(),
+        // git would not list them, so charter does not know what is there.
+        Err(why) => {
+            let said = format!("could not be checked for worktrees — {why}");
+            out.push(at_risk(name, said));
+            Vec::new()
         }
+    };
+    for piece in &pieces {
+        out.extend(folder_at_risk(&repo.name, piece));
+    }
+    out.extend(held.into_iter().map(|lost| {
+        let piece = pieces
+            .iter()
+            .find(|piece| lost.folder.as_ref() == Some(&piece.path));
+        match (piece, &lost.submodule) {
+            (Some(piece), _) => at_risk(&format!("{}/{}", repo.name, piece.piece), lost.said),
+            (None, Some(sub)) => at_risk(&format!("{name}/{sub}"), lost.said),
+            (None, None) => at_risk(name, lost.said),
+        }
+    }));
+    out
+}
+
+/// What the branch folder `piece` of the clone `repo` holds that is in no commit: its
+/// uncommitted changes, and the git state git keeps for it alone, which `wt remove` refuses
+/// over too (#1472).
+fn folder_at_risk(repo: &str, piece: &crate::worktree::Piece) -> Vec<AtRisk> {
+    use crate::worktree::Dirt;
+    let label = format!("{repo}/{}", piece.piece);
+    let mut out = Vec::new();
+    match crate::worktree::dirt_of(&piece.path) {
+        Dirt::Unknown => {
+            let said = "could not be checked for uncommitted changes";
+            return vec![at_risk(&label, said)];
+        }
+        Dirt::Dirty => out.push(at_risk(&label, "uncommitted changes")),
+        Dirt::Clean => {}
+    }
+    match crate::worktree::standing::own_state(&piece.path) {
+        None => out.push(at_risk(
+            &label,
+            "could not be checked for git state of its own",
+        )),
+        Some(own) if own.is_empty() => {}
+        Some(own) => out.push(at_risk(&label, own.said().join("; "))),
     }
     out
 }

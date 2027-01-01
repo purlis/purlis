@@ -10,12 +10,18 @@
 //!
 //! **To add a fact**, add it to [`Fact`] (or a [`Milestone`], or a reason to a step of
 //! [`Blocked`]) and to [`Fact::ALL`], name what makes it once per device in [`Fact::once`], and
-//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done.
+//! add its bytes to `tests/fixtures/bodies.jsonl`: the tests fail until each is done. A milestone goes
+//! in [`Milestone::ALL`] too, or it is never told.
 //!
 //! **What is used is not an event of its own.** [`Fact::PersonActed`] and [`Fact::Used`] are counted
 //! on the device ([`crate::counted`]), and leave as one [`DailySummary`] once their day is over. To
 //! count another feature, add it to [`Feature`] and to [`DailySummary`], and to the approved fields
 //! and bodies the tests hold.
+//!
+//! **Where the person got stuck is counted the same way** ([`Fact::Stuck`], #10805): on a [`Screen`]
+//! from a closed list, never which control, what was typed or when. To add a screen, add it to
+//! [`Screen`] and its fields to [`DailySummary`], after ADR 0083 has it. One about a vault, the
+//! sandbox or a permission is never added.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -42,6 +48,9 @@ pub enum Fact {
     /// Something was used today, by the person or by an agent of theirs. By itself it makes no day
     /// active.
     Used(Used),
+    /// The person got stuck on a screen of purlis's own, in this way. By itself it makes no day
+    /// active.
+    Stuck(Screen, Stuck),
 }
 
 /// What was used.
@@ -89,6 +98,59 @@ pub enum Feature {
 #[serde(transparent)]
 pub struct Thing(pub u64);
 
+/// **A screen of purlis's own that a person can get stuck on**, as far as it is ever told. A screen
+/// that is not here is counted nowhere. No screen about a vault, the sandbox or a permission is
+/// ever here (ADR 0083, amended 2026-12-27).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    /// Setting purlis up: its welcome, its guided steps, signing in to a forge, and making or
+    /// getting a project.
+    Setup,
+    StartChat,
+    DispatchTask,
+    PairPhone,
+    /// What a branch or a task changed.
+    ChangeReview,
+    /// Settings, but no page of it about a vault, the sandbox or what chats may reach.
+    Settings,
+}
+
+impl Screen {
+    pub const ALL: [Screen; 6] = [
+        Screen::Setup,
+        Screen::StartChat,
+        Screen::DispatchTask,
+        Screen::PairPhone,
+        Screen::ChangeReview,
+        Screen::Settings,
+    ];
+
+    /// Whether `stuck` can happen on it. Change review and Settings have nothing to finish: closing
+    /// them is how they are used.
+    pub(crate) const fn can_be(self, stuck: Stuck) -> bool {
+        !matches!(
+            (self, stuck),
+            (
+                Screen::ChangeReview | Screen::Settings,
+                Stuck::LeftUnfinished
+            )
+        )
+    }
+}
+
+/// How a person got stuck on a [`Screen`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stuck {
+    /// It was opened, and closed without being finished.
+    LeftUnfinished,
+    /// The same control was pressed several times in a few seconds.
+    PressedAgain,
+    /// An input or an action was refused.
+    Refused,
+}
+
 /// **What an event says happened**: the fields of its own. The same words as [`Fact`]'s, and the
 /// summary of a day, which nobody tells: it is made from what was counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,7 +161,8 @@ pub enum Happened {
     DailySummary(DailySummary),
 }
 
-/// What was used on one active day.
+/// What was used on one active day, and where the person got stuck. A way of getting stuck that did
+/// not happen is not named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailySummary {
     pub claude_code: bool,
@@ -114,12 +177,50 @@ pub struct DailySummary {
     pub change_review: Range,
     pub remote_runners: Range,
     pub phone: Range,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_left_unfinished: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_refused: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_chat_left_unfinished: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_chat_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_chat_refused: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_task_left_unfinished: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_task_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispatch_task_refused: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair_phone_left_unfinished: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair_phone_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair_phone_refused: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_review_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_review_refused: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_pressed_again: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_refused: Option<Range>,
 }
 
 impl DailySummary {
-    /// The summary of `agents` and of how many things each feature was used on.
-    pub(crate) fn of(agents: &BTreeSet<Agent>, count: impl Fn(Feature) -> usize) -> DailySummary {
+    /// The summary of `agents`, of how many things each feature was used on, and of how often the
+    /// person got `stuck`.
+    pub(crate) fn of(
+        agents: &BTreeSet<Agent>,
+        count: impl Fn(Feature) -> usize,
+        stuck: impl Fn(Screen, Stuck) -> usize,
+    ) -> DailySummary {
         let range = |feature| Range::of(count(feature));
+        let on = |screen, how| Some(Range::of(stuck(screen, how))).filter(|r| *r != Range::None);
         DailySummary {
             claude_code: agents.contains(&Agent::ClaudeCode),
             codex: agents.contains(&Agent::Codex),
@@ -132,6 +233,22 @@ impl DailySummary {
             change_review: range(Feature::ChangeReview),
             remote_runners: range(Feature::RemoteRunners),
             phone: range(Feature::Phone),
+            setup_left_unfinished: on(Screen::Setup, Stuck::LeftUnfinished),
+            setup_pressed_again: on(Screen::Setup, Stuck::PressedAgain),
+            setup_refused: on(Screen::Setup, Stuck::Refused),
+            start_chat_left_unfinished: on(Screen::StartChat, Stuck::LeftUnfinished),
+            start_chat_pressed_again: on(Screen::StartChat, Stuck::PressedAgain),
+            start_chat_refused: on(Screen::StartChat, Stuck::Refused),
+            dispatch_task_left_unfinished: on(Screen::DispatchTask, Stuck::LeftUnfinished),
+            dispatch_task_pressed_again: on(Screen::DispatchTask, Stuck::PressedAgain),
+            dispatch_task_refused: on(Screen::DispatchTask, Stuck::Refused),
+            pair_phone_left_unfinished: on(Screen::PairPhone, Stuck::LeftUnfinished),
+            pair_phone_pressed_again: on(Screen::PairPhone, Stuck::PressedAgain),
+            pair_phone_refused: on(Screen::PairPhone, Stuck::Refused),
+            change_review_pressed_again: on(Screen::ChangeReview, Stuck::PressedAgain),
+            change_review_refused: on(Screen::ChangeReview, Stuck::Refused),
+            settings_pressed_again: on(Screen::Settings, Stuck::PressedAgain),
+            settings_refused: on(Screen::Settings, Stuck::Refused),
         }
     }
 }
@@ -270,6 +387,28 @@ pub enum StartChatReason {
     Other,
 }
 
+impl Milestone {
+    /// Every milestone this build knows.
+    pub const ALL: [Milestone; 5] = [
+        Milestone::FirstProjectOpened,
+        Milestone::FirstChatStarted,
+        Milestone::FirstChatAnswered,
+        Milestone::FirstTaskDispatched,
+        Milestone::PhonePaired,
+    ];
+
+    /// What it is noted as where it was told or had passed, and where it is watched.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Milestone::FirstProjectOpened => "first_project_opened",
+            Milestone::FirstChatStarted => "first_chat_started",
+            Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
+            Milestone::FirstTaskDispatched => "first_task_dispatched",
+            Milestone::PhonePaired => "phone_paired",
+        }
+    }
+}
+
 impl Fact {
     /// Every fact that is an event of its own, for whoever holds the list to the approved one.
     pub const ALL: &'static [Fact] = &[
@@ -314,13 +453,7 @@ impl Fact {
     /// these words in the file, so one that is out is never changed.
     pub(crate) fn once(self) -> Option<&'static str> {
         Some(match self {
-            Fact::Milestone { milestone } => match milestone {
-                Milestone::FirstProjectOpened => "first_project_opened",
-                Milestone::FirstChatStarted => "first_chat_started",
-                Milestone::FirstChatAnswered => FIRST_CHAT_ANSWERED,
-                Milestone::FirstTaskDispatched => "first_task_dispatched",
-                Milestone::PhonePaired => "phone_paired",
-            },
+            Fact::Milestone { milestone } => milestone.word(),
             Fact::SetupBlocked(blocked) => match blocked {
                 Blocked::SignIn(_) => "setup_blocked_sign_in",
                 Blocked::Git(_) => "setup_blocked_git",
@@ -330,7 +463,7 @@ impl Fact {
                 Blocked::Agent(_) => "setup_blocked_agent",
                 Blocked::StartChat(_) => "setup_blocked_start_chat",
             },
-            Fact::PersonActed | Fact::Used(_) => return None,
+            Fact::PersonActed | Fact::Used(_) | Fact::Stuck(..) => return None,
         })
     }
 }

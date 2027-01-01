@@ -43,7 +43,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use fake_forge::FakeForge;
 use purlis_core::enforcement::{self, Family, Logged, Mode, RULE_MERGE_HOLD};
 use purlis_core::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
-use purlis_core::forge::proxy::listener::serve_plain;
+use purlis_core::forge::proxy::listener::{
+    Upstream, UpstreamError, UpstreamRequest, UpstreamResponse, serve_plain,
+};
 use purlis_core::hookwire::{GitAsk, GitWork};
 use purlis_core::inboxupdates::{Kind, Update};
 use purlis_core::reopen::Choice;
@@ -76,6 +78,48 @@ fn an_ask_reads(asked: &str) -> bool {
             || read.ends_with("/repos/acme/app/rulesets")
             || read.ends_with("/projects/group%2Fproj/protected_tags")
     })
+}
+
+/// What a test does as a request comes to the forge, with whether the forge then answers it.
+type Midway = Box<dyn FnOnce() -> Answers + Send>;
+
+/// How the forge meets a request a test stood in the way of ([`OnItsWay`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answers {
+    /// It does what it was asked, and says so.
+    Yes,
+    /// It does what it was asked, and its answer never comes.
+    Lost,
+    /// It refuses the request.
+    No,
+}
+
+/// **The fake as the listener's upstream, met by a test on the way** (#11202): what the test does while
+/// the next enqueue is between purlis and the forge.
+struct OnItsWay {
+    fake: Arc<FakeForge>,
+    midway: Mutex<Option<Midway>>,
+}
+
+impl Upstream for OnItsWay {
+    fn send(&self, request: UpstreamRequest) -> Result<UpstreamResponse, UpstreamError> {
+        let enqueues = String::from_utf8_lossy(&request.body).contains("enqueuePullRequest");
+        let midway = enqueues
+            .then(|| self.midway.lock().unwrap().take())
+            .flatten();
+        match midway.map(|does| does()) {
+            None | Some(Answers::Yes) => self.fake.send(request),
+            Some(Answers::Lost) => {
+                self.fake.send(request)?;
+                Err(UpstreamError("the connection was reset".to_owned()))
+            }
+            Some(Answers::No) => Ok(UpstreamResponse {
+                status: 422,
+                headers: Vec::new(),
+                body: Box::new(Cursor::new(br#"{"message":"Not now"}"#.to_vec())),
+            }),
+        }
+    }
 }
 
 /// How merges run: as `mode`, whatever the project's policy says, each one carried written to the
@@ -213,6 +257,8 @@ struct Lineage {
     over: Arc<OverTheFake>,
     routes: &'static ForgeRoutes,
     listener: Arc<CoreListenerKeeping>,
+    /// The forge as the listener reaches it.
+    on_its_way: Arc<OnItsWay>,
     sinks: Arc<OverAFake>,
     updates: Updates,
     /// How many of the next comments purlis posts the forge fails to take.
@@ -285,7 +331,11 @@ impl Lineage {
             },
         ));
         sinks.window_is(&planes);
-        let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&fake) as Arc<_>));
+        let on_its_way = Arc::new(OnItsWay {
+            fake: Arc::clone(&fake),
+            midway: Mutex::new(None),
+        });
+        let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&on_its_way) as Arc<_>));
         let comments_fail = Arc::new(FailsComments::default());
         let routes = install_for_a_test(
             dir.path().join("route"),
@@ -318,6 +368,7 @@ impl Lineage {
             over,
             routes,
             listener,
+            on_its_way,
             sinks,
             updates,
             comments_fail,
@@ -352,6 +403,24 @@ impl Lineage {
 
     /// Task `task` commits `file` in its folder and pushes its branch: the branch, and its head.
     fn pushes(&self, task: u32, file: &str) -> (String, String) {
+        let (branch, head, pushed) = self.asks_to_push(task, file);
+        assert!(
+            matches!(pushed, Answer::Said { code: 0, .. }),
+            "the task's push: {pushed:?}"
+        );
+        assert_eq!(self.fake.tip(&branch).as_deref(), Some(head.as_str()));
+        (branch, head)
+    }
+
+    /// [`Self::pushes`], whatever it is answered: the branch, the commit and the answer.
+    fn asks_to_push(&self, task: u32, file: &str) -> (String, String, Answer) {
+        let (branch, head, ask) = self.commits(task, file);
+        let pushed = crate::gitbroker::answer(&self.held, &ask);
+        (branch, head, pushed)
+    }
+
+    /// Task `task` commits `file` in its folder: its branch, the commit, and its ask to push it.
+    fn commits(&self, task: u32, file: &str) -> (String, String, GitAsk) {
         let folder = self
             .held
             .chats()
@@ -365,25 +434,17 @@ impl Lineage {
 
         let tree = the_worktree(&self.held, task);
         let branch = tree.branch.expect("its branch");
-        let pushed = crate::gitbroker::answer(
-            &self.held,
-            &GitAsk {
-                chat: task,
-                workspace: "alpha".to_owned(),
-                work: GitWork::WorktreePush {
-                    repo: tree.repo,
-                    piece: tree.piece,
-                    lease: false,
-                },
-                alive: false,
+        let ask = GitAsk {
+            chat: task,
+            workspace: "alpha".to_owned(),
+            work: GitWork::WorktreePush {
+                repo: tree.repo,
+                piece: tree.piece,
+                lease: false,
             },
-        );
-        assert!(
-            matches!(pushed, Answer::Said { code: 0, .. }),
-            "the task's push: {pushed:?}"
-        );
-        assert_eq!(self.fake.tip(&branch).as_deref(), Some(head.as_str()));
-        (branch, head)
+            alive: false,
+        };
+        (branch, head, ask)
     }
 
     /// Chat `chat` opens a pull request titled `title` for `branch`, at `head`, into `main`.
@@ -839,12 +900,24 @@ fn after_a_restart_the_steward_still_merges_its_running_tasks_request() {
 impl Lineage {
     /// Chat `chat` calls `vouch` for `request` at `sha`: what it is told, or refused with.
     fn vouches(&self, chat: u32, request: &Opened, sha: &str) -> Result<String, String> {
+        let ready = purlis_core::forge::requestvouch::Verdict::Ready;
+        self.says(chat, request, sha, ready)
+    }
+
+    /// [`Self::vouches`], saying `verdict`.
+    fn says(
+        &self,
+        chat: u32,
+        request: &Opened,
+        sha: &str,
+        verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<String, String> {
         let ask = Ask::Vouch(Box::new(purlis_core::hookwire::VouchAsk {
             chat,
             repo: "acme/app".to_owned(),
             request: request.number,
             sha: sha.to_owned(),
-            verdict: purlis_core::forge::requestvouch::Verdict::Ready,
+            verdict,
             summary: "Read it through.".to_owned(),
         }));
         let tickets = Tickets::default();
@@ -1253,10 +1326,11 @@ fn a_tasks_merge_of_its_own_head_is_refused_with_nobody_asked_until_its_steward_
     world.the_forge_was_asked_only_what_it_knows();
 }
 
-/// S3 on the forge's queue (R-148): a vouched head is enqueued, a push while it waits takes it
-/// out, and the head it was moved to lands only once that one is vouched for.
+/// S3 on the forge's queue (R-148, R-259): a vouched head is enqueued, and a push while it waits is
+/// refused, so it stays queued. Once it has left the queue the branch is pushed again, and the head
+/// it was moved to lands only once that one is vouched for.
 #[test]
-fn a_push_while_queued_drops_the_vouched_head_and_only_a_vouched_one_lands() {
+fn a_push_while_queued_is_refused_and_only_a_vouched_head_lands_after_it() {
     let world = Lineage::new(merges_in(Mode::Log));
     world.fake.merge_queue().require("main");
     let task = world.dispatches("add the parser");
@@ -1268,7 +1342,26 @@ fn a_push_while_queued_drops_the_vouched_head_and_only_a_vouched_one_lands() {
     assert_eq!(status, 200, "{said}");
     assert_eq!(world.fake.merge_queue().entries("main").len(), 1, "{said}");
 
-    let (_, moved) = world.pushes(task, "lexer.rs");
+    let refused = |file: &str| {
+        let (branch, _, answer) = world.asks_to_push(task, file);
+        let said = format!("{answer:?}");
+        assert!(!matches!(answer, Answer::Said { code: 0, .. }), "{said}");
+        assert!(
+            said.contains("Leave the queue first, then push again in a minute."),
+            "{said}"
+        );
+        assert_eq!(world.fake.tip(&branch).as_deref(), Some(&*request.head));
+    };
+    refused("lexer.rs");
+    assert_eq!(world.fake.merge_queue().entries("main").len(), 1);
+
+    // Out of the forge's queue, its head waits until the watch has read so (Q-m14).
+    world.watches(1);
+    let queue = world.fake.merge_queue();
+    queue.dequeue(request.number).expect("it was queued");
+    refused("tokens.rs");
+    world.watches(1);
+    let (_, moved) = world.pushes(task, "tree.rs");
     assert!(world.fake.merge_queue().entries("main").is_empty());
     assert!(!world.is_merged(&request));
 

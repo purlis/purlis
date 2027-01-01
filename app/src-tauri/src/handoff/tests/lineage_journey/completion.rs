@@ -104,7 +104,7 @@ impl Lineage {
     }
 
     /// The watch looks `rounds` times.
-    fn watches(&self, rounds: usize) {
+    pub(super) fn watches(&self, rounds: usize) {
         for _ in 0..rounds {
             crate::mergeholds::MergeHolds::watch_round_in_a_test(&self.held);
         }
@@ -374,11 +374,15 @@ fn a_queued_request_merged_at_another_head_is_said_so() {
     assert_eq!(world.endings(world.steward), ["queued", "left the queue"]);
 }
 
-/// R-032: a push takes the request out of the queue and the chat queues the new head before the watch
-/// looks: each of the two merges has its own ending.
+/// R-032: the request leaves the queue, its branch is pushed, and the chat queues the new head before
+/// the watch has let the first go: each of the two merges has its own ending.
 #[test]
 fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
     let (world, task, request) = an_enqueue_is_carried();
+    world.watches(1);
+    let queue = world.fake.merge_queue();
+    queue.dequeue(request.number).expect("it was queued");
+    world.watches(1);
     let (_, head) = world.pushes(task, "more.rs");
     let moved = Opened { head, ..request };
     world
@@ -397,6 +401,72 @@ fn a_head_queued_in_place_of_another_leaves_the_first_merge_its_ending() {
     world.watches(1);
     assert_eq!(world.endings(world.steward).last().unwrap(), "merged");
     assert_eq!(world.updates().len(), 4);
+}
+
+/// R-054: the route's own enqueue lists the request, with the chat that merged and the chat that pushed
+/// its head by their lasting ids, and a relaunch keeps them.
+#[test]
+fn a_carried_enqueue_lists_its_request_with_the_chats_that_merged_and_pushed_it() {
+    let (world, task, request) = an_enqueue_is_carried();
+    let chats = [world.lasting_id(world.steward), world.lasting_id(task)];
+    let listed = |world: &Lineage| {
+        let store = purlis_core::mergequeued::Store::at(world.dir.path().join("queued"));
+        store.read(world.held.root()).expect("it reads")
+    };
+    let kept = listed(&world);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].queued.key.number, request.number);
+    assert_eq!(kept[0].queued.key.head.as_str(), request.head);
+    assert_eq!(kept[0].queued.key.base.as_str(), "main");
+    assert_eq!(kept[0].carried, chats);
+    assert_eq!(kept[0].chats, Vec::<String>::new());
+
+    let world = world.restarts();
+    world.watches(1);
+    assert_eq!(listed(&world), kept);
+}
+
+/// R-056: a queued request said not ready at its head can still merge, so the chat that queued it and
+/// the person are told, once, and how it ends is still told after.
+#[test]
+fn a_queued_request_said_not_ready_is_told_to_the_chat_that_queued_it_and_the_person() {
+    let (world, _, request) = an_enqueue_is_carried();
+    let clone = world.held.root().join("workspaces/alpha").join(CLONE);
+    let another = a_chat_as(&world.held, &world.plane.root, Some("steward"), &clone);
+    let told = world.chats_are_told();
+    for _ in 0..2 {
+        let not_ready = purlis_core::forge::requestvouch::Verdict::NotReady;
+        world
+            .says(another, &request, &request.head, not_ready)
+            .expect("it may say so");
+    }
+
+    let said = told.lock().unwrap().clone();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, world.steward);
+    let head = &request.head[..12];
+    let sentence = format!(
+        "Request {} of `acme/app` was said not ready at `{head}` after it was queued, and it can \
+         still merge. Take it out of the merge queue, or tell the person.",
+        request.number
+    );
+    assert!(said[0].1.contains(&sentence), "{said:?}");
+    let steward = world.held.chats().shown_name(world.steward).expect("named");
+    let kept = world.updates();
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(
+        kept[1].says,
+        format!(
+            "Request {} of `acme/app`, queued at `{head}` by `{steward}`, was said not ready after \
+             it was queued. It can still merge.",
+            request.number
+        )
+    );
+    assert_eq!(world.endings(world.steward), ["queued"]);
+
+    world.the_queue_merges();
+    world.watches(2);
+    assert_eq!(world.endings(world.steward), ["queued", "merged"]);
 }
 
 /// R-125: a merge ask that waited as purlis stopped is told to its chat as lost, once, as the project
@@ -450,4 +520,111 @@ fn a_chat_put_back_is_told_its_merge_ask_was_lost_once() {
             "launch {launch}"
         );
     }
+}
+
+/// A vouched request of a task's, whose enqueue by the steward the forge meets as `answers`, with a
+/// push of the task's to its head while it is on its way: the world, the task, the request, what
+/// that push was answered, and what the steward was.
+fn a_push_meets_an_enqueue_on_its_way(
+    answers: Answers,
+) -> (Lineage, u32, Opened, String, (u16, String)) {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    let (_, _, ask) = world.commits(task, "lexer.rs");
+    let pushed = Arc::new(Mutex::new(None));
+    let (held, keep) = (Arc::clone(&world.held), Arc::clone(&pushed));
+    *world.on_its_way.midway.lock().unwrap() = Some(Box::new(move || {
+        *keep.lock().unwrap() = Some(crate::gitbroker::answer(&held, &ask));
+        answers
+    }));
+    let said = told(world.enqueues(world.steward, &request, &request.head));
+    let pushed = pushed.lock().unwrap().take().expect("the push was tried");
+    let was_pushed = matches!(pushed, Answer::Said { code: 0, .. });
+    let pushed = format!("{pushed:?}");
+    assert!(!was_pushed, "{pushed}");
+    (world, task, request, pushed, said)
+}
+
+/// Whether `world` lists nothing as queued on the disk.
+fn lists_none(world: &Lineage) -> bool {
+    let store = purlis_core::mergequeued::Store::at(world.dir.path().join("queued"));
+    store.read(world.held.root()).expect("it reads").is_empty()
+}
+
+const LEAVE_FIRST: &str = "Leave the queue first, then push again in a minute.";
+
+/// #11202: a push to the head while its enqueue is on its way to the forge is refused, so the request
+/// is queued at the head that was vouched for.
+#[test]
+fn a_push_during_an_enqueues_round_trip_is_refused() {
+    let (world, _, request, pushed, (status, said)) =
+        a_push_meets_an_enqueue_on_its_way(Answers::Yes);
+    assert!(pushed.contains(LEAVE_FIRST), "{pushed}");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(world.fake.merge_queue().entries("main").len(), 1);
+    let tip = world.fake.tip(&request.branch);
+    assert_eq!(tip.as_deref(), Some(&*request.head));
+    assert_eq!(world.endings(world.steward), ["queued"]);
+}
+
+/// #11202: an enqueue the forge took and did not answer leaves its head listed: a later push is
+/// refused, through a relaunch too, until the queue is done with it.
+#[test]
+fn an_enqueue_with_no_answer_leaves_its_head_listed_until_the_forge_says() {
+    let (world, task, request, pushed, (status, said)) =
+        a_push_meets_an_enqueue_on_its_way(Answers::Lost);
+    assert!(pushed.contains(LEAVE_FIRST), "{pushed}");
+    assert_eq!(status, 502, "{said}");
+    assert_eq!(world.endings(world.steward), ["no answer"]);
+    let (_, _, answer) = world.asks_to_push(task, "tokens.rs");
+    assert!(format!("{answer:?}").contains(LEAVE_FIRST), "{answer:?}");
+
+    let world = world.restarts();
+    world.watches(1);
+    assert!(!lists_none(&world));
+    let queue = world.fake.merge_queue();
+    queue.dequeue(request.number).expect("it was queued");
+    world.watches(2);
+    assert!(lists_none(&world));
+}
+
+/// #11202: an enqueue the forge refuses is listed no more, and the task pushes on.
+#[test]
+fn an_enqueue_the_forge_refuses_is_listed_no_more() {
+    let (world, task, _, pushed, (status, said)) = a_push_meets_an_enqueue_on_its_way(Answers::No);
+    assert!(pushed.contains(LEAVE_FIRST), "{pushed}");
+    assert_eq!(status, 422, "{said}");
+    assert!(lists_none(&world));
+    world.pushes(task, "tokens.rs");
+}
+
+/// #11202: where the list of queued requests can't be written, the enqueue is not sent, and the person
+/// is asked, with the file named.
+#[test]
+fn an_enqueue_that_cannot_be_listed_waits_for_the_person() {
+    let world = Lineage::new(merges_in(Mode::Off));
+    world.fake.merge_queue().require("main");
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch");
+    // A file where the folder of the lists would be.
+    std::fs::write(world.dir.path().join("queued"), "").expect("written");
+
+    let (status, said) = told(world.enqueues(world.steward, &request, &request.head));
+
+    assert_eq!(status, 403, "{said}");
+    assert!(
+        said.contains("purlis can't write its list of requests in a merge queue (`"),
+        "{said}"
+    );
+    assert!(world.fake.merge_queue().entries("main").is_empty());
+    assert_eq!(world.asked(), [world.steward]);
+    assert_eq!(world.endings(world.steward), Vec::<String>::new());
 }

@@ -339,10 +339,23 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
+        "DISK_HELD_WITHIN",
+        Internal,
+        "how purlis waits or looks: how long its background look at a pool's disk waits for the runner to say what it knows of it (#10756)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
         "A_BUSY_RUNNER_HAS",
         Internal,
         "derived: outlasts the 3 minutes a runner gives a program to start, whatever its size; \
          the pool's answerWait is the person's, and rules where it is longer (#10245)",
+    ),
+    (
+        "app/src-tauri/src/hostedsessions.rs",
+        "LETS_GO_WITHIN",
+        Internal,
+        "derived: outlasts the 20 seconds a runner waits for its own look at the disk and the 5 it \
+         gives a closed program to end, beside the pool's answerWait (#10328)",
     ),
     (
         "app/src-tauri/src/hostedsessions.rs",
@@ -870,6 +883,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "FLOOR",
         Security,
         "the kernel purlis's sandbox needs: Landlock 6, by the person's ruling (#7084)",
+    ),
+    (
+        "crates/purlis-core/src/dockerpool/settings.rs",
+        "MOST_LINKS",
+        Internal,
+        "as many links as Linux follows",
     ),
     (
         "crates/purlis-core/src/dockerpool/settings.rs",

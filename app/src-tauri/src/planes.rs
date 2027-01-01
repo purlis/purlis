@@ -33,7 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
-use purlis_core::usagedata::{Fact, Milestone};
+use purlis_core::usagedata::{Fact, Milestone, Screen, Stuck};
 use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
@@ -455,6 +455,19 @@ pub(crate) mod tests_pause {
     /// let through yet, until the answer is opened (#11059).
     pub(crate) fn hold_a_tell_before_it_is_let_through(root: &Path) -> Arc<Gate> {
         hold(&ROOM, root)
+    }
+
+    /// The gates before an act of hibernation reads the chat's facts.
+    static HIBERNATING: Gates = Mutex::new(Vec::new());
+
+    /// The next hibernation of a chat in the project at `root` waits, its facts not read yet, until
+    /// the answer is opened (#11132).
+    pub(crate) fn hold_a_hibernation_before_it_reads(root: &Path) -> Arc<Gate> {
+        hold(&HIBERNATING, root)
+    }
+
+    pub(crate) fn before_a_hibernation_reads(root: &Path) {
+        wait_once(&HIBERNATING, root);
     }
 
     pub(crate) fn a_tell_is_checked(root: &Path) {
@@ -2984,6 +2997,17 @@ impl Held {
         self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
+    /// **Puts task `session`, waiting on its request, to sleep as it comes to rest** (#11132):
+    /// [`Self::hibernate_chat`]'s act, refused by [`purlis_core::rested::waiting_at_rest`]. The act
+    /// itself reads the task's facts, so nothing that held it awake can clear between the decision
+    /// and the sleep and leave a lasting reason unsaid.
+    pub(crate) fn hibernate_waiting_at_rest(
+        &self,
+        session: u32,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.hibernate_in_turn(session, Asked::AtRest)
+    }
+
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
     /// (#10641): [`Self::hibernate_chat`]'s act, whatever its turn was at, so its conversation is
     /// kept and a tell wakes it. Its stop is let go of only once this has ended it, and the
@@ -3038,6 +3062,8 @@ impl Held {
                 .to_owned()
                 .into());
         }
+        #[cfg(test)]
+        tests_pause::before_a_hibernation_reads(self.root());
         self.may_hibernate(session, asked)?;
         // Step 1: the latch. A second caller finds it taken and does nothing.
         if !self.hibernated.latch(session, asked.by()) {
@@ -3130,6 +3156,11 @@ impl Held {
             Asked::Operator(named) => named,
             Asked::Idle(over) => return self.may_hibernate_idle(session, over),
             Asked::Stopped => return Ok(()),
+            Asked::AtRest => {
+                let facts = crate::hibernation::facts_of(self, session, false);
+                return purlis_core::rested::waiting_at_rest(&facts)
+                    .map_err(crate::hibernation::Refused::Not);
+            }
         };
         // The looked-at clock holds back only the app's own hibernation.
         let facts = crate::hibernation::facts_of(self, session, false);
@@ -4758,6 +4789,9 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// What this process does not know of the values each project's chats read, kept across its holds
+    /// (#10619).
+    not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -5293,6 +5327,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -5784,6 +5819,11 @@ impl Planes {
     /// machine's first is the listener's to know.
     pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
         (self.usage_data)(Fact::milestone(milestone));
+    }
+
+    /// The person got stuck on `screen` (#10805). No project's: setting up has none yet.
+    pub(crate) fn tell_got_stuck(&self, screen: Screen, stuck: Stuck) {
+        (self.usage_data)(Fact::Stuck(screen, stuck));
     }
 
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
@@ -6281,6 +6321,8 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether it has moved to another conversation (#10619).
+                    held.chats().heard_conversation(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
                     if held.chats().is_a_persons(report.chat) {
@@ -7961,13 +8003,15 @@ impl Planes {
                 let root = root.clone();
                 move |session, harness, conversation, graded| {
                     let stamp = Stamp::of(&root);
-                    {
+                    let now = {
                         let mut board = hooks::held_board(&board);
                         if !board.chats().any(|chat| chat == session) {
                             board.opened_as(session, harness, conversation, graded);
                         }
-                    }
+                        board.conversation(session).map(str::to_owned)
+                    };
                     lock_started(&started_on).insert(session, stamp);
+                    now
                 }
             }));
             // And taken back if the program then fails to start: the announcement has to come
@@ -8481,6 +8525,15 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        // As its last hold left it, and before a chat of it is started or read.
+        let not_known = Arc::clone(
+            self.not_known
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default(),
+        );
+        chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
         // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
         // first by their watch, off this thread: the project's open.
@@ -8610,7 +8663,7 @@ impl Planes {
             hibernated,
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
-            values_told: crate::vaults::ValuesTold::default(),
+            values_told: crate::vaults::ValuesTold::of(not_known),
             hibernation_told: {
                 let told = Arc::clone(&self.hibernation_told);
                 Arc::new(move |changed| {
@@ -8933,18 +8986,20 @@ impl Planes {
 /// **Who asks for a chat's hibernation** (SC-4g, #7636): the person, having been asked about
 /// the pieces of its own work `named` where they were, or the app's gate, while `over` says
 /// the device is over its hot target; or the person's Stop of a task waiting on its request
-/// (#10641), which no turn or work of its own holds back.
+/// (#10641), which no turn or work of its own holds back; or purlis, as such a task comes to rest
+/// (#11132).
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     Operator(Option<&'a [String]>),
     Idle(&'a dyn Fn() -> bool),
     Stopped,
+    AtRest,
 }
 
 impl Asked<'_> {
     fn by(self) -> crate::hibernation::By {
         match self {
-            Self::Operator(_) | Self::Stopped => crate::hibernation::By::Operator,
+            Self::Operator(_) | Self::Stopped | Self::AtRest => crate::hibernation::By::Operator,
             Self::Idle(_) => crate::hibernation::By::Idle,
         }
     }

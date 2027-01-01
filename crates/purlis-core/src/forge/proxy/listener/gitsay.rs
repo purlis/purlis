@@ -98,6 +98,18 @@ pub(crate) fn reason_for(refusal: Refusal) -> &'static str {
         Refusal::ProjectIdUnread => {
             "purlis: it could not read this project's folder to get its id, so it makes no new branch under any name; ask the person to check that the folder is there"
         }
+        Refusal::HeadQueued => {
+            "purlis: this branch is at the head of a request in a merge queue. Leave the queue first, then push again in a minute."
+        }
+        Refusal::HeadQueueUnread => {
+            "purlis: this branch was last seen in a merge queue, and the forge doesn't say if it still is. The person can let it go in the window."
+        }
+        Refusal::HeadPressed => {
+            "purlis: the person pressed Merge for this branch's request and the forge has not answered yet. Read the request in a minute, and push again if it is still open."
+        }
+        Refusal::QueueListUnread => {
+            "purlis: it can't read its list of requests in a merge queue, so this push waits. Only the person can repair it; tell them so."
+        }
         Refusal::ReleaseOrTag => "purlis: a chat does not push tags or releases; ask the person",
         Refusal::PushOption => "purlis: push options are not carried; push without them",
         Refusal::NoAdvertisement => {

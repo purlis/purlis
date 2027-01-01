@@ -809,6 +809,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
     // chat may say for them.
     "changes_looked_at",
+    // That the person got stuck on a screen of purlis's own, for the same data (#10805).
+    "got_stuck",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",
@@ -1147,6 +1149,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pools_pin_changed",
     // A pool's runner with no room (#10752): the Notice is the person's, who alone opens the pool.
     "pools_no_room",
+    // Each pool's disk and the Notice of a low one (#10756): the person's, for the same reason.
+    "pools_disk",
     // The profiles to sign in again on a pool's new runner (#10174): the Notice is the
     // person's, who alone signs in there.
     "pools_sign_in_again",

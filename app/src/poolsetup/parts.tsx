@@ -112,6 +112,10 @@ export function Busy({ children }: { children: ReactNode }) {
   );
 }
 
+/** Said while purlis signs in over SSH: each sign-in may wait on the person, and nothing else says so. */
+export const APPROVE_SIGN_IN =
+  "If your SSH agent or security key asks you to approve a sign-in, approve it there. It may ask more than once.";
+
 /** The mark of the value purlis recommends (Q30). */
 export const Recommended = () => <Badge variant="accent">Recommended</Badge>;
 
