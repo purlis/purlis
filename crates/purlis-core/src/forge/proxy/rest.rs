@@ -863,6 +863,14 @@ fn writes_a_ref(kind: Kind, method: &str, rel: &[String], body: Option<&Body>) -
 }
 
 /// The writes a chat may make on its repo.
+/// **Whether this request makes a new issue**: GitHub's `POST issues` and GitLab's. Every other
+/// write of an issue ([`Class::IssueWrite`]) is of one that exists. GitLab's clone, move and
+/// import routes, which make one too, are on no list here, and neither are the quick actions
+/// that do ([`commands::has_quick_action`]).
+pub(super) fn opens_an_issue(method: &str, rel: &[String]) -> bool {
+    method == "POST" && matches(rel, &["issues"])
+}
+
 fn write_class(kind: Kind, method: &str, rel: &[String]) -> Option<Class> {
     let allow = |rows: &[(&str, &[&str], Class)]| {
         rows.iter()

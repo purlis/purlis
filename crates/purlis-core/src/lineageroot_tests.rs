@@ -429,3 +429,54 @@ fn a_closed_chat_keeps_its_root_where_another_chat_was_dealt_its_number() {
         assert_eq!(read(&root, &open, OTHER).as_deref(), Some(OTHER), "{dealt}");
     }
 }
+
+// ---- which chats work for a task (`guards.issues`) --------------------------------------------
+
+/// A chat opened by `asker`'s dispatch, in `mode`.
+fn opened_by(id: &str, asker: &str, mode: crate::reopen::Mode) -> Chat {
+    let mut chat = dispatched(id, Some(TOP));
+    let from = chat.from.as_mut().unwrap();
+    (from.id, from.mode) = (Some(asker.to_owned()), mode);
+    chat
+}
+
+#[test]
+fn a_chat_the_person_started_and_a_handoff_of_theirs_work_for_no_task() {
+    let (_dir, root) = project();
+    let open = [
+        mine(TOP),
+        opened_by(MIDDLE, TOP, crate::reopen::Mode::Handoff),
+    ];
+
+    assert!(!works_for_a_task(&root, &open, TOP));
+    assert!(!works_for_a_task(&root, &open, MIDDLE));
+}
+
+#[test]
+fn a_task_works_for_one_whether_or_not_its_asker_is_still_known() {
+    let (_dir, root) = project();
+    let open = [opened_by(MIDDLE, TOP, crate::reopen::Mode::Task)];
+
+    assert!(works_for_a_task(&root, &open, MIDDLE));
+}
+
+#[test]
+fn a_handoff_opened_by_a_task_works_for_it_after_the_task_has_ended() {
+    let (_dir, root) = project();
+    closes(&root, &opened_by(MIDDLE, TOP, crate::reopen::Mode::Task));
+    let open = [
+        mine(TOP),
+        opened_by(LAST, MIDDLE, crate::reopen::Mode::Handoff),
+    ];
+
+    assert!(works_for_a_task(&root, &open, LAST));
+}
+
+#[test]
+fn a_chat_or_an_asker_the_records_do_not_hold_counts_as_working_for_a_task() {
+    let (_dir, root) = project();
+    let open = [opened_by(LAST, OTHER, crate::reopen::Mode::Handoff)];
+
+    assert!(works_for_a_task(&root, &open, LAST));
+    assert!(works_for_a_task(&root, &open, TOP));
+}

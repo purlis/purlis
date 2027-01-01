@@ -1303,6 +1303,25 @@ impl ForgeProxy {
         if let (true, Err(refusal)) = (allowed.credentialed(), sentinel) {
             return self.refuse(chat, inbound, None, refusal);
         }
+        // `guards.issues`: a task chat's finding goes in its report, not in a new issue. Asked
+        // before any credential is read, and not again for a request sent a second time.
+        if allowed.opens_an_issue
+            && sent_as.is_none()
+            && self
+                .merges
+                .refuses_new_issue(chat.as_str(), &allowed.host, &allowed.repo)
+        {
+            self.audit.record(
+                chat,
+                inbound.head,
+                Some(&allowed),
+                Verdict::Refused(Refusal::IssueFromTask),
+            );
+            return Outcome::Held(Held {
+                refusal: Refusal::IssueFromTask,
+                said: said::ISSUE_FROM_TASK.to_owned(),
+            });
+        }
         // A request body arrives encoded only for a fetch (git compresses its own request); on
         // anything else it is a body that was not read as it is sent.
         if has_header(inbound.headers, "content-encoding") && allowed.class != Class::GitFetch {

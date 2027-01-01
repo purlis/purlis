@@ -20,7 +20,7 @@ use std::path::Path;
 
 use crate::chatrecords::ChatRecord;
 use crate::dispatchrecord::Dispatches;
-use crate::reopen::Chat;
+use crate::reopen::{Chat, Mode};
 
 /// The lineage root of chat `id` in the project at `root`, whose open chats are `open`. `None`
 /// where the app's records do not say.
@@ -32,6 +32,45 @@ pub fn read(root: &Path, open: &[Chat], id: &str) -> Option<String> {
 /// for a chat started again from that record, whose root is copied and not looked for ([`read`]).
 pub fn standing(root: &Path, open: &[Chat], named: &str) -> Option<String> {
     Kept::read(root, open)?.standing(named)
+}
+
+/// **Whether chat `id` works for a task**: it is one, started by a dispatch that waits on its
+/// report, or a handoff opened by one, however far up (`guards.issues`). A chat the person
+/// started, and a handoff of theirs, are not. Read from the app's own records of the project at
+/// `root`, whose open chats are `open`; a chat above that has ended is read from its kept record.
+///
+/// **What the records do not show is a yes**: a chat they do not hold, and a handoff whose asker
+/// is not named or not found. A task is told by its own record alone, so no ended or unknown
+/// parent changes it.
+pub fn works_for_a_task(root: &Path, open: &[Chat], id: &str) -> bool {
+    // A store of closed chats that does not read leaves only the open ones, and the rest unknown.
+    let kept = Kept::read(root, open).unwrap_or(Kept {
+        open,
+        closed: Vec::new(),
+    });
+    let mut seen: Vec<&str> = Vec::new();
+    let mut at = id;
+    while !seen.contains(&at) {
+        seen.push(at);
+        let Some(chat) = kept.chat(at) else {
+            return true;
+        };
+        let Some(from) = chat.from.as_ref() else {
+            return false;
+        };
+        if from.mode == Mode::Task {
+            return true;
+        }
+        // A handoff the person started from a chat's tab is theirs, whatever that chat is.
+        if from.by_person {
+            return false;
+        }
+        match from.id.as_deref() {
+            Some(asker) => at = asker,
+            None => return true,
+        }
+    }
+    true
 }
 
 /// **What the app keeps of a project's chats**, open and closed, for an act that asks after

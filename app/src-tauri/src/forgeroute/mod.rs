@@ -1412,7 +1412,12 @@ impl ForgeRoutes {
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
         // Nor does it carry a merge without the person (#10651).
         let floors = if peer.is_some() {
-            purlis_core::forge::mergestance::ChatFloors::away(chain)
+            use purlis_core::forge::mergestance::ChatFloors;
+            // Its record is this app's, so whether it works for a task is still read.
+            ChatFloors {
+                for_a_task: self.seams.held.floors(project, chat, chain).for_a_task,
+                ..ChatFloors::away(chain)
+            }
         } else {
             self.seams.held.floors(project, chat, chain)
         };

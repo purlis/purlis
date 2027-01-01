@@ -209,6 +209,8 @@ pub enum Refusal {
     OAuthFlow,
     /// Git LFS, whose answers carry credentials for another host.
     Lfs,
+    /// **A task chat's new issue**, where the project's `guards.issues` is `enforce`.
+    IssueFromTask,
     /// A route that is not on the list of what a chat may write, or a request of a kind the proxy
     /// does not carry. The word is the audit's: the chat is told the request's route pattern and
     /// repo, and that no setting can allow it ([`super::ForgeProxy::refused_said`], #7779).
@@ -581,6 +583,8 @@ pub struct Allowed {
     /// and for a public repo that is not the chat's.
     pub repo: String,
     pub class: Class,
+    /// Whether it makes a new issue, which `guards.issues` refuses a task chat.
+    pub opens_an_issue: bool,
     /// Where to send it: `https://host[:port]/path?query`, built by the proxy.
     pub upstream: String,
     /// What to send as the body in place of the chat's: the body as it was read.
@@ -2140,6 +2144,7 @@ impl ChatPolicy {
                     repo_id: None,
                     repo: String::new(),
                     class: Class::ApiRead,
+                    opens_an_issue: false,
                     upstream: upstream(first, Surface::Api, segments, &target),
                     canonical_body: None,
                     canonical_media: None,
@@ -2249,6 +2254,7 @@ impl ChatPolicy {
                 repo_id,
                 repo,
                 class: decided.class,
+                opens_an_issue: decided.opens_an_issue,
                 upstream: upstream(first, Surface::Api, segments, &target),
                 canonical_media: Some(document.media),
                 canonical_body: Some(document.canonical),
@@ -2313,6 +2319,7 @@ impl ChatPolicy {
                 rest::canonical_dispatch_ref(b)?;
             }
             let mut answer = allowed(repo, class, Surface::Api, segments, &target);
+            answer.opens_an_issue = rest::opens_an_issue(method, &rel);
             answer.on_its_way = noted.on_its_way.take();
             if let Some(b) = parsed {
                 answer.canonical_media = Some(b.media);
@@ -2907,6 +2914,7 @@ fn allowed(
         repo_id: repo.project_id,
         repo: repo.path.clone(),
         class,
+        opens_an_issue: false,
         upstream: upstream(repo, surface, segments, target),
         canonical_body: None,
         canonical_media: None,
@@ -2927,6 +2935,7 @@ fn public(host_of: &AllowedRepo, class: Class, segments: &[String], target: &Tar
         repo_id: None,
         repo: String::new(),
         class,
+        opens_an_issue: false,
         upstream: upstream(host_of, Surface::Anonymous, segments, target),
         canonical_body: None,
         canonical_media: None,
@@ -3147,6 +3156,7 @@ mod tests {
             repo_id: Some(1),
             repo: "acme/app".to_owned(),
             class: Class::GraphqlMutation("mergePullRequest".to_owned()),
+            opens_an_issue: false,
             upstream: "https://api.github.com/graphql".to_owned(),
             canonical_body: sent,
             canonical_media: Some("application/json".to_owned()),
