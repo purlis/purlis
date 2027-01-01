@@ -2,14 +2,77 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **How a task's work lands, and a chat's own** (#10665): journeys L1 to L3, under the app's own
-//! stance in a project that logs its merges, and the base another chat holds, on GitLab. Each is on
-//! the harness above, and stands in only for what its table lists.
+//! stance in a project that logs its merges, and the base another chat holds, on GitLab; and L4
+//! (#10671), a merge from further up once the person lets one go. Each is on the harness above, and
+//! stands in only for what its table lists.
 
 use purlis_core::forge::proxy::{Inbound, Outcome, RequestHead};
 use purlis_core::handback::Outcome as Came;
 use purlis_core::reopen::Owed;
 
 use super::*;
+use crate::settings::{
+    SettingsChange, SettingsEdit, SettingsSaved, SettingsStep, SettingsValue, SettingsWhich, save,
+};
+
+/// **The person at the Settings row _Merges from further down_**, in the project at `root`, which is
+/// a repository of its own. This thread is the app's while it is held.
+///
+/// The writes are the row's own edits through the settings writer, and the commits are git's. A
+/// test's process can seal no acceptance, so the Accept alone is stood in for
+/// ([`enforcement::merge_lineage_accepted_on_this_thread`]).
+struct FurtherDown<'a> {
+    root: &'a Path,
+}
+
+impl<'a> FurtherDown<'a> {
+    fn of(root: &'a Path) -> Self {
+        git(root, &["init", "-q", "-b", "main"]);
+        let person = Self { root };
+        person.commits();
+        enforcement::in_the_app_on_this_thread(Some(true));
+        person
+    }
+
+    /// The row's switch: it takes the table out whole, and writes it anew where it is turned on.
+    fn turns(&self, on: bool) {
+        let table = SettingsStep::Key("merge_lineage".to_owned());
+        let mut edits = vec![SettingsEdit {
+            path: vec![table.clone()],
+            value: None,
+        }];
+        if on {
+            edits.push(SettingsEdit {
+                path: vec![table, SettingsStep::Key("reach".to_owned())],
+                value: Some(SettingsValue::Text("any".to_owned())),
+            });
+        }
+        let base = std::fs::read_to_string(self.file()).expect("the settings");
+        let change = SettingsChange::Edits { edits };
+        let saved = save(self.root, SettingsWhich::Shared, Some(&base), change).expect("saved");
+        assert!(matches!(saved, SettingsSaved::Saved { .. }), "{saved:?}");
+    }
+
+    fn commits(&self) {
+        git(self.root, &["add", purlis_core::plane::MANIFEST]);
+        git(self.root, &["commit", "-q", "-m", "the settings"]);
+    }
+
+    fn accepts(&self) {
+        enforcement::merge_lineage_accepted_on_this_thread(Some(self.root));
+    }
+
+    fn file(&self) -> PathBuf {
+        self.root.join(purlis_core::plane::MANIFEST)
+    }
+}
+
+impl Drop for FurtherDown<'_> {
+    fn drop(&mut self) {
+        enforcement::merge_lineage_accepted_on_this_thread(None);
+        enforcement::in_the_app_on_this_thread(None);
+    }
+}
 
 impl Lineage {
     /// Task `task` reports `text` as done, and its turn ends.
@@ -240,6 +303,62 @@ fn l3_a_merge_of_the_persons_own_chats_head_is_asked_and_asked_again_after_a_res
     assert!(!world.is_merged(&request));
     assert_eq!(world.log_of(world.steward), []);
     world.keeps_no_update();
+    world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
+}
+
+/// L4 (#10671): a chat two steps above a vouched head is held, and told where the person can let it
+/// go. The key only written, and then only committed, moves nothing. Once the person accepts it the
+/// same pinned merge is carried, with its Update and both log lines; once they take it out the next
+/// one is held again.
+#[test]
+fn l4_a_merge_from_two_steps_above_is_carried_only_while_the_person_lets_it() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let between = world.dispatches("plan the parser");
+    let [first, next] = [
+        ("add the parser", "parser.rs"),
+        ("add the lexer", "lexer.rs"),
+    ]
+    .map(|(name, file)| {
+        let task = world.dispatches_from(between, name);
+        let request = world.opens_a_request(task, file);
+        world
+            .vouches(world.steward, &request, &request.head)
+            .expect("the steward may vouch");
+        (task, request)
+    });
+    let root = world.held.root().to_owned();
+    let person = FurtherDown::of(&root);
+    let is_held = |(task, request): &(u32, Opened), when: &str| {
+        let (status, said) = told(world.merges(world.steward, request));
+        assert_eq!(status, 403, "{when}: {said}");
+        let owner = world.held.chats().shown_name(*task).expect("its name");
+        let why = format!(
+            "Held whatever `guards.merge` says: this chat is above `{owner}`, but more than one \
+             step. See Settings › Project › Policy."
+        );
+        assert!(said.contains(&why), "{when}: {said}");
+        assert!(!world.is_merged(request), "{when}");
+    };
+
+    is_held(&first, "without the key");
+    person.turns(true);
+    is_held(&first, "written, not committed");
+    person.commits();
+    is_held(&first, "committed, not accepted");
+    assert_eq!(world.asked(), [world.steward]);
+    assert_eq!(world.log_of(world.steward), []);
+    world.keeps_no_update();
+
+    person.accepts();
+    let (status, said) = told(world.merges(world.steward, &first.1));
+    assert_eq!(status, 200, "{said}");
+    assert!(world.is_merged(&first.1));
+    world.one_merge_was_carried(&first.1);
+
+    person.turns(false);
+    person.commits();
+    is_held(&next, "taken out");
+    world.one_merge_was_carried(&first.1);
     world.the_forge_was_asked_only_what_it_knows_and_an_ask_reads();
 }
 

@@ -505,7 +505,7 @@ describe("the project's policy in Settings", () => {
     const group = policyGroup(PLANE);
     expect(group.id).toBe("project.policy");
     expect(group.settings.map((one) => one.label)).toEqual([
-      // Above the Accept, which its "Accept it below" points at. Drawn once C2-03 unhides it.
+      // Above the Accept, which its "Accept it below" points at.
       "Merges from further down",
       "Template and families",
       "Would have blocked",
@@ -575,8 +575,8 @@ describe("Merges from further down", () => {
     return saves;
   }
 
-  /** Draws the row with its hiding lifted, and answers its switch once it can be pressed. */
-  async function lifted() {
+  /** Draws the row, and answers its switch once it can be pressed. */
+  async function toggled() {
     const setting = row();
     expect(setting).toBeDefined();
     render(<LiveRow setting={setting as LiveSetting} />);
@@ -586,27 +586,26 @@ describe("Merges from further down", () => {
   }
   const drawn = () => document.querySelector(`[data-setting="${ROW}"]`)?.textContent ?? "";
 
-  it("is not drawn, listed in the palette or found by the search while it is hidden", async () => {
+  it("is drawn on its page, listed in the palette and found by the search", async () => {
     settings(ON, file("any"));
     const setting = row();
-    expect(setting).toBeDefined();
     render(
       <ShownWhile useShown={setting?.useShown}>
         <p>drawn</p>
       </ShownWhile>,
     );
-    expect(screen.queryByText("drawn")).toBeNull();
+    expect(screen.getByText("drawn")).toBeTruthy();
     const listed = everySetting({ plane: PLANE }).flatMap((level) =>
       level.groups.flatMap((group) => group.settings.map((one) => one.id)),
     );
-    expect(listed).toContain("project.policy.standing");
-    expect(listed).not.toContain(ROW);
-    expect(narrowed([policyGroup(PLANE)], "vouch")).toEqual([]);
+    expect(listed).toContain(ROW);
+    const found = narrowed([policyGroup(PLANE)], "vouch");
+    expect(found.flatMap((group) => group.settings.map((one) => one.id))).toEqual([ROW]);
   });
 
   it("says what the key lets a chat do, and what purlis does not check, before it is pressed", async () => {
     settings(OFF, file());
-    expect(await lifted()).not.toBeChecked();
+    expect(await toggled()).not.toBeChecked();
     expect(drawn()).toContain(
       "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it.",
     );
@@ -652,6 +651,26 @@ describe("Merges from further down", () => {
       "On, but merges are held here: guards.merge is enforce in this project.",
     ],
     [
+      "on, with a change to guards.merge that waits for its own Accept",
+      {
+        ...ON,
+        merges_accepted: false,
+        waiting: [{ family: "guards.merge", accepted: "enforce", committed: "log" }],
+      } as PolicyState,
+      file("any"),
+      "On, but merges are held here until you accept the change to guards.merge below.",
+    ],
+    [
+      "on, with the merges through the forge route not accepted yet",
+      {
+        ...ON,
+        merges_accepted: false,
+        waiting: [{ family: "merges through the forge route", accepted: "held", committed: "log" }],
+      } as PolicyState,
+      file("any"),
+      "On, but merges are held here until you accept the change to guards.merge below.",
+    ],
+    [
       // Nothing merges at all, so what holds every merge is said before what narrows them.
       "on, with merges held and lineage denied",
       { ...ON, merges_accepted: false, lineage_allowed: false } as PolicyState,
@@ -662,7 +681,7 @@ describe("Merges from further down", () => {
   for (const [when, state, shared, sentence] of says)
     it(`says where it stands, ${when}, and nothing else`, async () => {
       settings(state, shared);
-      const toggle = await lifted();
+      const toggle = await toggled();
       if (shared.fields.length > 0) expect(toggle).toBeChecked();
       else expect(toggle).not.toBeChecked();
       const said = screen.getByTestId("merge-lineage-standing");
@@ -673,7 +692,7 @@ describe("Merges from further down", () => {
   it("reads a value other than any as off, and turning it on writes the key anew", async () => {
     const shared = file("some");
     const saves = settings(OFF, shared);
-    const toggle = await lifted();
+    const toggle = await toggled();
     expect(toggle).not.toBeChecked();
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
@@ -700,7 +719,7 @@ describe("Merges from further down", () => {
   it("turning it off removes the key at once, with no confirm", async () => {
     const shared = file("any");
     const saves = settings(ON, shared);
-    const toggle = await lifted();
+    const toggle = await toggled();
     await userEvent.click(toggle);
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -723,7 +742,7 @@ describe("Merges from further down", () => {
   ] as const)
     it(`notes ${queued} already queued once it is turned off, and never while it is on`, async () => {
       settings({ ...ON, merges_queued: queued } as PolicyState, file("any"));
-      const toggle = await lifted();
+      const toggle = await toggled();
       expect(screen.queryByText(/already in a merge queue/)).toBeNull();
       await userEvent.click(toggle);
       expect(await screen.findByText(sentence)).toBeTruthy();
@@ -731,7 +750,7 @@ describe("Merges from further down", () => {
 
   it("says why the core wrote nothing, and stays as the file is", async () => {
     settings(OFF, file(), "the file changed on disk since it was read");
-    const toggle = await lifted();
+    const toggle = await toggled();
     await userEvent.click(toggle);
     expect(await screen.findByText("the file changed on disk since it was read")).toBeTruthy();
     expect(toggle).not.toBeChecked();
@@ -739,7 +758,7 @@ describe("Merges from further down", () => {
 
   it("follows an Accept made on the same page", async () => {
     settings(WAITING, file("any"));
-    await lifted();
+    await toggled();
     expect(await screen.findByText("Saved. Accept it below.")).toBeTruthy();
     act(() => holdPolicy(PLANE, ON));
     expect(await screen.findByText("On.")).toBeTruthy();
