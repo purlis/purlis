@@ -35,6 +35,8 @@ export const sameWait = (was: Shown, now: Shown) => {
 
 export function createDrafts() {
   const texts = new Map<string, string>();
+  /** Why each box's last send was refused. */
+  const refusals = new Map<string, string>();
   /** The sends on their way, and whether each box was written afresh since. */
   const flights = new Map<string, { sent: string; afresh: boolean }>();
   /** How many of each wait's boxes have gone: a later wait of the same name is a row of its own. */
@@ -51,19 +53,38 @@ export function createDrafts() {
     // box alone and never the list.
     if (holdsWords(text) && !has) held = [...held, { ask, gone: false }];
     else if (!holdsWords(text) && has) held = held.filter((one) => askKey(one.ask) !== key);
-    for (const changed of readers) changed();
+    changed();
   };
   const textOf = (ask: Listed) => texts.get(askKey(ask)) ?? "";
+  const changed = () => {
+    for (const reader of readers) reader();
+  };
   return {
-    subscribe: (changed: () => void) => {
-      readers.add(changed);
-      return () => void readers.delete(changed);
+    subscribe: (reader: () => void) => {
+      readers.add(reader);
+      return () => void readers.delete(reader);
     },
     held: () => held,
     textOf,
     write,
-    /** The box of `ask` is being sent, as `sent`. */
-    sending: (ask: Listed, sent: string) => void flights.set(askKey(ask), { sent, afresh: false }),
+    /** The box of `ask` is being sent, as `sent`: until that is settled, none sends it again. */
+    sending: (ask: Listed, sent: string) => {
+      flights.set(askKey(ask), { sent, afresh: false });
+      refusals.delete(askKey(ask));
+      changed();
+    },
+    busy: (ask: Listed) => flights.has(askKey(ask)),
+    /** The send was refused, and why: the words stay. */
+    refused: (ask: Listed, why: string) => {
+      flights.delete(askKey(ask));
+      refusals.set(askKey(ask), why);
+      changed();
+    },
+    /** The refusal is done with. */
+    clearRefusal: (ask: Listed) => {
+      if (refusals.delete(askKey(ask))) changed();
+    },
+    refusalOf: (ask: Listed) => refusals.get(askKey(ask)),
     /**
      * `sent` was taken: it leaves the box, and nothing typed since does. A box written afresh
      * while it was on its way is left whole, even where the new words begin as the old did.
@@ -73,6 +94,7 @@ export function createDrafts() {
       flights.delete(askKey(ask));
       const text = textOf(ask);
       if (!afresh && text.startsWith(sent)) write(ask, text.slice(sent.length).trimStart());
+      else changed();
     },
     /** The boxes of `keys` can no longer be sent, from now on. */
     gone: (keys: ReadonlySet<string>) => {
@@ -82,7 +104,7 @@ export function createDrafts() {
         counts.set(waitOf(one.ask), (one.ask.nth ?? 0) + 1);
         return { ...one, gone: true };
       });
-      for (const changed of readers) changed();
+      changed();
     },
     nthOf: (ask: Shown) => counts.get(waitOf(ask)) ?? 0,
   };
@@ -123,10 +145,12 @@ export function withDrafts(
 
 export const DraftsContext = createContext<Drafts>(createDrafts());
 
-/** The words in the box of `ask`, and how to change them. */
+/** The words in the box of `ask` and how to change them, and where its send stands. */
 export function useDraft(ask: Listed) {
   const drafts = useContext(DraftsContext);
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.textOf(ask));
+  const busy = useSyncExternalStore(drafts.subscribe, () => drafts.busy(ask));
+  const refusal = useSyncExternalStore(drafts.subscribe, () => drafts.refusalOf(ask));
   const setText = useCallback((to: string) => drafts.write(ask, to), [drafts, ask]);
-  return { drafts, text, setText };
+  return { drafts, text, setText, busy, refusal };
 }

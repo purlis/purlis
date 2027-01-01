@@ -100,6 +100,18 @@ export function AnswerQuestion(props: AnswerProps & { onCancel: () => void }) {
   );
 }
 
+/** An answer's box and send, held outside its form (#11265). */
+export type HeldAnswer = {
+  text: string;
+  setText: (to: string) => void;
+  sending: boolean;
+  refused: string | undefined;
+  /** The box is being sent, as `sent`. */
+  send: (sent: string) => void;
+  refuse: (why: string) => void;
+  clearRefusal: () => void;
+};
+
 /** What a form for a task's question is handed: which task, and the question if it is known. */
 export type AnswerProps = {
   plane: PlaneId;
@@ -115,8 +127,9 @@ export type AnswerProps = {
   closed?: string;
   /** The answer was taken: the surface puts the form away. Handed what was sent. */
   onDone: (sent: string) => void;
-  /** What is in the box, where the surface holds it so that it outlives the form (#11265). */
-  words?: { text: string; setText: (to: string) => void };
+  /** What is in the box and where its send stands, where the surface holds them so that they
+   *  outlive the form (#11265). */
+  held?: HeldAnswer;
   /** Whether the box takes the keyboard once the question is read: a form the person opened
    *  does, and a quiz that arrived by itself never does (#4565). */
   takesFocus?: boolean;
@@ -140,7 +153,7 @@ export function useAnswerQuestion({
   closed,
   onDone,
   takesFocus = true,
-  words,
+  held,
 }: AnswerProps) {
   const given: Asked | undefined =
     number !== undefined && question !== undefined ? { number, question } : undefined;
@@ -149,10 +162,17 @@ export function useAnswerQuestion({
   /** The question to answer; `null` where the task asks none, nothing while it is read. */
   const asked = given ?? read;
   const own = useState("");
-  const text = words?.text ?? own[0];
-  const setText = words?.setText ?? own[1];
-  const [sending, setSending] = useState(false);
-  const [refused, setRefused] = useState<string>();
+  const text = held?.text ?? own[0];
+  const setText = held?.setText ?? own[1];
+  const [ownSending, setSending] = useState(false);
+  const sending = held?.sending ?? ownSending;
+  /** What this form was told, a question it could not read included. */
+  const [ownRefused, setOwnRefused] = useState<string>();
+  const refused = held?.refused ?? ownRefused;
+  const setRefused = (why: string | undefined) => {
+    setOwnRefused(why);
+    if (why === undefined) held?.clearRefusal();
+  };
   const box = useRef<HTMLTextAreaElement>(null);
   /** The form the box is drawn in, which says a refused send once (#3291): set by the box. */
   const sayTo = useRef<(refused: Refused) => void>(undefined);
@@ -161,7 +181,8 @@ export function useAnswerQuestion({
   }, []);
   /** A send refused, in the box's error line and, once, by its form. */
   const refuse = (why: string) => {
-    setRefused(why);
+    setOwnRefused(why);
+    held?.refuse(why);
     sayTo.current?.({ fields: [{ name: "Your answer", why }] });
   };
   const ids = useId();
@@ -176,14 +197,14 @@ export function useAnswerQuestion({
         if (left) return;
         if (answer.status === "error") {
           setRead(null);
-          setRefused(answer.error);
+          setOwnRefused(answer.error);
         } else if (answer.data === null) setRead(null);
         else setRead({ number: answer.data.number, question: answer.data.question });
       })
       .catch((err: unknown) => {
         if (left) return;
         setRead(null);
-        setRefused(`purlis could not read the question: ${String(err)}`);
+        setOwnRefused(`purlis could not read the question: ${String(err)}`);
       });
     return () => {
       left = true;
@@ -218,7 +239,8 @@ export function useAnswerQuestion({
       return;
     }
     setSending(true);
-    setRefused(undefined);
+    setOwnRefused(undefined);
+    held?.send(text);
     const answer = await commands
       .answerTaskQuestion(plane, session, asked.number, asked.question, text, false)
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));

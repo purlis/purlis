@@ -2710,6 +2710,15 @@ describe("a secret ask's Remember (#5240)", () => {
 });
 
 describe("a half-written reply is never lost (#11265)", () => {
+  const TASKS_QUESTION: Shown = {
+    session: 9,
+    ask: "task-question:9:4",
+    says: "Which host?",
+    options: [],
+    source: "task-question",
+    chain: ["steward 6", "check prod"],
+    answer: { via: "task-question", why: "passed-on", from: "steward 6", note: "Your call." },
+  };
   const replyBox = (who = "steward 6") => screen.getByRole("textbox", { name: `Reply to ${who}` });
   const sent = (calls: { cmd: string; args: Record<string, unknown> }[]) =>
     calls.filter((one) => one.cmd === "send_input").map((one) => one.args.text);
@@ -2812,6 +2821,63 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(screen.getByText(MOVED_ON)).toBeTruthy();
   });
 
+  /** Closes the row's Answer and opens it again: its form is drawn anew. */
+  const reopenAnswer = async (who = "steward 6") => {
+    await userEvent.click(screen.getByRole("button", { name: `Cancel answering ${who}` }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: `Answer ${who}` }));
+  };
+
+  it("is not sent twice by closing and opening its Answer while it is on its way", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("Yes")]));
+
+    await reopenAnswer();
+    await userEvent.type(replyBox(), "{Enter}");
+    await act(async () => arrive());
+
+    expect(sent(calls)).toEqual([replyBytes("Yes")]);
+    expect(replyBox()).toHaveValue("");
+  });
+
+  it("keeps the reason of a refused send when its Answer is opened again", async () => {
+    core({ asks_waiting: { asks: [] } });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+
+    await reopenAnswer();
+
+    expect(screen.getByText(MOVED_ON)).toBeTruthy();
+    expect(replyBox()).toHaveValue("Yes");
+  });
+
+  it("does both for an answer to a task's question too", async () => {
+    let refuse = () => {};
+    const calls = core({
+      task_question: { number: 4, question: "Which host?" },
+      answer_task_question: () =>
+        new Promise<null>((_, no) => (refuse = () => no("The task has its answer."))),
+    });
+    draw([TASKS_QUESTION]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod{Enter}");
+
+    await reopenAnswer("steward 6 › check prod");
+    await userEvent.type(await screen.findByRole("textbox"), "{Enter}");
+    expect(calls.filter((one) => one.cmd === "answer_task_question")).toHaveLength(1);
+    await act(async () => refuse());
+    await reopenAnswer("steward 6 › check prod");
+
+    expect(await screen.findByText("The task has its answer.")).toBeTruthy();
+    expect(screen.getByRole("textbox")).toHaveValue("prod");
+  });
+
   it("keeps what was typed while a reply was being sent", async () => {
     let arrive = () => {};
     const calls = core({
@@ -2828,17 +2894,8 @@ describe("a half-written reply is never lost (#11265)", () => {
   });
 
   it("keeps a half-written answer to a task's question that has closed", async () => {
-    const question: Shown = {
-      session: 9,
-      ask: "task-question:9:4",
-      says: "Which host?",
-      options: [],
-      source: "task-question",
-      chain: ["steward 6", "check prod"],
-      answer: { via: "task-question", why: "passed-on", from: "steward 6", note: "Your call." },
-    };
     core({ task_question: { number: 4, question: "Which host?" } });
-    const { again } = draw([question]);
+    const { again } = draw([TASKS_QUESTION]);
     await userEvent.type(await screen.findByRole("textbox"), "prod, but");
     again([]);
 

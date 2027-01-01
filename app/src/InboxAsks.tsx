@@ -1392,19 +1392,15 @@ export const ASK_FOLD_LINES = 3;
  * input path. Short replies only; anything longer is better written in the chat itself.
  */
 function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
-  const { drafts, text, setText } = useDraft(ask);
-  const [said, setSaid] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const { drafts, text, setText, busy, refusal: said } = useDraft(ask);
   const box = useRef<HTMLTextAreaElement>(null);
   const who = chainSaid(ask.chain);
   const send = () => {
     const bytes = replyBytes(text);
-    if (bytes === undefined || busy || ask.gone) return;
+    if (bytes === undefined || drafts.busy(ask) || ask.gone) return;
     // The send is inert while it sends and once the box is empty: the keyboard goes back to the
     // box rather than stay on a button that does nothing (#1700).
     box.current?.focus();
-    setBusy(true);
-    setSaid(undefined);
     drafts.sending(ask, text);
     // **Checked before it is sent** (#1700): the reply is a paste and Enter, and if the chat
     // moved on since the list was read (a delivered report started a turn that stopped on a
@@ -1420,7 +1416,7 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
       })
       .then((done) => {
         if (done.status === "error") {
-          setSaid(done.error);
+          drafts.refused(ask, done.error);
           return;
         }
         noteAnswered(plane, {
@@ -1433,8 +1429,7 @@ function Reply({ plane, ask }: { plane: PlaneId; ask: Listed }) {
         drafts.sent(ask, text);
         asksMoved(plane);
       })
-      .catch((err: unknown) => setSaid(`purlis could not send it: ${String(err)}`))
-      .finally(() => setBusy(false));
+      .catch((err: unknown) => drafts.refused(ask, `purlis could not send it: ${String(err)}`));
   };
   const empty = busy || replyBytes(text) === undefined;
   // Gone while it is being sent is the send's to settle: it may well have been taken.
@@ -1514,12 +1509,20 @@ function answeredNow(plane: PlaneId, ask: Shown, answer: string) {
  * as the reply strip is, since the row already shows the question. Enter sends.
  */
 function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: string }) {
-  const { drafts, text: held, setText: hold } = useDraft(ask);
+  const { drafts, text: held, setText: hold, busy, refusal } = useDraft(ask);
   const answering = useAnswerQuestion({
     plane,
     session: ask.session,
     task,
-    words: { text: held, setText: hold },
+    held: {
+      text: held,
+      setText: hold,
+      sending: busy,
+      refused: refusal,
+      send: (sent) => drafts.sending(ask, sent),
+      refuse: (why) => drafts.refused(ask, why),
+      clearRefusal: () => drafts.clearRefusal(ask),
+    },
     // A kept box answers nothing, and never takes the keyboard to a question asked since.
     takesFocus: ask.gone !== true,
     onDone: (sent) => {
@@ -1536,17 +1539,12 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: s
     if (asked === null) return <NoQuestion task={task} refused={refused} />;
   }
   const empty = sending || text.trim() === "";
-  const answer = () => {
-    if (ask.gone) return;
-    if (!sending) drafts.sending(ask, text);
-    void send();
-  };
   return (
     <Form
       className="inbox-reply"
       onSubmit={(event) => {
         event.preventDefault();
-        answer();
+        if (!ask.gone) void send();
       }}
     >
       <TextArea
@@ -1565,7 +1563,7 @@ function TaskAnswer({ plane, ask, task }: { plane: PlaneId; ask: Listed; task: s
         onKeyDown={(event) => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
-            answer();
+            if (!ask.gone) void send();
           }
         }}
         end={
