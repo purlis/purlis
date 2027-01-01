@@ -856,11 +856,11 @@ pub fn dirt_of(tree: &Path) -> Dirt {
 }
 
 /// How many commits this tree holds that no other ref reaches, or `None` when git would not
-/// say — the second half of the same shared guard as [`dirt_of`].
+/// say. What removing the worktree alone would lose: a clone's own removal asks more
+/// ([`crate::wscmd::clone_at_risk`]), for another local branch goes with the clone.
 pub fn unique_commits_of(tree: &Path, branch: Option<&str>) -> Option<u32> {
     // A `Refusal` here means git could not be run at all, which is the same "charter does not
-    // know" the `Ok(None)` inside stands for — and the caller's sentence for both is "could
-    // not be checked for unique commits".
+    // know" the `Ok(None)` inside stands for.
     unique_commits(tree, branch).ok().flatten()
 }
 
@@ -2450,7 +2450,20 @@ pub struct Piece {
 pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
-    let listed = walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
+    list_of(plane, ws, repo, &clone)
+}
+
+/// [`list`], of the repository at `clone`, for a caller that has one by its path: two can have
+/// the name `repo` in one workspace, `<repo>` beside `repos/<repo>`, and [`list`] answers for the
+/// second alone.
+pub(crate) fn list_of(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    clone: &Path,
+) -> Result<Vec<Piece>, Refusal> {
+    relocation_refusal(plane)?;
+    let listed = walk::run(clone, &["worktree", "list", "--porcelain"], git::READ)?;
     if !listed.ok() {
         // An empty list used to be returned for this, so "git did not answer" and "there are
         // no pieces" were the same answer — and `remove`'s stale path turned that into "no
@@ -2513,7 +2526,7 @@ pub fn list(plane: &Path, ws: &str, repo: &str) -> Result<Vec<Piece>, Refusal> {
     if out.iter().any(|p| p.wired)
         && crate::names::GENERATED_SIDECAR
             .spellings()
-            .any(|name| crate::guest::tracked(&clone, name))
+            .any(|name| crate::guest::tracked(clone, name))
     {
         for piece in &mut out {
             piece.wired = false;

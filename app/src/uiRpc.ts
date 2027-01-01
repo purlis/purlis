@@ -4280,7 +4280,7 @@ export type AtLimit = {
 export type AtRisk = {
 	/**  What to look at: a clone's name, or `<repo>/<piece>` for a worktree. */
 	what: string,
-	/**  charter's own sentence about it, name included: `svc: 2 unpushed commit(s)`. */
+	/**  charter's own sentence about it, name included: `svc: 2 stashes`. */
 	said: string,
 };
 

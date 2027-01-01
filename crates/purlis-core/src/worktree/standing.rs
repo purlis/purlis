@@ -988,6 +988,26 @@ fn patch_landed(clone: &Path, branch: &str, target: &str) -> Option<bool> {
     Some(ids_of(candidates)?.iter().any(|id| id == own))
 }
 
+/// **Whether the change `commit` makes is in `target` under other commits**: made whole by one
+/// commit there ([`patch_landed`]), or every file it changed reading the same there
+/// ([`carried_in_refs`]). What a squash merge leaves, or a branch sent as one commit.
+///
+/// Asked before the clone itself is deleted, of a ref a remote holds (#11201), so every doubt is
+/// no. A commit whose whole change comes to nothing, as work made and then reverted, is no: its
+/// commits are the only place that work is.
+pub(crate) fn work_is_in(clone: &Path, commit: &str, target: &str) -> bool {
+    let changes_something = || {
+        let parted = answered(clone, &["merge-base", commit, target])?;
+        let mut args = vec!["diff", "--name-only"];
+        args.extend(PLAIN_DIFF);
+        args.extend([parted.trim(), commit, "--"]);
+        answered(clone, &args).map(|names| !names.trim().is_empty())
+    };
+    changes_something() == Some(true)
+        && (carried_in_refs(clone, commit, target) == Some(true)
+            || patch_landed(clone, commit, target) == Some(true))
+}
+
 /// **Whether `base` holds, file by file, everything `branch` changed**, though not its commits:
 /// what a squash merge, a rebase or a picked commit leaves. `None` where git did not answer.
 ///

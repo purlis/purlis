@@ -4409,11 +4409,12 @@ export const commands = {
 	/**
 	 *  Delete a workspace and its clones: `charter workspace remove <name> [--force]`.
 	 * 
-	 *  **This is the one delete, and the guard is inside it.** See this module's header. `force` is
-	 *  the operator saying to discard work the core found — it is never passed on their behalf, and
-	 *  the window asks for it only after showing them the refusal the core gave.
+	 *  **This is the one delete, and the guard is inside it.** See this module's header. `discard` is
+	 *  the lines the operator was shown and said to discard: it is never passed on their behalf, the
+	 *  window sends it only after showing them the refusal the core gave, and work that is not in it
+	 *  is refused over again.
 	 */
-	workspaceRemove: (plane: PlaneId, workspace: string, force: boolean) => typedError<string[], Refused>(__TAURI_INVOKE("workspace_remove", { plane, workspace, force })),
+	workspaceRemove: (plane: PlaneId, workspace: string, discard: string[] | null) => typedError<string[], Refused>(__TAURI_INVOKE("workspace_remove", { plane, workspace, discard })),
 	/**
 	 *  Rename a workspace: `charter workspace rename <workspace> <name>` (charter#367).
 	 * 
@@ -8319,7 +8320,7 @@ export type AtLimit = {
 export type AtRisk = {
 	/**  What to look at: a clone's name, or `<repo>/<piece>` for a worktree. */
 	what: string,
-	/**  charter's own sentence about it, name included: `svc: 2 unpushed commit(s)`. */
+	/**  charter's own sentence about it, name included: `svc: 2 stashes`. */
 	said: string,
 };
 

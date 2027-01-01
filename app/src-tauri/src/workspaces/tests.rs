@@ -49,6 +49,12 @@ fn clone_in(root: &Path, workspace: &str, name: &str) -> PathBuf {
     std::fs::write(at.join("README.md"), "one\n").expect("a file");
     git(&at, &["add", "-A"]);
     git(&at, &["commit", "-q", "-m", "one"]);
+    // Its commit is on its remote, as a clone's is: one that is nowhere else is work (#11201).
+    git(
+        &at,
+        &["remote", "add", "origin", "https://example.com/svc.git"],
+    );
+    git(&at, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
     at
 }
 
@@ -158,7 +164,7 @@ fn an_empty_workspace_is_deleted() {
     let (_dir, root) = plane();
     create_in(&root, &SkillsNow::default(), "alpha", None, false).expect("created");
 
-    let said = remove_in(&root, "alpha", false).expect("nothing is at risk in it");
+    let said = remove_in(&root, "alpha", None).expect("nothing is at risk in it");
 
     assert!(!root.join("workspaces/alpha").exists(), "{said:?}");
 }
@@ -172,7 +178,7 @@ fn a_dirty_clone_refuses_the_delete_and_nothing_is_removed() {
     let clone = clone_in(&root, "alpha", "svc");
     std::fs::write(clone.join("README.md"), "changed\n").expect("a change");
 
-    let refused = remove_in(&root, "alpha", false).expect_err("a dirty clone is refused");
+    let refused = remove_in(&root, "alpha", None).expect_err("a dirty clone is refused");
 
     assert!(
         refused.said.contains("this would discard work"),
@@ -262,12 +268,12 @@ fn a_worktree_holding_commits_that_exist_nowhere_else_refuses_the_delete() {
     git(&piece, &["add", "-A"]);
     git(&piece, &["commit", "-q", "-m", "unique"]);
 
-    let refused = remove_in(&root, "alpha", false).expect_err("unique commits are refused");
+    let refused = remove_in(&root, "alpha", None).expect_err("unique commits are refused");
 
     assert!(
         refused
             .said
-            .contains("svc/task: 1 commit that exists nowhere else"),
+            .contains("svc/task: 1 commit on task that no remote branch here has"),
         "{refused:?}"
     );
     assert!(piece.exists());
@@ -282,7 +288,7 @@ fn a_clone_charter_cannot_read_refuses_the_delete() {
     let clone = root.join("workspaces/alpha/svc");
     std::fs::create_dir_all(clone.join(".git")).expect("a .git that is not a repository");
 
-    let refused = remove_in(&root, "alpha", false).expect_err("an unreadable clone refuses");
+    let refused = remove_in(&root, "alpha", None).expect_err("an unreadable clone refuses");
 
     assert!(refused.said.contains("could not be read"), "{refused:?}");
     assert!(clone.exists());
@@ -293,9 +299,17 @@ fn forcing_is_a_second_decision_and_it_goes_through() {
     let (_dir, root) = plane();
     let clone = clone_in(&root, "alpha", "svc");
     std::fs::write(clone.join("README.md"), "changed\n").expect("a change");
-    remove_in(&root, "alpha", false).expect_err("refused first");
+    let refused = remove_in(&root, "alpha", None).expect_err("refused first");
+    let shown: Vec<String> = refused.at_risk.into_iter().map(|risk| risk.said).collect();
 
-    remove_in(&root, "alpha", true).expect("the operator said to discard it");
+    // Work that came after the list was read is not what they agreed to lose (#11201).
+    git(&clone, &["switch", "-q", "-c", "later"]);
+    git(&clone, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    let refused = remove_in(&root, "alpha", Some(&shown)).expect_err("there is more now");
+    assert!(clone.exists());
+    let shown: Vec<String> = refused.at_risk.into_iter().map(|risk| risk.said).collect();
+
+    remove_in(&root, "alpha", Some(&shown)).expect("the operator said to discard it");
 
     assert!(!root.join("workspaces/alpha").exists());
 }
@@ -309,7 +323,7 @@ fn what_the_dialog_previews_is_the_guards_own_list() {
     std::fs::write(clone.join("README.md"), "changed\n").expect("a change");
 
     let shown = at_risk_in(&root, "alpha");
-    let refused = remove_in(&root, "alpha", false).expect_err("refused");
+    let refused = remove_in(&root, "alpha", None).expect_err("refused");
 
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert_eq!(shown[0].what, "svc");
@@ -338,7 +352,7 @@ fn a_refusal_names_what_the_core_read_and_not_what_the_preview_read() {
     // The workspace moves while the dialog is up.
     std::fs::write(lib.join("README.md"), "changed too\n").expect("a second change");
 
-    let refused = remove_in(&root, "alpha", false).expect_err("both clones are at risk now");
+    let refused = remove_in(&root, "alpha", None).expect_err("both clones are at risk now");
 
     assert_eq!(
         preview.iter().map(|r| &r.what).collect::<Vec<_>>(),
@@ -367,7 +381,7 @@ fn a_workspace_that_is_a_link_out_of_the_plane_is_refused_and_its_target_survive
     )
     .expect("a link where a workspace goes");
 
-    let refused = remove_in(&root, "alpha", true).expect_err("a link out of the plane");
+    let refused = remove_in(&root, "alpha", Some(&[])).expect_err("a link out of the plane");
 
     assert!(
         refused

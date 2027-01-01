@@ -12,16 +12,17 @@
 //! # The guard, and why the window cannot be past it
 //!
 //! `charter workspace remove` refuses when the workspace holds work that removing it would
-//! discard: a clone charter could not read, a dirty tree, unpushed commits, a worktree holding
-//! commits reachable from no other ref. That guard is [`purlis_core::wscmd::work_at_risk`] and
-//! it runs **inside `wscmd::remove`**, between the name check and `remove_dir_all`.
+//! discard: a clone charter could not read, a dirty tree, commits on any branch or on none that
+//! were never pushed, a stash. That guard is [`purlis_core::wscmd::work_at_risk`] and it runs
+//! **inside `wscmd::remove`**, between the name check and `remove_dir_all`.
 //!
 //! So [`workspace_remove`] calls `wscmd::remove` and nothing else. It does not call
 //! `remove_dir_all`, it does not read `work_at_risk` and then decide, and it does not have a
 //! path that deletes a directory. There is no way to reach a delete in this module that has not
 //! been through the guard, because there is only one delete and the guard is in front of it.
-//! `force` is the operator's own second answer to a refusal they have read, and it is passed
-//! only from a click on a button that named what would be lost.
+//! `discard` is the operator's own second answer to a refusal they have read, and it is passed
+//! only from a click on a button that named what would be lost: the core discards what that
+//! list says and refuses again over anything that came since (#11201).
 //!
 //! [`workspace_at_risk`] reads the same guard for the dialog to draw, and it is **advisory
 //! only**: it decides nothing. The dialog shows it so that the operator knows before pressing
@@ -59,6 +60,7 @@ use purlis_core::extension::events::Event;
 use purlis_core::repocmd::Say;
 use purlis_core::repocmd::clone::Watch;
 use purlis_core::wscmd;
+use purlis_core::wscmd::remove::Discard;
 use tauri::ipc::Channel;
 
 use crate::planes::{PlaneId, Planes};
@@ -78,7 +80,7 @@ const RECORDING_VISION: &str = "recording the workspace's vision";
 pub struct AtRisk {
     /// What to look at: a clone's name, or `<repo>/<piece>` for a worktree.
     pub what: String,
-    /// charter's own sentence about it, name included: `svc: 2 unpushed commit(s)`.
+    /// charter's own sentence about it, name included: `svc: 2 stashes`.
     pub said: String,
 }
 
@@ -330,9 +332,10 @@ fn at_risk_in(root: &Path, workspace: &str) -> Vec<AtRisk> {
 
 /// Delete a workspace and its clones: `charter workspace remove <name> [--force]`.
 ///
-/// **This is the one delete, and the guard is inside it.** See this module's header. `force` is
-/// the operator saying to discard work the core found — it is never passed on their behalf, and
-/// the window asks for it only after showing them the refusal the core gave.
+/// **This is the one delete, and the guard is inside it.** See this module's header. `discard` is
+/// the lines the operator was shown and said to discard: it is never passed on their behalf, the
+/// window sends it only after showing them the refusal the core gave, and work that is not in it
+/// is refused over again.
 // Its plane is a `PlaneId` the registry vouches for; see `workspace_create`.
 #[tauri::command]
 #[specta::specta]
@@ -342,7 +345,7 @@ pub async fn workspace_remove(
     heard: tauri::State<'_, crate::heard::Heard>,
     plane: PlaneId,
     workspace: String,
-    force: bool,
+    discard: Option<Vec<String>>,
 ) -> Result<Vec<String>, Refused> {
     let unread = |said: String| Refused {
         said,
@@ -356,7 +359,7 @@ pub async fn workspace_remove(
     // dialog asks it from the sidebar and from Remove… on a question a chat raised, and that
     // chat is told here that the person removed it (qw356).
     let removed = crate::answer("workspace_remove", REMOVING, move || {
-        let removed = remove_in(&at, &named, force);
+        let removed = remove_in(&at, &named, discard.as_deref());
         // The window reads the sidebar straight after (FD-10b).
         held.workspaces_moved();
         if removed.is_ok() {
@@ -380,9 +383,18 @@ pub async fn workspace_remove(
 /// Still one call, deliberately: everything this command is, is `wscmd::remove`. What it
 /// answers with now carries `refused_over` — the list the core made its refusal from — and
 /// that list is copied across the wire and read by nothing on this side (charter-app#182).
-fn remove_in(root: &Path, workspace: &str, force: bool) -> Result<Vec<String>, Refused> {
+fn remove_in(
+    root: &Path,
+    workspace: &str,
+    discard: Option<&[String]>,
+) -> Result<Vec<String>, Refused> {
     let mut said = Vec::new();
-    let done = wscmd::remove::remove(root, workspace, force, &mut |line: Say| said.push(line));
+    let mut say = |line: Say| said.push(line);
+    let discard = match discard {
+        None => Discard::Nothing,
+        Some(shown) => Discard::Shown(shown),
+    };
+    let done = wscmd::remove::remove_discarding(root, workspace, discard, &mut say);
     // `ran` is untouched and shared with `workspace_create`: which lines are a refusal, and
     // whether there was one at all, is still decided in exactly one place.
     ran(done.code, said).map_err(|said| Refused {
