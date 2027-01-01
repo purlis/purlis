@@ -9,9 +9,11 @@
 //!   folder on a mount that does not answer may hold a read for long, and the clock that holds
 //!   tasks to their limits must not wait on it. It starts no process and writes no file, so it
 //!   works on a full disk.
-//! - **Which tasks**: each open task at work in a folder of this machine. One on a pool's runner
-//!   is that runner's to tell of (#10756), one that has reported or is hibernated runs no
-//!   command, and a chat that is no task has no chat that asked for it.
+//! - **Which tasks**: each open task at work. One in a folder of this machine is on this machine's
+//!   disk; one on a pool's runner is on the pool's, which the runner's host says over a link the
+//!   window keeps already (#10756), so it is told though the task's chat can start no command. One
+//!   that has reported or is hibernated runs no command, and a chat that is no task has no chat
+//!   that asked for it.
 //! - **It goes two ways**: to the chat that asked, in purlis's own words, handed to its next turn
 //!   and typed a line where it may be (`dispatchtalk::Talk::disk_word`); and to the window, on
 //!   the task's row and as a Notice on its tab ([`crate::stuck::Noticed::disk_full`]), which
@@ -20,6 +22,7 @@
 //!
 //! In memory only: a purlis started again on a disk that is still full tells it once more.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -49,20 +52,25 @@ impl Disks {
 /// What reads a disk: the free bytes and the size of the filesystem holding a folder.
 pub(crate) type Read<'a> = dyn Fn(&Path) -> io::Result<(u64, u64)> + 'a;
 
-/// **Looks at the disk of each running task of `held`**, and tells of each that fell under the
-/// floor or has room again.
-pub fn look(held: &Held) {
-    look_with(held, &|at| crate::measure::FreeSpace.free(at));
+/// The same of a pool's disk, by the pool's name, as its runner says it.
+pub(crate) type ReadPool<'a> = dyn Fn(&str) -> io::Result<(u64, u64)> + 'a;
+
+/// **Looks at the disk of each running task of `held`**, `pools` answering for a pool's, and tells
+/// of each that fell under the floor or has room again.
+pub fn look(held: &Held, pools: &ReadPool<'_>) {
+    look_with(held, &|at| crate::measure::FreeSpace.free(at), pools);
 }
 
-/// [`look`], with `read` answering for the disk.
-pub(crate) fn look_with(held: &Held, read: &Read<'_>) {
+/// [`look`], with `read` answering for this machine's disk.
+pub(crate) fn look_with(held: &Held, read: &Read<'_>, pools: &ReadPool<'_>) {
+    // Each pool is asked once a look, whatever number of tasks run on it.
+    let mut asked: BTreeMap<String, Option<(u64, u64)>> = BTreeMap::new();
     for open in held.chats().open_now() {
         let task = open.session;
         let Some(from) = held.chats().handed_from(task) else {
             continue;
         };
-        if from.mode != Mode::Task || held.chats().pool_of(task).is_some() {
+        if from.mode != Mode::Task {
             continue;
         }
         // One told of is looked at until its disk recovers, so what the window says comes down.
@@ -74,12 +82,19 @@ pub(crate) fn look_with(held: &Held, read: &Read<'_>) {
         if !works && !held.tasks().disks().watch().told_of(task) {
             continue;
         }
-        // The folder it was started in, its branch folder: never where a command of its went.
-        let Some(folder) = open.cwd.clone().or_else(|| held.chats().folder_now(task)) else {
-            continue;
-        };
         // Read with no lock held.
-        let answer = read(&folder);
+        let answer = if let Some(pool) = held.chats().pool_of(task) {
+            asked
+                .entry(pool)
+                .or_insert_with_key(|pool| pools(pool).ok())
+                .ok_or_else(|| io::Error::other("the pool's runner did not say"))
+        } else {
+            // The folder it was started in, its branch folder: never where a command of its went.
+            let Some(folder) = open.cwd.clone().or_else(|| held.chats().folder_now(task)) else {
+                continue;
+            };
+            read(&folder)
+        };
         let found = held.tasks().disks().watch().look(task, answer);
         match found {
             Found::Nothing => {}
@@ -145,12 +160,14 @@ pub(crate) fn keep_looking(app: tauri::AppHandle) {
                 let Some(planes) = app.try_state::<Planes>() else {
                     continue;
                 };
+                let pools = |pool: &str| pools_disk_free(&app, pool);
                 for id in planes.open_now() {
                     let Ok(held) = planes.held(&id) else {
                         continue;
                     };
-                    let looked =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| look(&held)));
+                    let looked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        look(&held, &pools);
+                    }));
                     if looked.is_err() {
                         tracing::warn!(
                             "purlis: a look at the disks tasks work on failed, and is made again \
@@ -166,5 +183,22 @@ pub(crate) fn keep_looking(app: tauri::AppHandle) {
             "purlis: the disks tasks work on are not looked at ({why}), so no chat is told when \
              one is almost full"
         );
+    }
+}
+
+/// What is free on pool `pool`'s disk, as its runner says it over the window's own connection.
+fn pools_disk_free(app: &tauri::AppHandle, pool: &str) -> io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use tauri::Manager;
+        app.try_state::<crate::sessionhost::SessionHost>()
+            .ok_or_else(|| io::Error::other("the session host is not up yet"))?
+            .connection()
+            .pools_disk_free(pool)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (app, pool);
+        Err(io::ErrorKind::Unsupported.into())
     }
 }

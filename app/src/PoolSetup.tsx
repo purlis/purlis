@@ -831,6 +831,7 @@ function PoolSetupGuide({
                 onOpenPools={() => {
                   if (setup.pool !== null) pickPool(setup.pool, "settings");
                 }}
+                onOpenInstall={() => setShowing("install")}
                 onNext={() => after("pool")}
                 changed={() => {
                   setShowing(undefined);

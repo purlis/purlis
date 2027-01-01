@@ -296,7 +296,7 @@ describe("the client protocol's recorded frames", () => {
       ["a read", frames.flatMap((frame) => frame.read_answer?.read.open_on_your_computer ?? [])],
       ["a screen", frames.flatMap((frame) => frame.screen?.screen.open_on_your_computer ?? [])],
     ] as const)
-      expect(said, on).toEqual([{}, { from_before: true }]);
+      expect(said, on).toEqual([{}, { from_before: true }, { waits: true }]);
   });
 
   it("say each outcome in words of its own, and that one was sent only where it was done", () => {

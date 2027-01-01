@@ -18,6 +18,7 @@ import type { FinishedTask, OpenChat, TaskBrief } from "./bindings";
 import { forgetThisLaunch } from "./regions";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { findRow, findTree, keysOn, rowsOf } from "./ui/tree/tree.testkit";
+import { isTheBody, layOut } from "./ui/dialog/dialog.testkit";
 
 /**
  * **The brief a task was sent can be read, against the whole window** (#1494, V100-45).
@@ -212,6 +213,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.restoreAllMocks();
 });
 
 describe("Brief, from a task's row menu in the Chats list", () => {
@@ -329,7 +331,7 @@ describe("the Brief panel", () => {
     expect(dialog.innerHTML).toContain("&amp;amp;");
   });
 
-  it("shows a long brief whole, in a box that scrolls and is a stop of its own", async () => {
+  it("shows a long brief whole, in a box the dialog scrolls and that is no stop of its own", async () => {
     const long = Array.from({ length: 900 }, (_, n) => `line ${n}: ${"word ".repeat(12)}`).join(
       "\n",
     );
@@ -338,7 +340,7 @@ describe("the Brief panel", () => {
 
     const pre = box(dialog);
     expect(pre.textContent).toHaveLength(long.length);
-    expect(pre.getAttribute("tabindex")).toBe("0");
+    expect(pre).not.toHaveAttribute("tabindex");
     expect(pre.getAttribute("aria-label")).toBe("Brief of read the logs, as it was sent");
     expect(within(dialog).queryByText(/longer than a dispatch record keeps/)).toBeNull();
   });
@@ -418,18 +420,19 @@ describe("the Brief panel", () => {
   });
 
   it("is named for its task, takes the keyboard on Close, and Escape closes it", async () => {
+    layOut(isTheBody);
     const { dialog } = await opened();
     await waitFor(() => expect(box(dialog).textContent).toBe(BRIEF));
 
     expect(dialog).toHaveAccessibleName("Brief of read the logs");
     expect(within(dialog).getByRole("button", { name: "Close" })).toHaveFocus();
     // The answer bar's order (#630): Close first, then Copy brief at the edge. Tab from Close
-    // is Copy brief; Shift+Tab is the brief's own box.
+    // is Copy brief; Shift+Tab is the dialog's body, which scrolls the brief.
     await userEvent.tab();
     expect(within(dialog).getByRole("button", { name: "Copy brief" })).toHaveFocus();
     await userEvent.tab({ shift: true });
     await userEvent.tab({ shift: true });
-    expect(box(dialog)).toHaveFocus();
+    expect(within(dialog).getByRole("group", { name: "Brief of read the logs" })).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

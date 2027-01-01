@@ -620,7 +620,10 @@ impl Hosting {
                     windows.retain(|(_, knows, _)| *knows);
                     // The window is there and too old to be asked: it is read in it.
                     if windows.is_empty() {
-                        return Err(Reading::OpenOnYourComputer { from_before: false });
+                        return Err(Reading::OpenOnYourComputer {
+                            from_before: false,
+                            waits: false,
+                        });
                     }
                 }
                 for (link, _, told) in windows {
@@ -688,12 +691,18 @@ impl Hosting {
                 return Reading::TooLarge {};
             }
             if super::of_phone_screens::holds_a_control(rows) {
-                return Reading::OpenOnYourComputer { from_before: false };
+                return Reading::OpenOnYourComputer {
+                    from_before: false,
+                    waits: false,
+                };
             }
         }
         // An answer of another kind than was asked shows nothing.
         if read_what(&read).is_some_and(|answered| answered != what) {
-            return Reading::OpenOnYourComputer { from_before: false };
+            return Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false,
+            };
         }
         // Still paired as it is sent: a phone removed while the window read has nothing.
         self.while_paired(device, || for_a_phone(read))
@@ -819,8 +828,8 @@ fn for_a_phone(read: PhoneRead) -> Reading {
         PhoneRead::History { rows, earlier } => {
             Reading::Shown(ReadShown::History { rows, earlier })
         }
-        PhoneRead::OpenOnYourComputer { from_before } => {
-            Reading::OpenOnYourComputer { from_before }
+        PhoneRead::OpenOnYourComputer { from_before, waits } => {
+            Reading::OpenOnYourComputer { from_before, waits }
         }
         PhoneRead::TooLarge {} => Reading::TooLarge {},
         PhoneRead::Gone {} => Reading::Gone {},

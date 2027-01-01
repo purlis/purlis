@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from "react";
-import type { ReportSamples, UsageDataQuestion, UsageDataTerms } from "./bindings";
+import type {
+  ReportSamples,
+  UsageDataQuestion,
+  UsageDataStanding,
+  UsageDataTerms,
+} from "./bindings";
 import { PRIVACY_NOTICE, PrivacyNotice, READ_PRIVACY_NOTICE } from "./PrivacyNotice";
 import { ReadingPane } from "./ReadingPane";
 import { NEVER_SENT } from "./ReportConsent";
@@ -21,21 +26,51 @@ import { Dialog, type DialogProps } from "./ui/dialog/Dialog";
  * answered those is asked by one Notice (`UsageDataNotice.tsx`).
  */
 
+const WHAT =
+  "At most once a day, purlis sends which main features you used and roughly how often, where you got stuck in setup or on its screens, and your purlis and OS versions";
+
 /** What is sent, to whom and for which company: `terms` are what a yes is a yes to. */
 export const usageSays = ({ company, recipient }: UsageDataTerms) =>
-  `At most once a day, purlis sends which main features you used and roughly how often, where you got stuck in setup or on its screens, and your purlis and OS versions. It goes to ${recipient}, for ${company}, under a random ID for this device.`;
+  `${WHAT}. It goes to ${recipient}, for ${company}, under a random ID for this device.`;
 
-const addressSays = ({ recipient }: UsageDataTerms) =>
+/** What is sent, where there is nobody to name. */
+export const USAGE_SAYS = `${WHAT}, under a random ID for this device.`;
+
+export const addressSays = ({ recipient }: UsageDataTerms) =>
   `Usage data goes to ${recipient}, which sees your IP address when purlis connects. It is not stored, and not used to find where you are.`;
+
+/** Why a yes given before does not hold now. */
+export const TERMS_CHANGED_SAYS =
+  "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again.";
+
+/** Why an answer could not be kept (`trouble`), and what that leaves: the answer before it. */
+export function notKeptSays(trouble: string, standing: UsageDataStanding | undefined): string {
+  const why = `${trouble.replace(/\.$/, "")}.`;
+  // Never read, so a yes may stand: nothing is claimed of it.
+  if (!standing) return why;
+  if (standing.sends === "yes")
+    return `${why} Usage data is still on, and purlis goes on sending it until a Don't send is kept.`;
+  // What stops these is not the answer, and choosing again starts nothing.
+  if (standing.sends === "do_not_track" || standing.sends === "no_recipient")
+    return standing.answer?.yes
+      ? `${why} Nothing is sent now, but your earlier yes still stands.`
+      : `${why} Nothing is sent.`;
+  return `${why} Nothing is sent until you choose again.`;
+}
 
 /** Send or Don't send, nothing chosen until the person chooses. */
 export function UsageDataChoice({
   ids,
   value,
+  noYes = false,
+  whyNoYes,
   onChange,
 }: {
   ids: RowIds;
   value: boolean | null;
+  /** Whether Send is out of reach, as in a build with nobody to send to, and why. */
+  noYes?: boolean;
+  whyNoYes?: string;
   onChange: (send: boolean) => void;
 }) {
   return (
@@ -43,7 +78,7 @@ export function UsageDataChoice({
       kind="radio"
       ids={ids}
       options={[
-        { value: "send", label: "Send" },
+        { value: "send", label: "Send", disabled: noYes, title: noYes ? whyNoYes : undefined },
         { value: "dont", label: "Don't send" },
       ]}
       value={value === null ? undefined : value ? "send" : "dont"}

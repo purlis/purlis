@@ -86,6 +86,8 @@ pub mod dispatchprofiles;
 pub mod dispatchqueue;
 pub mod dispatchrecord;
 pub mod dispatchrestart;
+pub mod dispatchroad;
+pub mod dispatchstanding;
 pub mod dispatchstart;
 pub mod dispatchtalk;
 pub mod dispatchunattended;
@@ -245,6 +247,8 @@ pub mod plugin;
 pub mod plugin_install;
 #[cfg(unix)]
 pub mod poolcode;
+#[cfg(unix)]
+pub mod pooldisk;
 #[cfg(unix)]
 pub mod poollimits;
 pub mod poollogins;

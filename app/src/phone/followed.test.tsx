@@ -125,6 +125,8 @@ describe("a followed conversation", () => {
   it("keeps what it holds until the start that takes its place, and none once it is withheld", () => {
     const phone = followed();
     phone.says(start("a", 1, [said(1)]));
+    phone.says({ is: "withheld", waits: true });
+    expect(phone.is()).toEqual({ is: "withheld", waits: true });
     phone.says({ is: "withheld" });
     expect(phone.is()).toEqual({ is: "withheld" });
     phone.says(start("b", 1, [said(1, "***")]));

@@ -60,6 +60,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::dispatchplace::{HostUnknown, OpenChats};
 use purlis_core::engine::Size;
+use purlis_core::pooldisk::RunnersPart;
 use purlis_core::runners::{Roster, Whereabouts};
 use purlis_core::runnertaint::Marked;
 use purlis_session_protocol::link::{Acceptor, Link};
@@ -1969,6 +1970,76 @@ impl HostLink {
             Err(refused) if refused.code == session::UNKNOWN_COMMAND => Ok(None),
             Err(refused) => Err(refused.why),
         }
+    }
+}
+
+/// How long a runner is waited for as it is asked of its disk: it measures in the background and
+/// answers with what it knows, so only a link in trouble takes longer.
+const DISK_HELD_WITHIN: Duration = Duration::from_secs(5);
+
+impl HostLink {
+    /// **What this link's runner says of its disk** (1.142, #10756). With `measure` it measures what
+    /// holds it in the background where that is due; without, it answers what is free alone.
+    pub(crate) fn disk_held(&self, measure: bool) -> RunnersPart {
+        if self.version() < session::KNOWS_DISK_HELD {
+            return RunnersPart::OlderVersion;
+        }
+        match self.call_refused_within(Command::DiskHeld { measure }, DISK_HELD_WITHIN) {
+            Ok(Answer::DiskHeld(said)) => RunnersPart::Said(said),
+            Err(refused) if refused.code == session::UNKNOWN_COMMAND => RunnersPart::OlderVersion,
+            Ok(_) | Err(_) => RunnersPart::NotAnswered,
+        }
+    }
+
+    /// Whether what is asked on this link reaches its runner now.
+    fn reaches_its_runner(&self) -> bool {
+        !self.has_ended() && !self.runner_link_is_down()
+    }
+}
+
+impl Connection {
+    /// **What the runner of `pool` says of its disk, over a link the window keeps already**
+    /// (#10756): none is opened to ask, since a link wakes a suspended runner (#2051). Its new
+    /// chats' runner alone: an older one's folders are not this one's.
+    pub(crate) fn pools_disk_held(&self, pool: &str) -> RunnersPart {
+        self.link_kept_to(pool, |named| named == pool)
+            .map_or(RunnersPart::NotLinked, |link| link.disk_held(true))
+    }
+
+    /// Whether [`Self::pools_disk_held`] has a link to ask on.
+    pub(crate) fn keeps_a_link_to(&self, pool: &str) -> bool {
+        self.link_kept_to(pool, |named| named == pool).is_some()
+    }
+
+    /// **What is free on the disk of `pool`, and its size**, over a link the window keeps already,
+    /// an older runner's among them, since they share it. Nothing is measured.
+    pub(crate) fn pools_disk_free(&self, pool: &str) -> std::io::Result<(u64, u64)> {
+        let said = self
+            .link_kept_to(pool, |_| true)
+            .map_or(RunnersPart::NotLinked, |link| link.disk_held(false));
+        match said {
+            RunnersPart::Said(session::DiskHeld {
+                free: Some(free),
+                size: Some(size),
+                ..
+            }) => Ok((free, size)),
+            other => Err(std::io::Error::other(format!(
+                "the runner of pool {pool} did not say what is free: {other:?}"
+            ))),
+        }
+    }
+
+    /// A link to a runner of `pool` that reaches it now, of the connections `of` takes by name.
+    fn link_kept_to(&self, pool: &str, of: impl Fn(&str) -> bool) -> Option<Arc<HostLink>> {
+        self.of_the_pool(pool)
+            .into_iter()
+            .filter(|of_it| of_it.link_name().is_some_and(&of))
+            .find_map(|of_it| {
+                lock(&of_it.projects)
+                    .values()
+                    .find(|link| link.reaches_its_runner())
+                    .cloned()
+            })
     }
 }
 
@@ -5864,7 +5935,10 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                             move || Ok(here.read_for_a_phone(&read)),
                         )
                         .await
-                        .unwrap_or(PhoneRead::OpenOnYourComputer { from_before: false }),
+                        .unwrap_or(PhoneRead::OpenOnYourComputer {
+                            from_before: false,
+                            waits: false,
+                        }),
                         None => PhoneRead::Gone {},
                     };
                     let _ = client
@@ -5904,7 +5978,10 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         a_phones_screen(
                             &told,
                             number,
-                            PhoneScreen::OpenOnYourComputer { from_before: false },
+                            PhoneScreen::OpenOnYourComputer {
+                                from_before: false,
+                                waits: false,
+                            },
                         )
                         .await
                     });

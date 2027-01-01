@@ -795,16 +795,19 @@ fn what_is_let_go_of_before_the_file_is_open_marks_the_chats_there_were_and_leav
     assert!(seen::holds("a-value-from-before-5p"));
 }
 
-/// #10619: one app over a month, with one chat that hands out tasks all along. Each task is given its words and
+/// #10619: one app over many days, with one chat that hands out tasks all along. Each task is given its words and
 /// gives it a report, so what any task read may have reached every task after it. Each reads one long value they
-/// all read, as a key file is, and a token of its own.
+/// all read, as a key file is, and a token of its own. The days are as many as it takes for that value, counted
+/// once for each task, to be more than is kept of all chats together.
 #[test]
-fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_reached() {
+fn days_of_tasks_mark_no_chat_and_what_is_let_go_of_after_them_marks_each_it_reached() {
     if !crate::testrun::has_the_process_to_itself() {
         return;
     }
-    const DAYS: usize = 30;
+    const DAYS: usize = 10;
     const TASKS_A_DAY: usize = 16;
+    const SHARED: usize = 4096;
+    const { assert!(DAYS * TASKS_A_DAY * SHARED > seen::TOLD_AT_MOST) };
     let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
     let place = || dir.path().to_path_buf();
     let hands = |from: &String, to: &String| {
@@ -813,8 +816,8 @@ fn a_month_of_tasks_marks_no_chat_and_what_is_let_go_of_after_it_marks_each_it_r
     };
     let random = |many: usize| (0..many).map(|_| crate::reopen::mint()).collect::<String>();
     let lead = crate::reopen::mint();
-    let mut everyones = random(4096 / 26 + 1);
-    everyones.truncate(4096);
+    let mut everyones = random(SHARED / 26 + 1);
+    everyones.truncate(SHARED);
     let mut read: Vec<(String, String)> = Vec::new();
     let mut tasks: Vec<String> = Vec::new();
     let mut since = None;

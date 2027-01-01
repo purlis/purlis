@@ -78,7 +78,8 @@ fn named(kind: HolderKind) -> Option<&'static str> {
         HolderKind::Caches => "caches",
         HolderKind::Repositories => "repositories",
         HolderKind::Profiles => "conversations and sign-ins",
-        HolderKind::Unknown => return None,
+        // In the branch folders, so never said beside them.
+        HolderKind::BuildOutputs | HolderKind::Unknown => return None,
     })
 }
 

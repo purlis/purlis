@@ -58,7 +58,18 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
   with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
 - A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
-  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
+  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). A task on a pool is told of the
+  same way (#10756): the pool's runner says what is free over the link the app already keeps, so the
+  task's chat need not start a command.
+- **A pool's disk shows on its page, and one Notice says when it is low** (#10756, D-DISK-13,
+  `purlis_core::pooldisk`, `app/src-tauri/src/pooldisks.rs`): what is free, then what holds the rest
+  by kind, the largest first. The runner's host measures its own folders (`disk_held`, protocol
+  1.142); the desktop reads older runners' homes and runner images from the engine, whose sizes count
+  a layer two images share in each. It looks at most every ten minutes, never while every window is
+  hidden, and only over a link it already keeps, since a link wakes a suspended runner. A part never
+  read says "not read". One read before keeps its number and says when it was read, for as long as
+  the app runs. Low and almost full go by D-DISK-7's limits. Pools on one engine share one Notice, and
+  a pool that had no room for a send or a start has that Notice alone.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - A chat's new task with a branch folder of its own waits while its disk is below the floor, and
@@ -116,15 +127,19 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   (`MAKING_ROOM_WITHIN`), and one clearing serves every send and start that waits. Still short, it
   refuses `no_room` before the send's first byte, or before anything of the start is made, and names
   the three largest of branch folders, caches, repositories, and conversations with sign-ins, by
-  size (`sweep/runner/holders.rs`). One that could not be measured in time is left out. A shell is
+  size (`sweep/runner/holders.rs`). One that could not be measured in time is left out, and
+  while they are measured again it names what was measured last (#10756). A shell is
   never refused, a send that brings no bundle waits for no room, and free space that cannot be read
   refuses nothing. The folder a chat is to stand in is not cleared for its own start. A send the
   person cancels stops waiting at once, and the clearing runs to its end. The window says a refusal
   in one Notice for the pool (`poolroom.rs`), and a start's wait for its answer leaves out the time
   the runner says it makes room.
 - An older runner is removed with its home once no chat is on it, its work is fetched and its home
-  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
-  home holds a conversation waits for the person.
+  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One whose
+  home holds a conversation that could not be carried waits for the person, and so does a home left
+  by a container removed outside purlis, even with every conversation carried: nothing can say what
+  work it holds. Of several older runners of a pool, the newest one's conversations go first, for a
+  look and for Bring back (#10831).
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
 - A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
   it (`pulledimages.rs`, #10755).

@@ -2887,9 +2887,10 @@ pub fn run_network(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Ru
     run_network_with(dir, helper, args, Vec::new())
 }
 
-/// [`run_network`] with a deadline of the caller's own instead of [`NETWORK`]: for the one call
-/// that may rightly take longer, a fetch that fills an app-owned object cache for the first time
-/// (ADR 0128, amended 2026-11-23). Every other rule of [`run_network`] holds.
+/// [`run_network`] with a deadline of the caller's own instead of [`NETWORK`]: for a call that
+/// may rightly take longer, such as a fetch that fills an app-owned object cache for the first
+/// time (ADR 0128, amended 2026-11-23) or the full copy of a repo from a folder on this machine.
+/// Every other rule of [`run_network`] holds.
 pub fn run_network_within(
     dir: &Path,
     helper: Option<&str>,

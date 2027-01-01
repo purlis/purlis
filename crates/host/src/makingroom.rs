@@ -257,7 +257,10 @@ async fn holders_by(clears: &dyn Clears, projects: &Path, until: Instant) -> Vec
         }
         tokio::time::sleep_until(next).await;
     };
-    holders.retain(|one| one.bytes > 0 && one.kind != HolderKind::Unknown);
+    // Build outputs are in the branch folders already.
+    holders.retain(|one| {
+        one.bytes > 0 && !matches!(one.kind, HolderKind::BuildOutputs | HolderKind::Unknown)
+    });
     holders.sort_by_key(|one| std::cmp::Reverse(one.bytes));
     holders.truncate(session::MOST_HOLDERS);
     holders
