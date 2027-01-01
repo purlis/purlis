@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798813182937,
+  "lastUpdate": 1798814573467,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96390,6 +96390,48 @@ window.BENCHMARK_DATA = {
             "value": 101.675118,
             "unit": "ms",
             "extra": "median of 5 runs: 100.204, 101.153, 101.675, 101.720, 102.363 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7af32cd7348e9e7e51da5c5f4fc2a457c45dee2e",
+          "message": "The sandbox lets go of a closed server's socket before it answers (#11245)\n\n* A test for a server socket the sandbox still holds after its bind is answered (#11237)\n\nSeen to fail before the fix, which is the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sandbox lets go of a closed server's socket before it answers (#11237)\n\nThe supervisor put a server's socket in the chat, answered the bind, and only then\ndropped its own copy. A chat that closed its server and dialled the port meanwhile found\nit still listening, and was reset when the copy went. The copy now goes first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The stopped-server tests no longer wait the supervisor out (#11237)\n\nThe wait #11238 added was for the supervisor's own copy of the server's socket, which now\ngoes before the bind is answered.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T13:40:30Z",
+          "tree_id": "08523d9893c8293cfc645db3e63f90bcd16b2c43",
+          "url": "https://github.com/purlis/purlis/commit/7af32cd7348e9e7e51da5c5f4fc2a457c45dee2e"
+        },
+        "date": 1798814546263,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3748625,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.365, 0.368, 0.375, 0.379, 0.395 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.446314,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.197, 16.382, 16.446, 16.489, 16.509 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2578665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.327, 101.501, 102.258, 103.905, 104.135 ms"
           }
         ]
       }
