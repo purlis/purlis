@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
+import { flushSync } from "react-dom";
 import { leaveFor } from "./first";
 import { useKeeps } from "../one/keeps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -61,7 +62,7 @@ function widthsOf(s: S, wide: number): Record<Side, number> {
 export function useWide() {
   const [wide, setWide] = useState(innerWidth);
   useEffect(() => {
-    const look = () => setWide(innerWidth);
+    const look = () => flushSync(() => setWide(innerWidth));
     addEventListener("resize", look);
     return () => removeEventListener("resize", look);
   }, []);

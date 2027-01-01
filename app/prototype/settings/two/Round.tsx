@@ -260,8 +260,10 @@ function Pages({ onPick }: { onPick: (id: string) => void }) {
   for (const one of found?.places ?? []) hits.set(one.page.id, (hits.get(one.page.id) ?? 0) + one.ids.length);
   for (const one of found?.others ?? []) hits.set(one.id, Math.max(1, one.rows.length));
   const refused = new Set(Object.keys(s.refused).map(pageOfRow));
+  const over = useRef(false), [stays, setStays] = useState<string[]>([]), group = s.page.split(".").slice(0, 2).join("."), last = useRef(group);
+  if (last.current !== group) { const before = last.current; last.current = group; if (over.current && !stays.includes(before)) setStays([...stays, before]); }
   // A sub-page shows under its own page alone, or when it is looked for, or has something to say.
-  const near = (one: Listed) => finding ? hits.has(one.id) : !one.sub || refused.has(one.id) || s.page === one.id || s.page.startsWith(`${one.id.split(".").slice(0, 2).join(".")}.`) || one.id.startsWith(`${s.page}.`);
+  const near = (one: Listed) => finding ? hits.has(one.id) : !one.sub || refused.has(one.id) || s.page === one.id || s.page.startsWith(`${one.id.split(".").slice(0, 2).join(".")}.`) || one.id.startsWith(`${s.page}.`) || stays.includes(one.id.split(".").slice(0, 2).join("."));
   const row = (one: Listed) => {
     const waits = waitsOn(s, one.id);
     const wrong = refused.has(one.id);
@@ -277,7 +279,7 @@ function Pages({ onPick }: { onPick: (id: string) => void }) {
   const shown = levels.map((one) => [one, LISTED.filter((each) => each.level === one && near(each))] as const).filter(([, rows]) => rows.length > 0);
   return (
     <>
-      <div className="sf-pages">
+      <div className="sf-pages" onPointerEnter={() => { over.current = true; }} onPointerLeave={() => { over.current = false; setStays((was) => (was.length ? [] : was)); }}>
         {shown.length === 0 ? <p className="sf-no-page">{s.setHere && words === "" ? `Nothing is changed for ${LEVEL_SAYS[level].whose}.` : "No page holds that."}</p> : (
           <List aria-label="Pages">
             {all && !s.setHere ? shown.map(([one, rows]) => <ListRowSection key={one} id={`level-${one}`} title={LEVEL_SAYS[one].whose}>{rows.map(row)}</ListRowSection>) : shown[0][1].map(row)}

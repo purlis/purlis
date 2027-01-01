@@ -26,7 +26,7 @@ import { switches } from "./switches";
 const folds = (ask: Ask) => switches.look === "last" && ask.long === true && ask.until === undefined && !isSmall(ask);
 
 /** One place in the list. It is the place that is kept, not the ask: what stood in it may be over. */
-type Slot = { ask: Ask; open: boolean; gone?: Ended; high?: number; /** The heading above it. */ head?: string };
+type Slot = { ask: Ask; /** Another asks the same in the same words: its chat's name stands first. Fixed while the list is held. */ twins?: boolean; open: boolean; gone?: Ended; high?: number; /** The heading above it. */ head?: string };
 /** So long a receipt stands when nobody is in the list. */
 const RECEIPT = 8000;
 /** And at least so long, also when the pointer leaves while the answer is still at work. */
@@ -90,11 +90,11 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     // What ran out in another project is said at the end, where it moves nothing.
     for (const gone of overs) if (gone.ask.project !== s.project && !next.some((one) => idOf(one) === gone.ask.id)) next.push({ ask: gone.ask, open: false, gone });
     let first = headed;
-    for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, open: false, head: first && !was.some((two) => two.head === "Came just now") ? "Came just now" : undefined }); first = false; came.current.push(one.id); }
+    for (const one of asks) if (live.has(one.id)) { next.push({ ask: one, twins: twin(one), open: false, head: first && !was.some((two) => two.head === "Came just now") ? "Came just now" : undefined }); first = false; came.current.push(one.id); }
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
-    asks.forEach((ask, at) => next.push({ ask, open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
+    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: !mine(ask.id) && (urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     if (headed) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
     if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);
@@ -210,6 +210,17 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
     came.current = came.current.filter((id) => !seen.includes(id) && mine.some((one) => idOf(one) === id));
     if (from === "asks" && q().came.join() !== came.current.join()) put({ came: [...came.current] });
   }, [from, rest]);
+  // The list was scrolled and something came in above: the card that stood first in sight stands where it stood.
+  const first = useRef<{ id: string; top: number } | null>(null), ids = useRef("");
+  useLayoutEffect(() => {
+    const el = box.current!, now = next.map(idOf).join("\n"), came_ = ids.current !== "" && ids.current !== now, had = first.current;
+    ids.current = now;
+    const row = came_ && had && el.scrollTop > 0 && el.querySelector(`[data-ask="${had.id}"]`);
+    if (row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - had.top;
+  });
+  const mark = () => { const el = box.current; if (!el) return; const top = el.getBoundingClientRect().top, one = [...el.querySelectorAll<HTMLElement>("[data-ask]")].find((two) => two.getBoundingClientRect().top >= top - 1); first.current = one ? { id: one.dataset.ask!, top: one.getBoundingClientRect().top - top } : null; };
+  useEffect(() => { const el = box.current!; el.addEventListener("scroll", mark); return () => el.removeEventListener("scroll", mark); }, []);
+  useLayoutEffect(mark);
   useLayoutEffect(look);
   useEffect(() => {
     const el = box.current!;
@@ -255,8 +266,8 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
       >
         {next.length === 0 && from === "asks" && !(rest === 0 && backs.length > 0) && <NoAsk every={rest} />}
         {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
-          : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
-          : <Row ask={one.ask} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
+          : isOpen(one) ? <AskCard ask={one.ask} twins={one.twins} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
+          : <Row ask={one.ask} twins={one.twins} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} />}</Fragment>)}
         {backs.map((one) => <button key={one.id} type="button" className="w-rest" data-back={one.id} onClick={() => { hold(); openChat(one.id); toTerminal(); }}><Shape state="needs" alone /> {one.name}: {one.doing}<span aria-hidden="true">›</span></button>)}
         {rest > 0 && <button type="button" className="w-rest" onClick={() => { hold(); onRest?.(); }}>{restSays ?? `${rest} waiting in this project`}<span aria-hidden="true">›</span></button>}
       </div>
@@ -286,20 +297,20 @@ function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: str
   );
 }
 /** One closed ask: what it asks is whole, who asks may be cut. */
-function Row({ ask, work, trouble, open, here }: { ask: Ask; work?: Work; trouble?: string; open: () => void; here: boolean }) {
+function Row({ ask, twins, work, trouble, open, here }: { ask: Ask; twins?: boolean; work?: Work; trouble?: string; open: () => void; here: boolean }) {
   const s = useAll();
   const { theme } = useLook();
   const phase = usePhase(work?.since);
   const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
-  const alike = !here && twin(ask), who = here || alike ? "" : chat?.name ?? "This project";
+  const alike = !here && twins === true, who = here || alike ? "" : chat?.name ?? "This project";
   const held = holds(ask), harm = harmOf(ask)?.replace(": ", " ");
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first">{alike && `${chat!.name}: `}{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
-        {!here && chat && placeOf(s, chat) && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
+        {!here && chat && (placeOf(s, chat) || q().scope === "project") && <span className="w-second n-row-place"><Dot ws={chat.ws} /><span>in {chat.ws}</span></span>}
         {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second">{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ask.late ? "Timed out" : waited(ask.since)}</span>

@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
+import { sized } from "../one/still";
 import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./finished";
 import { doneByKey } from "./Brought";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -200,6 +201,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     box.scrollTop = (at / flat.length) * box.scrollHeight - box.clientHeight / 2;
     setTimeout(() => find()?.scrollIntoView({ block: "center" }), 60);
   };
+  const standing = useRef(false);
   const newest = useRef(look);
   newest.current = look;
   useEffect(() => {
@@ -209,22 +211,13 @@ export function Chats({ groups }: { groups: Group[] }) {
   useEffect(() => {
     const box = scroller.current;
     if (!box) return undefined;
-    const go = () => { const to = scrolls(); if (to) places.set(place, { folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
+    const go = () => { const to = scrolls(); if (to && !standing.current) places.set(place, { folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
     const seen = new ResizeObserver(() => newest.current());
     seen.observe(box);
     // Scrolling does not bubble, and with many rows it is the tree that scrolls.
     box.addEventListener("scroll", go, true);
     return () => { seen.disconnect(); box.removeEventListener("scroll", go, true); };
   }, [place]);
-  useLayoutEffect(() => {
-    const top = places.get(place)?.top ?? 0;
-    const go = () => { const to = scrolls(); if (to && Math.abs(to.scrollTop - top) > 1) to.scrollTop = top; };
-    go();
-    const at = requestAnimationFrame(() => requestAnimationFrame(go));
-    return () => cancelAnimationFrame(at);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place]);
-
   // Asked for from elsewhere: a line of "While you were away".
   useEffect(() => {
     if (s.find === null) return;
@@ -240,14 +233,29 @@ export function Chats({ groups }: { groups: Group[] }) {
     setAll(false);
   };
   const chief = frontOf(s);
-  useEffect(() => {
-    const at = setTimeout(() => {
-      const box = scroller.current, row = chief && box?.querySelector<HTMLElement>(`[data-row="${CSS.escape(chief)}"]`);
-      if (!box || !row) return;
-      const own = row.getBoundingClientRect(), its = box.getBoundingClientRect(), to = scrolls()!;
+  // One owner of where the list stands, before the first picture: the kept place, or the chat in front where that is out of sight
+  // (attack 39). The tree knows its height only as it is measured, so it is set again in that same frame, never in a later one.
+  const stoodIn = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (!box) return undefined;
+    const kept = stoodIn.current === place ? null : places.get(place)?.top ?? 0;
+    stoodIn.current = place;
+    standing.current = true;
+    const stand = () => {
+      const to = scrolls(); if (!to) return;
+      if (kept !== null && Math.abs(to.scrollTop - kept) > 1) to.scrollTop = kept;
+      const row = chief && box.querySelector<HTMLElement>(`[data-row="${CSS.escape(chief)}"]`), at = chief ? flat.findIndex((one) => one.id === chief) : -1;
+      if (!row) { if (at >= 0 && inPart) to.scrollTop = (at / flat.length) * to.scrollHeight - to.clientHeight / 2; return; }
+      const own = row.getBoundingClientRect(), its = box.getBoundingClientRect();
       if (own.bottom > its.bottom - BAR) to.scrollTop += own.bottom - its.bottom + BAR; else if (own.top < its.top) to.scrollTop -= its.top - own.top;
-    }, 60);
-    return () => clearTimeout(at);
+    };
+    stand();
+    const seen = sized(stand), to = scrolls();
+    for (const one of [box, to, to?.firstElementChild]) if (one) seen.observe(one);
+    const done = () => { seen.disconnect(); standing.current = false; const on = scrolls(); if (on) places.set(place, { folds: places.get(place)?.folds ?? null, top: on.scrollTop }); };
+    const timer = setTimeout(done, 200);
+    return () => { clearTimeout(timer); seen.disconnect(); standing.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chief, place]);
   const chosen = [all && "every workspace", only && ONLY[only].toLowerCase()].filter(Boolean).join(", ");

@@ -20,7 +20,7 @@ import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
 import { New, Often } from "../one/leaders";
-import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, twin, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
+import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
 /** All that tells one kind from another beside its words. */
@@ -77,7 +77,7 @@ function Asker({ ask }: { ask: Ask }) {
       {ask.same ? <span className="one-same">{ask.same} chats ask the same: {[chat, ...Object.values(s.chats).filter((one) => chat && one.id !== chat.id && one.project === chat.project && one.ws === chat.ws)].slice(0, ask.same).map((one) => one?.name).join(", ")}</span> : chat ? <><Mark who={chat.who} theme={theme} />{cut ? <Tooltip tip={chat.name}>{drawn!}</Tooltip> : drawn}</> : <span>This project</span>}
       {ask.until !== undefined ? <Left until={ask.until} /> : <span className="n-asker-time">{holds(ask) > 0 && <span className="n-holds"><span className="sr-only">Holds {holds(ask)} {holds(ask) === 1 ? "chat" : "chats"}, </span><span aria-hidden="true">holds {holds(ask)}, </span></span>}{waited(ask.since)}</span>}
     </p>
-    {chat && (by || placeOf(s, chat)) && <p className="n-asker-place" data-heard=""><Dot ws={chat.ws} /><span>in {chat.ws}{by && `, for ${plain(by.name)}`}</span></p>}
+    {chat && (by || placeOf(s, chat) || q().scope === "project") && <p className="n-asker-place" data-heard=""><Dot ws={chat.ws} /><span>in {chat.ws}{by && `, for ${plain(by.name)}`}</span></p>}
     </>
   );
 }
@@ -159,7 +159,7 @@ function Secret({ ask }: { ask: Ask }) {
   );
 }
 
-function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
+function Calm({ ask, twins, from, close, last, look }: CardProps & { look: string }) {
   const all = useQ();
   const box = useRef<HTMLElement>(null);
   const [sure, setSure] = useState(false);
@@ -228,7 +228,7 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       {(look === "c" || own) && who}
       <div className="n-q">
         {four && <Kind className="n-kind" aria-hidden="true" />}
-        <h3>{from === "asks" && twin(ask) && `${get().chats[ask.chat!].name}: `}{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
+        <h3>{from === "asks" && twins && `${get().chats[ask.chat!].name}: `}{four ? <Rich text={face.code && face.what ? face.title : face.line} /> : <Breaks text={face.title} />}</h3>
         {from === "pane" && ask.until !== undefined && <Left until={ask.until} />}
         {close && <Icon size="sm" aria-label={last ? "Close" : "Fold this ask"} excludeFromTabOrder icon={<X aria-hidden="true" />} onPress={() => { hold(); close(); }} />}
       </div>
