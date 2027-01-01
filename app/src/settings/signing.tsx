@@ -504,9 +504,10 @@ export function RemoveOtherKeyConfirm({
     <Dialog
       onClose={onClose}
       title={`Remove ${device}'s signing key from ${where}?`}
+      aria-describedby="remove-key-says"
       main={{ children: "Remove key", variant: "danger", onPress: onRemove }}
     >
-      <p>
+      <p id="remove-key-says">
         {device}&apos;s chat commits will show as Unverified until it sets up signing again. This
         Mac is not affected.
       </p>

@@ -108,8 +108,6 @@ export function ApprovePlane({
       // is by what purlis cannot stop: the list above it is read in turn.
       aria-describedby="approve-plane-unjudged"
       initialFocus="cancel"
-      // What it lists is text, and all of it can be read from the keyboard.
-      reachableBody
       main={{
         children: yes ?? (ask.first ? "Open project" : "Open it anyway"),
         // An answer that grants (ADR 0097 §6): its lock and its edge, never the primary look.

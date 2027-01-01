@@ -7,7 +7,7 @@ import { DialogEdge, DialogEdges } from "./DialogEdges";
 import { Notice } from "./Notice";
 import { useReportConsent } from "./reportAnswers";
 import { answerUsageData, useReadAgainInFront, useUsageData } from "./usageDataAnswers";
-import { AskingDialog, UsageDataRow } from "./UsageDataQuestion";
+import { AskingDialog, notKeptSays, TERMS_CHANGED_SAYS, UsageDataRow } from "./UsageDataQuestion";
 
 /**
  * **Someone who already answered about reports, asked about Usage data once** (#10707, spec
@@ -19,7 +19,8 @@ import { AskingDialog, UsageDataRow } from "./UsageDataQuestion";
  * was sent under: Settings can have it deleted while this window still holds them.
  *
  * It stands again after a yes to another company, recipient or notice, and where an answer could
- * not be kept, saying why. The core decides whether there is anything to ask.
+ * not be kept, saying why and whether anything is still sent. The core decides whether there is
+ * anything to ask.
  */
 export function UsageDataNotice() {
   const reports = useReportConsent();
@@ -47,9 +48,9 @@ export function UsageDataNotice() {
           dismissSays="This counts as Don't send, and purlis will not ask again. Settings › You › Usage data still turns it on."
         >
           {usage.trouble !== undefined
-            ? `${usage.trouble.replace(/\.$/, "")}. Nothing is sent until you choose again.`
+            ? notKeptSays(usage.trouble, usage.standing)
             : again
-              ? "Who receives usage data, or what its privacy notice says, has changed since you said yes. Nothing is sent until you choose again."
+              ? TERMS_CHANGED_SAYS
               : "purlis can send usage data, if you say so. Nothing is sent now, and your answers about reports stay as they are."}
         </Notice>
       )}
@@ -72,7 +73,9 @@ function UsageDataOff() {
   const [closed, setClosed] = useState<{ deleted: readonly string[]; left: string | undefined }>();
   if (standing?.sends === "yes") return null;
   if (deleted.length === 0 && sentListLeft === undefined) return null;
-  if (closed?.deleted === deleted && closed.left === sentListLeft) return null;
+  // Dismissed: closing Settings' offer of the IDs since brings nothing back.
+  const told = deleted.length === 0 || closed?.deleted === deleted;
+  if (closed && told && closed.left === sentListLeft) return null;
   return (
     <Notice
       cause="usage-data-off"
