@@ -25,8 +25,6 @@
 //! What came of each repo is kept ([`Kept`]), so a repo that is done is not looked at again, and
 //! one left alone is said once.
 
-#![allow(dead_code)]
-
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -56,7 +54,7 @@ pub const KEPT_FILE: &str = "separated.json";
 pub const LOCK_FILE: &str = "separating.lock";
 
 /// How many looks may find a repo in use before that is said.
-const TRIES: u32 = 1_000_000;
+const TRIES: u32 = 4;
 
 /// How long a pack still being written counts as git working: one older was left by a git that
 /// was killed.
@@ -267,8 +265,7 @@ pub fn look(with: &With<'_>) -> Rest {
             if outcome_before.as_ref().is_some_and(Outcome::is_final) {
                 continue;
             }
-            let _ = given_before;
-            let given = Cell::new(0);
+            let given = Cell::new(given_before);
             let (outcome, needs) = match separate(with, &ws, &repo, &given) {
                 Ok(()) => (Some(Outcome::Separate), 0),
                 Err(Stopped::Left(why, needs)) => (Some(Outcome::Left(why)), needs),
@@ -333,15 +330,11 @@ fn separate(with: &With<'_>, ws: &str, repo: &Repo, given: &Cell<u64>) -> Result
     if !files::is_folder(&git) || !files::is_folder(&objects) {
         return Err(Stopped::Left(Why::NotCertain, 0));
     }
+    files::clear_staging(&objects)?;
     let shared = shared(with.plane, ws, repo, &objects)?;
     if shared.is_empty() {
         return Ok(());
     }
-    let mut all = Vec::new();
-    for file in files::below(&objects)? {
-        all.push((file.clone(), Id::of(&std::fs::symlink_metadata(&file)?)));
-    }
-    let shared = all;
     let mut needs = 0;
     for (at, _) in &shared {
         needs += files::size(at)?;
@@ -353,11 +346,13 @@ fn separate(with: &With<'_>, ws: &str, repo: &Repo, given: &Cell<u64>) -> Result
     for (at, id) in &shared {
         // git may have packed it away since.
         let Ok(size) = files::size(at) else { continue };
+        room(with, &objects, size).map_err(|stopped| stopped.needing(needs))?;
         let rel = at.strip_prefix(&objects).unwrap_or(at);
         staging
             .copy(at, rel, with.stopped)
             .map_err(|stopped| stopped.needing(needs))?;
         let _held = quiet(with, ws, &repo.path, &git)?;
+        reads_its_own(&objects)?;
         if staging.swap(rel, at, *id)? {
             given.set(given.get().saturating_add(size));
         }
@@ -377,7 +372,7 @@ fn shared(
     repo: &Repo,
     objects: &Path,
 ) -> Result<Vec<(PathBuf, Id)>, Stopped> {
-    let _ = reads_its_own(objects);
+    reads_its_own(objects)?;
     let mut linked: Vec<(PathBuf, Id)> = Vec::new();
     for file in files::below(objects)? {
         if let Ok(meta) = std::fs::symlink_metadata(&file)
@@ -486,8 +481,18 @@ fn git_works(git: &Path) -> bool {
     if let Ok(linked) = std::fs::read_dir(git.join("worktrees")) {
         trees.extend(linked.flatten().map(|entry| entry.path()));
     }
-    let locked = trees.iter().any(|tree| there(tree.join("index.lock")));
-    let in_common = false;
+    let locked = trees
+        .iter()
+        .any(|tree| there(tree.join("index.lock")) || there(tree.join("HEAD.lock")));
+    let in_common = [
+        "packed-refs.lock",
+        "config.lock",
+        "shallow.lock",
+        "objects/maintenance.lock",
+        "objects/info/commit-graph.lock",
+    ]
+    .iter()
+    .any(|lock| there(git.join(lock)));
     let packing = std::fs::read_dir(git.join("objects/pack")).is_ok_and(|packs| {
         packs.flatten().any(|entry| {
             let name = entry.file_name();
@@ -496,8 +501,7 @@ fn git_works(git: &Path) -> bool {
                 && young(&entry.path(), WRITING_FOR)
         })
     });
-    let _ = packing;
-    locked || in_common || young(&git.join("gc.pid"), GC_FOR)
+    locked || in_common || packing || young(&git.join("gc.pid"), GC_FOR)
 }
 
 #[cfg(test)]
