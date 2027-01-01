@@ -33,6 +33,7 @@ pub mod confirm;
 pub mod needs;
 pub mod proposing;
 pub mod reasons;
+pub mod removed;
 pub mod words;
 
 /// Text anyone could write, said as one plain line (D28.14): the one helper.
