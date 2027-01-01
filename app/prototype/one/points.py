@@ -1,13 +1,13 @@
 # PROTOTYPE (#10909), throwaway. Writes ready/points.txt: one line for every taken point. A point is "seen" only where its check passed on this build, read from
-# the logs of the round ("== name" and then PASS or FAIL). Run: python3 -I one/points.py <log...>
+# the logs of the round, in their order, the latest verdict of a check counts ("== name" and then PASS or FAIL). Run: python3 -I one/points.py <log...>
 import json, os, re, sys
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 passed, failed, now = set(), set(), None
 for path in sys.argv[1:]:
     for line in open(path, encoding="utf-8"):
         if line.startswith("== "): now = line[3:].strip()
-        elif re.match(r"PASS\b", line) and now: passed.add(now)
-        elif re.match(r"FAIL\b", line) and now: failed.add(now)
+        elif re.match(r"PASS\b", line) and now: passed.add(now); failed.discard(now)
+        elif re.match(r"FAIL\b", line) and now: failed.add(now); passed.discard(now)
 S = {}  # seen, by check
 def seen(check, *points):
     for one in points: S[one] = check
