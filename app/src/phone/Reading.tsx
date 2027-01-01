@@ -40,6 +40,20 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
 export const FROM_BEFORE =
   "purlis may not know every secret this chat has shown, so it keeps this on your computer. To see it here, open Settings › You › This machine › Phones › Older chats on your computer and press Show on phones.";
 
+/** What is said of something that may be shown by itself soon. It says no reason. */
+const NOT_YET = "It may be shown in a moment.";
+
+/** That `what` can't be shown yet, with Try again. */
+export const NotShownYet = ({ what, onAgain }: { what: string; onAgain: () => void }) => (
+  <EmptyState
+    role="status"
+    variant="panel"
+    headline={`The ${what} can't be shown yet`}
+    body={NOT_YET}
+    action={<TryAgain onAgain={onAgain} />}
+  />
+);
+
 /** That `what` is read on the computer. It says why only for a chat the person can let phones be shown,
  *  as the phone is told no other reason. With Try again for that one, as a read is made once: `onAgain`
  *  makes it again after they have. */
@@ -105,6 +119,7 @@ export function Reading<T>({
   if (got?.from !== read || got.tries !== tries) return <BeingRead what={what} />;
   const again = () => setTries((was) => was + 1);
   if (got.read === undefined) return <NotAnswered what={what} onAgain={again} />;
+  if (!got.read.masked && got.read.waits) return <NotShownYet what={what} onAgain={again} />;
   if (!got.read.masked)
     return (
       <OnTheComputer

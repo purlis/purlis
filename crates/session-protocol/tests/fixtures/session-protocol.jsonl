@@ -519,3 +519,6 @@
 {"reply":{"re":324,"ok":{"disk_held":{"free":21000000000,"size":387000000000,"holders":[{"kind":"branch_folders","bytes":310000000000},{"kind":"build_outputs","bytes":168000000000},{"kind":"caches","bytes":12000000000}]}}}}
 {"call":{"id":325,"command":"disk_held"}}
 {"reply":{"re":325,"ok":{"disk_held":{}}}}
+{"call":{"id":326,"command":"phone_read","question":6,"read":{"open_on_your_computer":{"waits":true}}}}
+{"call":{"id":327,"command":"phone_screen","watch":2,"screen":{"open_on_your_computer":{"waits":true}}}}
+{"call":{"id":328,"command":"phone_conversation","follow":2,"shown":{"open_on_your_computer":{"waits":true}}}}

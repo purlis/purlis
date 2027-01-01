@@ -1544,6 +1544,13 @@ export const commands = {
 	 *  on `chats-reconnecting`.
 	 */
 	runnerLinkNow: (plane: PlaneId, pool: string) => typedError<null, string>(__TAURI_INVOKE("runner_link_now", { plane, pool })),
+	/**  Whether `plane`'s home was not heard yet, since when and why (#10619). */
+	homeWaits: (plane: PlaneId) => typedError<{
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+} | null, string>(__TAURI_INVOKE("home_waits", { plane })),
 	/**  The fresh runners of `plane` kept now: what the window's Notice starts from. */
 	freshRunnersKept: (plane: PlaneId) => typedError<FreshKept[], string>(__TAURI_INVOKE("fresh_runners_kept", { plane })),
 	/**
@@ -13235,6 +13242,17 @@ export type Hibernation =
 { outcome: "hibernated" } | 
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
+
+/**
+ *  **That a paired phone shows none of a project's chats, until its home was heard** (#10619): what the
+ *  window says where that takes a while.
+ */
+export type HomeWaits = {
+	/**  Since when, in seconds since 1970: a link that ends again does not move it. */
+	since: number,
+	/**  Why the last try failed, where one did. */
+	why: string | null,
+};
 
 /**  What came of giving a machine a token. */
 export type HostForgeGiven = {

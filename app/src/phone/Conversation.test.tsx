@@ -392,6 +392,26 @@ describe("a finished chat's row in the Inbox", () => {
     expect(conversation).toHaveBeenCalledTimes(reads);
   });
 
+  it("reads a row's words again where they can't be shown yet", async () => {
+    vi.useFakeTimers();
+    const answers: Read<Conversation>[] = [{ masked: false, waits: true }];
+    const conversation = vi.fn<Home["conversation"]>(() =>
+      Promise.resolve(
+        answers.shift() ?? {
+          masked: true,
+          shown: { entries: [...FOOTER_TALK], from_start: true },
+        },
+      ),
+    );
+    inbox(finished({ chat: FOOTER, at: NOW - 60 }), conversation);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(rows()[0]).not.toContain(PLACEHOLDER);
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+
+    expect(rows()[0]).toMatch(/The footer links are fixed/);
+  });
+
   it("does not say an earlier turn's answer where the latest turn ended with none", async () => {
     const entries: Entry[] = [
       { id: 1, at: NOW - 90, turn: 1, kind: { asked: { text: "Fix the footer" } } },

@@ -1829,6 +1829,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "harness_cards",
     "harness_setup_found",
     "hide_window",
+    // Why a paired phone shows none of a project's chats for now (#10619): a read.
+    "home_waits",
     "ignore_needs_you",
     "import_instructions",
     "inbox_shown",

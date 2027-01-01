@@ -1340,6 +1340,67 @@ describe("what a chat made", () => {
     expect(watch).toHaveBeenCalledTimes(1);
   });
 
+  /** A home whose chat is kept from phones, as the app sends it (`follow` in `phonescreens.rs`): each watch is
+   *  told at once what the screen is now, and of each change. One told that the chat is refused ends there. */
+  const kept = (was: ScreenSaid) => {
+    let now = was;
+    const open = new Set<(said: ScreenSaid) => void>();
+    const tell = (told: (said: ScreenSaid) => void) => {
+      if (now.is === "withheld" && !now.waits && !now.fromBefore) open.delete(told);
+      told(now);
+    };
+    const watch = vi.fn<Home["screen"]>((_chat, told) => {
+      open.add(told);
+      tell(told);
+      return () => void open.delete(told);
+    });
+    const becomes = (said: ScreenSaid) =>
+      act(() => {
+        now = said;
+        [...open].forEach(tell);
+      });
+    return { watch, becomes };
+  };
+
+  it("says that a screen can't be shown yet, and draws it once it comes", async () => {
+    const { watch, becomes } = kept({ is: "withheld", waits: true });
+    await openScreen({ screen: watch });
+
+    await screen.findByText("The screen can't be shown yet");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    becomes(shows("first"));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that a screen that waited is on the computer once it is refused, and asks again when pressed", async () => {
+    const { watch, becomes } = kept({ is: "withheld", waits: true });
+    const { user } = await openScreen({ screen: watch });
+    await screen.findByText("The screen can't be shown yet");
+
+    becomes({ is: "withheld" });
+
+    await screen.findByText("This screen can't be shown here");
+    becomes(shows("first"));
+    expect(screen.getByText("This screen can't be shown here")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says that changes can't be shown yet, and reads them again when asked", async () => {
+    let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, waits: true };
+    const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
+    await openChat(user, /^Footer links/);
+    await showTab(user, "Changes");
+    await screen.findByText("The list of changes can't be shown yet");
+
+    read = { masked: true, shown: { base: "main", files: [] } };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    await screen.findByText("Nothing changed compared with main");
+  });
+
   it("says how the changes of a chat from before are shown, and reads them again when asked", async () => {
     let read: Awaited<ReturnType<Home["changes"]>> = { masked: false, fromBefore: true };
     const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
@@ -1404,6 +1465,7 @@ describe("what a chat made", () => {
       .fn<Home["history"]>()
       .mockResolvedValueOnce({ masked: true, shown: { rows: ["newer"], earlier: 1 } })
       .mockResolvedValueOnce({ masked: false })
+      .mockResolvedValueOnce({ masked: false, waits: true })
       .mockResolvedValueOnce({ masked: true, shown: { rows: ["older"] } });
     const { user } = await openScreen({ screen: watch, history });
     says(shows("now"));
@@ -1412,9 +1474,13 @@ describe("what a chat made", () => {
     await user.click(button("Show earlier lines"));
     await screen.findByText("Those lines can't be shown here. Open them on your computer.");
     await user.click(button("Show earlier lines"));
+    await screen.findByText(
+      "Those lines can't be shown yet. They may be shown in a moment. Try again.",
+    );
+    await user.click(button("Show earlier lines"));
     await reads("older");
     expect(lines()).toContain("newer");
-    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1]);
+    expect(history.mock.calls.map(([, before]) => before)).toEqual([undefined, 1, 1, 1]);
     expect(button("Show earlier lines")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Your phone can show no earlier lines.")).toBeInTheDocument();
   });

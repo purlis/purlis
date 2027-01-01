@@ -97,13 +97,6 @@ retries = 0
 filter = "package(purlis-core) & binary(it) & test(/^an_ssh_runner_host_outlives_the_sign_out_and_a_restart::/)"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-# A month of tasks (#10619): 480 chats that each tell the app the same 4 KB value, over 30 starts of
-# it, which is about two million keyed digests in a build that is not optimised. On a busy machine it
-# took five minutes on 2026-12-31, three of them computing, so it is given ten.
-[[profile.ci.overrides]]
-filter = "package(purlis-core) & test(/^secrets::seen::kept::tests::a_month_of_tasks_marks_no_chat/)"
-slow-timeout = { period = "60s", terminate-after = 10 }
-
 # The fault suite (#7188): a live chat on a machine with a fault put on it, each case waiting out
 # its own limits (up to 90 s for the host to answer, 180 s for a first link, 90 s of drop, a
 # machine's 60 s shutdown and boot), the worst about eight minutes. Without this a case is killed
