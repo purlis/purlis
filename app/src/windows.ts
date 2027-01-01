@@ -93,15 +93,13 @@ function hear<T>(event: string, heard: (payload: T) => void): () => void {
 }
 
 /**
- * What every OTHER window has said, and this window's own share told to them.
- *
- * `mine` is told whenever it changes, and again whenever a window that has just opened says
- * hello. What a window says is dropped once the core says that window has gone.
+ * What every OTHER window has said. What a window says is dropped once the core says that window
+ * has gone. This window's own share is told apart ({@link useTellOtherWindows}).
  *
  * `settled` is whether every other window has said it is settled: a window that has not said
  * anything yet is not, so a quit asked meanwhile warns rather than ending what nobody has drawn.
  */
-export function useOtherWindows(mine: Omit<WindowSaid, "label">): {
+export function useOtherWindows(): {
   needing: Needing[];
   quiet: Quiet[];
   ending: Ending[];
@@ -112,23 +110,12 @@ export function useOtherWindows(mine: Omit<WindowSaid, "label">): {
   const own = useMemo(() => thisWindow(), []);
   const [labels, setLabels] = useState<string[]>([]);
   const [heard, setHeard] = useState<Record<string, WindowSaid>>({});
-  const mineNow = useRef(mine);
-  useLayoutEffect(() => {
-    mineNow.current = mine;
-  });
 
   useEffect(() => {
-    const say = () =>
-      void emit(SAID, { ...mineNow.current, label: own } satisfies WindowSaid).catch(
-        () => undefined,
-      );
     const stops = [
       hear<string[]>(WINDOWS_CHANGED, (now) => setLabels(Array.isArray(now) ? now : [])),
       hear<WindowSaid>(SAID, (said) => {
         if (said.label !== own) setHeard((was) => ({ ...was, [said.label]: said }));
-      }),
-      hear<string>(HELLO, (from) => {
-        if (from !== own) say();
       }),
     ];
     void commands
@@ -138,13 +125,6 @@ export function useOtherWindows(mine: Omit<WindowSaid, "label">): {
     void emit(HELLO, own).catch(() => undefined);
     return () => stops.forEach((stop) => stop());
   }, [own]);
-
-  // Told to the others whenever it changes. By value, so a fresh object with the same contents
-  // says nothing new.
-  const told = JSON.stringify(mine);
-  useEffect(() => {
-    void emit(SAID, { ...JSON.parse(told), label: own } as WindowSaid).catch(() => undefined);
-  }, [told, own]);
 
   return useMemo(() => {
     const others = labels.filter((label) => label !== own);
@@ -158,6 +138,34 @@ export function useOtherWindows(mine: Omit<WindowSaid, "label">): {
       settled: others.every((label) => heard[label]?.settled === true),
     };
   }, [heard, labels, own]);
+}
+
+/**
+ * **This window's own share, told to the others** whenever it changes, and again whenever a window
+ * that has just opened says hello. Called where the asks are read (`AskedSaid`), so an ask that
+ * comes is told without the window being drawn again (#11108).
+ */
+export function useTellOtherWindows(mine: Omit<WindowSaid, "label">): void {
+  const own = useMemo(() => thisWindow(), []);
+  const mineNow = useRef(mine);
+  useLayoutEffect(() => {
+    mineNow.current = mine;
+  });
+  useEffect(
+    () =>
+      hear<string>(HELLO, (from) => {
+        if (from === own) return;
+        void emit(SAID, { ...mineNow.current, label: own } satisfies WindowSaid).catch(
+          () => undefined,
+        );
+      }),
+    [own],
+  );
+  // By value, so a fresh object with the same contents says nothing new.
+  const told = JSON.stringify(mine);
+  useEffect(() => {
+    void emit(SAID, { ...JSON.parse(told), label: own } as WindowSaid).catch(() => undefined);
+  }, [told, own]);
 }
 
 /** Rows pressed in another window, for a chat this window holds: carried out here. */

@@ -18,14 +18,6 @@ ignore = [
   # backend) nor the 5.0.0 (opt-in avx512 backend) it locks can select the affected backend.
   # Drop this once a fixed release is in the lock.
   { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend only; purlis builds on stable with no avx512 cfg or target feature" },
-  # zbus, a message with an unknown header field stops the connection reading (published
-  # 2026-12-26; no fixed 5.x release, and zbus 6 is out of reach while tauri-plugin-notification,
-  # -opener and -single-instance and keyring's secret-service store pin 5.x; #3078 moves purlis's
-  # own readers to 6). Linux only. purlis talks to the session bus, whose peers are the same
-  # user's processes, so the worst case is that one of them stops purlis's notifications,
-  # single-instance hand-off or keyring reads until restart. It owns no system-bus service.
-  # Drop this once a fixed zbus is in the lock.
-  { id = "RUSTSEC-2026-0724", reason = "no fixed zbus 5.x; session-bus only, so a same-user peer can at most stop purlis's D-Bus use until restart" },
 ]
 
 [licenses]

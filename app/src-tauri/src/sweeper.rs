@@ -493,6 +493,7 @@ fn starting(
 fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep::sweeper::Clearer {
     let (who, open) = (held.clone(), Arc::clone(open));
     let (events, told) = (held.clone(), held.clone());
+    let caches_went = held.clone();
     // The whole log is read once, and after that what was written since.
     let turns = std::sync::Mutex::new(purlis_core::eventlog::turns::Turns::default());
     purlis_core::sweep::sweeper::Clearer {
@@ -513,6 +514,14 @@ fn clearing(held: &Weak<Held>, open: &Arc<dyn WhoIsOpen>) -> purlis_core::sweep:
             };
             if let Err(why) = held.hooks().record_outputs_cleared(held.root(), cleared) {
                 tracing::warn!("purlis: a chat is not told its build outputs were cleared: {why}");
+            }
+        }),
+        caches_went: Arc::new(move |went| {
+            let Some(held) = caches_went.upgrade() else {
+                return;
+            };
+            if let Err(why) = held.hooks().record_caches_cleared(went) {
+                tracing::warn!("purlis: a clearing of caches is not in the event log: {why}");
             }
         }),
     }

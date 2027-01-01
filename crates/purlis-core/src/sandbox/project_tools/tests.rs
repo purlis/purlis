@@ -532,6 +532,35 @@ fn a_missing_tool_is_installed_once_and_then_run() {
     assert_eq!(err.matches("installing").count(), 1, "{err}");
 }
 
+/// A mise that knows only what is in the folder it installs in.
+const FORGETS: &str = r#"#!/bin/sh
+case $1 in
+which) [ -e "$MISE_DATA_DIR/$2" ] && echo "/m/$2" ;;
+install) echo installing; mkdir -p "$MISE_DATA_DIR"; : >"$MISE_DATA_DIR/node" ;;
+*) shift 7; echo "mise:$*" ;;
+esac
+"#;
+
+/// A project's caches go when the disk stays low (#10751), and these tools with them. Nothing kept
+/// elsewhere says a tool is installed: the next start writes the stand-ins again, and each asks mise.
+#[test]
+fn a_tool_that_went_with_the_projects_caches_is_installed_again() {
+    let (host, _, tools) = with_a_mise(FORGETS);
+    let runs = |tools: &ProjectTools| {
+        let (out, err) = said(&host.runs(tools, "node a"));
+        assert_eq!(out, "mise:/m/node a\n", "{err}");
+        err.matches("installing").count()
+    };
+    assert_eq!(runs(&tools), 1);
+    assert_eq!(runs(&tools), 0, "it is there");
+
+    std::fs::remove_dir_all(host.cache_home()).expect("the caches go");
+    let again = held(&host.chat_in(&host.clone_folder()));
+
+    assert_eq!(again, tools);
+    assert_eq!(runs(&again), 1, "installed again");
+}
+
 /// An install that cannot be had is never another version unsaid.
 #[test]
 fn an_install_that_fails_is_said_and_the_machines_own_is_run() {

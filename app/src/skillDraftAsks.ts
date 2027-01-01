@@ -1,7 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { dequal } from "dequal";
 import { type Asking, type SkillDraft, type SkillLevel, type StudioLevel } from "./bindings";
 import { READS, askRead } from "./reads";
 import { levelFrom, levelsFor } from "./skillChanges";
@@ -38,29 +39,41 @@ export function useSkillDraftsRead(
   asked = true,
 ): readonly SkillDraft[] | undefined {
   const [drafts, setDrafts] = useState<readonly SkillDraft[]>();
-  const [moved, setMoved] = useState(0);
+  // Read from the event itself: counted in state, every ask that came drew who reads the
+  // drafts, `PlaneView` among them, with nothing about a draft moved (#11108).
+  const read = useRef<() => void>(undefined);
+  /** What was last set. Compared before it is set: a set to the same still runs who reads it. */
+  const last = useRef<readonly SkillDraft[]>(undefined);
   useEffect(() => {
     const listening = listen<Asking>(ASKS_CHANGED, (event) => {
-      if (event.payload.plane === plane) setMoved((n) => n + 1);
+      if (event.payload.plane === plane) read.current?.();
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
   }, [plane]);
   useEffect(() => {
     if (!asked) return;
-    let live = true;
-    void askRead(READS.skillDrafts(plane))
-      .then((answer) => {
-        // A read that failed lists none, as before: the drafts are read again when the asks move.
-        if (live)
-          setDrafts(answer.status === "ok" && Array.isArray(answer.data) ? answer.data : NONE);
-      })
-      .catch(() => {
-        if (live) setDrafts(NONE);
-      });
-    return () => {
-      live = false;
+    /** The number of the newest read, whose answer alone is taken. */
+    let newest = 0;
+    const take = (which: number, now: readonly SkillDraft[]) => {
+      if (which !== newest || dequal(last.current, now)) return;
+      last.current = now;
+      setDrafts(now);
     };
-  }, [plane, changed, moved, asked]);
+    read.current = () => {
+      const which = ++newest;
+      void askRead(READS.skillDrafts(plane))
+        // A read that failed lists none, as before: the drafts are read again when the asks move.
+        .then((answer) =>
+          take(which, answer.status === "ok" && Array.isArray(answer.data) ? answer.data : NONE),
+        )
+        .catch(() => take(which, NONE));
+    };
+    read.current();
+    return () => {
+      newest += 1;
+      read.current = undefined;
+    };
+  }, [plane, changed, asked]);
   return drafts;
 }
 
