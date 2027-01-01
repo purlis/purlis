@@ -1871,6 +1871,19 @@ pub fn create_pool(
     }
     let why = match kubectl.asked(&["create", "-f", "-"], Some(&pool_definition(name, image))) {
         Ok(answer) if answer.ok => return Ok(()),
+        // Somebody else made it since the look: this create made nothing.
+        Ok(answer)
+            if answer.said.contains("(AlreadyExists)")
+                && let Some(there) = pool_there(kubectl, name) =>
+        {
+            return Err(Refused::Other(taken(name, &there, kept)));
+        }
+        Ok(answer) if answer.said.contains("(AlreadyExists)") => {
+            return Err(Refused::Other(format!(
+                "nothing was made: {}",
+                crate::shown::short(&answer.said)
+            )));
+        }
         Ok(answer) => format!(
             "the cluster didn't take the pool: {}",
             crate::shown::short(&answer.said)
@@ -1917,13 +1930,20 @@ fn taken(name: &str, there: &serde_json::Value, kept: &[crate::runners::ClusterP
         kept.iter()
             .find(|pool| pool.pool() == name && pool.pin().is_ok_and(|pin| pin.cluster == cluster))
     });
-    let whose = match (ours, said("/spec/image")) {
-        (Some(ours), _) => format!("Your pool {} on this machine uses it", ours.name()),
-        (None, Some(image)) => format!(
-            "No pool on this machine uses it, and its runners are of {}",
-            crate::shown::short(image)
-        ),
-        (None, None) => "No pool on this machine uses it".to_owned(),
+    let whose = if let Some(ours) = ours {
+        format!("Your pool {} on this machine uses it", ours.name())
+    } else {
+        // Its cluster is what tells it from a pool of the same name elsewhere.
+        let none = if said("/status/cluster").is_some() {
+            "No pool on this machine uses it"
+        } else {
+            "It doesn't say its cluster yet, so purlis can't tell whether a pool on this machine \
+             uses it"
+        };
+        said("/spec/image").map_or_else(
+            || none.to_owned(),
+            |image| format!("{none}. Its runners are of {}", crate::shown::short(image)),
+        )
     };
     format!(
         "nothing was made: the cluster has a pool named {name} already, and it was left as it \

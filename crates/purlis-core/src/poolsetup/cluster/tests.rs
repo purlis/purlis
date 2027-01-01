@@ -424,7 +424,7 @@ fn a_cluster_with_no_pool_offers_to_create_one() {
     assert!(see.text.contains("kind: Pool"), "{see:?}");
     assert!(
         see.text
-            .starts_with("kubectl --context kind-team apply --server-side"),
+            .starts_with("kubectl --context kind-team create -f - "),
         "{see:?}"
     );
 }
@@ -1016,11 +1016,14 @@ case "$*" in
   *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f"}}}}' ;;
   *"get pods --selector app.kubernetes.io/name="*) printf '%s' '{{"items":[{{"metadata":{{"name":"operator-1"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true,"restartCount":0}}]}}}}]}}' ;;
   *" -f -"*) cat > /dev/null ;;
+  *"get deployment/"*"--show-managed-fields"*) ;;
+  *"get deployment/"*) printf '%s' '{up}' ;;
 esac
 exit 0
 "#,
             ran = dir.join("ran").display(),
             file = file.display(),
+            up = r#"{"status":{"replicas":1,"updatedReplicas":1,"availableReplicas":1}}"#,
         ),
     )
     .unwrap();
@@ -1630,6 +1633,11 @@ case "$*" in
       echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
       exit 1
     fi
+    if [ -e races ]; then
+      mv races pool
+      echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
+      exit 1
+    fi
     if [ -e lands ]; then mv lands pool; echo 'the answer was lost' >&2; exit 1; fi
     if [ -e refuses ]; then cat refuses >&2; exit 1; fi ;;
   "get pools.runners.purlis.dev team --ignore-not-found --output json") [ -e pool ] && cat pool ;;
@@ -1710,4 +1718,25 @@ fn a_pool_the_cluster_took_without_an_answer_is_said_to_be_there() {
     assert!(said.contains("the answer was lost"), "{said}");
     assert!(said.contains("has a pool named team now"), "{said}");
     assert!(!said.contains("nothing was made"), "{said}");
+}
+
+/// One that somebody else made between the look and the create isn't said to be this run's, and one
+/// that doesn't say its cluster yet isn't said to be no pool's here.
+#[cfg(unix)]
+#[test]
+fn a_pool_made_by_somebody_else_meanwhile_is_said_as_one_that_was_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    let theirs = format!("registry.example.com/runner@sha256:{}", "b".repeat(64));
+    let there = serde_json::json!({"kind": "Pool", "spec": {"image": theirs}});
+    std::fs::write(dir.path().join("races"), there.to_string()).unwrap();
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("nothing was made"), "{said}");
+    assert!(said.contains("registry.example.com/runner"), "{said}");
+    assert!(!said.contains("may have made"), "{said}");
+    assert!(said.contains("can't tell whether"), "{said}");
+    assert!(!said.contains("No pool on this machine"), "{said}");
 }
