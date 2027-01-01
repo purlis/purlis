@@ -4,6 +4,7 @@
 import { $, expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
 import { DOCKER, anImageToDownload, onAnEngine } from "../poolrunner.js";
 import {
   BEING_MADE,
@@ -151,5 +152,9 @@ describe("Pool setup on Docker", () => {
     await leaveSettings();
     const added = await tabsAdded();
     expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
+  });
+
+  it("runs a command typed in each of two chats on it at once", async () => {
+    await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
   });
 });

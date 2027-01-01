@@ -4,6 +4,7 @@
 import { $, expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
 import {
   MAKING,
   TRYING,
@@ -17,6 +18,7 @@ import {
   typeTheTeamsImage,
   watchTheTabs,
 } from "../poolsetup.js";
+import { PODMAN_THERE, onAnEngine } from "../poolrunner.js";
 import { leaveSettings } from "../settings.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 
@@ -42,6 +44,7 @@ const CONNECTION = "parity-podman";
 
 describe("Pool setup on rootless Podman on another machine", () => {
   let wereOpen: string[] | null = null;
+  const runner = onAnEngine(PODMAN_THERE, POOL);
 
   after(async () => {
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
@@ -92,5 +95,9 @@ describe("Pool setup on rootless Podman on another machine", () => {
     await leaveSettings();
     const added = await tabsAdded();
     expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
+  });
+
+  it("runs a command typed in each of two chats on it at once", async () => {
+    await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
   });
 });

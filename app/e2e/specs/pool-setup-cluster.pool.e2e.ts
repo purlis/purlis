@@ -6,6 +6,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
 import {
   MAKING,
   TRYING,
@@ -17,6 +18,7 @@ import {
   theStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
+import { onTheCluster } from "../poolrunner.js";
 import { TABS, closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 import { LOGS } from "../processes.js";
 import { ask } from "../switching.js";
@@ -211,6 +213,7 @@ async function settingsSay(): Promise<string> {
 describe("Pool setup on a kind cluster", () => {
   let wereOpen: string[] | null = null;
   let walked = false;
+  const runner = onTheCluster();
 
   after(async () => {
     // A walk that stopped part way leaves its setup unfinished, which the next Add a pool goes
@@ -298,5 +301,9 @@ describe("Pool setup on a kind cluster", () => {
     await leaveSettings();
     const added = await tabsAdded();
     expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
+  });
+
+  it("runs a command typed in each of two chats on it at once", async () => {
+    await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
   });
 });

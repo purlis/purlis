@@ -87,6 +87,53 @@ export function onAnEngine(engine: readonly string[], pool: string): Runner {
   };
 }
 
+/** Where Kubernetes, kind, agent-sandbox and the operator run, none of them a pool's. */
+const NOT_A_POOLS = [
+  "agent-sandbox-system",
+  "kube-node-lease",
+  "kube-public",
+  "kube-system",
+  "local-path-storage",
+  "purlis-system",
+];
+
+/**
+ * **The runner of the one pool on the job's kind cluster**, by kubectl on the run's own kubeconfig:
+ * its claim, what agent-sandbox makes of it, the pod and the volume claim, in any namespace.
+ */
+export function onTheCluster(): Runner {
+  const objects = (kinds: string) =>
+    lines(
+      ran([
+        "kubectl",
+        "get",
+        kinds,
+        "--all-namespaces",
+        "--no-headers",
+        "--output",
+        "custom-columns=KIND:.kind,NAMESPACE:.metadata.namespace,NAME:.metadata.name",
+      ]),
+    )
+      .map((line) => line.split(/\s+/))
+      .filter(([, namespace]) => !NOT_A_POOLS.includes(namespace));
+  return {
+    sh(script) {
+      const pods = objects("pods");
+      if (pods.length !== 1)
+        throw new Error(
+          `the cluster has ${pods.length} runners' pods, not one: ${pods.join("; ")}`,
+        );
+      const [[, namespace, pod]] = pods;
+      return ran(["kubectl", "exec", "--namespace", namespace, pod, "--", "sh", "-c", script]);
+    },
+    holds() {
+      return objects(
+        "claims.runners.purlis.dev,sandboxclaims,sandboxes,pods,persistentvolumeclaims",
+      ).map(([kind, namespace, name]) => `${kind} ${namespace}/${name}`);
+    },
+  };
+}
+
 /**
  * **The runner image `of` under a digest this machine's Docker doesn't hold**, so that a pool made
  * of it downloads it, and a download that can be held: `hold` stops the job's registry from

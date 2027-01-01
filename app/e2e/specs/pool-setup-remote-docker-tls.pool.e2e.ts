@@ -4,6 +4,7 @@
 import { $, expect } from "@wdio/globals";
 import process from "node:process";
 import { openThroughTheTrustQuestion } from "../opening.js";
+import { inTheFirstWorkspace, twoChatsRunACommand } from "../poolchats.js";
 import {
   MAKING,
   TRYING,
@@ -17,6 +18,7 @@ import {
   untilTheStepSays,
   watchTheTabs,
 } from "../poolsetup.js";
+import { DOCKER_THERE, onAnEngine } from "../poolrunner.js";
 import { leaveSettings } from "../settings.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 
@@ -59,6 +61,7 @@ async function nameTheMachine(ca: string): Promise<void> {
 
 describe("Pool setup on Docker on another machine, over TLS", () => {
   let wereOpen: string[] | null = null;
+  const runner = onAnEngine(DOCKER_THERE, POOL);
 
   after(async () => {
     if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
@@ -115,5 +118,9 @@ describe("Pool setup on Docker on another machine, over TLS", () => {
     await leaveSettings();
     const added = await tabsAdded();
     expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
+  });
+
+  it("runs a command typed in each of two chats on it at once", async () => {
+    await inTheFirstWorkspace(() => twoChatsRunACommand(POOL, runner));
   });
 });
