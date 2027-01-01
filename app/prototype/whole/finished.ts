@@ -370,7 +370,7 @@ function tellWaits(id: string, what: "ended" | "stopped" | "done") {
   const fin = finOf(get(), id), then = PLANT === "sendsopen" && what === "ended" && fin.held ? "go" : waitsNow(waitsOf(fin), what, writesIn(pageOf(id)()));
   if (then === undefined) return;
   goesBy.get(id)?.(); goesBy.delete(id);
-  if (then === "go") setTimeout(() => { if (!finOf(get(), id).held) return; /* A field opened in the last moment holds them as well. */ if (PLANT !== "sendsopen" && writesIn(pageOf(id)())) return tellWaits(id, "ended"); send(id); }, 400);
+  if (then === "go") setTimeout(() => { if (!finOf(get(), id).held) return; /* Stopped in the moment between two turns: that is a Stop too. */ if (get().chats[id]?.doing === "Stopped by you") return putFin(id, { waits: "stopped" }); /* A field opened in the last moment holds them as well. */ if (PLANT !== "sendsopen" && writesIn(pageOf(id)())) return tellWaits(id, "ended"); send(id); }, 400);
   else { putFin(id, { waits: then }); if (then === "hand") goesBy.set(id, whenDone(pageOf(id), () => tellWaits(id, "done"))); }
 }
 const AT_WORK = ["working", "needs"];

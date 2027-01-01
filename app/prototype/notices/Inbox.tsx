@@ -8,31 +8,31 @@ import { Button } from "../../src/ui/button/Button";
 import { Mark } from "../calm/parts";
 import { noticesIn, updatesIn } from "../whole/data";
 import { openChat, set, wsOf, type Scope } from "../whole/store";
-import { More, Parts, useAll, useLook, type Group } from "../whole/ui";
+import { More, Parts, upTo99, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
 import { Left } from "./Card";
 import { keyTo } from "./place";
-import { belongs, grave, inScope, needsYou, put, q, urgent, useQ } from "./queue";
+import { belongs, grave, inScope, shownIn, put, q, urgent, useQ } from "./queue";
 
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
 export function Asks({ groups = [] }: { groups?: Group[] }) {
   const s = useAll();
   const all = useQ();
   const here = inScope(all.asks, s, all.scope);
-  const every = inScope(all.asks, s, "project"), many = needsYou(all.asks, s);
+  const every = inScope(all.asks, s, "project"), parts = SCOPES.map(([scope, says]) => [scope, says, shownIn(all.asks, s, scope)] as const), now = parts.find(([scope]) => scope === all.scope)!;
   // The end of the list says what waits beside the chosen view, the workspace first.
   const near = all.scope === "chat" ? inScope(all.asks, s, "workspace").filter((one) => !here.includes(one)).length : 0;
   const overs = all.ended.filter((one) => one.how === "over" && (one.ask.project !== s.project || belongs(one.ask, s, "project")));
   return (
     <>
       <header className="w-head">
-        <h2>Asks{many > 0 && <span><span className="sr-only">, </span>{many}<span className="sr-only"> waiting</span></span>}</h2>
+        <h2>Asks</h2>
         <Came />
         <More label="More for Asks" groups={[{ rows: [{ id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) }] }, ...groups]} />
       </header>
       <div className="w-line w-scopes" data-none={every.length === 0 || undefined}>
-        <Parts label="Whose asks" parts={SCOPES} now={all.scope} choose={(scope) => put({ scope })} />
-        <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{SCOPES.find(([scope]) => scope === all.scope)![1]}</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: SCOPES.map(([scope, says]) => ({ id: scope, says, act: () => put({ scope }) })) }]} />
+        <Parts label="Whose asks" parts={parts} unit={["ask", "asks"]} now={all.scope} choose={(scope) => put({ scope })} />
+        <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{now[1]}</span>{now[2] > 0 && <small>{upTo99(now[2])}</small>}<ChevronDown aria-hidden="true" /></>} groups={[{ rows: parts.map(([scope, says, n]) => ({ id: scope, says: n > 0 ? `${says}, ${upTo99(n)}` : says, act: () => put({ scope }) })) }]} />
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
       <AskList key={`${s.project} ${all.scope} ${all.scope === "project" ? "" : wsOf(s)}`} from="asks" asks={here} overs={overs} rest={near || every.length - here.length} restSays={near ? `${near} waiting in this workspace${every.length - here.length > near ? `, ${every.length - here.length - near} more in this project` : ""}` : undefined} onRest={() => put({ scope: near ? "workspace" : "project" })} />

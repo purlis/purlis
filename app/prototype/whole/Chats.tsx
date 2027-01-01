@@ -5,7 +5,7 @@ import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./fini
 import { doneByKey } from "./Brought";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Archive, ChevronDown, ListFilter, Plus, Search, X } from "lucide-react";
-import { finishedOf } from "../world";
+import { finishedOf, ROOT } from "../world";
 import { CalmTree, type Node } from "../calm/parts";
 import { Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
@@ -106,7 +106,7 @@ export function Chats({ groups }: { groups: Group[] }) {
       return { id: `for:${id}`, head: true, name: closed ? `asked by ${called(by, s.wrote)} (closed)` : `for ${called(by, s.wrote)}`, place: closed || by.ws === ws ? undefined : { says: `in ${by.ws}`, aloud: `in ${by.ws}`, colour: colourOfWs(by.ws) }, under: loose.filter((one) => one.from === id).map(made) };
     });
     const finished = (two && s.cleared ? [] : finishedOf(project, size)).filter((one) => one.place === ws);
-    if (all) return workspacesOf(get()).map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
+    if (all) return [...(roots.some((one) => one.ws === ROOT) ? [ROOT] : []), ...workspacesOf(get())].map((name): Node => ({ id: `ws/${name}`, name, under: roots.filter((one) => one.ws === name).map(made) }));
     if (finished.length === 0) return [...roots.map(made), ...headed];
     return [...roots.map(made), ...headed, {
       id: "finished", name: "Finished", icon: <Archive aria-hidden="true" />, over: true,

@@ -162,6 +162,9 @@ export const belongs = (ask: Ask, s: S, scope: Scope) => {
 };
 /** What a scope shows: its own, and above them whatever in the project is about to run out or is grave (150). */
 export const inScope = (asks: readonly Ask[], s: S, scope: Scope): Ask[] => inOrder(asks.filter((one) => belongs(one, s, scope) || (one.project === s.project && (urgent(one) || grave(one)))));
+/** How many rows a scope shows: its number in the switch, also while another one is chosen. */
+const PLANT_CHOSEN = new URLSearchParams(location.search).get("plant") === "chosen";
+export const shownIn = (asks: readonly Ask[], s: S, scope: Scope) => inScope(asks, s, PLANT_CHOSEN ? state.scope : scope).length + backIn(s, s.project).length;
 /** What runs out soon in the other projects: the hand counts it, wherever the person is (attack 26). */
 /** ONE COUNT: what needs the person, for the hand, Asks and its heading. */
 export const needsYou = (asks: readonly Ask[], s: S, project = s.project) => asks.filter((one) => one.project === project).length + soonAway(asks, s).length + backIn(s, project).length;

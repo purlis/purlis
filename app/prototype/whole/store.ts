@@ -6,10 +6,10 @@ import type { Edit, Version } from "./folder";
 import type { Fin } from "./finished";
 import type { How } from "./cases";
 import { FRESH, type It } from "./things";
-import { layoutOf, PROJECTS, WORKSPACES, type Size } from "../world";
+import { layoutOf, PROJECTS, ROOT, WORKSPACES, type Size } from "../world";
 import type { LaidNode } from "../../src/bindings";
 import type { State } from "../calm/Shape";
-import { type File, type StartsAt, branchOf, isBack, asksIn, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
+import { type File, type StartsAt, branchOf, isBack, asksIn, rootChats, chatsIn, idOf, wroteFirst, type Ask, type Chat } from "./data";
 import { hides, space } from "./fold";
 import { shownAWhile } from "../calm/Working";
 
@@ -129,6 +129,10 @@ export function begin(size: Size) {
   for (let p = 0; p < size.projects; p++) {
     ws[p] = WORKSPACES[0];
     for (const one of chatsIn(p, size)) { chats[one.id] = one; order.push(one.id); }
+    if (p === 0 && order.length > 0) {
+      for (const one of rootChats()) { chats[one.id] = one; order.push(one.id); }
+      tabs.push({ id: "0/root", project: 0, ws: ROOT, tree: { kind: "chat", id: "0:8001" }, focus: "0:8001" }); front[`0/${ROOT}`] = "0/root";
+    }
     asks.push(...asksIn(p, size));
     const tree = (node: LaidNode): Pane => node.kind === "chat" ? { kind: "chat", id: idOf(p, node.chat) }
       : { kind: "split", dir: (node as { direction: string }).direction as "row", share: (node as { share: number }).share / 1000, a: tree((node as { a: LaidNode }).a), b: tree((node as { b: LaidNode }).b) };
@@ -170,6 +174,7 @@ export const movePin = (one: string, by: number) => set((now) => {
   return { pins: { ...now.pins, [now.project]: next } };
 });
 export const wsOf = (s: S) => s.ws[s.project] ?? WORKSPACES[0];
+export const atRoot = (s: S) => wsOf(s) === ROOT;
 export const tabsOf = (s: S) => s.tabs.filter((one) => one.project === s.project && one.ws === wsOf(s));
 /** One place on in the strip, for whoever does not drag. A pinned tab stays among the pinned ones. */
 export const besideTab = (id: string, by: -1 | 1) => { const all = pinnedFirst(tabsOf(state)), at = all.findIndex((one) => one.id === id), to = all[at + by]; return to && Boolean(to.pinned) === Boolean(all[at]?.pinned) ? to : undefined; };

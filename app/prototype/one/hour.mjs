@@ -38,7 +38,7 @@ async function live(name, words, answer, more = "") {
   await page.locator(".fw-ahead button").click(); await wait(1900); await page.getByRole("button", { name: "Push main" }).click(); await wait(500);
   ok(/and pushed/.test((await page_()).all) && !/ahead/.test((await page_()).all), "pushed: the line says so and goes", (await page_()).all.slice(0, 300));
   // A new project beside the old one, and the way back.
-  await page.locator(".title-bar button").first().click(); await wait(200); const rows = await page.locator('[role="menuitem"]').allInnerTexts(); ok(rows.includes("Open a folder…"), "the menu of the house opens a folder", rows);
+  await page.locator(".w-project-now").first().click({ button: "right" }); await wait(300); const rows = await page.locator('[role="menuitem"]').allInnerTexts(); ok(rows.includes("Open a folder…"), "the menu of the project's square opens a folder", rows);
   await page.locator('[role="menuitem"]', { hasText: "New project" }).click(); await wait(400); ok((await run(() => document.querySelector(".wi").innerText)).includes(LEAVES), "New project says what leaves this Mac");
   await page.keyboard.press("Escape"); await wait(300); ok(await run((id) => window.whole.get().way === null && Boolean(window.whole.get().chats[id]), id), "Escape leads back to where one was");
   await page.keyboard.press("Meta+k"); await page.keyboard.type("open a folder"); await wait(200); await page.keyboard.press("Enter"); await wait(300);

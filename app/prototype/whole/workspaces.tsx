@@ -4,14 +4,14 @@
 import { sized } from "../one/still";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Pin, Plus, Search } from "lucide-react";
+import { ChevronDown, House, Pin, Plus, Search } from "lucide-react";
 import { Shape } from "../calm/Shape";
 import { tinted } from "../calm/themes";
 import { TextField } from "../../src/ui/field/Field";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
-import { COLOURS, WORKSPACES } from "../world";
+import { COLOURS, PROJECTS, ROOT, WORKSPACES } from "../world";
 import { askFor } from "./dialogs";
-import { goWs, movePin, pinWs, pinsOf, set, waitingIn, workspacesOf, wsOf, type S } from "./store";
+import { atRoot, goWs, movePin, pinWs, pinsOf, set, waitingIn, workspacesOf, wsOf, type S } from "./store";
 import { More, useAll, useLook } from "./ui";
 import { goTo } from "../settings/state";
 import { groupsOf } from "../one/ways";
@@ -24,11 +24,25 @@ const Colour = ({ of }: { of: string }) => {
 const atWork = (s: S, ws: string) => Object.values(s.chats).filter((one) => one.project === s.project && one.ws === ws && one.state === "working").length;
 const saidOf = (one: string, waits: number, works: number) => [one, waits > 0 && `${waits} ${waits === 1 ? "ask waits" : "asks wait"}`, works > 0 && `${works} ${works === 1 ? "chat works" : "chats work"}`].filter(Boolean).join(", ");
 
+/** The project itself, first in the row: a place like every workspace beside it. Its dot lies on the house, so nothing moves when it comes. */
+export function Root() {
+  const s = useAll(), name = PROJECTS[s.project], n = new Map(waitingIn(s)).get(ROOT) ?? 0, says = saidOf(`${name}, ${ROOT}`, n, atWork(s, ROOT));
+  return (
+    <span className="w-root-slot">
+      <Tooltip tip={says}>
+        <button type="button" className="w-ws w-root" aria-current={atRoot(s) || undefined} aria-label={says} onClick={() => goWs(ROOT)}>
+          <House aria-hidden="true" />{n > 0 && <Shape state="needs" alone />}<span className="w-project">{name}</span>
+        </button>
+      </Tooltip>
+    </span>
+  );
+}
+
 export function Workspaces() {
   const s = useAll();
   const pins = pinsOf(s), front = wsOf(s), waits = new Map(waitingIn(s));
   const box = useRef<HTMLDivElement>(null);
-  const loose = !pins.includes(front);
+  const root = atRoot(s), loose = !root && !pins.includes(front);
   const chips = loose ? [...pins, front] : pins;
   const [room, setRoom] = useState(900);
   useLayoutEffect(() => {
@@ -40,8 +54,8 @@ export function Workspaces() {
   }, []);
   // As many as fit whole, in their order; the one in front always stands.
   const wide = (one: string) => Math.min(196, 36 + one.length * 7.1 + (one === front && loose ? 20 : 0));
-  let used = wide(front) + 103;
-  const out = new Set([front]);
+  let used = (root ? 0 : wide(front)) + 103;
+  const out = new Set(root ? [] : [front]);
   for (const one of chips) {
     if (one === front) continue;
     used += wide(one);

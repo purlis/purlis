@@ -70,6 +70,17 @@ export function chatsIn(project: number, size: Size): Chat[] {
   });
 }
 
+/** The chats of the project itself, in no workspace. */
+export const rootChats = (): Chat[] => ([["Write down how we name branches", "steward", "idle", "Waits for your next words"], ["Which skills do we share?", world.PERSONAS[1], "ended", "Finished 3 h ago"], ["Look over the personas", "steward", "hibernated", "Hibernated"]] as const)
+  .map(([name, who, state, doing], at) => ({ id: idOf(0, 8001 + at), project: 0, name, who, ws: world.ROOT, state, news: false, doing, context: 24 + at * 9 }));
+/** The project's own files. */
+export const ROOT_FILES: File[] = [
+  { name: "personas", under: [{ name: "steward", under: [{ name: "persona.md" }] }, { name: "writer", under: [{ name: "persona.md" }] }] },
+  { name: "skills", under: [{ name: "review", under: [{ name: "SKILL.md" }] }] },
+  { name: "memory", under: [{ name: "branches.md", changed: true }, { name: "prices.md" }] },
+  { name: "purlis.toml", changed: true }, { name: "README.md" },
+];
+
 export function asksIn(project: number, size: Size): Ask[] {
   return world.asksWaiting(project, size).map((one, at): Ask => {
     const base = { id: `${project}/${one.ask}`, project, chat: idOf(project, one.session as number), age: at === 0 ? "now" : `${at * 9} min` };

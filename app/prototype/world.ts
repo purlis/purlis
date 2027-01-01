@@ -26,6 +26,8 @@ export const WORKSPACES = [
   "billing-and-invoices-migration-to-the-new-ledger", "docs-site", "infra", "design-refresh", "support-tools",
 ];
 export const PERSONAS = ["steward", "builder", "reviewer", "devops", "writer", "analyst", "accessibility-specialist"];
+/** The project itself, outside every workspace: a place like one, and never in the list of them. */
+export const ROOT = "Project root";
 export const COLOURS = ["blue", null, "green", "orange", null, "purple", null, "pink"];
 export const REPOS = ["storefront", "ledger-service", "parcel-api", "design-kit"];
 

@@ -76,7 +76,7 @@ const asked = new URLSearchParams(location.search);
 Object.assign(window, { purlisPrototype: { asked: [], unknown: new Set() } });
 Object.assign(document.documentElement.dataset, { gold: "", quieter: "", fewEdges: "", question: "line", second: "true", ground: "lifted", round: "two", press: switches.press });
 Object.assign(globalThis, { purlisTipClose: 16, purlisTipDelay: 800 });
-switches.count = "nine";
+switches.count = "true";
 if (asked.get("motion") === "reduced") switches.motion = "reduced";
 bridgeTips();
 start(SCENES[asked.get("scene") ?? "busy"]?.size);

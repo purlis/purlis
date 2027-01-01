@@ -13,9 +13,9 @@ import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { back as wayBack, besideTab, hibernate, panesOf, lately, moveTab, projectsOf, emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
+import { atRoot, goWs, back as wayBack, besideTab, hibernate, panesOf, lately, moveTab, projectsOf, emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
-import { PROJECTS } from "../world";
+import { PROJECTS, ROOT } from "../world";
 import { VIEWS } from "./views";
 import { leastOf } from "./fold";
 import { useLook, useSlot } from "./ui";
@@ -72,10 +72,11 @@ export function Palette() {
     ["Text larger", "⌘+", () => stepText(1)], ["Text smaller", "⌘-", () => stepText(-1)],
     ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
     ...(isFolder(s) ? [["Versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
-    ...(isFolder(s) ? [] : [["Add a repo…", `To ${wsOf(s)}`, () => askFor({ is: "repo" })] as [string, string, () => void]]),
+    ...(isFolder(s) || atRoot(s) ? [] : [["Add a repo…", `To ${wsOf(s)}`, () => askFor({ is: "repo" })] as [string, string, () => void]]),
     ...(mainSays(s) && !noRemote(s) ? [["Push main…", mainSays(s)!, () => askFor({ is: "modal", row: 73, name: "main" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })], ["New project…", "", () => leaveFor("create")],
-    ["Publish the project…", "", () => way.go(16)], [`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })],
+    ["Publish the project…", "", () => way.go(16)], ...(atRoot(s) ? [] : [[`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })]] as [string, string, () => void][]),
+    ["Close the project…", "", () => way.go(17)], [`Go to the ${ROOT.toLowerCase()}`, PROJECTS[s.project], () => goWs(ROOT)],
     ...LISTED.map((one): [string, string, () => void] => [`Settings: ${one.label}`, one.level === "project" ? "This project" : "You", () => goTo(one.id)]),
     ["Find in the pane", "⌘F", findInPane],
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],

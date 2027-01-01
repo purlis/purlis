@@ -94,10 +94,11 @@ export function Handle({ label, dir, at, onMove, onReset, now }: {
 export const upTo99 = (n: number) => (n > 99 ? "99+" : String(n));
 export const nine = (n: number) => (n > 9 ? "9+" : String(n));
 /** One of a few that fill the line: equal parts, over the full width of what holds them. */
-export function Parts<T extends string>({ label, parts, now, choose, className = "" }: { label: string; parts: readonly (readonly [T, string])[]; now: T; choose: (to: T) => void; className?: string }) {
+/** With `unit` each carries how many it shows; its room stands from the start, so that nothing moves from 9 to 10. */
+export function Parts<T extends string>({ label, parts, now, choose, className = "", unit }: { label: string; unit?: [string, string]; parts: readonly (readonly [T, string, number?])[]; now: T; choose: (to: T) => void; className?: string }) {
   return (
-    <div className={`w-parts ${className}`} role="group" aria-label={label}>
-      {parts.map(([id, says]) => <button key={id} type="button" className="w-seg" aria-pressed={now === id} onClick={() => choose(id)}><span>{says}</span></button>)}
+    <div className={`w-parts ${className}`} role="group" aria-label={label} data-counts={unit ? "" : undefined}>
+      {parts.map(([id, says, n = 0]) => <button key={id} type="button" className="w-seg" aria-pressed={now === id} onClick={() => choose(id)}><span>{says}</span>{unit && <><small aria-hidden="true">{n > 0 && upTo99(n)}</small>{n > 0 && <span className="sr-only">, {n} {unit[n === 1 ? 0 : 1]}</span>}</>}</button>)}
     </div>
   );
 }

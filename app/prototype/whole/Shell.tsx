@@ -1,10 +1,9 @@
 // PROTOTYPE (#10905), throwaway: never merged. The window round the work: title bar, rail, both
 // sides and the status bar, with the keys that move between them.
 import { flushSync } from "react-dom";
-import { leaveFor } from "./first";
 import { useKeeps } from "../one/keeps";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { CircleStop, Hand, House, Play, RotateCcw } from "lucide-react";
+import { CircleStop, Hand, Play, RotateCcw } from "lucide-react";
 import { COLOURS, PROJECTS, WORKSPACES } from "../world";
 import { Button } from "../../src/ui/button/Button";
 import { Tooltip } from "../../src/ui/tooltip/Tooltip";
@@ -23,10 +22,9 @@ import { Details, useNames } from "./quiet";
 import { useGlide } from "../one/glide";
 import { End, Parts } from "./ends";
 import { ProjectIcon } from "./projects";
-import { Workspaces } from "./workspaces";
+import { Root, Workspaces } from "./workspaces";
 import { useStops, useWindowKeys } from "../one/keys";
-import { groupsOf } from "../one/ways";
-import { Handle, Icon, More, nine, upTo99, useAll, useLook, useSlot } from "./ui";
+import { Handle, Icon, upTo99, useAll, useLook, useSlot } from "./ui";
 
 /** Under this height a column shows one view at a time. */
 const LOW_FROM = 700;
@@ -187,6 +185,8 @@ function menuOf(on: EventTarget | null) {
     setTimeout(() => [...document.querySelectorAll<HTMLElement>('button[aria-label^="More for "]')].find((one) => !one.closest(".w-ws-menu") && one.ariaLabel === `More for ${says}`)?.click(), 80);
     return true;
   }
+  const square = (on as Element | null)?.closest?.<HTMLElement>(".w-project-now[aria-current]");
+  if (square) { back.abort(); back = new AbortController(); square.parentElement!.querySelector<HTMLElement>(".w-project-menu button")?.click(); return true; }
   const button = (row ?? icon ?? chip)?.querySelector<HTMLElement>(row ? ".calm-more button" : icon ? ".w-end-menu button" : ".w-ws-menu button");
   // A way back that was never used, for the menu ended in a dialog, would take the keyboard out of the menu that opens now.
   back.abort(); back = new AbortController();
@@ -224,8 +224,7 @@ function TitleBar() {
   const elsewhere = s.asks.length - n;
   return (
     <header className="title-bar w-title" data-tips={two ? "below" : undefined}>
-      <More label={`More for ${PROJECTS[s.project]}`} icon={<House aria-hidden="true" />} groups={groupsOf("project", { name: PROJECTS[s.project] }).map((group, at) => (at > 0 ? group : { ...group, rows: [group.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...group.rows.slice(1)] }))} />
-      <span className="w-project">{PROJECTS[s.project]}</span>
+      <Root />
       <Workspaces />
       <span className="w-space" />
       {slot.saved ?? (s.saved
@@ -241,7 +240,7 @@ function TitleBar() {
       )}
       {slot.hand ?? <Tooltip tip={two && asking ? "Asks, ⌘⇧I" : two ? <HandTip /> : n > 0 ? `${here} here, ${n - here} in other workspaces${s.quiet ? ". Quiet is on" : ""}` : elsewhere > 0 ? `Nothing here. ${elsewhere} in other projects` : "Nothing needs you"}>
         <button ref={button} type="button" className="w-hand" data-lit={n > 0 || undefined} data-quiet={s.quiet || undefined} aria-label={two ? handSays() : n > 0 ? `${n} need you, open Asks` : "Nothing needs you, open Asks"} onClick={showAsks}>
-          <Hand aria-hidden="true" />{n > 0 && <span>{choices.count === "true" ? upTo99(n) : nine(n)}</span>}
+          <Hand aria-hidden="true" />{n > 0 && <span>{upTo99(n)}</span>}
         </button>
       </Tooltip>}
       {slot.gear}

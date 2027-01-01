@@ -152,6 +152,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
       <h2>Something happens</h2>
       <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id || id.startsWith("page:")) return; const all: [string, string][] = [["Is a basket kept after a sign-out?", "The ticket says nothing about it."], ["Does a price of a kept basket stay?", "The shop may have a new one by then."], ["May a guest have two baskets?", "Two tabs would make two."]]; all.forEach(([q, words], at) => add({ ...make("question", id), q, short: q, words: `Question ${at + 1} of 3. ${words}`, choices: ["Yes", "No"] })); })}>A task asks three questions</button>
       <button type="button" onClick={come("question")}>An ask arrives, in the pane in front</button>
+      <button type="button" onClick={after(() => get().chats["0:8001"] && add(make("question", "0:8001")))}>An ask arrives at the project root</button>
       <button type="button" onClick={after(() => add(make("reach", hidden())))}>An ask arrives elsewhere, with 60 seconds</button>
       <button type="button" onClick={come("ci6")}>A push of six CI files</button>
       <button type="button" onClick={come("slow")}>A slow push, 20 seconds</button>

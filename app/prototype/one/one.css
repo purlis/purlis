@@ -1257,3 +1257,16 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 .fw-foot [data-send] { flex: none; }
 .w-scroll:has(> .w-held) { position: relative; }
 .w-held { position: absolute; inset: 0 auto auto 0; inline-size: 1px; visibility: hidden; pointer-events: none; }
+
+/* The project itself, first in the row of places (238). Its dot lies on the house. */
+.w-root-slot { flex: 0 1 auto; min-inline-size: 72px; display: flex; margin-inline-end: var(--d4); }
+.w-window .w-root { max-inline-size: 220px; min-inline-size: 0; flex: 0 1 auto; gap: var(--d8); }
+.w-window .w-root > svg { flex: none; inline-size: var(--i16); block-size: var(--i16); stroke-width: var(--stroke); }
+.w-root > .w-project { flex: 0 1 auto; min-inline-size: 0; margin: 0; }
+.w-window .w-root > .calm-shape { position: absolute; inset: 3px auto auto 20px; margin: 0; }
+.w-project-menu { position: absolute; inset: auto auto 0 8px; inline-size: 1px; block-size: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.w-project-group[data-open] > .w-project-menu { position: static; flex: none; inline-size: auto; block-size: auto; overflow: visible; opacity: 1; pointer-events: auto; margin-block: var(--d4); }
+/* Each view of Asks carries its number (239): quieter than the word, its room is always there. */
+.w-parts[data-counts] > .w-seg { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: var(--d4); }
+.w-parts[data-counts] > .w-seg > span:first-child { flex: none; }
+.w-parts[data-counts] small, .w-scope-menu small { flex: none; min-inline-size: 2ch; font-size: inherit; font-variant-numeric: tabular-nums; text-align: start; color: var(--text-muted); font-weight: var(--w4, 400); }

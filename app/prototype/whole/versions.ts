@@ -26,7 +26,7 @@ export const CHOICES = {
 export type Key = keyof typeof CHOICES;
 export type Choices = { [K in Key]: keyof (typeof CHOICES)[K]["options"] };
 const MIX = {
-  frame: "shared", rail: "joined", head: "line", column: "two", says: "doing", buttons: "head", accent: "workspace", work: "ring", marks: "out", count: "nine",
+  frame: "shared", rail: "joined", head: "line", column: "two", says: "doing", buttons: "head", accent: "workspace", work: "ring", marks: "out", count: "true",
   pick: "c", pitch: "36", icons: "16", tight: "no", card: "ask", low: "ends", signs: "tried", tabs: "head", line: "grey", persona: "square", acts: "two",
 } as const satisfies Choices;
 export type V = "m";

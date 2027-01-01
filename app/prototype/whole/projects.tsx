@@ -11,7 +11,8 @@ import { tinted } from "../calm/themes";
 import { backIn, projectsOf, set, toTerminal, type S } from "./store";
 import { leaveFor } from "./first";
 import { colourNow, keptProjects } from "../one/worlds";
-import { useAll, useLook } from "./ui";
+import { More, useAll, useLook } from "./ui";
+import { groupsOf } from "../one/ways";
 
 const MANY = 12, SHOWN = 6;
 /** The theme draws two of its hues almost grey, to keep them apart from a state's: a whole square of one is given back some colour. */
@@ -95,6 +96,7 @@ export function ProjectIcon() {
   const others = every.filter((one) => !one.here).sort((one, two) => Number(two.n > 0) - Number(one.n > 0));
   const here = others.slice(0, SHOWN - 1), rest = others.length - here.length;
   const tell = (name: string) => ({
+    onContextMenu: () => setSays(null),
     onPointerEnter: (event: React.PointerEvent<HTMLElement>) => { const box = event.currentTarget.getBoundingClientRect(); setSays({ name, x: box.right + 8, y: box.top + box.height / 2 }); }, onPointerLeave: () => setSays(null),
     onFocus: (event: React.FocusEvent<HTMLElement>) => { if (!event.currentTarget.matches(":focus-visible")) return; const box = event.currentTarget.getBoundingClientRect(); setSays({ name, x: box.right + 8, y: box.top + box.height / 2 }); }, onBlur: () => setSays(null),
   });
@@ -116,6 +118,8 @@ export function ProjectIcon() {
           {/* Closed it speaks of another project only: apart from the letter, in that project's colour, and no number (146). */}
           {group ? hand(mine) : total > 0 && <i className="w-elsewhere" style={[...away].sort((a, b) => b.n - a.n)[0].style}><Shape state="needs" alone />{total > 1 && <b>{total > 9 ? "9+" : total}</b>}</i>}
         </button>
+        {/* Its dots stand under it while the projects are open; the second mouse button opens the same menu at any time. */}
+        <More label={`More for ${names[s.project]}`} className="w-project-menu" tab={group} groups={groupsOf("project", { name: names[s.project] }).map((each, nth) => (nth > 0 ? each : { ...each, rows: [each.rows[0], { id: "open", says: "Open a folder…", act: () => leaveFor("pick") }, ...each.rows.slice(1)] }))} />
         {group && here.map((one) => (
           <button key={one.key} type="button" className="w-project-now" aria-label={waits(one.name, one.n)} {...tell(waits(one.name, one.n))} onClick={one.go}>
             <span className="w-own" aria-hidden="true" data-hand={one.n > 0 || undefined} data-initials={initials(one.name)} style={one.style} />

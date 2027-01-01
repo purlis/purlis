@@ -6,7 +6,7 @@ import { askFor } from "./dialogs";
 import { Shape, type State } from "../calm/Shape";
 import { mainSays } from "../one/onlyhere";
 import { Component, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users, CloudOff } from "lucide-react";
+import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, House, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users, CloudOff } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
 import { newFile, useFiles } from "../one/homes";
@@ -21,8 +21,8 @@ import { modalOf } from "../one/shapes";
 import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
 import { markOf, pieceBranches, rowSays } from "./finished";
-import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isFork, isMade, listOf } from "./store";
+import { BRANCHES, DAYS, FILES, ROOT_FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
+import { atRoot, get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isFork, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
 import { Away } from "../one/leaders";
@@ -487,12 +487,12 @@ function Explorer({ groups }: Props) {
     // In a folder without a repo: its own files, and what its chats wrote there.
     const mine = s.first?.code === "folder" || s.first?.files ? s.first.files ?? [] : undefined;
     const wrote = mine ? [...new Set(Object.values(s.chats).flatMap((one) => (one.here && one.edited ? [one.edited] : [])))].filter((name) => !mine.some((one) => one.name === name)) : [];
-    const all = made(mine ? [...mine, ...wrote.map((name) => ({ name }))] : FILES, "");
+    const all = made(mine ? [...mine, ...wrote.map((name) => ({ name }))] : atRoot(s) ? ROOT_FILES : FILES, "");
     const basket = all.find((one) => one.id === "src")?.under?.find((one) => one.id === "src/basket");
     basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
     return all;
-  }, [s.branch, own, s.first, s.chats, s.hidden]));
-  const held = useHeldRows(`files ${s.project} ${s.branch}`, nodes, open);
+  }, [s.branch, own, s.first, s.chats, s.hidden, atRoot(s)]));
+  const held = useHeldRows(`files ${s.project} ${atRoot(s)} ${s.branch}`, nodes, open);
   const at = shown ?? chosen, tree = useMemo(() => (
         <CalmTree
           files label="Files" theme={theme} nodes={held.rows as Node[]} open={open} onFold={setOpen} chosen={at}
@@ -521,12 +521,13 @@ function Explorer({ groups }: Props) {
     </>
   );
 }
+const SAVE_ALL = "Save all…", ROOT_ACTS = ["Open in your editor", SAVE_ALL];
 function Repos({ groups, low }: Props) {
   const { theme, choices } = useLook();
   const s = useAll(), { branch, discarded, first, hidden, chats } = s;
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || isFork(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
+  const nodes = useSame<Node[]>(atRoot(s) && !first ? [{ id: PROJECTS[s.project], name: PROJECTS[s.project], icon: <House aria-hidden="true" />, fact: s.saved ? "main" : "2 to save" }] : first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || isFork(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />, fact: repo === "storefront" && !noRemote(s) ? mainSays(s) : undefined,
     under: [...(repo === "storefront" && !isMade(s) ? pieceBranches(s).filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.fact })) : []), ...[...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined }))],
   })));
@@ -534,9 +535,10 @@ function Repos({ groups, low }: Props) {
   const pinned = low, tree = useMemo(() => (
         <CalmTree
           files label="Repos" theme={theme} nodes={held.rows as Node[]} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
-          acts={menuFor("repo", "")} actsFor={(id) => menuFor(id.includes("/") ? "branch" : "repo", id)}
-          onAct={(says, id) => { menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
+          acts={menuFor("repo", "")} actsFor={(id) => (id === PROJECTS[s.project] && atRoot(s) ? ROOT_ACTS : menuFor(id.includes("/") ? "branch" : "repo", id))}
+          onAct={(says, id) => { if (says === SAVE_ALL) return askFor({ is: "modal", row: 76 }); menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
+            if (!id.includes("/") && atRoot(get())) return ends.on ? showEnd("left", "explorer") : set((s) => ({ left: { ...s.left, top: "explorer" } }));
             if (!id.includes("/")) return setOpen(turned(open, id));
             return set((s) => ({ branch: id.split("/")[1], left: pinned ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
           }}
@@ -544,7 +546,7 @@ function Repos({ groups, low }: Props) {
   ), [held.rows, open, chosen, theme, choices.pick, pinned]);
   return (
     <>
-      <Head name="Repos" groups={[{ rows: [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }, { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]}>{held.says}</Head>
+      <Head name="Repos" groups={[{ rows: [...(atRoot(s) ? [] : [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }]), { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]}>{held.says}</Head>
       {s.bad?.how === "offline" && <p className="w-offline" role="status"><CloudOff aria-hidden="true" /><span>No network. This is how it was last read. purlis tries again by itself.</span></p>}
       <div className="w-scroll" ref={held.box}>
         {tree}
