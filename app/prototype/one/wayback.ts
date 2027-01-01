@@ -1,6 +1,6 @@
 // PROTOTYPE (#10909), throwaway. One way back for the keyboard (attack 46): an act, a menu and a dialog give it back where it came from. The row; if it is
 // gone, the next row; if the list is gone, the tab in front. Never to an agent's prompt, unless it came from there. And a menu has the keys from its press on.
-const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]:not(.w-view *), .w-palette, .hm-typed, .one-bar, .wi, .w-result, .n-settings';
+const OVER = '[role="menu"], [role="dialog"], [role="alertdialog"], [role="listbox"]:not(.w-view *), .w-palette, .hm-typed, .one-bar, .wi, .w-result, .sf-settings';
 const LIST = ':is([role="treegrid"], [role="grid"], [role="tree"], [role="listbox"])';
 type Stood = { el: HTMLElement; view?: string; rows: string[] };
 let stood: Stood | null = null;

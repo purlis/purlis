@@ -324,16 +324,23 @@ export function closeTab(id: string) {
 /** The keyboard to the first of these places that is there. What just closed (a menu, ⌘K) hands
  *  the keyboard back a moment later, so it is asked for again until the person presses anything. */
 let seeking = 0;
+/** When an act last said where the keyboard goes: the rule "never to nothing" does not decide over it. */
+let soughtAt = -Infinity;
 export function keyTo(...places: (string | (() => HTMLElement | null))[]) {
   const mine = ++seeking;
+  let found = false;
+  soughtAt = performance.now();
   const go = () => {
     if (mine !== seeking) return;
     const to = places.map((css) => (typeof css === "string" ? document.querySelector<HTMLElement>(css) : css())).find(Boolean);
     // What opened since (⌘K, a dialog, a name being typed) keeps the keyboard.
     if ((to?.closest(".w-pane, .w-start") || places[0] === home) && (state.palette || state.dialog || state.way || document.activeElement?.closest(".hm-typed"))) return;
+    if (to) found = true;
     if (to && document.activeElement !== to) to.focus();
   };
   for (const at of [0, 50, 150, 300]) setTimeout(() => requestAnimationFrame(go), at);
+  // On a busy Mac the place itself comes later: a new chat's terminal. It is waited for, as long as the keyboard stands nowhere.
+  for (const at of [500, 800, 1200, 1700]) setTimeout(() => { if (!found && (document.activeElement ?? document.body) === document.body) requestAnimationFrame(go); }, at);
   setTimeout(() => {
     const end = () => { if (mine === seeking) seeking += 1; };
     addEventListener("keydown", end, { once: true, capture: true });
@@ -345,6 +352,9 @@ const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex]
 export const toTerminal = () => keyTo(...FRONT);
 /** The one way back after an act, a menu or a dialog: where the keyboard came from (one/wayback.ts). Never by itself to a prompt. */
 export const back = () => keyTo(home);
+/** The same, where no one asked for it: something closed, or took its own place away. An act that said where the keyboard goes, shortly before or since, is
+ *  never overruled: its place may still be on its way. */
+export const actSaid = (since: number) => soughtAt > since - 400;
 const toAsk = () => keyTo('[data-view="asks"] .w-ask :is(.w-answers button, .w-reply input)', '[data-view="asks"] .w-rest', ...FRONT);
 /** While everything is stopped no chat starts, as in the app (ADR 0071). */
 export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || (s.stoppedHere === s.project && (s.stoppedWs === null || s.stoppedWs === wsOf(s))));

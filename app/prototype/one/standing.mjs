@@ -21,10 +21,10 @@ for (const [name, state, title, at] of STATES) {
     await wait(1700); await box.first().getByRole("button", { name: at ? "Save and push" : "Save", exact: true }).click(); await wait(1500);
     const foot = await page.locator(".w-status").first().innerText(); ok(at ? foot.includes(`pushed to ${at}`) : /on this Mac/.test(foot), `${name}: what came of it stands at the foot, whole`, foot);
     await page.evaluate(() => window.whole.ask({ is: "modal", row: 16 })); await wait(700);
-    const asks = await box.count(), line = await page.evaluate(() => window.whole.get().result?.says ?? "");
-    ok(at ? asks === 0 && line.includes(at) : asks === 1 && /Later saves go there too/.test(await box.first().innerText()), `${name}: Publish ${at ? "is not offered, it says where it is" : "says that later saves go there too"}`, { asks, line });
+    const asks = await box.count(), line = asks ? await box.first().innerText() : "";
+    ok(at ? line.includes(title) && line.includes(at) && !/Publish/.test(line) && await box.first().getByRole("button").count() === 1 : /Later saves go there too/.test(line), `${name}: Publish ${at ? "is not offered, it says where it is" : "says that later saves go there too"}`, { asks, line });
     await page.evaluate(() => window.whole.set({ dialog: null })); await page.evaluate(() => window.settings.put({ open: true, page: "project.general", level: "project" })); await wait(900);
-    const set = await page.locator(".n-settings").first().innerText(); if (pics) await page.screenshot({ path: `${pics}/settings-${name}.png` });
+    const set = await page.locator(".sf-settings").first().innerText(); if (pics) await page.screenshot({ path: `${pics}/settings-${name}.png` });
     ok(at ? set.includes(at) && !/only on this Mac/i.test(set) : /only on this Mac/i.test(set), `${name}: Settings says the same`, set.slice(-400));
   } catch (error) { ok(false, `${name} runs`, String(error).slice(0, 260)); }
   ok(errors.length === 0, `${name}: errors ${errors.length}`, errors[0]); await browser.close();

@@ -37,6 +37,18 @@ if (!part || part === "dialogs") {
   const { browser, page } = await fresh(); await focusRow(page, "chats", await page.evaluate(() => [...document.querySelectorAll('[data-view="chats"] [data-row]')][3].dataset.row)); const id = (await where(page)).row;
   await page.keyboard.press("Meta+k"); await page.waitForTimeout(500); await page.keyboard.press("Escape"); await page.waitForTimeout(700); ok((await where(page)).row === id, "Command K and Escape: back on its row", await where(page)); await browser.close();
 }
+if (!part || part === "opens") for (const slow of [1, 6, 12]) {
+  // A project that opens on a busy Mac: the keyboard is in its first chat, and the words land there.
+  const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}&way=welcome`, width: 1440, height: 900, scale: 1 }); page.setDefaultTimeout(20000); const net = await page.context().newCDPSession(page);
+  for (const says of [/^Open a folder/, /^lantern/]) { await page.locator(".wi").getByRole("button", { name: says }).first().click(); await page.waitForTimeout(300); }
+  await page.evaluate(() => { const box = document.querySelector(".wi-main"); box.scrollTop = box.scrollHeight; }); await page.waitForTimeout(1900); await net.send("Emulation.setCPUThrottlingRate", { rate: slow });
+  await page.locator(".wi").getByRole("button", { name: "Open project" }).click(); await page.waitForTimeout(2500); const on = await where(page); ok(on.prompt, `slowed ${slow} times: after Open project the keyboard is in the first chat`, on);
+  await page.keyboard.type("Add a dark mode"); await page.keyboard.press("Enter"); const came = await page.waitForFunction(() => window.notices.get().asks.length > 0, null, { timeout: 15000 }).then(() => true, () => false); ok(came && errors.length === 0, `slowed ${slow} times: the words were sent, its ask came`, errors[0]); await browser.close();
+}
+if (!part || part === "settings") {
+  const { browser, page } = await fresh(); await focusRow(page, "chats", await page.evaluate(() => [...document.querySelectorAll('[data-view="chats"] [data-row]')][3].dataset.row)); const id = (await where(page)).row;
+  await page.keyboard.press("Meta+,"); await page.locator(".sf-settings").waitFor(); await page.waitForTimeout(900); await page.keyboard.press("Meta+,"); await page.waitForTimeout(900); const on = await where(page); ok(on.row === id, "Settings opened and closed by key: back on its row", on); await browser.close();
+}
 if (!part || part === "panes") {
   const { browser, page, errors } = await fresh(), pane = () => page.evaluate(() => document.activeElement?.closest("[data-pane]")?.dataset.pane ?? ""), front = () => page.evaluate(() => document.querySelector(".w-pane[data-front]")?.dataset.pane);
   await page.locator(".w-pane[data-front] textarea").first().focus(); const seen = [await pane()]; for (const key of ["ArrowRight", "ArrowDown"]) { await page.keyboard.press(`Meta+Alt+${key}`); await page.waitForTimeout(500); seen.push(await pane()); ok(await front() === seen.at(-1), `after ${key} the pane with the keyboard is the one in front`, seen); }

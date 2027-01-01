@@ -6,7 +6,7 @@ import { hasBoth } from "../whole/finished";
 import { doneByKey } from "../whole/Brought";
 import { save } from "../whole/things";
 import { useEffect } from "react";
-import { back, emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
+import { actSaid, back, emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
 import { askFor } from "../whole/dialogs";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
@@ -219,15 +219,18 @@ const settles = (event: Event) => {
   // Pressed in an ask, in the list: the keyboard goes on to the next ask, or stays in the list. On a busy Mac it stands nowhere for a while.
   const list = PLANTED ? null : on.closest('[data-view="asks"]'), ids = list ? $$("[data-ask]", list).map((one) => one.dataset.ask!) : [], at = ids.indexOf(on.closest<HTMLElement>("[data-ask]")?.dataset.ask ?? "");
   const then = [...ids.slice(at + 1), ...ids.slice(0, at + 1).reverse()];
-  setTimeout(() => {
+  const look = (again: boolean) => {
     const s = get();
     if (s.dialog || s.way || s.palette || s.leaving || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
     const view = list && $('[data-view="asks"]');
     if (view) return keyTo(() => then.map((id) => $(`[data-ask="${CSS.escape(id)}"]`, view)).find(Boolean) ?? $(".n-asks", view) ?? $("button", view));
+    // The act has said where: its place may still be on its way, so this waits, and decides only if nothing came.
+    if (!again && actSaid(event.timeStamp)) { setTimeout(() => look(true), 1700); return; }
     byPurlis();
     back();
-  }, 360);
+  };
+  setTimeout(() => look(false), 360);
 };
 addEventListener("click", settles, true);
 addEventListener("keydown", settles, true);

@@ -3,7 +3,7 @@
 import { SCENES } from "../scenes";
 import { PERSONAS } from "../world";
 import type { Size } from "../world";
-import { back, begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
+import { actSaid, back, begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
 import { follow } from "./leaders";
 import { signs } from "../whole/views";
 import { CARDS, type Made } from "../notices/cards";
@@ -134,7 +134,8 @@ export function joined() {
     if (open === get().covered) return;
         set({ covered: open });
     // Closed, the keyboard is back where it was, unless what closed it has taken it.
-    if (!open) setTimeout(() => { if (document.activeElement === document.body) back(); }, 60);
+    const since = performance.now();
+    if (!open) setTimeout(() => { if (document.activeElement === document.body && !actSaid(since)) back(); }, 60);
   });
   // A view of the rail, the hand or its key: the page goes, and the view is there.
   onWindow(() => { if (now().open && !get().covered) put({ open: false }); });
