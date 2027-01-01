@@ -1494,13 +1494,7 @@ fn drain_looked_once(
             }
             // **Nor does a home go unchecked** (ruled 2026-11-07): with no container, nothing
             // lists what it holds, so it stays until the person lets it go.
-            // DO NOT MERGE: (g), a home with everything carried is removed by itself.
-            let broken = std::thread::current().name().is_some_and(|name| {
-                name.ends_with(
-                    "a_pruned_draining_runner_whose_conversations_are_all_carried_stays_unchecked",
-                )
-            });
-            if gone.home_kept && !broken {
+            if gone.home_kept {
                 said.push(format!(
                     "draining runner {} was removed outside purlis and its home is not checked, \
                      so it stays until it is let go in Devices",
