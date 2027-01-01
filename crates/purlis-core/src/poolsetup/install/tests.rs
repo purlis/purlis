@@ -500,10 +500,23 @@ fn applying_over(
     deployment: &str,
     failing: &str,
 ) -> (Vec<String>, String, Result<(), Refused>) {
+    applying_over_one_that_changes(part, deployment, failing, 0)
+}
+
+/// [`applying_over`], where the Deployment changed since it was read at the first `conflicts`
+/// patches of it, which the cluster then refuses.
+#[cfg(unix)]
+fn applying_over_one_that_changes(
+    part: PartId,
+    deployment: &str,
+    failing: &str,
+    conflicts: u32,
+) -> (Vec<String>, String, Result<(), Refused>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
     std::fs::write(at("there"), deployment).unwrap();
+    std::fs::write(at("conflicts"), conflicts.to_string()).unwrap();
     std::fs::write(
         at("kubectl"),
         format!(
@@ -511,6 +524,13 @@ fn applying_over(
 printf '%s\n' "$*" >> '{ran}'
 case "$*" in
   *"{failing}"*) echo refused >&2; exit 1 ;;
+  *" patch deployment/"*)
+    left=$(cat '{conflicts}')
+    if [ "$left" -gt 0 ]; then
+      echo $((left - 1)) > '{conflicts}'
+      echo 'Error from server (Conflict): the object has been modified' >&2
+      exit 1
+    fi ;;
   *" get deployment/"*) cat '{there}' ;;
   *" get pods "*) printf '%s' '{{"items":[{{"metadata":{{"name":"o"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true}}]}}}}]}}' ;;
   *"-f -"*) cat >> '{handed}' ;;
@@ -518,6 +538,7 @@ esac
 "#,
             ran = at("ran").display(),
             there = at("there").display(),
+            conflicts = at("conflicts").display(),
             handed = at("handed").display(),
         ),
     )
@@ -602,6 +623,33 @@ fn an_operator_whose_image_was_set_by_hand_is_installed_again() {
         ran.iter().all(|line| !line.contains("force")),
         "nobody's field is forced: {ran:?}"
     );
+}
+
+/// **A Deployment the cluster writes to meanwhile is read again and its hold given up then**: its
+/// status changes as its pods do. One that never stops changing is said, and not tried for ever.
+#[cfg(unix)]
+#[test]
+fn an_operator_that_changes_as_it_is_taken_back_is_read_and_taken_back_again() {
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let patches = |ran: &[String]| ran.iter().filter(|line| line.contains(" patch ")).count();
+    let (ran, _, answer) = applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 2);
+    answer.unwrap();
+    assert_eq!(patches(&ran), 3, "{ran:?}");
+    let first = ran
+        .iter()
+        .position(|line| line.contains(" patch "))
+        .unwrap();
+    assert!(
+        ran[first + 1].contains(" get deployment/"),
+        "read again before it is tried again: {ran:?}"
+    );
+
+    let (ran, _, answer) = applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 99);
+    let why = answer.unwrap_err().to_string();
+    assert!(why.contains("(Conflict)"), "{why}");
+    assert_eq!(patches(&ran), 5, "{ran:?}");
+    assert!(!ran.last().unwrap().contains("apply"), "{ran:?}");
 }
 
 /// **An update that failed on the way is offered again, and taken**: the hold on the image is
