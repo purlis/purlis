@@ -206,6 +206,9 @@ pub struct PoolSetupContexts {
     /// Whether its Pool names a key now that the pin never vouched for (#4495). The key itself
     /// isn't sent: it is shown only once the key pasted from the admin matched it.
     pub key_changed: bool,
+    /// The program the chosen context signs in with, where the person hasn't said yes to it:
+    /// nothing is asked of the cluster until they do.
+    pub signs_in: Option<crate::clusterpools::SignInProgram>,
 }
 
 /// What the tab draws.
@@ -335,6 +338,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
             joining: setup.contexts.joining,
             pinned: setup.contexts.pinned.clone(),
             key_changed: setup.contexts.named_now.is_some(),
+            signs_in: setup.contexts.asks.as_ref().map(Into::into),
         },
         at: setup.at.as_ref().map(word),
         steps: setup

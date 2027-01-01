@@ -930,7 +930,7 @@ case "$*" in
   *) echo 'error: context "team" does not exist' >&2; exit 1 ;;
 esac
 case "$*" in
-  *"config view --minify --output json") printf '%s' '{{"contexts":[{{"name":"team","context":{{"user":"ada"}}}}],"users":[{{"name":"ada","user":{{"exec":{{"command":"{plugin}"}}}}}}],"current-context":"team"}}' ;;
+  *"config view --minify"*) printf '%s' '{{"contexts":[{{"name":"team","context":{{"user":"ada"}}}}],"users":[{{"name":"ada","user":{{"exec":{{"command":"{plugin}"}}}}}}],"current-context":"team"}}' ;;
   *"config view --output json") printf '%s' '{{"contexts":[{{"name":"team"}}],"current-context":"team"}}' ;;
   *"api-resources --api-group runners.purlis.dev --output name") printf 'claims.runners.purlis.dev\npools.runners.purlis.dev\n' ;;
   *"auth can-i"*) echo no; exit 1 ;;
@@ -941,6 +941,30 @@ esac
         plugin = plugin.display(),
     );
     crate::clusterpool::Kubectl::at(stand_in::program(folder, "kubectl", &script))
+}
+
+/// The person's yes to the program `at` signs in with, to the question they are shown about it.
+#[cfg(unix)]
+fn say_yes(config: &Path, kubectl: &crate::clusterpool::Kubectl, at: &Named) {
+    let asks = signs_in_asked(config, kubectl, at).expect("the question");
+    signs_in_confirmed(config, kubectl, at, Yes::Shown(&asks.id)).unwrap();
+}
+
+/// What `folder`'s kubectl was asked since this was last read.
+#[cfg(unix)]
+fn just_ran(folder: &Path) -> String {
+    let ran = std::fs::read_to_string(folder.join("ran")).unwrap_or_default();
+    std::fs::write(folder.join("ran"), "").unwrap();
+    ran
+}
+
+#[cfg(unix)]
+fn only_read_the_kubeconfig(folder: &Path) {
+    let ran = just_ran(folder);
+    assert!(!ran.is_empty());
+    for run in ran.lines() {
+        assert!(run.contains("config view"), "{run}");
+    }
 }
 
 /// Its setup was on a kubeconfig that isn't the default one, with a plugin in a folder the person
@@ -968,6 +992,8 @@ fn a_made_cluster_pools_setup_reads_its_cluster_through_the_pools_own_kubeconfig
         }
         let plugin = stand_in::program(folder.path(), "a-plugin", "#!/bin/sh\n");
         let kubectl = a_kubectl_for(own, &plugin, folder.path());
+        let pool = Named::kept(config.path(), Some("team")).unwrap();
+        say_yes(config.path(), &kubectl, &pool);
         let here = Here {
             kubectl: Ok(&kubectl),
             ..here(config.path())
@@ -1036,6 +1062,119 @@ fn a_made_cluster_pools_install_goes_through_the_pools_own_kubeconfig() {
             "no draft is started or changed"
         );
     }
+}
+
+/* ---------- the yes to the program a context signs in with ---------- */
+
+const NOT_ASKED_YET: &str = "signs in with a program";
+
+/// The yes is to the kubeconfig and its context, so it holds for every draft on them. One draft's
+/// step asks also while another's is under way.
+#[cfg(unix)]
+#[test]
+fn no_draft_reaches_its_cluster_before_the_yes_and_two_on_one_context_ask_once() {
+    let (config, folder) = (config(), tempfile::tempdir().unwrap());
+    let file = folder.path().join("team.yaml");
+    std::fs::write(&file, "apiVersion: v1\n").unwrap();
+    let plugin = stand_in::program(folder.path(), "a-plugin", "#!/bin/sh\n");
+    let kubectl = a_kubectl_for(&file.display().to_string(), &plugin, folder.path());
+    let [first, second] = [(); 2].map(|()| {
+        drafts::start(config.path(), |draft| {
+            draft.place = Some(Kind::Cluster);
+            draft.cluster.context = Some("team".into());
+            draft.cluster.kubeconfig = Some(file.clone());
+            Ok(())
+        })
+        .unwrap()
+    });
+    let on = |draft: &Draft| On::named(config.path(), Some(draft.id().as_str())).unwrap();
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+
+    for draft in [&first, &second] {
+        for part in install::PartId::ALL {
+            let why = install_part(on(draft), &kubectl, part).unwrap_err();
+            assert!(why.to_string().contains(NOT_ASKED_YET), "{part:?}: {why}");
+        }
+        let why = create_cluster_pool(on(draft), &kubectl, "lab", &image).unwrap_err();
+        assert!(why.to_string().contains(NOT_ASKED_YET), "{why}");
+    }
+    let meanwhile = drafts::under_way(
+        config.path(),
+        &first,
+        drafts::WorkKind::Install,
+        Some("definitions"),
+        |_| install_part(on(&second), &kubectl, install::PartId::Definitions),
+    );
+    let why = meanwhile.unwrap().unwrap_err();
+    assert!(why.to_string().contains(NOT_ASKED_YET), "{why}");
+    only_read_the_kubeconfig(folder.path());
+    for draft in [&first, &second] {
+        // No key, no refused add and no work is left on it.
+        assert_eq!(&drafts::read(config.path(), draft.id()).unwrap(), draft);
+    }
+
+    let at = Named::of(config.path(), Some(file.clone()), "team").unwrap();
+    say_yes(config.path(), &kubectl, &at);
+
+    just_ran(folder.path());
+    for draft in [&first, &second] {
+        // This cluster forbids it, which it was asked to say.
+        let why = install_part(on(draft), &kubectl, install::PartId::Definitions).unwrap_err();
+        assert!(!why.to_string().contains(NOT_ASKED_YET), "{why}");
+        let ran = just_ran(folder.path());
+        assert!(ran.lines().any(|run| !run.contains("config view")), "{ran}");
+    }
+}
+
+/// A made pool has a kubeconfig of its own, so a yes given to a draft's isn't one to the pool's. Its
+/// question is about the program its own steps run, whatever folder a draft names.
+#[cfg(unix)]
+#[test]
+fn a_made_cluster_pools_steps_wait_for_the_yes_to_its_own_kubeconfig() {
+    let own = "/home/ada/.kube/config";
+    let (config, folder) = (config(), tempfile::tempdir().unwrap());
+    crate::runners::tests::a_cluster_pool_in(config.path());
+    choose_pool(config.path(), "team").unwrap();
+    let plugin = stand_in::program(folder.path(), "a-plugin", "#!/bin/sh\n");
+    let kubectl = a_kubectl_for(own, &plugin, folder.path());
+
+    // Another pool's draft, on a context of the same name in another file, has its yes.
+    let drafted = tempfile::tempdir().unwrap();
+    let other = drafted.path().join("other.yaml");
+    std::fs::write(&other, "apiVersion: v1\n").unwrap();
+    choose_cluster_in(config.path(), Some(&other), "team").unwrap();
+    choose_plugin_folder(config.path(), drafted.path()).unwrap();
+    let others = a_kubectl_for(&other.display().to_string(), &plugin, drafted.path());
+    let draft = Named::kept(config.path(), None).unwrap();
+    say_yes(config.path(), &others, &draft);
+
+    let here = Here {
+        kubectl: Ok(&kubectl),
+        ..here(config.path())
+    };
+    let setup = read(&here, Some("team")).unwrap();
+    assert_eq!(setup.at, Some(StepId::Where));
+    let asks = setup.contexts.asks.expect("the question");
+    assert_eq!(asks.kubeconfig, own);
+    for part in install::PartId::ALL {
+        let why = install_part(config.path(), &kubectl, part).unwrap_err();
+        assert!(why.to_string().contains(NOT_ASKED_YET), "{part:?}: {why}");
+    }
+    only_read_the_kubeconfig(folder.path());
+
+    let pool = Named::kept(config.path(), Some("team")).unwrap();
+    assert_eq!(pool.plugin_dir, None, "the draft's folder is the draft's");
+    signs_in_confirmed(config.path(), &kubectl, &pool, Yes::Shown(&asks.id)).unwrap();
+
+    just_ran(folder.path());
+    let setup = read(&here, Some("team")).unwrap();
+    assert_eq!(setup.contexts.asks, None);
+    assert_eq!(setup.step(StepId::Where).unwrap().state, StepState::Done);
+    just_ran(folder.path());
+    let why = install_part(config.path(), &kubectl, install::PartId::Definitions).unwrap_err();
+    assert!(!why.to_string().contains(NOT_ASKED_YET), "{why}");
+    let ran = just_ran(folder.path());
+    assert!(ran.lines().any(|run| !run.contains("config view")), "{ran}");
 }
 
 /* ---------- the signing key's public half ---------- */
