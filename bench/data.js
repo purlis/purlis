@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798798198610,
+  "lastUpdate": 1798802533524,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95928,6 +95928,48 @@ window.BENCHMARK_DATA = {
             "value": 101.00515899999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.214, 100.570, 101.005, 101.836, 102.976 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "09db56d4b87969a8a082b94d60f30ce9275824af",
+          "message": "A dispatch asked for with no window is decided in the project's home (#2226, part 4) (#11138)\n\n* A dispatch asked for with no window is decided in the project's home (#2226, part 4)\n\nThe rules a dispatch is decided by move from the window's code to purlis_core::dispatchroad,\nwhich the window and the home each give their own records to. The home refuses where it was not\ntold enough, or where the person would be asked. The start itself is the next part.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A home counts every chat it cannot tell of, and marks a persona that is gone (#2226, part 4)\n\nA dispatch decided in the home of a project is refused too where a window\nleft a chat out as it told all it had, or where one runs that no window\ntold of. A persona the grants name that is gone is marked there as its\nwindow marks it. The persona the grants of a chat are judged by is read\nonce. A start whose chat no decider can know of is ended.\n\nWhat the grants that stand answer a chat nobody is at has a module of its\nown, so dispatchunattended.rs is as it is on main.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a left-out chat tells its change from the window that left it out (#2226, part 4)\n\nIt told it from a window that had gone, which the home refuses.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The count's test names a home chat's process and home (#2226, part 4)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A reopened task's test keeps its folder, which its close would else race it for (#2226, part 4)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T08:54:20Z",
+          "tree_id": "04fc50295c95cd19486b40116404a4c5010b50dd",
+          "url": "https://github.com/purlis/purlis/commit/09db56d4b87969a8a082b94d60f30ce9275824af"
+        },
+        "date": 1798802510151,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4119465,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.405, 0.410, 0.412, 0.412, 0.458 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.661196,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.566, 16.659, 16.661, 16.684, 16.892 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.51057449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.952, 101.468, 101.511, 101.855, 102.373 ms"
           }
         ]
       }
