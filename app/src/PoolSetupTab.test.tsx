@@ -392,6 +392,58 @@ describe("PoolSetup", () => {
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
+  const KEY = {
+    algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:abc",
+    file_there: "/etc/ssh/key.pub",
+  };
+  const ELSEWHERE = {
+    identity: null,
+    host: "lab",
+    key: null,
+    known: null,
+    trusted: null,
+    now: null,
+    engine: "engine-there",
+    tls: null,
+    ca: null,
+    trusted_ca: null,
+    ca_now: null,
+    context: null,
+  };
+  it.each([
+    ["SSH", { ...ELSEWHERE, route: "ssh://me@lab", over: "ssh", trusted: KEY }, KEY.fingerprint],
+    [
+      "Docker's API over TLS",
+      { ...ELSEWHERE, route: "tcp://lab:2376", over: "tls", trusted_ca: "7A:3F:91" },
+      "7A:3F:91",
+    ],
+  ])(
+    "makes the pool on the machine trusted over %s, never on this one",
+    async (_, machine, trust) => {
+      const calls = core(
+        () =>
+          setup("pool", [
+            step("where", "Where chats run", "done"),
+            step("connect", "Connect", "done", { machine }),
+            step("pool", "Pool", "current"),
+          ]),
+        { pool_setup_create: () => new Promise(() => {}) },
+      );
+      render(<PoolSetup plane="p" />);
+      await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+      const create = screen.getByRole("button", { name: "Create the pool" });
+      await waitFor(() => expect(create).toHaveProperty("disabled", false));
+      await userEvent.click(create);
+      await waitFor(() =>
+        expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true),
+      );
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        adding: { name: "dev-box", on: machine.route, trust },
+      });
+    },
+  );
+
   it("still says the pool is being made when Settings is left and opened again, then goes on", async () => {
     let now = CHOSEN;
     let finish: (made: { breaks: string[] }) => void = () => undefined;

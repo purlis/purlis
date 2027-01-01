@@ -30,8 +30,8 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * Where takes Another machine with Docker; Connect takes Docker's API over TLS, the machine's
  * address and its CA, certificate and key under Options, reads the CA with Connect to and trusts
  * it. A CA that signed nothing of the machine's is given first, which Connect refuses by name, and
- * the machine is named again on the same page. The pool's runner is made there and a real chat starts on it. Nothing is typed into a
- * terminal.
+ * the machine is named again on the same page. The pool's runner is made there, looked for on that
+ * machine itself, and a real chat starts on it. Nothing is typed into a terminal.
  *
  * **In Pool setup's own run** (`wdio.pool.conf.ts`), on Linux's scenario job, which serves the
  * fixture. Without it the spec says so and fails: that job always serves one.
