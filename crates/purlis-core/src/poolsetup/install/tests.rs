@@ -500,23 +500,25 @@ fn applying_over(
     deployment: &str,
     failing: &str,
 ) -> (Vec<String>, String, Result<(), Refused>) {
-    applying_over_one_that_changes(part, deployment, failing, 0)
+    applying_over_one_that_changes(part, deployment, failing, 0, deployment)
 }
 
 /// [`applying_over`], where the Deployment changed since it was read at the first `conflicts`
-/// patches of it, which the cluster then refuses.
+/// patches of it, which the cluster then refuses: it is `changed` from the first on.
 #[cfg(unix)]
 fn applying_over_one_that_changes(
     part: PartId,
     deployment: &str,
     failing: &str,
     conflicts: u32,
+    changed: &str,
 ) -> (Vec<String>, String, Result<(), Refused>) {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
     std::fs::write(at("there"), deployment).unwrap();
     std::fs::write(at("conflicts"), conflicts.to_string()).unwrap();
+    std::fs::write(at("changed"), changed).unwrap();
     std::fs::write(
         at("kubectl"),
         format!(
@@ -528,6 +530,7 @@ case "$*" in
     left=$(cat '{conflicts}')
     if [ "$left" -gt 0 ]; then
       echo $((left - 1)) > '{conflicts}'
+      cp '{changed}' '{there}'
       echo 'Error from server (Conflict): the object has been modified' >&2
       exit 1
     fi ;;
@@ -539,6 +542,7 @@ esac
             ran = at("ran").display(),
             there = at("there").display(),
             conflicts = at("conflicts").display(),
+            changed = at("changed").display(),
             handed = at("handed").display(),
         ),
     )
@@ -633,7 +637,8 @@ fn an_operator_that_changes_as_it_is_taken_back_is_read_and_taken_back_again() {
     let set = [(SET_IMAGE_MANAGER, "Update")];
     let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
     let patches = |ran: &[String]| ran.iter().filter(|line| line.contains(" patch ")).count();
-    let (ran, _, answer) = applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 2);
+    let (ran, _, answer) =
+        applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 2, &there);
     answer.unwrap();
     assert_eq!(patches(&ran), 3, "{ran:?}");
     let first = ran
@@ -645,11 +650,41 @@ fn an_operator_that_changes_as_it_is_taken_back_is_read_and_taken_back_again() {
         "read again before it is tried again: {ran:?}"
     );
 
-    let (ran, _, answer) = applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 99);
+    let (ran, _, answer) =
+        applying_over_one_that_changes(PartId::Operator, &there, NOTHING, 99, &there);
     let why = answer.unwrap_err().to_string();
     assert!(why.contains("(Conflict)"), "{why}");
     assert_eq!(patches(&ran), 5, "{ran:?}");
     assert!(!ran.last().unwrap().contains("apply"), "{ran:?}");
+}
+
+/// **Read again is judged again**: where the Deployment became one this purlis leaves alone between
+/// two tries, nothing more is taken back and the operator isn't applied over it.
+#[cfg(unix)]
+#[test]
+fn an_operator_that_became_somebody_elses_as_it_is_taken_back_is_left_alone() {
+    let set = [(SET_IMAGE_MANAGER, "Update")];
+    let there = operator::tests::a_deployment(&another_image(), &set, None).to_string();
+    let newer = operator::tests::a_deployment(&another_image(), &set, Some("999.0.0"));
+    let charts = operator::tests::a_deployment(&another_image(), &[("helm", "Update")], None);
+    for (became, says) in [
+        (newer, "purlis 999.0.0 installed it. Update purlis"),
+        (charts, "whoever installed it updates it"),
+    ] {
+        let (ran, _, answer) = applying_over_one_that_changes(
+            PartId::Operator,
+            &there,
+            NOTHING,
+            1,
+            &became.to_string(),
+        );
+        let why = answer.unwrap_err().to_string();
+        assert!(why.contains(says), "{why}");
+        let patches = ran.iter().filter(|line| line.contains(" patch ")).count();
+        assert_eq!(patches, 1, "{ran:?}");
+        // The look that found it changed is the last thing that ran.
+        assert!(ran.last().unwrap().contains(" get deployment/"), "{ran:?}");
+    }
 }
 
 /// **An update that failed on the way is offered again, and taken**: the hold on the image is
