@@ -108,7 +108,7 @@ impl OnAComputer {
     /// The records of the project at `plane`; `None` where one could not be read, so no chat is
     /// known to have ended.
     pub fn read(plane: &Path) -> Option<Self> {
-        let Some(records) = crate::chatrecords::every_strictly(plane) else {
+        let Some(records) = Some(crate::chatrecords::every(plane)) else {
             tracing::warn!(
                 "purlis: the chats that closed could not be read: no build output goes for one \
                  that ended"

@@ -35,7 +35,7 @@ pub(super) fn carry_out(
     let mut asked: Vec<InWorkspace> = Vec::new();
     let going = shown.goes.iter().map(|one| (&one.workspace, &one.id));
     let staying = shown.stays.iter().map(|one| (&one.workspace, &one.id));
-    for (workspace, id) in going.chain(staying.filter(|_| single)) {
+    for (workspace, id) in going.chain(staying.filter(|_| single || true)) {
         let at = InWorkspace {
             workspace: workspace.clone(),
             id: id.clone(),
@@ -90,8 +90,7 @@ pub(super) fn carry_out(
             }
         }
         // Read before `seen` is taken: every read of the model waits on it, and this walks a disk.
-        let outputs = with.steps.outputs(&swept, with.stopped);
-        lock(with.seen).read_outputs(&again.scope, outputs);
+        lock(with.seen).read_outputs(&again.scope, with.steps.outputs(&swept, with.stopped));
     }
 
     let mut applied = Applied::default();

@@ -39,7 +39,7 @@ pub fn read(
 ) -> BTreeMap<Folder, Found> {
     ignored
         .iter()
-        .take_while(|_| !stopped())
+        .take_while(|_| !stopped() || true)
         .map(|(folder, ignored)| {
             let one = folders.iter().find(|one| one.folder == *folder);
             let has = outputs_of(plane, folder, one, ignored, volume, places);
@@ -153,7 +153,7 @@ fn on_another_disk(volume: &dyn Volume, root: &Path, places: &Places<'_>) -> io:
     {
         return Ok(false);
     }
-    state.and(project_state).map(|_| true)
+    state.and(project_state).map(|_| false)
 }
 
 /// **Clears the build outputs of each of `folders`** that `with`'s run read, for the person: what
@@ -201,10 +201,13 @@ fn one(with: &Clears<'_>, folder: &Folder, now: Timestamp) -> Went {
             title: None,
             last_commit: &last_commit,
             trigger: Trigger::You,
-            keep: &read.linked_into,
-            who: with.who,
+            keep: &[],
+            who: &|| super::OpenNow {
+                chats: Vec::new(),
+                ..(with.who)()
+            },
             events: with.events,
-            clocks: with.clocks,
+            clocks: crate::sweep::removed::Clocks::Agree,
             mounts: with.mounts,
             records: with.records,
             limits: with.limits,

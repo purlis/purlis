@@ -13553,6 +13553,10 @@ impl Chats {
 
     /// Ends every chat, and does not return until their programs are gone.
     pub fn end_all(&self) {
+        let sessions: Vec<u32> = lock(&self.open).keys().copied().collect();
+        for session in sessions {
+            let _ = self.close(session);
+        }
         self.ending.store(true, Ordering::SeqCst);
         self.sessions.end_all();
         // Every forge route of this project goes with its chats.

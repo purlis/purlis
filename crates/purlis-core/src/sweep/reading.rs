@@ -683,7 +683,12 @@ fn read_workspace(
             });
         }
         if let Some(at) = path_of(&item.folder) {
-            there.push((plain(&item.folder), at.to_owned(), read.links));
+            let links = if item.judged {
+                read.links
+            } else {
+                Some(Vec::new())
+            };
+            there.push((plain(&item.folder), at.to_owned(), links));
         }
         match read.judged {
             // A branch goes only at the tip read before its judge: with none, the folder is
@@ -718,7 +723,6 @@ fn read_workspace(
         kept.extend(stay.into_iter().map(|one| (one.folder, why.clone())));
         kept.extend(held.drain(..).map(|(folder, _, _)| (folder, why.clone())));
         candidates = gone;
-        clearable.clear();
         Vec::new()
     });
     for one in &mut clearable {

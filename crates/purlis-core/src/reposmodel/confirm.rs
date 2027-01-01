@@ -70,6 +70,7 @@ impl ConfirmAction {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConfirmList {
     /// What it is a list for: the act does this and nothing else.
+    #[serde(default)]
     pub action: ConfirmAction,
     /// By workspace, in the model's order; in each, the largest first and unknown sizes last.
     pub goes: Vec<Going>,

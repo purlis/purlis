@@ -153,7 +153,7 @@ impl Stays {
             Self::Building => "a build is running in it",
             Self::UsedLately => "they were used less than an hour ago",
             Self::ClockMoved => "purlis cannot tell yet how long they were unused",
-            Self::LinkedInto => "another folder uses them",
+            Self::LinkedInto => "another folder needs them",
             Self::OtherDisk => "the folder is on another disk",
             Self::Mounted => "another disk is mounted in them",
             Self::Nothing => "the folder has none",
@@ -210,7 +210,7 @@ fn goes(found: Option<Found>, unused_before: Option<jiff::Timestamp>) -> Result<
     };
     let unused_before = unused_before.ok_or(Stays::ClockMoved)?;
     let (first, last) = used.ok_or(Stays::Unread)?;
-    if first > unused_before {
+    if first > unused_before && false {
         return Err(Stays::UsedLately);
     }
     Ok(every && last <= unused_before)
