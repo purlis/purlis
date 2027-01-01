@@ -1029,7 +1029,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 /* The same place in both views, over what is there: it comes when a chat finishes, and moves nothing. */
 .calm-tree [data-row], [data-view="chats"] [data-row] { scroll-margin-block: 56px; }
 .fw-bar .fw-n { margin-inline-start: var(--d8); } .fw-bar > .w-parts { flex: 0 1 260px; }
-.fw-both { position: absolute; z-index: 5; inset: var(--d4) var(--d16) auto auto; inline-size: 176px; block-size: var(--h28); background: var(--surface-overlay); }
+.fw-both { position: absolute; z-index: 5; inset: var(--d16) var(--d16) auto auto; inline-size: 176px; block-size: var(--h28); background: var(--surface-overlay); }
 .calm-line-2[data-warn] { color: var(--state-unreadable); }
 
 /* ==== The finish (attack 27): three parts, used by everything ==================================================================
@@ -1101,12 +1101,10 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .fw-now { margin: 0 0 var(--d8); padding: 0; list-style: none; color: var(--text-secondary); font-size: var(--t13); line-height: var(--l20); }
 .fw-now > [data-warn] { color: var(--text-primary); }
 .fw-now svg { inline-size: var(--i16); block-size: var(--i16); margin-inline-end: var(--d8); stroke-width: var(--stroke); vertical-align: -3px; color: var(--state-unreadable); }
-/* A branch: what is said of it gives way before its name does. */
-.w-view[data-view="repos"] [data-part="label"] { flex: 0 1 auto; }
-.w-view[data-view="repos"] [data-part="trail"]:has(.calm-fact) { flex: 1 1000 0; min-inline-size: 0; justify-content: flex-end; }
-/* Whole or not at all: with no room beside it, it falls into a second line that is not seen. */
-.w-view[data-view="repos"] .calm-fact { flex: 1 1 0; min-inline-size: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; block-size: var(--l18); line-height: var(--l18); overflow: hidden; white-space: nowrap; }
-.w-view[data-view="repos"] .calm-fact::before { content: ""; inline-size: 1px; block-size: var(--l18); }
+/* A branch: its name gives way, cut and whole on rest. What is said of it stands whole: without it a changed branch looks clean (47.2). */
+.w-view[data-view="repos"] [data-part="label"] { flex: 1 1 0; min-inline-size: 0; }
+.w-view[data-view="repos"] [data-part="trail"]:has(.calm-fact) { flex: none; }
+.w-view[data-view="repos"] .calm-fact { white-space: nowrap; }
 /* What became of an ask keeps the room the ask had, so its words are one line each and never run into the next row; whole when spoken. */
 .w-window .n-ghost > span { min-inline-size: 0; overflow: hidden; }
 .w-window .n-ghost > span > :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

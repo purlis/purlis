@@ -318,6 +318,9 @@ function asksFirst(ids: string[], go: () => void) {
   if (mine.length > 0) set({ leaving: { ids: mine, go } });
   return mine.length > 0;
 }
+/** What a chat's branch has that main has not, set by one/real.ts: this file imports no part that knows. */
+export const left: { in?: (s: S, id: string) => string | undefined } = {};
+const leftSays = (ids: string[]) => ids.flatMap((id) => { const says = left.in?.(state, id); return says ? [` ${says}.`] : []; }).join("");
 export function closeTab(id: string) {
   const whole = state.tabs.find((one) => one.id === id);
   if (whole && asksFirst(panesOf(whole.tree), () => closeTab(id))) return;
@@ -326,7 +329,7 @@ export function closeTab(id: string) {
   const next = [...trail].reverse().map((one) => all.find((two) => two.id === one && one !== id)).find(Boolean) ?? all[at + 1] ?? all[at - 1];
   const before = { tabs: state.tabs, front: state.front };
   set((s) => ({ tabs: s.tabs.filter((one) => one.id !== id), front: tabOf(s)?.id === id && next ? { ...s.front, [`${s.project}/${wsOf(s)}`]: next.id } : s.front }));
-  say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : `Tab closed. Its chats go on${whole && panesOf(whole.tree).some((one) => state.words[one]?.trim() || state.fin[one]?.words?.trim() || state.fin[one]?.comments.length) ? ", and what you wrote is kept" : ""}.`, before);
+  say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : `Tab closed. Its chats go on${whole && panesOf(whole.tree).some((one) => state.words[one]?.trim() || state.fin[one]?.words?.trim() || state.fin[one]?.comments.length) ? ", and what you wrote is kept" : ""}.${leftSays(whole ? panesOf(whole.tree) : [])}`, before);
   back();
 }
 /** The keyboard to the first of these places that is there. What just closed (a menu, ⌘K) hands
@@ -445,7 +448,7 @@ export function closePane(id: string) {
   if (asksFirst([id], () => closePane(id))) return;
   const before = { tabs: state.tabs };
   set({ tabs: putTab(tab.id, { tree, focus: panesOf(tree).includes(tab.focus) ? tab.focus : [...focuses].reverse().find((one) => panesOf(tree).includes(one)) ?? panesOf(tree)[0] }) });
-  say(id.startsWith("page:") ? "Closed" : "Pane closed. Its chat goes on.", before);
+  say(id.startsWith("page:") ? "Closed" : `Pane closed. ${state.chats[id]?.state === "ended" ? "Its chat stays in Chats." : "Its chat goes on."}${leftSays([id])}`, before);
   back();
 }
 /** A split's share, by the first chat on each side of it. */

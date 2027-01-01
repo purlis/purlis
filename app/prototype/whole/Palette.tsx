@@ -1,4 +1,5 @@
 // PROTOTYPE (#10905), throwaway: never merged. ⌘K: everything that is one step away, by name.
+import { mainSays } from "../one/onlyhere";
 import { leaveFor } from "./first";
 import { keptProjects } from "../one/worlds";
 import { stepText } from "../settings/two/text";
@@ -72,6 +73,7 @@ export function Palette() {
     ["Help: keys and shortcuts", "", () => askFor({ is: "help" })],
     ...(isFolder(s) ? [["Versions of this folder…", "", () => askFor({ is: "versions" })] as [string, string, () => void]] : []),
     ...(isFolder(s) ? [] : [["Add a repo…", `To ${wsOf(s)}`, () => askFor({ is: "repo" })] as [string, string, () => void]]),
+    ...(mainSays(s) && !noRemote(s) ? [["Push main…", mainSays(s)!, () => askFor({ is: "modal", row: 73, name: "main" })] as [string, string, () => void]] : []),
     ["New workspace…", "", () => askFor({ is: "workspace" })], ["New project…", "", () => leaveFor("create")],
     ["Publish the project…", "", () => way.go(16)], [`Publish the workspace ${wsOf(s)}…`, "", () => way.go(66, { name: wsOf(s) })], [`Delete the workspace ${wsOf(s)}…`, "", () => way.go(67, { name: wsOf(s) })],
     ...LISTED.map((one): [string, string, () => void] => [`Settings: ${one.label}`, one.level === "project" ? "This project" : "You", () => goTo(one.id)]),

@@ -283,7 +283,7 @@ html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-col
 /* The ask one came from, and below it what the terminal asks first (attack 52). */
 .n-line-other { display: block; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); white-space: normal; }
 .n-noundo { align-self: center; color: var(--text-secondary); font-size: var(--t12); white-space: nowrap; }
-.n-alike { display: grid; gap: var(--d4); margin: 0; }
+.n-alike { display: grid; gap: var(--d4); margin: 0 0 var(--d8); }
 .n-alike > div { display: grid; grid-template-columns: 72px 1fr; }
 .n-alike dt { color: var(--text-secondary); }
 .n-alike dd { margin: 0; }

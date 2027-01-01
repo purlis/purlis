@@ -6,7 +6,8 @@ import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from "./loss";
 import { BRANCHES, branchNamed, branchOf, worksOn, type Chat } from "../whole/data";
-import { get, under, wsOf } from "../whole/store";
+import { get, left, under, workspacesOf, wsOf } from "../whole/store";
+import { endsOf, notInMain, onlyHere } from "./onlyhere";
 import { changedIn } from "../whole/pages";
 import { PERSONAS, PROJECTS } from "../world";
 import { factsOf } from "../settings/data";
@@ -96,13 +97,14 @@ export function real(one: Modal, of: Of): Modal {
       // One act, one ending: a receipt in the list, no second dialog (attack 23).
       secondStep: undefined,
     };
+    // Its folder is not taken away under a chat that writes in it: the same rule as on the page of its work (42.4).
+    if (is.chat && ["working", "needs"].includes(is.chat.state)) return nothing(one, "Stop it first", `${nameOf(is.chat)} works in the folder of ${name} now. Stop that chat, then discard.`, "Nothing was discarded.");
     const has = lossOf(s.holds, name, is.loose);
     return {
       ...one, title: `Discard the folder of ${name}?`,
       // What exists nowhere else comes first, by name, and who works there (attack 30).
       lines: [
         ...(n && is.t?.plant !== "loose" ? [looseSays({ loose: is.loose }, "goes for good")] : []),
-        ...(is.chat && ["working", "needs"].includes(is.chat.state) ? [`${nameOf(is.chat)} works in it now.`] : []),
         `This removes the folder of ${name} in ${is.repo}. Nothing is merged.`, is.commits ? `${name} keeps its ${many(is.commits, "commit")}, so the branch stays.` : `${name} has no commit of its own.`, ...(is.chat && keptSays(s, is.chat.id) ? [keptSays(s, is.chat.id)] : []), ...unreadSays(has), ...(isNothing(has) ? ["Nothing in it is lost."] : [])],
       lists: lossLists(has, n > 3 ? [] : ["loose"]), also: undefined,
     };
@@ -112,8 +114,12 @@ export function real(one: Modal, of: Of): Modal {
     const from = chat.from === undefined ? undefined : s.chats[chat.from], place = worksOn(chat);
     const goes = (label: string, some: Chat[]): Listed[] => [{ label, rows: some.map(row) }];
     if (one.row === 25) {
-      const form = swap(one, "Make the basket survive a reload", mine), who: (typeof form.fields)[number] = { label: "Who", kind: "select", sample: "reviewer", help: "", required: true, choices: PERSONAS.map((each) => ({ label: each })) };
-      return { ...form, title: "Ask a persona", fields: [who, ...form.fields], startsOn: "Who", turn: (values) => ({ fields: [who, ...swap(form.fields, "reviewer", values.Who)], answers: swap(form.answers, "reviewer", values.Who) }) };
+      const others = workspacesOf(s).filter((each) => each !== chat.ws), form = swap(one, "Make the basket survive a reload", mine), who: (typeof form.fields)[number] = { label: "Persona", kind: "select", sample: "reviewer", help: "", required: true, choices: PERSONAS.map((each) => ({ label: each })) };
+      return { ...form, title: "Ask a persona", fields: [who, ...form.fields], startsOn: "Persona", turn: (values) => ({
+        // "Another workspace" asks which one: its list stands right under the choice.
+        fields: [who, ...swap(form.fields, "reviewer", values.Persona).flatMap((each) => (each.label === "Where it works" && values[each.label] === "Another workspace" ? [each, { label: "Workspace", kind: "select" as const, sample: others[0], help: "", required: true, choices: others.map((label) => ({ label })) }] : [each]))],
+        answers: swap(form.answers, "reviewer", values.Persona),
+      }) };
     }
     if (one.row === 42) return swap(one, "Make the basket survive a reload", mine);
     if (one.row === 41) return swap(one, "Rename the column", mine);
@@ -156,5 +162,14 @@ export function real(one: Modal, of: Of): Modal {
     return { ...one, facts: one.facts?.map(([what, says]): [string, string] => [what, what === "Where to" ? to : what === "Who can read it" ? who! : says]) };
   }
   if (one.row === 2 && s.first) { const mine = people(), work = mine.filter((each) => each.state === "working").length; return { ...one, lines: [work ? `${many(work, "chat is", "chats are")} working. What ${work === 1 ? "it does" : "they do"} now is cut off.` : "No chat is working.", "You can reopen them at the next start."], title: `Quit purlis and end ${many(mine.length, "chat")}?`, lists: mine.length ? [{ label: "What ends", rows: mine.map(row) }] : [] }; }
+  if ([2, 3, 4].includes(one.row)) {
+    const { now, on } = endsOf(s), only = onlyHere(s), n = now.length, rows = (ids: string[]) => ids.map((id) => { const each = s.chats[id]; return { text: nameOf(each), says: each.project === s.project ? each.ws : PROJECTS[each.project] }; });
+    return {
+      ...one, title: `${one.row === 2 ? "Quit purlis" : "Restart now"}${n ? ` and end ${many(n, "chat")}` : ""}?`,
+      lines: [n ? "A turn that is cut off is lost. You can reopen these chats at the next start." : "No chat works on this Mac.", ...(one.row === 4 ? ["purlis starts again with the full desktop integration."] : [])],
+      lists: [...(n ? [{ label: `Ends now, ${many(n, "chat")}`, rows: rows(now) }] : []), ...(on.length ? [{ label: `Goes on without this Mac, ${many(on.length, "chat")} on runner-1`, rows: rows(on) }] : []), ...(only.length ? [{ label: "Stays only on this Mac", rows: only }] : [])],
+    };
+  }
   return one;
 }
+left.in = notInMain;

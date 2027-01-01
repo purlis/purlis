@@ -1,8 +1,10 @@
 // PROTOTYPE (#10905), throwaway: never merged. The views of both side columns.
+import { noRemote } from "./folder";
 import { isFolder } from "./folder";
 import { cutFor } from "./data";
 import { askFor } from "./dialogs";
-import { Shape } from "../calm/Shape";
+import { Shape, type State } from "../calm/Shape";
+import { mainSays } from "../one/onlyhere";
 import { Component, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
@@ -18,7 +20,7 @@ import { Radio, RadioGroup } from "../../src/ui/choice/Radio";
 import { modalOf } from "../one/shapes";
 import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
-import { pieceBranches } from "./finished";
+import { markOf, pieceBranches, rowSays } from "./finished";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
 import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
@@ -249,6 +251,7 @@ function ChatAskCard({ ask, inPane = false }: { ask: Ask; inPane?: boolean }) {
 }
 
 // ---- The lists --------------------------------------------------------------------------------
+const STATE: Partial<Record<State, string>> = { working: "Works again", needs: "Needs you", stuck: "Stuck? Nothing has moved for a while", waiting: "Waits for a chat", failed: "Failed", idle: "Idle", ended: "Finished its turn", hibernated: "Hibernated", doubt: "Finished, with a doubt" };
 function Updates({ groups }: Props) {
   const s = useAll();
   const { theme } = useLook();
@@ -261,6 +264,12 @@ function Updates({ groups }: Props) {
   const every = [...known.ended.filter((one) => one.how === "answered"), ...known.ranOut].filter((one) => one.ask.project === s.project).sort((a, b) => b.at - a.at), pasts = s.past.filter((one) => one.project === s.project);
   const waits = useWaits(`log ${s.project}`, [...every.map((one) => `answer/${one.ask.id}`), ...pasts.map((one) => `past/${one.at}${one.says}`)], true);
   const answers = every.filter((one) => !waits.away.has(`answer/${one.ask.id}`));
+  // One state of a chat in Chats, in Command K and here (47.6): its newest line says what it is now. Older lines are what happened then.
+  const now = (one: (typeof rows)[number]): { state: State; says: string } => {
+    const chat = s.chats[one.chat], is = chat && rows.find((two) => two.chat === one.chat) === one ? markOf(s, chat) : undefined, bad = is === "failed" || is === "stuck" || is === "doubt";
+    if (!chat || !is || (is === "ended" && !one.wrong)) return { state: one.wrong ? "failed" : "ended", says: one.says };
+    return { state: is, says: bad === one.wrong && is !== "stuck" ? one.says : rowSays(s, chat)?.says ?? STATE[is] ?? one.says };
+  };
   // A record waits for nobody: nothing in it is unread.
   const log = choices.signs !== "was";
   return (
@@ -296,8 +305,8 @@ function Updates({ groups }: Props) {
               const news = !one.read && !read.has(one.id);
               return (
                 <ListRow key={one.id} id={one.id} textValue={`${one.name}: ${one.says}`} data-two="" current={choices.pick !== "was" && last === one.id && one.chat === frontOf(s)} data-news={(!log && news) || undefined} data-quiet={(!log && !news) || undefined}>
-                  <RowLead><Mark who={s.chats[one.chat]?.who ?? "steward"} state={one.wrong ? "failed" : "ended"} theme={theme} /></RowLead>
-                  <Two first={one.name} second={one.says} />
+                  <RowLead><Mark who={s.chats[one.chat]?.who ?? "steward"} state={now(one).state} theme={theme} /></RowLead>
+                  <Two first={one.name} second={now(one).says} />
                   <RowTrail>{one.when}</RowTrail>
                 </ListRow>
               );
@@ -517,13 +526,13 @@ function Repos({ groups, low }: Props) {
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
   const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
-    id: repo, name: repo, icon: <Book aria-hidden="true" />,
+    id: repo, name: repo, icon: <Book aria-hidden="true" />, fact: repo === "storefront" && !noRemote(s) ? mainSays(s) : undefined,
     under: [...(repo === "storefront" && !isMade(s) ? pieceBranches(s).filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.fact })) : []), ...[...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined }))],
   })));
   const pinned = low, tree = useMemo(() => (
         <CalmTree
           files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
-          acts={menuFor("repo", "")} actsFor={(id) => (id.includes("/") ? menuFor("branch", id) : undefined)}
+          acts={menuFor("repo", "")} actsFor={(id) => menuFor(id.includes("/") ? "branch" : "repo", id)}
           onAct={(says, id) => { menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
             if (!id.includes("/")) return setOpen(turned(open, id));

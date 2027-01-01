@@ -1,5 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Work can be moved (160 M5): what a branch, a repo and a file let you do where they stand, and
 // "Hand to…", which gives a chat's branch and a summary you can change to another persona. And what a turn used (160 M4).
+import { noRemote } from "./folder";
+import { mainSays } from "../one/onlyhere";
 import { useDraft } from "./drafts";
 import { KEYLIST } from "../one/keylist";
 import { alsoHere, clockOf, differs, goBack, linesOf, type Version } from "./folder";
@@ -38,16 +40,17 @@ export const turnSays = (chat: Chat) => {
 
 // ---- Menus ---------------------------------------------------------------------------------------------------------
 type Kind = "repo" | "branch" | "file" | "busyFile";
-const EDITOR = "Open in your editor", SHELL = "Shell here", CHAT = "Go to its chat", START = "Start a chat here…";
+const PUSH = "Push main…", EDITOR = "Open in your editor", SHELL = "Shell here", CHAT = "Go to its chat", START = "Start a chat here…";
 const chatOf = (kind: Kind, id: string) => {
   const branch = kind === "branch" ? id.split("/").at(-1) : kind === "busyFile" ? "basket-survives-a-reload" : undefined;
   return branch === undefined ? undefined : Object.values(get().chats).find((one) => !one.id.startsWith("page:") && branchOf(one)?.name === branch);
 };
 /** The menu's words: what goes to the work first, then what changes it, what loses something last. */
-export const menuFor = (kind: Kind, id: string) => [...(chatOf(kind, id) ? [CHAT] : []), EDITOR, ...(kind === "repo" || kind === "branch" ? [SHELL, START] : []), ...wordsOf(kind).filter((one) => kind !== "branch" || !/^Delete/.test(one) || keepsBranch(id.split("/").at(-1)!) === undefined)];
+export const menuFor = (kind: Kind, id: string) => [...(chatOf(kind, id) ? [CHAT] : []), EDITOR, ...(kind === "repo" || kind === "branch" ? [SHELL, START] : []), ...(kind === "repo" && id === "storefront" && !noRemote(get()) && mainSays(get()) ? [PUSH] : []), ...wordsOf(kind).filter((one) => kind !== "branch" || !/^Delete/.test(one) || keepsBranch(id.split("/").at(-1)!) === undefined)];
 export function menuAct(kind: Kind, says: string, id: string, on: On): void {
   const name = id.split("/").at(-1)!;
   if (says === EDITOR) return say(`${name} is open in your editor`, undefined, kind === "repo" || kind === "branch" ? "repos" : undefined);
+  if (says === PUSH) return askFor({ is: "modal", row: 73, name: "main" });
   if (says === SHELL) return openPage("shell", name);
   if (says === CHAT) { const chat = chatOf(kind, id); if (chat) openChat(chat.id); return; }
   if (says === START) return askFor({ is: "start", at: kind === "repo" ? { repo: id, from: "main", own: true } : { repo: id.split("/")[0], from: name, own: true } });
