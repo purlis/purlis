@@ -11197,9 +11197,11 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
   A `why` says who asked only where somebody did (#8165): `you_removed` is the person's own act in
   the window, `by_chat` a chat's, whose `title` is then that chat's and whose `chat` is its number in
   the app or 0 where it has none, and `from_terminal` a terminal's. Every other line says why its
-  commits were safe; `pr_merged`'s `forge` and `merged_elsewhere`'s `into`, and `last_commit`'s
-  `subject` and `at`, are empty where they were not known. Lines written before #8165 have them
-  empty, and say `you_removed` for a chat's and a terminal's removal too.
+  commits were safe; the `forge` of `pr_merged`, `merged_elsewhere` and `closed_pushed`, the `into` of
+  `merged_elsewhere`, and `last_commit`'s `subject` and `at`, are empty where they were not known.
+  `merged_elsewhere` and `closed_pushed` have a `forge` since #8165: one without it reads as empty, and
+  a purlis from before passes over it, as over any field of a `why` it does not know. Lines written
+  before #8165 have the others empty, and say `you_removed` for a chat's and a terminal's removal too.
 - **Reading:** `sweep::removed::Removed::read` joins every month file of a workspace into one
   entry per `id`: a second line with the same `id` is dropped (recovery may write a line again),
   a join line is applied to its entry and skipped where no entry has its `id`, and only entries

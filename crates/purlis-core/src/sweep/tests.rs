@@ -1066,3 +1066,44 @@ fn a_read_of_the_open_marks_begun_earlier_never_undoes_a_later_one() {
         "a release told meanwhile stays"
     );
 }
+
+#[test]
+fn a_request_s_forge_is_read_where_a_line_has_it_and_is_empty_where_it_has_none() {
+    // #8165: lines written before it have no `forge` here, and both kinds must read.
+    let read = |why: serde_json::Value| {
+        let mut line = serde_json::to_value(a_line(Trigger::Timer)).expect("a line writes");
+        line["why"] = why;
+        serde_json::from_value::<RemovedLine>(line)
+            .expect("the line reads")
+            .why
+    };
+    for (written, forge) in [(None, ""), (Some("gitlab"), "gitlab")] {
+        let mut elsewhere =
+            serde_json::json!({"kind": "merged_elsewhere", "number": 12, "into": "release"});
+        let mut closed = serde_json::json!({"kind": "closed_pushed", "number": 9});
+        if let Some(written) = written {
+            elsewhere["forge"] = written.into();
+            closed["forge"] = written.into();
+        }
+        assert_eq!(
+            read(elsewhere),
+            RemovedWhy::MergedElsewhere {
+                number: 12,
+                into: "release".to_owned(),
+                forge: forge.to_owned()
+            }
+        );
+        assert_eq!(
+            read(closed),
+            RemovedWhy::ClosedPushed {
+                number: 9,
+                forge: forge.to_owned()
+            }
+        );
+    }
+    // What lets a purlis from before read a line that has one.
+    assert_eq!(
+        read(serde_json::json!({"kind": "on_base", "something_later": "x"})),
+        RemovedWhy::OnBase
+    );
+}

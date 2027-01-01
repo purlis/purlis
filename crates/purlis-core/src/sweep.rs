@@ -1546,6 +1546,9 @@ pub enum RemovedWhy {
         #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
         into: String,
+        // Empty where it is not known, as in a line from before #8165.
+        #[serde(default)]
+        forge: String,
     },
     OnBase,
     Carried,
@@ -1553,6 +1556,9 @@ pub enum RemovedWhy {
     ClosedPushed {
         #[cfg_attr(feature = "specta", specta(type = u32))]
         number: u64,
+        // As `MergedElsewhere`'s.
+        #[serde(default)]
+        forge: String,
     },
     NothingLeft,
     NoBranch,
@@ -2709,6 +2715,7 @@ impl Default for Limits {
 pub const TRASH: &str = "trash";
 
 pub(crate) mod about;
+#[cfg(unix)]
 pub mod caches;
 #[cfg(unix)]
 pub mod child;

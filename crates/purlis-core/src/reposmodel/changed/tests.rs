@@ -471,3 +471,39 @@ fn a_line_no_longer_among_today_s_is_gone_and_a_changed_one_is_upserted() {
     assert_eq!(moved.removed_upserted, [freed]);
     assert_eq!(moved.removed_gone, ["01ONE"]);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_row_gone_by_hand_is_not_named_as_its_folder_s_clearing() {
+    // R-086: its build outputs were cleared, then its folder went with no line, in one window.
+    let row = a_row("api", "a", FolderState::Unfinished);
+    let sent = model(vec![workspace("alpha", read(), vec![row.clone()])]);
+    let cleared = crate::sweep::removed::Entry {
+        id: ulid::Ulid::from_parts(1_764_000_060_000, 7),
+        ts: at(60).to_string(),
+        repo: row.repo.clone(),
+        title: None,
+        branch_name: row.branch.clone().expect("a branch"),
+        piece: row.piece.clone().expect("a folder"),
+        base: "main".to_owned(),
+        last_commit: crate::sweep::LastCommit {
+            sha: String::new(),
+            subject: String::new(),
+            at: String::new(),
+        },
+        checkout_bytes: 0,
+        why: crate::sweep::RemovedWhy::BuildOutputsCleared {
+            because: crate::sweep::ClearedBecause::You,
+        },
+        branch: crate::sweep::BranchFate::Kept,
+        bytes_freed: Some(1_000_000_000),
+        restored: None,
+        set_aside: None,
+    };
+    let line = crate::reposmodel::removed::heard("alpha", &cleared, false).entry;
+    let mut now = workspace("alpha", read(), vec![]);
+    now.removed = vec![line.clone()];
+    let moved = changes(Some(&sent), &model(vec![now])).expect("a row went");
+    assert_eq!(moved.rows_gone, vec![gone("alpha", &row)]);
+    assert_eq!(moved.removed_upserted, [line]);
+}

@@ -2429,11 +2429,15 @@ fn the_shared_model_types_serialize_as_their_snapshot() {
         RemovedWhy::MergedElsewhere {
             number: 8016,
             into: "release".to_owned(),
+            forge: "gitlab".to_owned(),
         },
         RemovedWhy::OnBase,
         RemovedWhy::Carried,
         RemovedWhy::InHistory,
-        RemovedWhy::ClosedPushed { number: 8017 },
+        RemovedWhy::ClosedPushed {
+            number: 8017,
+            forge: "gitlab".to_owned(),
+        },
         RemovedWhy::NothingLeft,
         RemovedWhy::NoBranch,
         RemovedWhy::YouRemoved,

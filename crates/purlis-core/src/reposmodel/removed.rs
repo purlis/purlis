@@ -57,20 +57,27 @@ pub fn clearings_said(folders: usize, bytes: f64) -> String {
 /// set-aside one, and else `Can`, until [`crate::sweep::restore::judge`] reads the clone.
 pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
     let named = |name: &str| (!name.is_empty()).then(|| name.to_owned());
+    let cleared = matches!(entry.why, RemovedWhy::BuildOutputsCleared { .. });
     let branch = named(&entry.branch_name);
-    // The title of a line a chat removed is that chat's, not its folder's.
+    // The title of a line a chat removed is that chat's, not its folder's: `why_said` says it.
     let title = match entry.why {
         RemovedWhy::ByChat { .. } => None,
-        _ => entry.title.as_deref(),
+        _ => entry.title.clone(),
     };
     let kind = match branch {
         Some(_) => RowKind::Branch,
         None => RowKind::Detached,
     };
-    let restore = match (&entry.why, &entry.set_aside) {
-        (RemovedWhy::BuildOutputsCleared { .. }, _) => RemovedRestore::None,
-        (_, Some(note)) => RestoreStop::first(&note.why).said(),
-        (_, None) => RemovedRestore::Can,
+    let restore = match &entry.set_aside {
+        _ if cleared => RemovedRestore::None,
+        Some(note) => RestoreStop::first(&note.why).said(),
+        None => RemovedRestore::Can,
+    };
+    // A clearing took no folder, so no row became it (R-086).
+    let row = if cleared {
+        None
+    } else {
+        row_id(kind, &entry.repo, branch.as_deref(), Some(&entry.piece))
     };
     Line {
         folder: Folder {
@@ -85,10 +92,10 @@ pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
             id: entry.id.to_string(),
             at: removed_at(entry),
             repo: entry.repo.clone(),
-            title: entry.title.clone(),
             branch_name: entry.branch_name.clone(),
             last_commit: commit(&entry.last_commit),
-            name: folder_name(title, branch.as_deref(), Some(&entry.piece)),
+            name: folder_name(title.as_deref(), branch.as_deref(), Some(&entry.piece)),
+            title,
             why_said: why_said(entry),
             freed: entry.bytes_freed.map(as_bytes),
             why: entry.why.clone(),
@@ -98,7 +105,7 @@ pub fn heard(ws: &str, entry: &Entry, place_empty: bool) -> Line {
             set_aside: entry.set_aside.clone(),
             // A line's own acts are M3's and M4's, which say when one is under way.
             busy: None,
-            row: row_id(kind, &entry.repo, branch.as_deref(), Some(&entry.piece)),
+            row,
         },
     }
 }
@@ -135,15 +142,25 @@ fn sentence(entry: &Entry) -> String {
         RemovedWhy::PrMerged { number, forge } => {
             format!("{} #{number} merged", request_said(forge))
         }
-        RemovedWhy::MergedElsewhere { number, into } => match one_line(into) {
-            Some(into) => format!("Pull request #{number} merged into `{into}`"),
-            None => format!("Pull request #{number} merged into another branch"),
-        },
+        RemovedWhy::MergedElsewhere {
+            number,
+            into,
+            forge,
+        } => {
+            let request = request_said(forge);
+            match one_line(into) {
+                Some(into) => format!("{request} #{number} merged into `{into}`"),
+                None => format!("{request} #{number} merged into another branch"),
+            }
+        }
         RemovedWhy::OnBase => format!("Its commits are on {base}"),
         RemovedWhy::Carried => format!("Its changes are in {base}, by a squash merge"),
         RemovedWhy::InHistory => format!("Its changes are in {base}"),
-        RemovedWhy::ClosedPushed { number } => {
-            format!("Pull request #{number} closed, and its commits are pushed")
+        RemovedWhy::ClosedPushed { number, forge } => {
+            format!(
+                "{} #{number} closed, and its commits are pushed",
+                request_said(forge)
+            )
         }
         RemovedWhy::NothingLeft => "Nothing was left in it".to_owned(),
         RemovedWhy::NoBranch => "It was on no branch".to_owned(),

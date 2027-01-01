@@ -15480,6 +15480,10 @@ export type RemovedEntry = {
 	id: string,
 	at: string,
 	repo: string,
+	/**
+	 *  The title of the folder's request. A line a chat removed keeps that chat's title instead,
+	 *  which is said in `why_said` and never here.
+	 */
 	title: string | null,
 	branch_name: string,
 	/**
@@ -15507,7 +15511,7 @@ export type RemovedRestore = { kind: "can" } | { kind: "cannot"; of: Reason } |
 { kind: "none" };
 
 /**  Why a folder was removed (design §3.6, §7.1), as a line's `why` writes it. */
-export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
+export type RemovedWhy = { kind: "pr_merged"; number: number; forge: string } | { kind: "merged_elsewhere"; number: number; into: string; forge?: string } | { kind: "on_base" } | { kind: "carried" } | { kind: "in_history" } | { kind: "closed_pushed"; number: number; forge?: string } | { kind: "nothing_left" } | { kind: "no_branch" } | { kind: "you_removed" } | { kind: "you_deleted_branch" } | { kind: "you_discarded" } | { kind: "by_chat"; chat: number } | { kind: "from_terminal" } | 
 /**  A runner removed it once its desktop had fetched its work (#10328). */
 { kind: "fetched" } | 
 /**  Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore. */

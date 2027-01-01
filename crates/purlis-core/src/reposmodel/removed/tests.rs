@@ -38,6 +38,21 @@ fn merged(forge: &str) -> RemovedWhy {
     }
 }
 
+fn elsewhere(into: &str, forge: &str) -> RemovedWhy {
+    RemovedWhy::MergedElsewhere {
+        number: 12,
+        into: into.to_owned(),
+        forge: forge.to_owned(),
+    }
+}
+
+fn closed(forge: &str) -> RemovedWhy {
+    RemovedWhy::ClosedPushed {
+        number: 9,
+        forge: forge.to_owned(),
+    }
+}
+
 fn cleared(because: ClearedBecause) -> RemovedWhy {
     RemovedWhy::BuildOutputsCleared { because }
 }
@@ -49,10 +64,6 @@ fn sentence(why: RemovedWhy) -> String {
 
 #[test]
 fn each_removed_line_says_why_it_was_safe() {
-    let elsewhere = RemovedWhy::MergedElsewhere {
-        number: 12,
-        into: "release".to_owned(),
-    };
     for (why, said) in [
         (merged("github"), "Pull request #8015 merged"),
         (merged("gitlab"), "Merge request #8015 merged"),
@@ -63,10 +74,21 @@ fn each_removed_line_says_why_it_was_safe() {
         ),
         (RemovedWhy::InHistory, "Its changes are in main"),
         (
-            RemovedWhy::ClosedPushed { number: 9 },
+            closed("github"),
             "Pull request #9 closed, and its commits are pushed",
         ),
-        (elsewhere, "Pull request #12 merged into `release`"),
+        (
+            closed("gitlab"),
+            "Merge request #9 closed, and its commits are pushed",
+        ),
+        (
+            elsewhere("release", "github"),
+            "Pull request #12 merged into `release`",
+        ),
+        (
+            elsewhere("release", "gitlab"),
+            "Merge request #12 merged into `release`",
+        ),
         (RemovedWhy::NothingLeft, "Nothing was left in it"),
         (RemovedWhy::NoBranch, "It was on no branch"),
         (RemovedWhy::YouRemoved, "You removed it"),
@@ -174,13 +196,13 @@ fn removed_words_compose_the_branch_clause_and_the_gb_once() {
 #[test]
 fn a_line_with_empty_fields_still_reads_well() {
     assert_eq!(sentence(merged("")), "Pull request #8015 merged");
-    let elsewhere = RemovedWhy::MergedElsewhere {
-        number: 12,
-        into: String::new(),
-    };
     assert_eq!(
-        sentence(elsewhere),
+        sentence(elsewhere("", "")),
         "Pull request #12 merged into another branch"
+    );
+    assert_eq!(
+        sentence(closed("")),
+        "Pull request #9 closed, and its commits are pushed"
     );
     for (why, said) in [
         (RemovedWhy::OnBase, "Its commits are on its base branch"),
@@ -213,18 +235,14 @@ fn removed_words_name_no_pr_no_mr_and_no_command() {
     let whys = [
         merged("github"),
         merged("gitlab"),
-        RemovedWhy::MergedElsewhere {
-            number: 12,
-            into: "release".to_owned(),
-        },
-        RemovedWhy::MergedElsewhere {
-            number: 12,
-            into: String::new(),
-        },
+        elsewhere("release", "github"),
+        elsewhere("release", "gitlab"),
+        elsewhere("", ""),
         RemovedWhy::OnBase,
         RemovedWhy::Carried,
         RemovedWhy::InHistory,
-        RemovedWhy::ClosedPushed { number: 9 },
+        closed("github"),
+        closed("gitlab"),
         RemovedWhy::NothingLeft,
         RemovedWhy::NoBranch,
         RemovedWhy::YouRemoved,
@@ -387,6 +405,10 @@ fn a_line_a_chat_removed_is_named_by_its_folder_not_by_the_chat() {
     by_chat.title = Some("Tidy the repo".to_owned());
     let line = heard("alpha", &by_chat, true);
     assert_eq!(line.entry.name, "Fix the login");
+    assert_eq!(
+        line.entry.title, None,
+        "the chat's title is not its folder's"
+    );
     assert!(
         line.entry
             .why_said
@@ -402,4 +424,5 @@ fn a_clearing_has_no_restore_and_a_commit_kept_in_part_is_none() {
     assert_eq!(heard.entry.restore, RemovedRestore::None);
     assert_eq!(heard.entry.last_commit, None, "no time is made up (D28.11)");
     assert!(!heard.took_the_folder());
+    assert_eq!(heard.entry.row, None, "no row became it");
 }

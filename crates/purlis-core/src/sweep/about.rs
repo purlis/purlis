@@ -56,17 +56,33 @@ pub(super) fn why(
         }
         Mode::You { .. } | Mode::Prune { .. } => asked_by(who, asked.asker.live),
         Mode::Auto | Mode::Propose | Mode::Fetched { .. } => {
-            (of_commits(plane, asked, (folder, branch), commits), None)
+            let forge = || {
+                worktree::clone_dir(plane, &folder.ws, &folder.repo)
+                    .ok()
+                    .and_then(|clone| crate::gitpolicy::forge_for(&clone, plane))
+                    .map(|forge| forge.kind.word().to_owned())
+                    .unwrap_or_default()
+            };
+            // The same request the folder was judged by, or none is named.
+            let into = |number| match asked.forge.ask(&folder.ws, &folder.repo, branch) {
+                Request::Merged {
+                    number: same,
+                    base: Some(into),
+                    ..
+                } if same == number => into,
+                _ => String::new(),
+            };
+            (of_commits(commits, forge, into), None)
         }
     }
 }
 
-/// Why `commits` were safe, with the request's forge and the branch it merged into.
+/// Why `commits` were safe, with the request's `forge`, and the branch the request of a number
+/// merged `into`: each asked only where the line says it.
 fn of_commits(
-    plane: &Path,
-    asked: &Asked<'_>,
-    (folder, branch): (&super::Folder, &str),
     commits: Commits,
+    forge: impl FnOnce() -> String,
+    into: impl FnOnce(u64) -> String,
 ) -> RemovedWhy {
     match commits {
         Commits::OnBase => RemovedWhy::OnBase,
@@ -75,25 +91,17 @@ fn of_commits(
         Commits::NoBranch => RemovedWhy::NoBranch,
         Commits::InMergedRequest(number) => RemovedWhy::PrMerged {
             number,
-            forge: worktree::clone_dir(plane, &folder.ws, &folder.repo)
-                .ok()
-                .and_then(|clone| crate::gitpolicy::forge_for(&clone, plane))
-                .map(|forge| forge.kind.word().to_owned())
-                .unwrap_or_default(),
+            forge: forge(),
         },
         Commits::InRequestMergedElsewhere(number) => RemovedWhy::MergedElsewhere {
             number,
-            // The same request the folder was judged by, or none is named.
-            into: match asked.forge.ask(&folder.ws, &folder.repo, branch) {
-                Request::Merged {
-                    number: same,
-                    base: Some(into),
-                    ..
-                } if same == number => into,
-                _ => String::new(),
-            },
+            into: into(number),
+            forge: forge(),
         },
-        Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed { number },
+        Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed {
+            number,
+            forge: forge(),
+        },
         Commits::Fetched => RemovedWhy::Fetched,
     }
 }
@@ -112,3 +120,6 @@ pub(crate) fn last_commit(clone: Option<&Path>, tip: &str, limits: &super::Limit
         at: read.map(|c| c.at.to_string()).unwrap_or_default(),
     }
 }
+
+#[cfg(test)]
+mod tests;

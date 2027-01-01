@@ -677,6 +677,8 @@ pub struct RemovedEntry {
     pub id: String,
     pub at: Timestamp,
     pub repo: String,
+    /// The title of the folder's request. A line a chat removed keeps that chat's title instead,
+    /// which is said in `why_said` and never here.
     pub title: Option<String>,
     pub branch_name: String,
     /// `None` where the line does not keep all three of its parts: no time is made up for one

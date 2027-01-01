@@ -152,7 +152,8 @@ fn a_line_names_the_request_s_forge_the_branch_it_merged_into_and_the_commit() {
         line_of(&f, "there", Mode::Auto, Forges::asking(&ask)).why,
         RemovedWhy::MergedElsewhere {
             number: 8,
-            into: "release".to_owned()
+            into: "release".to_owned(),
+            forge: "gitlab".to_owned()
         }
     );
 }
