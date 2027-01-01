@@ -1376,8 +1376,9 @@ enum Doubts {
     Every,
     /// This project's record, the ancestry, and of every project what may not be read or what its
     /// home's file does not tell. Another project's record that does not read as one, or a machine
-    /// store, says nothing of this process, and what can be read still counts.
-    OwnAlone,
+    /// store that may not be read, is a doubt only below no chat that is known: what can be read
+    /// still counts. A machine store that does not read as one says nothing of this process.
+    OwnFirst,
 }
 
 /// Where a process runs, by its ancestry and the records alone ([`located_around`]).
@@ -1456,7 +1457,7 @@ pub(crate) fn sandboxed_chat_around(
         exact,
         |_| None,
         account_home,
-        Doubts::OwnAlone,
+        Doubts::OwnFirst,
     ) {
         Located::Outside | Located::Below(None) => Sandboxed::No,
         Located::Below(Some(run)) if run.unsandboxed => Sandboxed::No,
@@ -1479,8 +1480,9 @@ fn located_around(
     account_home: Option<&std::path::Path>,
     doubts: Doubts,
 ) -> Located {
-    let projects = match projects_held_to(ctx, account_home, doubts) {
-        Ok(projects) => projects,
+    // `unread`: what another project's record, or the machine store, could have said and did not.
+    let (projects, mut unread) = match projects_held_to(ctx, account_home, doubts) {
+        Ok(asked) => asked,
         Err(why) => return Located::Unsure(why),
     };
     let mut programs: Vec<u32> = Vec::new();
@@ -1496,13 +1498,6 @@ fn located_around(
         // the programs it knew (#1542 review, D).
         let (runs, written) = match crate::reopen::chat_runs(project) {
             Ok(read) => read,
-            Err(e)
-                if doubts == Doubts::OwnAlone
-                    && *project != ctx.root
-                    && e.kind() != std::io::ErrorKind::PermissionDenied =>
-            {
-                (Vec::new(), None)
-            }
             Err(e) => {
                 let record =
                     crate::personas::one_line(&crate::reopen::path(project).display().to_string());
@@ -1519,11 +1514,19 @@ fn located_around(
                 } else {
                     ", or forget that project under Settings, This machine"
                 };
-                return Located::Unsure(format!(
+                let why = format!(
                     "purlis could not read {whose} ({}). To clear the doubt, delete {record} \
                      (the app writes it again){forget}, then run this command again",
                     e.kind()
-                ));
+                );
+                if doubts == Doubts::Every
+                    || *project == ctx.root
+                    || e.kind() == std::io::ErrorKind::PermissionDenied
+                {
+                    return Located::Unsure(why);
+                }
+                unread.get_or_insert(why);
+                (Vec::new(), None)
             }
         };
         // 0 and 1 are the kernel's and `init`'s, above every process: a record naming either
@@ -1609,6 +1612,7 @@ fn located_around(
     if programs.is_empty() {
         return home_gone
             .or(home_not_kept)
+            .or(unread)
             .map_or(Located::Outside, Located::Unsure);
     }
     #[cfg(unix)]
@@ -1626,7 +1630,7 @@ fn located_around(
         )
     };
     match answer {
-        Ok(None) => match home_gone.or(home_not_kept) {
+        Ok(None) => match home_gone.or(home_not_kept).or(unread) {
             Some(why) => Located::Unsure(why),
             None if may_be_left_by_one_of(me, &homes_starting, parent, session) => is_starting(),
             None => Located::Outside,
@@ -1643,7 +1647,7 @@ fn located_around(
                 .filter(|run| run.pid == found)
                 .min_by_key(|run| run.unsandboxed)
                 .copied();
-            match (its, home_not_kept) {
+            match (its, home_not_kept.or(unread)) {
                 (None, Some(why)) if found != me => Located::Unsure(why),
                 (its, _) => Located::Below(its),
             }
@@ -1702,17 +1706,18 @@ pub(crate) fn projects_asked(
     ctx: &Ctx,
     account_home: Option<&std::path::Path>,
 ) -> Result<Vec<std::path::PathBuf>, String> {
-    projects_held_to(ctx, account_home, Doubts::Every)
+    projects_held_to(ctx, account_home, Doubts::Every).map(|(projects, _)| projects)
 }
 
-/// [`projects_asked`], held to `doubts`: under [`Doubts::OwnAlone`] a store that cannot be read
-/// is passed over.
+/// [`projects_asked`], held to `doubts`: under [`Doubts::OwnFirst`] a store that cannot be read is
+/// passed over, and one that may not be is said beside the projects.
 fn projects_held_to(
     ctx: &Ctx,
     account_home: Option<&std::path::Path>,
     doubts: Doubts,
-) -> Result<Vec<std::path::PathBuf>, String> {
+) -> Result<(Vec<std::path::PathBuf>, Option<String>), String> {
     let mut projects = vec![ctx.root.clone()];
+    let mut unread = None;
     #[cfg(not(unix))]
     let _ = account_home;
     #[cfg(unix)]
@@ -1748,13 +1753,25 @@ fn projects_held_to(
             })
         });
         if let Some(why) = doubt {
-            if doubts == Doubts::OwnAlone {
-                continue;
-            }
-            return Err(format!(
+            let may_not = crate::machine::may_not_be_read(&config);
+            let mut said = format!(
                 "purlis could not read which projects this machine opened: its machine store {}",
                 crate::personas::one_line(&why)
-            ));
+            );
+            if may_not {
+                let store = crate::machine::file(&config);
+                said = format!(
+                    "{said}. Make {} readable to you, then run this command again",
+                    crate::personas::one_line(&store.display().to_string())
+                );
+            }
+            if doubts == Doubts::Every {
+                return Err(said);
+            }
+            if may_not {
+                unread.get_or_insert(said);
+            }
+            continue;
         }
         projects.extend(
             loaded
@@ -1776,7 +1793,7 @@ fn projects_held_to(
         (*project == ctx.root || !is_gone(project))
             && seen.insert(std::fs::canonicalize(project).unwrap_or_else(|_| project.clone()))
     });
-    Ok(projects)
+    Ok((projects, unread))
 }
 
 /// The command that gives a 1Password vault this machine's registry half declares its token

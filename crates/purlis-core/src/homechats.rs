@@ -29,6 +29,14 @@ pub const FILE_NAME: &str = "home.json";
 
 const VERSION: u32 = 1;
 
+/// What stands for the chats the project's home started, where they cannot be read.
+pub(crate) const HOMES_UNREAD: &str = "a chat this project's home started (which ones could not be \
+                                       read: its home.json must be readable to you)";
+
+/// What stands for the chats of the project's record of open chats, where it cannot be read.
+pub(crate) const RECORD_UNREAD: &str = "a chat of this project (which ones could not be read: its \
+                                        reopen.json must be one purlis can read)";
+
 /// The most of the file that is read, and the most that is written.
 const MOST_BYTES: u64 = 1024 * 1024;
 
@@ -214,6 +222,17 @@ impl HomeChat {
         let entries = || std::iter::once(self).chain(self.was.as_deref());
         let all_say = entries().all(|one| one.sandbox.is_some());
         all_say.then(|| !entries().all(HomeChat::runs_without_a_sandbox))
+    }
+
+    /// Whether its program runs, or may: one whose process is not kept may until the machine starts
+    /// again, and always where its home is not kept either. Starting the project's host again clears that:
+    /// one that never ran goes, and one the last host left is given its process.
+    fn may_run(&self) -> bool {
+        match (&self.process, &self.home) {
+            (Some(its), _) => crate::process::alive(its.pid) && its.runs_now() != Some(false),
+            (None, Some(home)) => !home.is_of_another_boot(crate::process::this_boot().as_deref()),
+            (None, None) => true,
+        }
     }
 
     /// Whether a start of it may be under way in this very process.
@@ -410,6 +429,14 @@ fn read(root: &Path) -> Result<OnDisk, String> {
             path(root).display()
         )
     })
+}
+
+/// **The chats of the home of the project at `root` whose program runs, or may**; or why that cannot
+/// be told. A running program decides, and never the closed chats' record.
+pub fn that_may_run(root: &Path) -> Result<Vec<HomeChat>, String> {
+    let mut chats = every(root)?;
+    chats.retain(HomeChat::may_run);
+    Ok(chats)
 }
 
 fn change(
