@@ -113,7 +113,9 @@ export function Palette() {
   // Words in any order, in the name, its parent's, the persona's and where it is.
   const words = asked.toLowerCase().split(/\s+/).filter(Boolean);
   const said = ([says, note, , chat]: Line) => `${says} ${note} ${chat ? `${chat.who} ${chat.from ? s.chats[chat.from]?.name ?? "" : ""}` : ""}`.toLowerCase();
-  const found = all.filter((one) => { const text = said(one); return words.every((word) => text.includes(word)); });
+  const fits = all.filter((one) => { const text = said(one); return words.every((word) => text.includes(word)); });
+  // What begins with the words as they were typed comes first: "stop everything" is not "stop this chat and everything under it".
+  const typed = asked.trim().toLowerCase(), begins = (one: Line) => typed !== "" && one[0].toLowerCase().startsWith(typed), found = fits.some(begins) ? [...fits.filter(begins), ...fits.filter((one) => !begins(one))] : fits;
   const shown = found.slice(0, 60);
   const close = () => {
     set({ palette: false, among: null });

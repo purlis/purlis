@@ -6,7 +6,7 @@ import { askFor } from "./dialogs";
 import { Shape, type State } from "../calm/Shape";
 import { mainSays } from "../one/onlyhere";
 import { Component, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users } from "lucide-react";
+import { Archive, ArrowLeft, Bell, Book, Brain, Check, FileText, Folder, FolderOpen, FolderTree, GitBranch, GraduationCap, Hand, History, KeyRound, ListTodo, MessageSquare, NotebookText, Plus, Search, Sparkles, TriangleAlert, Users, CloudOff } from "lucide-react";
 import { PERSONAS, PROJECTS, vaults } from "../world";
 import { CalmTree, Mark, type Node } from "../calm/parts";
 import { newFile, useFiles } from "../one/homes";
@@ -22,7 +22,7 @@ import { menuAct, menuFor } from "./moves";
 import { madeIn } from "./startat";
 import { markOf, pieceBranches, rowSays } from "./finished";
 import { BRANCHES, DAYS, FILES, memoriesIn, noticesIn, sessionsIn, SKILLS, todosIn, updatesIn, type Ask, type File } from "./data";
-import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isMade, listOf } from "./store";
+import { get, answer, asksOf, ends, showEnd, frontOf, goAsks, hold, moveView, openChat, saveAgain, say, set, showAsk, waitingAway, wsOf, type Scope, type Side, stopChat, isFork, isMade, listOf } from "./store";
 import { WhoseFiles } from "./place";
 import { Result } from "../notices/Panes";
 import { Away } from "../one/leaders";
@@ -103,7 +103,7 @@ function ViewInside({ side, id, low }: { side: Side; id: string; low: boolean })
   const { asks } = useSlot();
   return (
     <section className="w-view" data-view={id} data-low={low || undefined} aria-label={viewOf(id).name}>
-      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={id === "repos" ? "Versions" : viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "explorer" ? "No files yet. Chats write them here." : s.versions.length === 0 ? "No version yet." : `${s.versions.length} ${s.versions.length === 1 ? "version" : "versions"} of this folder, kept on this Mac.`}</p>{id === "repos" && <Button size="sm" onPress={() => askFor({ is: "versions" })}>Show versions</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
+      {id === "asks" && asks ? asks([place]) : folder && (id === "repos" || (id === "explorer" && empty)) ? <><Head name={id === "repos" ? "Versions" : viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{id === "explorer" ? "No files yet. Chats write them here." : s.versions.length === 0 ? "No version yet." : `${s.versions.length} ${s.versions.length === 1 ? "version" : "versions"} of this folder, kept on this Mac.`}</p>{id === "repos" && <Button size="sm" onPress={() => askFor({ is: "versions" })}>Show versions</Button>}</div></> : bad && (id === "memory" || (id === "repos" && !hasRepo && (first || bad.how !== "offline")) || (id === "explorer" && first && !hasRepo && !folder)) ? <><Head name={viewOf(id).name} groups={[place]} /><Nothing of={id === "explorer" ? "repos" : id} bad={bad} /></> : isMade(s) && EMPTY_IN_NEW[id] && !(works && (id === "repos" || id === "explorer")) ? <><Head name={viewOf(id).name} groups={[place]} /><div className="w-empty"><p>{EMPTY_IN_NEW[id]}</p>{id === "repos" && <Button onPress={() => askFor({ is: "repo" })}>Add a repo</Button>}</div></> : <Drawn groups={[place]} low={low} />}
       {listOf(s, s.result) === id && <Result />}
     </section>
   );
@@ -266,9 +266,9 @@ function Updates({ groups }: Props) {
   const answers = every.filter((one) => !waits.away.has(`answer/${one.ask.id}`));
   // One state of a chat in Chats, in Command K and here (47.6): its newest line says what it is now. Older lines are what happened then.
   const now = (one: (typeof rows)[number]): { state: State; says: string } => {
-    const chat = s.chats[one.chat], is = chat && rows.find((two) => two.chat === one.chat) === one ? markOf(s, chat) : undefined, bad = is === "failed" || is === "stuck" || is === "doubt";
+    const chat = s.chats[one.chat], is = chat && rows.find((two) => two.chat === one.chat) === one ? markOf(s, chat) : undefined;
     if (!chat || !is || (is === "ended" && !one.wrong)) return { state: one.wrong ? "failed" : "ended", says: one.says };
-    return { state: is, says: bad === one.wrong && is !== "stuck" ? one.says : rowSays(s, chat)?.says ?? STATE[is] ?? one.says };
+    return { state: is, says: (is === "idle" && !one.wrong) || (is === "failed" && one.wrong) ? one.says : rowSays(s, chat)?.says ?? STATE[is] ?? one.says };
   };
   // A record waits for nobody: nothing in it is unread.
   const log = choices.signs !== "was";
@@ -525,7 +525,7 @@ function Repos({ groups, low }: Props) {
   const s = useAll(), { branch, discarded, first, hidden, chats } = s;
   const chosen = Object.entries(BRANCHES).flatMap(([repo, all]) => all.map((one) => `${repo}/${one.name}`)).find((one) => one.split("/")[1] === branch);
   const [open, setOpen] = useState<Set<string>>(new Set(["storefront", first?.repo ?? ""]));
-  const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
+  const nodes = useSame<Node[]>(first?.repo ? [{ id: first.repo, name: first.repo, icon: <Book aria-hidden="true" />, under: Object.values(chats).flatMap((one) => { const name = /:new\d+$/.test(one.id) ? cutFor(one) : undefined; return name ? [{ id: `${first.repo}/${name}`, name, icon: <GitBranch aria-hidden="true" />, fact: one.edited ? "1 changed" : "from main" }] : []; }) }] : Object.entries(BRANCHES).filter(([repo]) => !hidden.includes(repo) && (!isMade(s) || isFork(s) || Object.values(chats).some((one) => one.ws === wsOf(s) && one.at?.repo === repo))).map(([repo, branches]): Node => ({
     id: repo, name: repo, icon: <Book aria-hidden="true" />, fact: repo === "storefront" && !noRemote(s) ? mainSays(s) : undefined,
     under: [...(repo === "storefront" && !isMade(s) ? pieceBranches(s).filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.fact })) : []), ...[...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined }))],
   })));
@@ -543,6 +543,7 @@ function Repos({ groups, low }: Props) {
   return (
     <>
       <Head name="Repos" groups={[{ rows: [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }, { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
+      {s.bad?.how === "offline" && <p className="w-offline" role="status"><CloudOff aria-hidden="true" /><span>No network. This is how it was last read. purlis tries again by itself.</span></p>}
       <div className="w-scroll">
         {tree}
       </div>
@@ -562,7 +563,7 @@ function Find({ groups }: Props) {
   return (
     <>
       <Head name="Search" groups={groups} />
-      <div className="w-line"><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
+      <div className="w-line" ref={(line) => { /* Opened by a press on its icon: one types at once (60.9). */ if (line && !line.dataset.met) { line.dataset.met = "1"; if (document.activeElement?.closest("[data-view-icon]") || document.activeElement === document.body) requestAnimationFrame(() => line.querySelector("input")?.focus()); } }}><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
       <div className="w-scroll">
         {hits.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
           <List aria-label="Found" onAction={(id) => { setLast(hits[Number(id)]); openPage("file", hits[Number(id)][0]); }}>

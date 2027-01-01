@@ -46,6 +46,11 @@ export function ByKeys() {
     const key = (event: KeyboardEvent) => {
       if (["Tab", "F6", "Enter"].includes(event.key) || event.key.startsWith("Arrow")) document.documentElement.setAttribute("data-keys", "");
       const on = event.target as HTMLElement, dialog = on.closest?.(DIALOG);
+      // Command-Return works from everywhere in a form that shows it (60.5): a picker and a tick take every Return for themselves, so the form gets it here.
+      if (dialog && dialog === top() && event.isTrusted && event.key === "Enter" && (event.metaKey || event.ctrlKey) && on.matches('button, [role="button"], input[type="checkbox"], input[type="radio"]')) {
+        const form = on.closest<HTMLElement>('[data-part="form"]');
+        if (form) { event.preventDefault(); event.stopImmediatePropagation(); form.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", metaKey: event.metaKey, ctrlKey: event.ctrlKey, bubbles: true, cancelable: true })); return; }
+      }
       if (!dialog || dialog !== top() || event.metaKey || event.ctrlKey || event.altKey) return;
       look();
       if (event.key === "Enter" && on.matches('input:not([type="radio"], [type="checkbox"]), [data-variant="primary"]') && dialog.querySelector("input, textarea") && performance.now() - since.get(dialog)! < SIGHT) {

@@ -17,6 +17,7 @@ export type Chat = {
   /** A new chat's changed file, and whether it is committed. */
   edited?: string; committed?: boolean;
   /** What came of its tests since its last edit: they passed, you said no, or nobody answered. Nothing: it did not come to them. */
+  /** Made while chats are stopped: its first words wait here, and go when chats may start. */ starts?: string;
   ran?: "passed" | "denied" | "never"; /** Its own last words in the terminal. */ spoke?: string;
   /** Work of it is not committed, and nowhere else. */
   loose?: boolean;

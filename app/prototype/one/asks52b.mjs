@@ -33,7 +33,7 @@ await part("draft", async () => { // 7
   const kept = await page.evaluate(() => window.notices.q().ended.find((one) => one.ask.id === "question-4")?.draft); ok(kept === "Half even, but ask", "and it is", kept);
 });
 await part("both", async () => { // 9
-  await openIt("expects-10"); await card("expects-10").getByRole("button", { name: "Read them" }).click(); await wait(700); const says = await card("expects-10").innerText(); ok(/Can start and stop every container/.test(says), "Allow both says what the socket gives", says); await shot("9-both");
+  await openIt("expects-10"); await card("expects-10").getByRole("button", { name: "Read them" }).click(); await wait(700); const says = await card("expects-10").innerText(); ok(/Can start and stop every container/.test(says) && /until you take them back in Settings/.test(says), "43.6 Allow both says what the socket gives, and how long", says); await shot("9-both");
 });
 await part("dismiss", async () => { // one Undo
   await openIt("stopped-1"); await card("stopped-1").getByRole("button", { name: "Dismiss" }).click(); await wait(900); const undo = await page.locator("button:visible", { hasText: /^Undo$/ }).count(); ok(undo === 1, "after Dismiss one Undo stands in the window", undo);

@@ -153,6 +153,10 @@ export const pinsOf = (s: S) => (s.pins[s.project] ?? workspacesOf(s).slice(0, 4
 export const goWs = (one: string) => { set((now) => ({ ws: { ...now.ws, [now.project]: one }, openAsk: null, allWs: false })); if (isTwo) toTerminal(); };
 /** It is empty, it is in the list, and one is in it. */
 export const makeWs = (one: string) => { set((now) => ({ made: { ...now.made, [now.project]: [...(now.made[now.project] ?? []), one] }, gone: { ...now.gone, [now.project]: (now.gone[now.project] ?? []).filter((is) => is !== one) } })); goWs(one); };
+/** A fork has the repos of the one it came from, and none of its chats. */
+const forked = new Set<string>();
+export const forkWs = (one: string) => { forked.add(one); makeWs(one); };
+export const isFork = (s: S) => forked.has(wsOf(s));
 export const isMade = (s: S) => s.made[s.project]?.includes(wsOf(s)) === true;
 export function deleteWs(one: string) {
   const { project } = state, inIt = (id: string) => state.chats[id]?.project === project && state.chats[id].ws === one;
@@ -319,7 +323,7 @@ function asksFirst(ids: string[], go: () => void) {
   return mine.length > 0;
 }
 /** What a chat's branch has that main has not, set by one/real.ts: this file imports no part that knows. */
-export const left: { in?: (s: S, id: string) => string | undefined } = {};
+export const left: { in?: (s: S, id: string) => string | undefined; send?: (id: string, says: string) => void } = {};
 const leftSays = (ids: string[]) => ids.flatMap((id) => { const says = left.in?.(state, id); return says ? [` ${says}.`] : []; }).join("");
 export function closeTab(id: string) {
   const whole = state.tabs.find((one) => one.id === id);
@@ -385,12 +389,14 @@ function newChat(name = "New chat", who = starts.who()): Chat {
   return { id: `${state.project}:new${made}`, project: state.project, name, who, ws: wsOf(state), state: "idle", news: false, doing: "Idle", context: 2 };
 }
 export const startAs = (who: string) => startChat(who);
-export function startChat(who?: unknown) {
-  if (halted()) return;
-  const chat = newChat("New chat", typeof who === "string" ? who : undefined);
+/** While chats are stopped it is made all the same, and waits. Whoever wants to write in it takes the id from here, never the chat in front. */
+export const WAITS = "Starts when you let chats start";
+export function startChat(who?: unknown): string {
+  const chat = { ...newChat("New chat", typeof who === "string" ? who : undefined), ...(isTwo && isStopped(state) ? { doing: WAITS, starts: "" } : {}) };
   set((s) => ({ chats: { ...s.chats, [chat.id]: chat }, order: [chat.id, ...s.order] }));
   if (!inPlace(chat.id)) openChat(chat.id);
   toTerminal();
+  return chat.id;
 }
 /** In an empty tab what is chosen takes its place. */
 export function inPlace(id: string) {
@@ -498,7 +504,10 @@ export const stopsToo = (s: S, ids: readonly string[]) => {
 export function stopAll(here: boolean | "ws" = false) {
   if (state.stopped !== null) {
     // It only lets them start: none goes back to work by it (ADR 0071).
-    return set({ stopped: null, stoppedHere: null, stoppedWs: null });
+    set((s) => ({ stopped: null, stoppedHere: null, stoppedWs: null, result: s.result?.says === HELD ? null : s.result }));
+    // What was asked for while they were stopped begins now, each with its own words.
+    for (const one of Object.values(state.chats)) if (one.starts !== undefined) { const says = one.starts; set((s) => ({ chats: { ...s.chats, [one.id]: { ...s.chats[one.id], starts: undefined, doing: "Idle" } } })); if (says) left.send?.(one.id, says); }
+    return;
   }
   const ids = wouldStop(state, here);
   const chats = { ...state.chats };

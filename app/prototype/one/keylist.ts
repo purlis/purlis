@@ -7,6 +7,7 @@ export const KEYLIST: { id: string; says: string; key: string; on?: string }[] =
   { id: "read", says: "Read, and the next finished chat", key: "⌘⇧D", on: ".w-pane[data-front] [data-main]" },
   { id: "start", says: "Start a chat", key: "⌘N", on: '[data-view="chats"] .w-head [aria-label^="Start"], [data-view="chats"] .w-head [aria-label^="New chat"]' },
   { id: "tab", says: "New tab", key: "⌘T", on: '.w-strip [aria-label="New tab"]' },
+  { id: "tabs", says: "The next tab, the one before", key: "⌘⇧], ⌘⇧[" },
   { id: "find", says: "Find in the pane", key: "⌘F" },
   { id: "chats", says: "Chats", key: "⌘⇧C", on: '[data-view-icon="chats"]' },
   { id: "explorer", says: "Explorer", key: "⌘⇧E", on: '[data-view-icon="explorer"]' },

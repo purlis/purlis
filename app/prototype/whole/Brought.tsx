@@ -11,7 +11,7 @@ import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
 import { useRead } from "../notices/sight";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, keepWriting, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, leftHalf, readyOf, keepWriting, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { HardLine, Pictures, Table } from "./Hard";
 import { changedIn } from "./pages";
 import { get, openChat, say, set, stopChat, toTerminal, type S } from "./store";
@@ -86,9 +86,9 @@ export function FinishedWork({ id }: { id: string }) {
 
   // ---- The sentence, and the one next press
   const failed = piece.proof.is === "failed", why = cannotMerge(t), refused = fin.clash && why?.sure && !t.gone ? why : undefined;
-  const words = fin.words?.trim() ?? "", n = fin.comments.length;
-  const unsent = n > 0 || words !== "";
-  const state = fin.held ? "held" : unsent ? "send" : works ? "works" : wants && fresh ? "asks" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
+  const words = fin.words?.trim() ?? "", n = fin.comments.length, ready = readyOf(fin).length;
+  const unsent = ready > 0 || words !== "";
+  const state = fin.held ? "held" : works ? "works" : wants && fresh ? "asks" : fin.gone ? "gone" : !fresh ? "read" : failed ? "failed" : "new";
   const next = nextAfter(s, id), other = elsewhere(s), from = backTo(s);
   const done_ = "Read";
   const againNow = useRef(() => {});
@@ -96,13 +96,14 @@ export function FinishedWork({ id }: { id: string }) {
   useEffect(() => { againNow.current = again; });
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
   const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
-    : state === "send" && (fin.gone || t.discarded) ? ["Start from this record", again] : state === "send" ? ["Send", () => wait(SEEN).then(sendIt)]
-      : state === "asks" ? ["Open the ask", openAsk]
+    : state === "asks" ? ["Open the ask", openAsk]
         // Never "Done, next" under the finger that opened the failure: that stands beside it, all the time.
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
         : state === "failed" && !fin.shown ? ["Show what failed", () => putFin(id, { shown: true })]
           : state === "works" || state === "read" ? (next ? ["Next", () => void goNext(id)] : from ? [`Back to "${from.name.length > 24 ? `${from.name.slice(0, 23)}…` : from.name}"`, goBackTo] : ["Next", () => setNote("Nothing more to read here")])
             : [next ? `${done_}, next` : done_, () => setNote(doneWith(id) ?? "")];
+  // Beside the field, and never in the place of another button: what goes on never turns into what sends (47.7).
+  const sends: [string, () => void | Promise<void>] = fin.gone || t.discarded ? ["Start from this record", () => void again()] : ["Send", () => wait(SEEN).then(sendIt)];
   // A second press within a double press goes nowhere: the button says something else by then.
   const go = (act: () => void | Promise<void>, says = "") => { let made = undefined as void | Promise<void>; if (says !== "" && !sameSpot(says)) setNote("Not counted. It came just now. Press again."); else onePress(() => { setNote(""); if (says === "") press.on = ""; made = act(); }); return made; };
   const hands = since ? files.length : t.many, unread = unreadSays(t), waits = notMerged(s);
@@ -110,15 +111,15 @@ export function FinishedWork({ id }: { id: string }) {
   const under = note || (refused && !unsent ? `Not merged: ${refused.says}.` : state === "held" ? "Goes when its turn ends." : state === "asks" ? `It waits for your answer: ${wants!.short.replaceAll("`", "")}.` : last ? `Nothing more to read here.${other ? ` ${other} in other workspaces.` : ""}` : [next && `Next: ${s.chats[next].name}.`, fresh && unread && `${unread}.`].filter(Boolean).join(" "));
   void seen;
   // A line about the last press goes with what it spoke of.
-  const had = useRef(state);
-  useEffect(() => { if (had.current !== state && had.current === "send") setNote(""); had.current = state; }, [state]);
+  const had = useRef(unsent);
+  useEffect(() => { if (had.current && !unsent) setNote(""); had.current = unsent; }, [unsent]);
   // It has ended: the line that told to wait for that goes too.
   useEffect(() => { if (!works) setNote((was) => (/^It works\./.test(was) ? "" : was)); }, [works]);
 
   // ---- Keys: a line, several, the file before and after
   const key = (event: KeyboardEvent) => {
     const on = event.target as HTMLElement;
-    if (event.metaKey && event.key === "Enter") { event.preventDefault(); keepWriting(id); const is = finOf(get(), id); if (is.comments.length === 0 && !is.words?.trim()) return; if (is.gone || t.discarded) setTimeout(() => againNow.current()); else sendIt(); return; }
+    if (event.metaKey && event.key === "Enter") { event.preventDefault(); const is = finOf(get(), id); if (readyOf(is).length === 0 && !is.words?.trim()) return; if (is.gone || t.discarded) setTimeout(() => againNow.current()); else sendIt(); return; }
     if (on.closest("textarea")) return;
     const lines = [...box.current!.querySelectorAll<HTMLElement>("[data-line]")], here = on.closest<HTMLElement>("[data-line]"), by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (by !== 0 && !event.metaKey && !event.ctrlKey) {
@@ -232,8 +233,8 @@ export function FinishedWork({ id }: { id: string }) {
                         <li key={at_} data-is={sign} data-line={at_} data-file={one.file} data-hunk={hunk.id} data-marked={isMarked(hunk, at_) || undefined} tabIndex={one === files[0] && hunk === one.hunks[0] && at_ === 0 ? 0 : -1} aria-label={`${no ? `Line ${no}` : "Removed line"}${sign === "new" ? ", added" : ""}: ${text.slice(2) || "empty"}${here.length ? `. ${some(here.length, "comment")}` : ""}. Return writes a comment`} role="button"
                           onPointerDown={down(one.file, hunk, at_)} onPointerEnter={over(hunk, at_)} onPointerUp={up(one.file, hunk, at_)}>
                           <i>{no}</i><b aria-hidden="true">{sign === "new" ? "+" : sign === "gone" ? "-" : " "}</b><code>{text.slice(2) || " "}</code>
-                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-comment={each.id} data-is={each.is} aria-label={`Your comment${each.is ? `, ${each.is === "sent" ? "sent" : each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.is && <b>{each.is === "sent" ? "Sent" : each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
-                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} taken={() => { const had = field.had!; return { get fin() { const now_ = get(), is = finOf(now_, id); return { ...now_.fin, [id]: { ...is, comments: [...is.comments.filter((two) => two.id !== had.id), had] } }; } }; }} live={(says) => putFin(id, { writing: { id: field.had?.id, file: one.file, hunk: field.hunk, from: field.from, to: field.to, line: field.line, says } })} done={(says, back_) => { /* Kept already, by what sent it. */ if (finOf(get(), id).writing) keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says }); const f = field; flushSync(() => { setField(null); setMarked(null); }); /* In the same moment: by a timer it came after the keyboard had been sent elsewhere. */ if (back_) [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }); }} />}
+                          {here.map((each) => <button key={each.id} type="button" className="fw-chip" tabIndex={-1} data-comment={each.id} data-is={each.is} aria-label={`Your comment${each.half && !each.is ? ", not finished" : ""}${each.is ? `, ${each.is === "sent" ? "sent" : each.is === "changed" ? "changed since" : each.is === "gone" ? "its line is gone" : "not changed since"}` : ""}: ${each.says}`} onClick={() => !each.is && open(one.file, hunk, each.from, each.to, each)}><MessageSquare aria-hidden="true" />{each.half && !each.is && <b>Not finished</b>}{each.is && <b>{each.is === "sent" ? "Sent" : each.is === "changed" ? "Changed since" : each.is === "gone" ? "The line is gone" : "Not changed since"}</b>}<span>{each.says}</span></button>)}
+                          {writing && <Write key={`${hunk.id}${at_}`} was={field.had?.says ?? ""} lines={field.to - field.from + 1} taken={() => { const had = field.had!; return { get fin() { const now_ = get(), is = finOf(now_, id); return { ...now_.fin, [id]: { ...is, comments: [...is.comments.filter((two) => two.id !== had.id), had] } }; } }; }} live={(says) => putFin(id, { writing: { id: field.had?.id, file: one.file, hunk: field.hunk, from: field.from, to: field.to, line: field.line, says } })} done={(says, back_) => { /* Kept already, by what sent it. */ if (finOf(get(), id).writing) keepComment(id, { id: field.had?.id, file: one.file, hunk: hunk.id.replace(/s$/, ""), from: field.from, to: field.to, line: field.line, says, ...(back_ === "half" ? leftHalf(id, { id: field.had?.id, file: one.file, hunk: field.hunk, from: field.from, to: field.to, line: field.line, says }) : { half: undefined }) }); const f = field; flushSync(() => { setField(null); setMarked(null); }); /* In the same moment: by a timer it came after the keyboard had been sent elsewhere. */ if (back_ !== "half" || document.activeElement === document.body) [...box.current?.querySelectorAll<HTMLElement>("[data-line]") ?? []].find((two) => two.dataset.hunk === hunk.id && Number(two.dataset.line) === f.to)?.focus({ preventScroll: true }); }} />}
                         </li>
                       );
                     })}</ol>
@@ -253,13 +254,15 @@ export function FinishedWork({ id }: { id: string }) {
         )}
       </div>
       <footer className="fw-foot">
-        <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })} />
+        <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })}
+          onKeyDown={(event) => { if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.nativeEvent.isComposing) return; /* Words to a chat: Return sends, Shift-Return makes a line (60.6). */ event.preventDefault(); event.stopPropagation(); if (words) void go(sends[1]); }} />
+        {unsent && !fin.held && <Act variant="primary" data-send="" counts={false} says={sends[0]} working={fin.gone || t.discarded ? sends[0] : "Sending"} icon={undefined} work={() => go(sends[1], sends[0])} />}
         <span className="fw-acts" data-tips="below">
           {state === "read" && fin.read && !t.discarded && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Not read</Button>}
           {state === "failed" ? null : piece.bare ? <Button variant="ghost" onPress={() => askFor({ is: "versions" })}>Versions</Button>
               : canMerge && !tight && <Button variant="ghost" onPress={merge}>Merge…</Button>}
           {more.length > 0 && <More label="More for this work" groups={[{ rows: more }]} />}
-          <Act variant={leaves && t.doubt ? "secondary" : "primary"} data-main="" counts={false} says={main[0]} working={state === "send" && !fin.gone ? "Sending" : main[0]} work={() => go(main[1], main[0])} />
+          <Act variant={(leaves && t.doubt) || unsent ? "secondary" : "primary"} data-main="" counts={false} says={main[0]} working={main[0]} work={() => go(main[1], main[0])} />
           {/* At the right edge for every piece: going on is never where a chat is sent back to work. */}
           {state === "failed" && <Button variant="ghost" data-done="" onPress={() => void go(() => setNote(doneWith(id) ?? ""))}>{next ? `${done_}, next` : done_}</Button>}
         </span>
@@ -285,16 +288,16 @@ function Says({ text, whole, turn }: { text: string; whole: boolean; turn: () =>
   return <><span ref={box} className="fw-says" data-whole={whole || undefined}>{text}</span>{(cut || whole) && <button type="button" className="n-link" aria-expanded={whole} onClick={turn}>{whole ? "Show less" : "Show all"}</button>}</>;
 }
 /** In the margin, over what is there: no line moves. Closing keeps the words; empty words are no comment. */
-function Write({ was, lines, live, taken, done }: { was: string; lines: number; live: (says: string) => void; /** What its Undo puts back. */ taken: () => Partial<S>; done: (says: string, back: boolean) => void }) {
+function Write({ was, lines, live, taken, done }: { was: string; lines: number; live: (says: string) => void; /** What its Undo puts back. */ taken: () => Partial<S>; done: (says: string, back: boolean | "half") => void }) {
   const [says, setSays] = useState(was), field = useRef<HTMLTextAreaElement>(null), over = useRef(false);
   // It goes back to its line only after Return, Keep or Escape: a press elsewhere has the keyboard already.
-  const end = (words: string, back = true) => { if (over.current) return; over.current = true; done(words, back); };
+  const end = (words: string, back: boolean | "half" = true) => { if (over.current) return; over.current = true; done(words, back); };
   useEffect(() => { field.current?.focus({ preventScroll: true }); field.current?.setSelectionRange(was.length, was.length); /* One writes on, never before what stands there. */ field.current?.closest(".fw-write")?.scrollIntoView({ block: "nearest" }); }, []);
   return (
-    <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says, false); }}>
+    <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says, "half"); }}>
       <textarea ref={field} rows={2} aria-label={lines > 1 ? `Comment on ${lines} lines` : "Comment on this line"} placeholder={lines > 1 ? `About these ${lines} lines` : "About this line"} value={says} onChange={(event) => { setSays(event.target.value); live(event.target.value); }}
-        onKeyDown={(event) => { if (event.metaKey && event.key === "Enter") { end(says); return; } if (event.metaKey) return; if (was && says === "" && (event.key === "Backspace" || event.key === "Delete")) { event.preventDefault(); event.stopPropagation(); end(""); say("Your comment is gone", taken()); return; } if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
-      <span>{was && <Button size="sm" variant="ghost" onPress={() => end("")}>Remove</Button>}<Button size="sm" onPress={() => end(says)}>Keep</Button></span>
+        onKeyDown={(event) => { /* Its own keys keep it. They send nothing, also not what else is ready (60.2). */ if (event.metaKey && event.key === "Enter") { event.preventDefault(); event.stopPropagation(); end(says); return; } if (event.metaKey) return; if (was && says === "" && (event.key === "Backspace" || event.key === "Delete")) { event.preventDefault(); event.stopPropagation(); end(""); say("Your comment is gone", taken()); return; } if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
+      <span>{was && <Button size="sm" variant="ghost" onPress={() => end("")}>Remove</Button>}<Button size="sm" onPress={() => end(says)}>Keep<kbd aria-hidden="true">↩</kbd></Button></span>
     </div>
   );
 }

@@ -1029,7 +1029,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 /* The same place in both views, over what is there: it comes when a chat finishes, and moves nothing. */
 .calm-tree [data-row], [data-view="chats"] [data-row] { scroll-margin-block: 56px; }
 .fw-bar .fw-n { margin-inline-start: var(--d8); } .fw-bar > .w-parts { flex: 0 1 260px; }
-.fw-both { position: absolute; z-index: 5; inset: var(--d16) var(--d16) auto auto; inline-size: 176px; block-size: var(--h28); background: var(--surface-overlay); }
+.fw-both { position: absolute; z-index: 5; inset: var(--d8) var(--d8) auto auto; inline-size: 176px; block-size: var(--h28); background: var(--surface-overlay); }
 .calm-line-2[data-warn] { color: var(--state-unreadable); }
 
 /* ==== The finish (attack 27): three parts, used by everything ==================================================================
@@ -1251,3 +1251,7 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 /* All that was sent since the last "Read", each with what became of it (attack 50). */
 .fw-asked { display: grid; gap: var(--d4); margin: 0; padding: 0; list-style: none; }
 .fw-asked small { margin-inline-start: var(--d8); color: var(--text-muted); font-size: var(--t12); white-space: nowrap; }
+.w-stop-where { margin-inline-start: var(--d4); max-inline-size: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-offline { display: flex; gap: var(--d8); margin: 0; padding: var(--d4) var(--d12) var(--d8); color: var(--text-secondary); font-size: var(--t13); line-height: var(--l18); }
+.w-offline svg { flex: none; inline-size: var(--i16); block-size: var(--i16); margin-block-start: 1px; stroke-width: var(--stroke); }
+.fw-foot [data-send] { flex: none; }

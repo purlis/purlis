@@ -8,7 +8,7 @@ import { HandTo, Help, Versions } from "./moves";
 import { going, real } from "../one/real";
 import { keepPlace, placeInHand, PlacePicks, placeWarns } from "./startat";
 import type { StartsAt } from "./data";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LeaveQuestion } from "../../src/UnsavedWorkQuestion";
 import { AlertDialog, Dialog } from "../../src/ui/dialog/Dialog";
 import { TextArea, TextField } from "../../src/ui/field/Field";
@@ -22,7 +22,7 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { lines, sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { back, frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, under, workspacesOf, wouldStop, wsOf } from "./store";
+import { back, frontOf, forkWs, left, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q, receipt } from "../notices/queue";
@@ -109,25 +109,30 @@ export function WhoPicks({ value, onChange }: { value: Choices; onChange: (to: C
     <Choose label="Where"><Select aria-label="Where" value={value.where} options={[{ value: "mac", label: "This Mac" }, ...(first ? [] : RUNNERS).map((one) => ({ value: one.id, label: one.id, isDisabled: one.dead, tooltip: one.dead ? one.says : undefined }))]} onValueChange={(where) => onChange({ ...value, where })} /></Choose>
   </>;
 }
+left.send = sendTo;
 /** Starts a chat with the last choices, and sends it these words. */
 export function startWith(says: string, name = "", at: StartsAt = placeInHand(), who = last.who, harness = last.harness) {
-  startChat(who);
-  const id = tabOf(get())?.focus;
-  if (!id) return id;
+  const id = startChat(who);
   if (harness !== "Claude Code") set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], harness } } }));
   if (!get().first || at.apart) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], at } } }));
   if (name.trim()) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], name: name.trim() } } }));
   // Two chats of one name never share a branch.
   set((s) => { const mine = cutFor(s.chats[id]), same = mine === undefined ? 0 : Object.values(s.chats).filter((one) => one.id !== id && (branchOf(one)?.name ?? "").replace(/-\d+$/, "") === mine).length; return same ? { chats: { ...s.chats, [id]: { ...s.chats[id], nth: same + 1 } } } : {}; });
-  if (says.trim()) sendTo(id, says.trim().replace(/\s*\n\s*/g, " "));
+  const line = says.trim().replace(/\s*\n\s*/g, " ");
+  if (get().chats[id].starts !== undefined) set((s) => ({ chats: { ...s.chats, [id]: { ...s.chats[id], starts: line, ...(name.trim() || !line ? {} : { name: line.length > 48 ? `${line.slice(0, 47)}…` : line }) } } }));
+  else if (line) sendTo(id, line);
   return id;
 }
+/** The form as it was left: everything that was chosen waits with the first words, until it is used. Never the start without the sandbox. */
+let form: { by: Choices; at: StartsAt; model: string; name: string } | null = null;
 function Start({ program = last.harness, at: asked, picked }: { program?: string; at?: StartsAt; picked?: Choices }) {
-  const [by, setBy] = useState<Choices>(() => picked ?? { ...lastChoices(), harness: program }), { who, harness, where } = by;
-  const [model, setModel] = useState(program === last.harness ? last.model : MODELS[program][0] ?? "");
-  const [name, setName] = useState("");
+  const [by, setBy] = useState<Choices>(() => picked ?? (program === last.harness ? form?.by : undefined) ?? { ...lastChoices(), harness: program }), { who, harness, where } = by;
+  const [model, setModel] = useState(!picked && program === last.harness && form ? form.model : program === last.harness ? last.model : MODELS[program][0] ?? "");
+  const [name, setName] = useState(() => form?.name ?? "");
   const words = useDraft("first-words");
-  const [at, setAt] = useState<StartsAt>(() => asked ?? placeInHand(came));
+  const [at, setAt] = useState<StartsAt>(() => asked ?? form?.at ?? placeInHand(came));
+  const changed = JSON.stringify([by, at, model, name]), was = useRef(changed);
+  useEffect(() => { if (changed !== was.current) form = { by, at, model, name }; }, [changed]);
   const first = words.value;
   const models = MODELS[harness];
   const [bare, setOpen] = useState(false), [reason, setReason] = useState("");
@@ -138,7 +143,7 @@ function Start({ program = last.harness, at: asked, picked }: { program?: string
   const yes = fresh ? (open ? "Approve and start without the sandbox" : "Approve and start") : open ? "Start without the sandbox" : "Start chat";
   const start = () => {
     close();
-    words.done();
+    words.done(); form = null;
     Object.assign(last, { who, harness, model, where });
     keepPlace(at);
     const id = startWith(first, name, at, who, harness);
@@ -330,7 +335,7 @@ function NewWorkspace({ from }: { from?: string }) {
     if (no) return;
     name.done();
     close();
-    makeWs(to!);
+    if (from) forkWs(to!); else makeWs(to!);
     say(`Made the workspace ${to}, only on this Mac`, undefined, "foot");
   };
   return (

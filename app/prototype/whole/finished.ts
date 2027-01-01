@@ -16,7 +16,7 @@ export type Piece = {
   /** Files not committed, who else made it, and what main says to a merge. */
   loose?: string[]; by?: string[]; clash?: boolean; /** Commits main has and its branch has not. */ newer?: number; /** Another chat that changes the same lines. */ beside?: string; /** No repo: no earlier version. */ bare?: boolean;
 };
-export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "sent" | "changed" | "same" | "gone"; /** With which message it went, counted. */ went?: number };
+export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "sent" | "changed" | "same" | "gone"; /** With which message it went, counted. */ went?: number; /** Its field was left before it was kept: it stays in sight and goes with no message. */ half?: true };
 /** A field that is open: its words are kept with the others from the first letter on. */
 export type Writing = Omit<Comment, "id" | "is"> & { id?: string };
 export type Fin = {
@@ -196,7 +196,7 @@ const names = (all: string[], most = 3) => { const some_ = all.slice(0, most), r
 /** Why it cannot be merged now. `sure`: it would be refused; else it only has to wait for something. */
 export function cannotMerge(t: Truth): { says: string; sure: boolean; fix?: string } | undefined {
   if (t.works) return { says: "It works. Merge when it has ended.", sure: false };
-  if ((t.comments || t.words) && t.plant !== "unsent") return { says: t.comments ? `Send or remove your ${some(t.comments, "comment")} first.` : "Send or remove your words first.", sure: false };
+  if ((t.comments || t.words) && t.plant !== "unsent") return { says: t.comments ? firstSays(finOf(get(), t.id).comments) : "Send or remove your words first.", sure: false };
   if (t.gone) return { says: "Its runner is gone, so purlis has no branch of it here.", sure: true };
   const why = [...(t.loose.length ? [{ says: `${some(t.loose.length, "file")} ${t.loose.length === 1 ? "is" : "are"} not committed`, fix: `Commit the ${some(t.loose.length, "file")} not committed yet.` }] : []), ...(t.behind ? [{ says: `main has ${some(t.behind, "newer commit")}`, fix: `Merge main into ${t.branch} and keep both sides where they meet.` }] : [])];
   // Every reason at once, so that nobody goes round twice (attack 50).
@@ -246,7 +246,7 @@ export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[
 /** Read from its row, without going on. */
 export function readHere(id: string) {
   const s = get(), t = truthOf(s, id);
-  if (t.comments || t.words) return say(t.comments ? `Send or remove your ${some(t.comments, "comment")} first.` : "Send or remove your words first.");
+  if (t.comments || t.words) return say(t.comments ? firstSays(finOf(s, id).comments) : "Send or remove your words first.");
   putFin(id, { read: clock() });
   set((now) => ({ chats: { ...now.chats, [id]: { ...now.chats[id], news: false } } }));
   return say(`Read: ${t.name}`, { get chats() { const now = get(); return { ...now.chats, [id]: { ...now.chats[id], news: true } }; }, get fin() { const now = get(); return { ...now.fin, [id]: { ...finOf(now, id), read: undefined } }; } });
@@ -288,7 +288,7 @@ export function doneWith(id: string, byKey = false): string | undefined {
   keepWriting(id);
   const s = get(), chat = s.chats[id], fin = finOf(s, id);
   if (!isFinished(chat)) { goNext(id); return undefined; }
-  if (fin.comments.length > 0 || fin.words?.trim()) return fin.comments.length ? `Send or remove your ${some(fin.comments.length, "comment")} first.` : "Send or remove your words first.";
+  if (fin.comments.length > 0 || fin.words?.trim()) return fin.comments.length ? firstSays(fin.comments) : "Send or remove your words first.";
   if (byKey && truthOf(s, id).piece.proof.is === "failed") { putFin(id, { on: "changes", shown: true }); return "npm test failed. The button goes on, the key does not."; }
   // Undo puts back this piece and the place, read at the press: what other chats did meanwhile stays.
   const before: Partial<S> = { tabs: s.tabs, front: s.front, get chats() { const now = get(); return { ...now.chats, [id]: { ...now.chats[id], news: true } }; }, get fin() { const now = get(); return { ...now.fin, [id]: { ...finOf(now, id), read: undefined, on: "changes" as const } }; } };
@@ -304,10 +304,15 @@ export const goBackTo = () => { const to = backTo(get()); set({ walk: null }); i
 let made = 0;
 export const keepComment = (id: string, one: Omit<Comment, "id"> & { id?: string }) => {
   const all = finOf(get(), id).comments, says = one.says.trim(), rest = all.filter((two) => two.id !== one.id);
-  putFin(id, { writing: undefined, comments: says === "" ? rest : one.id ? all.map((two) => (two.id === one.id ? { ...two, says } : two)) : [...all, { ...one, id: `c${++made}`, says }] });
+  putFin(id, { writing: undefined, comments: says === "" ? rest : one.id ? all.map((two) => (two.id === one.id ? { ...two, says, half: one.half } : two)) : [...all, { ...one, id: `c${++made}`, says }] });
 };
-/** Every way to send, to read on and to leave begins with this: what stands in the open field is a remark like the others. */
-export const keepWriting = (id: string) => { const one = finOf(get(), id).writing; if (one) keepComment(id, one); };
+/** Every way to send, to read on and to leave begins with this: what stands in the open field is kept, and is no finished remark
+ *  before its own key or Keep was pressed (47.10). One that was finished and not changed stays finished. */
+export const leftHalf = (id: string, one: Writing): Writing => { const had = finOf(get(), id).comments.find((two) => two.id === one.id); return { ...one, half: had && had.says === one.says.trim() && !had.half ? undefined : true }; };
+export const keepWriting = (id: string) => { const one = finOf(get(), id).writing; if (one) keepComment(id, leftHalf(id, one)); };
+/** What can be sent: remarks that were finished. */
+export const readyOf = (fin: Fin) => fin.comments.filter((one) => !one.half);
+const firstSays = (all: readonly Comment[]) => { const halves = all.filter((one) => one.half).length; return halves === all.length ? `Keep or remove your ${halves === 1 ? "half written comment" : `${halves} half written comments`} first.` : `Send or remove your ${some(all.length, "comment")} first.`; };
 /** The files of a piece with what came of the remarks, all of them since the person last said "Read". */
 const sinceOf = (files: readonly Changed[], all: readonly Comment[]): Changed[] => files.flatMap((one): Changed[] => {
   const mine = all.filter((two) => two.file === one.file && (two.is === "changed" || two.is === "gone"));
@@ -315,23 +320,23 @@ const sinceOf = (files: readonly Changed[], all: readonly Comment[]): Changed[] 
 });
 /** A remark on a line that was changed already belongs to the line as it was. */
 const onItsLine = (files: readonly Changed[], one: Comment): Comment => { const line = files.find((two) => two.file === one.file)?.hunks.find((two) => two.id === one.hunk)?.lines.find((two) => two === one.line || one.line.startsWith(`+ ${two.slice(2)} // `)); return line === undefined ? one : { ...one, line }; };
-const messageOf = (fin: Fin) => [fin.words?.trim(), ...fin.comments.map((one, at) => `${at + 1}. ${one.file}, ${one.line.slice(2).trim()}: ${one.says}`)].filter(Boolean).join("\n");
+const messageOf = (fin: Fin) => [fin.words?.trim(), ...readyOf(fin).map((one, at) => `${at + 1}. ${one.file}, ${one.line.slice(2).trim()}: ${one.says}`)].filter(Boolean).join("\n");
 /** All of it as one message. A chat at work gets it when its turn ends, never as the answer to an ask. */
 export function send(id: string, changed?: Changed[]) {
   if (PLANT !== "halves") keepWriting(id);
   const s = get(), fin = finOf(s, id), chat = s.chats[id], t = truthOf(s, id, changed), piece = t.piece;
-  if ((!fin.comments.length && !fin.words?.trim()) || heldBack(s, chat) || fin.gone) return;
+  if ((!readyOf(fin).length && !fin.words?.trim()) || heldBack(s, chat) || fin.gone) return;
   if (["working", "needs"].includes(chat.state)) return putFin(id, { held: true });
   const asks = fin.words ?? "", commits = /\bcommit\b/i.test(asks) && t.loose.length > 0, tries = /\btests?\b/i.test(asks) && ["after", "none ran", "denied", "never", "passed", "skipped", "main"].includes(piece.proof.is), takes = /merge main/i.test(asks) && t.behind > 0;
   // Sending is not looking: what was never in sight stays counted, and stays in the list.
   if (t.plant === "sent") for (const one of t.unseen) seenOf(id).add(one);
   const left = t.plant === "sent" ? [] : t.unseen;
-  const files = piece.files, sent = fin.comments.map((one) => onItsLine(files, one)), message = messageOf(fin);
+  const files = piece.files, sent = readyOf(fin).map((one) => onItsLine(files, one)), message = messageOf(fin);
   const wents = Math.max(0, ...fin.sent.map((one) => one.went ?? 0), ...(fin.asks ?? []).map((one) => one.went)) + 1;
   // Since the person last said "Read": an earlier message stays in sight, with what became of it (attack 50).
   const earlier = fin.read || PLANT === "wipes" ? [] : fin.sent, asks_ = fin.read || PLANT === "wipes" ? [] : fin.asks ?? [], said_ = fin.words?.trim();
   if (s.result?.undo) set({ result: null });
-  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], writing: undefined, sent: [...earlier, ...sent.map((one): Comment => ({ ...one, is: "sent", went: wents }))], asks: [...asks_, ...(said_ ? [{ says: said_, done: false, went: wents }] : [])], words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
+  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: fin.comments.filter((one) => one.half), writing: undefined, sent: [...earlier, ...sent.map((one): Comment => ({ ...one, is: "sent", went: wents }))], asks: [...asks_, ...(said_ ? [{ says: said_, done: false, went: wents }] : [])], words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
   wrote(id, message, true);
   // The change that is read stands still: what comes meanwhile is one line in the bar.
   // The last of three commented lines stays as it was: purlis says so, and never "solved".

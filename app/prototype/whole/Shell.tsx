@@ -293,7 +293,7 @@ function StatusBar() {
     const all = running(s, true).length;
     const n = wouldStop(s, inWs > 0 ? "ws" : true).length;
     const stop = s.stopped === null ? (
-      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {n}</button>
+      <button type="button" className="w-stop-all" onClick={() => pressStop(inWs > 0 ? "ws" : true)} aria-label={`Stop ${n} ${n === 1 ? "chat" : "chats"} in ${inWs > 0 ? wsOf(s) : PROJECTS[s.project]}`}><CircleStop aria-hidden="true" />Stop {n}<span className="w-stop-where">in {inWs > 0 ? wsOf(s) : PROJECTS[s.project]}</span></button>
     ) : (
       <button type="button" className="w-stop-all" data-stopped="" aria-description={stopSays} onClick={() => stopAll()}><Play aria-hidden="true" />Stopped. Let chats start</button>
     );

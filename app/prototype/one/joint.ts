@@ -23,7 +23,7 @@ const card = (more: Pick<Made, "short" | "q" | "facts" | "rules" | "command" | "
 const yes = (says: string) => ({ says, working: "Allowing", done: "Allowed on this machine", variant: "grants" as const, ms: 120 });
 CARDS.expects = { says: "What the project expects of this machine", ask: card({
   short: "Allow what this project expects", q: "Allow two things this project expects of this machine?", facts: [{ says: "With the socket a chat can start and stop every container on this Mac. Every chat here has both from its next start, until you take them back in Settings." }],
-  rules: EXPECTED.map((one) => [one.kind.replace("The ", "").replace(/^./, (first) => first.toUpperCase()), one.target.endsWith(".sock") ? `Can start and stop every container. ${one.target}` : one.target]), yes: yes("Allow both"),
+  rules: [...EXPECTED.map((one): [string, string] => [one.kind.replace("The ", "").replace(/^./, (first) => first.toUpperCase()), one.target.endsWith(".sock") ? `Can start and stop every container. ${one.target}` : one.target]), ["How long", "From each chat's next start, until you take them back in Settings"]], yes: yes("Allow both"),
 }, "expects") };
 CARDS.hosts = { says: "A persona's hosts changed", ask: card({
   short: "Allow devops's hosts again", q: "Allow devops's hosts again?", facts: [{ says: DEVOPS_SAYS }], command: "status.example.com", yes: yes("Allow again"),
