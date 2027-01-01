@@ -49,7 +49,9 @@ pub async fn ask_answered(
     allows: bool,
     raised: Option<u32>,
 ) -> Result<(), String> {
-    planes.held(&plane)?.person_answered_an_ask();
+    if std::env::var_os("CUT").is_none_or(|v| v != "ask") {
+        planes.held(&plane)?.person_answered_an_ask();
+    }
     // On a blocking thread: it writes this machine's record (`<data>/inbox/rules.json`).
     crate::answer("ask_answered", "noting an answer", move || {
         store()?

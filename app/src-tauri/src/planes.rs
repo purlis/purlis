@@ -5205,7 +5205,9 @@ impl crate::hostedasks::AsksHere for AsksOf {
             carried.note_here(now_secs);
         }
         if outcome.is_ok() && answer.by == purlis_session_protocol::auth::Scope::Phone.word() {
-            held.a_phone_reached(answer.chat);
+            if std::env::var_os("CUT").is_none_or(|v| v != "carry") {
+                held.a_phone_reached(answer.chat);
+            }
         }
         match outcome {
             Ok(false) => AskOutcome::Done {},
@@ -5247,8 +5249,12 @@ impl crate::hostedasks::AsksHere for AsksOf {
         );
         // Only what the chat took: where that is not known, nothing is counted.
         if matches!(came_to, AskOutcome::Done {}) {
-            held.a_phone_reached(message.chat);
-            held.person_used_chat(message.chat);
+            if std::env::var_os("CUT").is_none_or(|v| v != "deliver-reached") {
+                held.a_phone_reached(message.chat);
+            }
+            if std::env::var_os("CUT").is_none_or(|v| v != "deliver-used") {
+                held.person_used_chat(message.chat);
+            }
         }
         came_to
     }
