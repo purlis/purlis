@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798810228726,
+  "lastUpdate": 1798810618173,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96264,6 +96264,48 @@ window.BENCHMARK_DATA = {
             "value": 101.0462835,
             "unit": "ms",
             "extra": "median of 5 runs: 100.910, 101.042, 101.046, 101.589, 102.231 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0476224e2292964ad75f2437b1a03978c59208d3",
+          "message": "Pool setup asks before it runs the program a Kubernetes context signs in with (#11189)\n\n* Pool setup asks before it runs the program a context signs in with (untested)\n\nThe core reads what a kubeconfig's context signs in with, asks the person about it on Where, and runs\nnothing on the context until they say yes. It asks again, naming what changed, when any part of it\nchanges. The yes is kept on this machine as keyed digests. The command line says yes by the\nprogram's whole path.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* A sign-in's certificate name is a part of its own, and an old sign-in that names a program is refused (untested)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* Where, a pool's settings and Add a cluster pool ask about the program a context signs in with (untested)\n\nA new component shows the program, what it is handed and how the cluster is reached, with values that\nmay be a credential left out until the person presses Show. A cluster's Pool step reads again every\nthirty seconds.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The changes note says where purlis asks and what it refuses (untested)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The sign-in question shows a path or a name whole, and hides a user only inside an address\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* Pool setup's Docker scenario keeps its kubeconfig in a home only its user can write\n\npurlis reads a kubeconfig only where nobody else on the machine can change it, and the run's own\ntree is under a shared /tmp on Linux. The home is made in the runner's own and removed at the end.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The sign-in question shows the host kubectl reaches, and covers the certificate itself and whom it acts as\n\n- A server or proxy address is read as kubectl reads it and its host shown whole. One that can't be\n  read is refused. A user name or password in an address is left out, and said to be.\n- Nothing is cut from an argument or a variable: what isn't shown is hidden whole, and says when it\n  holds more than one word. What hides and what shows goes by the name.\n- The yes covers thirteen parts, the certificate's contents, as, as-groups, as-uid and\n  interactiveMode among them.\n- A pool's own copy is compared, part by part, with what the person agreed to before it is written,\n  and the old auth-provider is refused by the add itself.\n- A yes by name takes the code of the question that showed the program.\n- The question's own read has a time limit, and a certificate named by a relative path is read from\n  the kubeconfig's folder.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* purlis pool setup prints every part of the sign-in with a short code, and --as-shown says yes to exactly that\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The window shows every part of the sign-in, says what isn't shown, and takes no press as the question is drawn\n\nThe kubeconfig, the certificate's SHA-256, whom it acts as and the interactive mode are rows of the\nquestion. Blanks stand as they are written. Run this program does nothing in the first moment after\nthe question is drawn or moved, and says so.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The sign-in question covers the cluster details a program is handed, and Show gives a value whole\n\n- What provideClusterInfo hands the program is a part: shown by the same rule as the rest, compared\n  in a pool's own copy, and asked about again when it changes.\n- A user name or password is left out only of a value that is an address from end to end. Any other\n  value is shown whole when it is asked for.\n- The code is 16 characters, in groups of four.\n- A server written with no scheme is shown as http://, as kubectl reaches it, and one reached\n  without encryption says so.\n- More variables that make a program run something are shown. Headers, jwt and bearer are hidden.\n- A certificate file is read for a limited time, and only a plain file of at most 1 MB.\n- A value over 500 characters is cut and says so.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* Pool setup's Docker scenario runs in a folder only its user can write\n\nA pool's own copy of a kubeconfig is in the run's config folder, so the whole run's folder is\nprivate, not its home alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* purlis pool setup prints the cluster details a program is handed, and says when a cluster is reached without encryption\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The window shows the cluster details a program is handed, a long value's start with Show for all of it, and a cluster reached without encryption\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The sign-in question reads the kubeconfig kubectl is pointed at, and the default one's folder only for a path it names\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The certificate file's test makes its pipe through the repo's own way of running a program\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The window's command types are as the generator writes them\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The sign-in question's story pictures, as the pull request's run drew them\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n* The tests of the sign-in question press every part of Install, the operator and its update among them\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB68PXC47JCW4V86STSDCKGB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T10:11:57Z",
+          "tree_id": "f16d5a867c85d53a4d1eb095586443ffa66f4920",
+          "url": "https://github.com/purlis/purlis/commit/0476224e2292964ad75f2437b1a03978c59208d3"
+        },
+        "date": 1798810598271,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.523841,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.507, 0.520, 0.524, 0.542, 0.555 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.355897,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.279, 16.279, 16.356, 16.375, 16.422 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1423245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.872, 101.828, 102.142, 102.221, 103.867 ms"
           }
         ]
       }
