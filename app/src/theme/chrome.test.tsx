@@ -1163,10 +1163,12 @@ const DIALOGS: Opened[] = [
         <ShowPhonesAgain
           held={{
             read: "",
+            cause: "",
             from_before: true,
             chats: [{ name: "Docs", project: "website", asks_only: false }],
             projects: [],
             not_open: 0,
+            every_project: false,
             another_app: false,
           }}
           onCancel={nothing}

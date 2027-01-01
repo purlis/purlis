@@ -279,7 +279,8 @@ impl Marks {
         let refused = &mut self.file.refused_in;
         let project = if refused.len() < MOST { project } else { EVERY };
         let is_new = !refused.contains(EVERY) && refused.insert(project.to_owned());
-        self.in_doubt += u64::from(is_new);
+        // Counted also where the file says so already: a press for what was shown before it ends nothing.
+        self.in_doubt += 1;
         self.changes(is_new);
     }
 
@@ -302,22 +303,45 @@ impl Marks {
         })
     }
 
-    /// The person goes on from [`InDoubt`] `number`, or from what a project's home alone said where that is none:
-    /// false where more became unknown since. Each chat marked by its own id stays so.
-    fn goes_on(&mut self, number: Option<u64>, by: GoneOn) -> bool {
-        if number.is_some() {
-            if self.what_is_in_doubt().map(|one| one.number) != number {
-                return false;
+    /// Whether `number` is the [`InDoubt`] of now.
+    fn is_in_doubt_by(&self, number: u64) -> bool {
+        self.what_is_in_doubt()
+            .is_some_and(|one| one.number == number)
+    }
+
+    /// That the person goes on is to be written, with all still in doubt ([`Self::goes_on`]).
+    fn is_to_go_on(&mut self, by: &GoneOn) {
+        self.file.gone_on.push(by.clone());
+        self.changes(true);
+    }
+
+    /// The person did not go on after all: what [`Self::is_to_go_on`] kept of it goes.
+    fn has_not_gone_on(&mut self, by: &GoneOn) {
+        if let Some(at) = self.file.gone_on.iter().rposition(|one| one == by) {
+            self.file.gone_on.remove(at);
+            self.changes(true);
+        }
+    }
+
+    /// The person goes on from what is in doubt now, where that `is_of_marks`, and not of what a project's home
+    /// alone said. Each chat marked by its own id stays so.
+    ///
+    /// **Of a list that was there while every chat counted as marked, those it had reached are not known**
+    /// ([`Self::some_are_missing`]): let go of after this, it has every chat count as marked again.
+    fn goes_on(&mut self, is_of_marks: bool) {
+        if is_of_marks {
+            if self.file.some_missing {
+                for one in &mut self.file.reached {
+                    one.in_doubt.extend(one.lists.iter().cloned());
+                }
             }
             self.file.some_missing = false;
             self.file.begun_since.clear();
             self.file.refused_in.clear();
         }
-        self.file.gone_on.push(by);
         let over = self.file.gone_on.len().saturating_sub(MOST_GONE_ON);
         self.file.gone_on.drain(..over);
         self.changes(true);
-        true
     }
 
     /// Marks chat `id`.
@@ -764,22 +788,46 @@ impl Kept {
         self.with(|held| *held = marks);
     }
 
-    /// The person goes on ([`Marks::goes_on`]): said once the disk has it.
-    fn goes_on(&self, number: Option<u64>, by: GoneOn) -> Result<(), NotGoneOn> {
+    /// The person goes on from [`InDoubt`] `number`, or from what a project's home alone said where that is
+    /// none ([`Marks::goes_on`]). **That they did is on the disk before anything is in doubt no more**, and where
+    /// it can't be, or more became unknown meanwhile, all stays as it was.
+    fn goes_on(&self, number: Option<u64>, by: &GoneOn) -> Result<(), NotGoneOn> {
+        let is_another_one =
+            |marks: &Marks| number.is_some_and(|number| !marks.is_in_doubt_by(number));
         let changed = {
             let mut marks = self.held();
             if marks.is_another_s {
                 return Err(NotGoneOn::IsAnotherS);
             }
-            if !marks.goes_on(number, by) {
+            if is_another_one(&marks) {
                 return Err(NotGoneOn::IsAnotherOne);
             }
+            if marks.dir.is_none() {
+                return Err(NotGoneOn::NotWritten);
+            }
+            marks.is_to_go_on(by);
             marks.changed
         };
         self.write();
-        // One that could not be written has every mark missing again. With no folder it is so until this ends.
-        let marks = self.held();
-        let is_kept = marks.dir.is_none() || marks.written >= changed;
+        let (ended, changed) = {
+            let mut marks = self.held();
+            let ended = if marks.written < changed {
+                Err(NotGoneOn::NotWritten)
+            } else if is_another_one(&marks) {
+                Err(NotGoneOn::IsAnotherOne)
+            } else {
+                Ok(())
+            };
+            match ended {
+                Ok(()) => marks.goes_on(number.is_some()),
+                Err(_) => marks.has_not_gone_on(by),
+            }
+            (ended, marks.changed)
+        };
+        self.write();
+        ended?;
+        // One that could not be written has every mark missing again.
+        let is_kept = self.held().written >= changed;
         is_kept.then_some(()).ok_or(NotGoneOn::NotWritten)
     }
 
@@ -850,11 +898,12 @@ pub fn in_doubt() -> Option<InDoubt> {
     marks().what_is_in_doubt()
 }
 
-/// **The person goes on from [`InDoubt`] `number`**, or, where that is none, from what a project's home said, by their own press in this computer's window and by nothing
-/// else: chats from before are shown again, though one may repeat a value that is not masked, and each home is
-/// given what this app masks. A chat marked by its own id stays marked. On the disk as this returns.
+/// **The person goes on from [`InDoubt`] `number`**, or, where that is none, from what a project's home said,
+/// by their own press in this computer's window and by nothing else: chats from before are shown again, though
+/// one may repeat a value that is not masked, and each home is given what this app masks. A chat marked by its
+/// own id stays marked. On the disk before anything is shown by it ([`Kept::goes_on`]).
 pub fn the_person_goes_on(number: Option<u64>, by: GoneOn) -> Result<(), NotGoneOn> {
-    let gone_on = KEPT.goes_on(number, by);
+    let gone_on = KEPT.goes_on(number, &by);
     super::kept::is_said_anew();
     gone_on
 }

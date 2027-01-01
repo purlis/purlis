@@ -838,3 +838,32 @@ fn what_is_not_known_is_said_only_where_it_is_so() {
     let read: HomeHolds = serde_json::from_value(said).unwrap();
     assert_eq!(read, holds);
 }
+
+/// #10619: each time a host ends with a value no window took, whoever was there then may have read it.
+#[test]
+fn a_home_that_says_one_more_is_gone_says_another_loss() {
+    let holds = |gone: u64| HomeHolds {
+        since: Some(7),
+        one_is_gone: gone > 0,
+        not_known: (gone > 0).then_some(NotKnown { gone, lost: 0 }),
+        ..HomeHolds::default()
+    };
+
+    assert_eq!(holds(0).loss(), None);
+    assert_eq!(holds(1).loss(), holds(1).loss());
+    assert_ne!(holds(1).loss(), holds(2).loss());
+    // Of a home before this, which counts none, each is one.
+    let older = HomeHolds {
+        not_known: None,
+        ..holds(1)
+    };
+    assert!(older.loss().is_some());
+    assert_ne!(
+        HomeHolds {
+            since: Some(8),
+            ..holds(1)
+        }
+        .loss(),
+        holds(1).loss()
+    );
+}

@@ -15,6 +15,7 @@ import { commands, type HeldBack } from "../bindings";
 import { Button } from "../ui/button/Button";
 import { everyWhileShown } from "../whileShown";
 import type { LiveSetting } from "./groups";
+import { heldBackMoved } from "./heldBackMoved";
 import { heldBackSaid } from "./heldBackWords";
 import { ShowPhonesAgain } from "./ShowPhonesAgain";
 
@@ -45,6 +46,8 @@ export const heldBack: LiveSetting = {
       if (now.status === "error") return setTrouble(now.error);
       setTrouble(undefined);
       setHeld(now.data ?? null);
+      // What was let go on no longer says how it is.
+      if (now.data) setSaid("");
     }, []);
     useEffect(() => {
       void reread();
@@ -59,8 +62,9 @@ export const heldBack: LiveSetting = {
       setRefused(undefined);
       const done = await commands.showPhonesAgain(read).catch(failed);
       if (done.status === "error") setRefused(done.error);
-      await reread();
       setSaid(done.status === "ok" ? "Phones are shown these chats again." : "");
+      heldBackMoved();
+      await reread();
     };
     const why = refused ?? trouble;
     return {

@@ -69,8 +69,8 @@ struct Unknown {
     /// ([`HomeTold::number`]).
     of: Option<u64>,
     link: u64,
-    /// The home that said last that one is gone ([`HomeHolds::one_is_gone`]).
-    one_is_gone: Option<u64>,
+    /// The loss a home said last, which every chat there was is marked for ([`HomeHolds::loss`]).
+    loss: Option<(u64, u64)>,
 }
 
 impl Unknown {
@@ -661,17 +661,18 @@ impl HomeTold {
     }
 
     /// **The person goes on from `from`**, as [`Self::not_known`] said it: the home is told so until it has it.
-    /// Nothing where it says something else by now.
-    pub(crate) fn goes_on(&self, from: NotKnown) {
+    /// False, and nothing, where it says something else by now.
+    pub(crate) fn goes_on(&self, from: NotKnown) -> bool {
         {
             let mut state = self.state();
             let said = (state.next, from);
             if state.not_known != Some(said) {
-                return;
+                return false;
             }
             state.goes_on = Some(said);
         }
         self.changed();
+        true
     }
 
     /// The person pressed Accept in this window: the key an acceptance is sealed with may be new.
@@ -1028,8 +1029,9 @@ fn hears(held: &Held, of: u64, holds: &HomeHolds, unknown: &mut Unknown) -> Hear
         unknown.for_good.insert((*chat, id.clone()));
     }
     again |= !marked.is_empty();
-    if holds.one_is_gone && holds.since.is_some() && unknown.one_is_gone != holds.since {
-        unknown.one_is_gone = holds.since;
+    let loss = holds.loss();
+    if loss.is_some() && unknown.loss != loss {
+        unknown.loss = loss;
         seen::some_marks_are_missing();
         chats.what_is_read_moved();
     }

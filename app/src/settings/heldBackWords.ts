@@ -14,12 +14,16 @@ function namesOf(chats: readonly HeldBackChat[]): string {
   return namesSaid(more > 0 ? [...names, `${more} more`] : names);
 }
 
-const notOpen = (count: number) =>
-  count === 1 ? "1 project not open here" : `${count} projects not open here`;
+/** The projects it is so of that are not open here, in a list of one: none where there is none. */
+function notOpen({ not_open, every_project }: HeldBack): string[] {
+  if (every_project) return ["every project not open here"];
+  if (not_open === 0) return [];
+  return [not_open === 1 ? "1 project not open here" : `${not_open} projects not open here`];
+}
 
 /** **What paired phones aren't shown, and why** (#10619), as the Notice and Settings both say it. */
 export function heldBackSaid(held: HeldBack): string {
-  const { from_before, chats, projects, not_open, another_app } = held;
+  const { from_before, chats, projects, another_app } = held;
   if (another_app)
     return (
       "Another purlis runs on this computer, so this one can't keep which chats were given a secret " +
@@ -33,7 +37,7 @@ export function heldBackSaid(held: HeldBack): string {
         `any chat from before${open === "" ? "" : `, such as ${open}`}.`,
     );
   }
-  const of = namesSaid([...projects, ...(not_open === 0 ? [] : [notOpen(not_open)])]);
+  const of = namesSaid([...projects, ...notOpen(held)]);
   if (of !== "") {
     const open = namesOf(chats.filter((one) => one.asks_only));
     said.push(
@@ -45,10 +49,10 @@ export function heldBackSaid(held: HeldBack): string {
 }
 
 /** What a yes shows beside the chats it names: nothing where that is all. */
-export function othersSaid({ from_before, not_open }: HeldBack): string {
+export function othersSaid(held: HeldBack): string {
   const others = [
-    ...(from_before ? ["any chat from before that you open later"] : []),
-    ...(not_open === 0 ? [] : [`what the chats of ${notOpen(not_open)} ask`]),
+    ...(held.from_before ? ["any chat from before that you open later"] : []),
+    ...notOpen(held).map((those) => `what the chats of ${those} ask`),
   ];
   return others.length === 0 ? "" : `Phones can then read ${namesSaid(others)} too.`;
 }

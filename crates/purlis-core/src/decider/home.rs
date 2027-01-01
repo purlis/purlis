@@ -141,6 +141,17 @@ pub struct HomeHolds {
     pub stops: Option<StopsHere>,
 }
 
+impl HomeHolds {
+    /// **Which loss [`Self::one_is_gone`] says**: of which home, and how many there were by then. Another one
+    /// of the same home is another. None where none is said, or by a home that takes no masks.
+    pub fn loss(&self) -> Option<(u64, u64)> {
+        let gone = self.not_known.map_or(0, |not_known| not_known.gone);
+        self.since
+            .filter(|_| self.one_is_gone)
+            .map(|since| (since, gone))
+    }
+}
+
 /// **What a home says of the stops it carries out**, by ids alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StopsHere {

@@ -584,6 +584,13 @@ fn where_the_home_says_that_one_is_gone_every_chat_there_is_is_kept_from_a_phone
     seen::began_here(after);
     hears(&held, 1, &holds, &mut unknown);
     assert!(!seen::is_marked(after));
+    // One more of the same home's, which that chat was there for.
+    let holds = HomeHolds {
+        not_known: Some(NotKnown { gone: 2, lost: 0 }),
+        ..holds
+    };
+    hears(&held, 1, &holds, &mut unknown);
+    assert!(seen::is_marked(after));
     held.chats().end_all();
 }
 

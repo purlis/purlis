@@ -282,6 +282,7 @@ describe("You › This machine › Phones", () => {
 describe("what phones aren't shown", () => {
   const HELD: HeldBack = {
     read: "as-it-was-read",
+    cause: "what-it-is-for",
     from_before: true,
     chats: [
       { name: "Docs", project: "website", asks_only: false },
@@ -289,6 +290,7 @@ describe("what phones aren't shown", () => {
     ],
     projects: ["website"],
     not_open: 0,
+    every_project: false,
     another_app: false,
   };
   const asks = async (page: HTMLElement) => {
@@ -320,6 +322,10 @@ describe("what phones aren't shown", () => {
       within(asked).getByText(/that secret may reach your paired phones as it is/),
     ).toBeVisible();
     expect(within(asked).getByText(/any chat from before that you open later too/)).toBeVisible();
+    // A screen reader says all of it with the question.
+    expect(asked).toHaveAccessibleDescription(
+      /as it is\..*Docs in website: .*Footer in website: .*open later too\./,
+    );
     expect(sent).toEqual([]);
   });
 
@@ -348,6 +354,15 @@ describe("what phones aren't shown", () => {
     expect(await within(page).findByText("Phones are shown these chats again.")).toBeVisible();
     expect(sent).toEqual([{ cmd: "show_phones_again", args: { read: "as-it-was-read" } }]);
     expect(within(page).queryByRole("button", { name: "Show again…" })).toBeNull();
+
+    // More is held back since: that they are shown is not so any more.
+    heldBack = HELD;
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    hidden.mockRestore();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await within(page).findByRole("button", { name: "Show again…" })).toBeVisible();
+    expect(within(page).queryByText("Phones are shown these chats again.")).toBeNull();
   });
 
   it("says why a press did nothing, and keeps it there", async () => {

@@ -2,22 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { HeldBack } from "./bindings";
 import { HeldBackNotice } from "./HeldBackNotice";
-import { heldBackSaid } from "./settings/heldBackWords";
+import { heldBackMoved } from "./settings/heldBackMoved";
+import { heldBackSaid, othersSaid } from "./settings/heldBackWords";
 
 /** **That paired phones are shown less, and why** (#10619): said where one is paired, with the way to the
  *  press. */
 
 const HELD: HeldBack = {
   read: "one",
+  cause: "one",
   from_before: true,
   chats: [],
   projects: [],
   not_open: 0,
+  every_project: false,
   another_app: false,
 };
 
@@ -55,6 +58,39 @@ describe("phones that are shown less", () => {
     const { container } = render(<HeldBackNotice onOpenPhones={() => {}} />);
     await act(async () => {});
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("is the same Notice where one more chat is open, and goes as the person presses", async () => {
+    aCore(HELD, 1);
+    const { container } = render(<HeldBackNotice onOpenPhones={() => {}} />);
+    await screen.findByText(/phones show nothing of any chat from before/);
+    const cause = () => container.querySelector("[data-cause]")?.getAttribute("data-cause");
+    const was = cause();
+    expect(was).toBeTruthy();
+
+    const chats = [{ name: "Docs", project: "website", asks_only: false }];
+    aCore({ ...HELD, read: "two", chats }, 1);
+    act(heldBackMoved);
+    expect(await screen.findByText(/such as “Docs”/)).toBeVisible();
+    expect(cause()).toBe(was);
+
+    aCore(null, 1);
+    act(heldBackMoved);
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+  });
+
+  it("says that it is so of every project not open here, and that a yes is too", () => {
+    const held = {
+      ...HELD,
+      from_before: false,
+      projects: ["api"],
+      not_open: 2,
+      every_project: true,
+    };
+    expect(heldBackSaid(held)).toContain("the chats of api and every project not open here were");
+    expect(othersSaid(held)).toBe(
+      "Phones can then read what the chats of every project not open here ask too.",
+    );
   });
 
   it("names each project it is so of, and counts those that are not open", () => {

@@ -26,6 +26,8 @@ use crate::planes::{Held, PlaneId, Planes};
 pub struct HeldBack {
     /// What the press names: all of this, as it was read.
     pub read: String,
+    /// What it is so for, whichever chats are open: the same for as long as no more becomes unknown.
+    pub cause: String,
     /// Nothing of the chats from before is shown.
     pub from_before: bool,
     /// Each open chat that phones are shown more of after the press.
@@ -34,6 +36,8 @@ pub struct HeldBack {
     pub projects: Vec<String>,
     /// How many projects that are not open here it is so of too.
     pub not_open: u32,
+    /// It is so of every project that is not open here, however many there are.
+    pub every_project: bool,
     /// Another purlis runs on this computer, so this one keeps no marks, and there is no press to make.
     pub another_app: bool,
 }
@@ -64,6 +68,13 @@ impl Read {
         self.marks.is_none() && self.homes.is_empty()
     }
 
+    /// Whether `now` is for the same: the marks, and what each project's home says.
+    fn is_for_what(&self, now: &Self) -> bool {
+        self.marks == now.marks
+            && self.homes.len() == now.homes.len()
+            && now.homes.iter().all(|one| self.homes.contains(one))
+    }
+
     /// Whether every chat `now` names was named here too, and for as much.
     fn names_all_of(&self, now: &Self) -> bool {
         now.chats.iter().all(|one| {
@@ -84,6 +95,11 @@ fn held_back(open: &[Arc<Held>], marks: Option<InDoubt>) -> Option<HeldBack> {
     let (read, shown) = looked(open, marks);
     let mut shown = shown?;
     shown.read = serde_json::to_string(&read).unwrap_or_default();
+    let of_no_chat = Read {
+        chats: Vec::new(),
+        ..read
+    };
+    shown.cause = serde_json::to_string(&of_no_chat).unwrap_or_default();
     Some(shown)
 }
 
@@ -122,12 +138,16 @@ fn looked(open: &[Arc<Held>], marks: Option<InDoubt>) -> (Read, Option<HeldBack>
         return (Read::default(), None);
     }
     let not_open = marks.projects.difference(&open_ones).count();
+    // A host that ended before a window took what it knew alone had any project there is.
+    let one_is_gone = read.homes.iter().any(|(_, home)| home.gone > 0);
     let shown = HeldBack {
         read: String::new(),
+        cause: String::new(),
         from_before: marks.chats,
         chats,
         projects,
         not_open: u32::try_from(not_open).unwrap_or(u32::MAX),
+        every_project: marks.every_project || one_is_gone,
         another_app: marks.is_another_s,
     };
     (read, Some(shown))
@@ -152,12 +172,16 @@ fn more_of(chats: &crate::chats::Chats, is_of_asks: bool) -> Vec<(u32, String, b
 const HAS_CHANGED: &str =
     "Nothing was changed: this has changed since it was shown. Read it again, then press.";
 
+const MORE_SINCE: &str = "Phones are still shown less: purlis lost track of more as you pressed. Read it \
+                          again, then press.";
+
 /// The person goes on from `read`, which is what they were shown, at `now`: kept before anything is shown by it.
-/// Where a chat would be shown that `read` does not name, nothing is changed.
+/// Where a chat would be shown that `read` does not name, or it is for something else by now, nothing is changed.
 fn goes_on(open: &[Arc<Held>], read: &str, now: SystemTime) -> Result<(), String> {
     let read: Read = serde_json::from_str(read)
         .map_err(|_| "Nothing was changed: purlis can't tell what this was for.".to_owned())?;
-    if !read.names_all_of(&looked(open, seen::in_doubt()).0) {
+    let is_now = looked(open, seen::in_doubt()).0;
+    if !(read.names_all_of(&is_now) && read.is_for_what(&is_now)) {
         return Err(HAS_CHANGED.to_owned());
     }
     let at = now
@@ -180,17 +204,18 @@ fn goes_on(open: &[Arc<Held>], read: &str, now: SystemTime) -> Result<(), String
         }
         .to_owned()
     })?;
+    let mut is_of_all = true;
     for (plane, from) in read.homes {
-        if let Some(held) = open.iter().find(|held| *held.plane_id() == plane) {
-            held.hooks().home().goes_on(from);
-        }
+        let held = open.iter().find(|held| *held.plane_id() == plane);
+        is_of_all &= held.is_some_and(|held| held.hooks().home().goes_on(from));
     }
     for held in open {
         held.chats().what_is_read_moved();
         // Its home is given what this window masks, where it was not.
         held.hooks().home().changed();
     }
-    Ok(())
+    // A home that said something else as this was written is as it was.
+    is_of_all.then_some(()).ok_or_else(|| MORE_SINCE.to_owned())
 }
 
 /// **What paired devices are shown less for until the person goes on** (#10619); none where nothing is.

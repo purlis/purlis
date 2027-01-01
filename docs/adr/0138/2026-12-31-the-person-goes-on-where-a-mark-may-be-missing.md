@@ -15,7 +15,7 @@ chats from before, or a mask for a project's asks. Nothing ended that but a chat
 - **The marks this app keeps**, where one may be missing: every chat there was counts as marked.
 - **A project of which a chat read a value that was not taken**, where no chat is known to be the one: its home is
   given nothing of what the window masks. That is on the disk, in `remembered/marked-chats`, by the project's key.
-  It names no chat, and holds nothing of the value. So it is as true after a restart as before one.
+  It names no chat, and holds nothing of the value.
 - **What a project's session host says that nobody knows**: that a host ended before a window took what it knew
   alone, which is so for every project, or that a value read in this project was not kept.
 
@@ -25,14 +25,17 @@ chats from before, or a mask for a project's asks. Nothing ended that but a chat
   by name. A Notice says the same where a phone is paired, and opens that page.
 - **It asks before anything changes.** Show again… opens a question that names each open chat phones can then read,
   and whether that is the whole chat or only what it asks. It says that a secret purlis can't mask may come with
-  them. It opens on Cancel, and Return never presses its answer.
+  them, and that projects not open here are shown again too, where it is so of those. It opens on Cancel.
 - **It is the window's alone** (`WINDOW_ONLY`). No chat, command, linked window or phone makes it. A session host
   takes it from a window alone that gave it that window's own masks.
-- **It is for what the person was shown.** Where more became unknown since, or a chat would be shown that was not
-  named, nothing changes, and the person is told so.
+- **It is for what the person was shown.** Where more became unknown since, a project's home says something else, or
+  a chat would be shown that was not named, nothing changes, and the person is told so. Each value not taken counts
+  as more, also in a project that is named already.
 - **It is written down before anything is shown by it**: when it was, and the name of the person's account on this
-  computer. The last 16 are kept. Where that can't be written nothing changes.
+  computer. The last 16 are kept. Where that can't be written, or there is no folder for it, nothing changes.
 - **A chat marked by its own id stays marked.** Purlis knows of that one.
+- **A list of what a chat told that was there before it** is one of which not every reader is known. Once it is let go
+  of, every chat there is counts as marked again.
 - **After it** the chats from before are shown as others are, masked by what is known now, and each home is given
   what the window masks.
 

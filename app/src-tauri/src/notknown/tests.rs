@@ -108,6 +108,24 @@ fn what_a_projects_home_can_t_know_is_said_of_that_project_and_gone_on_from() {
     until("the home says so", &|| now(&open).is_some());
     let shown = now(&open).expect("it says so");
     assert_eq!((shown.from_before, shown.projects.len()), (false, 1));
+    // The host that ended had any project there is.
+    assert!(shown.every_project);
+    // A press for what this home said before, or for none of what it says, leaves it as it is, and says so.
+    for homes in [
+        Vec::new(),
+        vec![(held.plane_id().clone(), NotKnown { gone: 2, lost: 0 })],
+    ] {
+        let mut read: Read = serde_json::from_str(&shown.read).unwrap();
+        read.homes = homes;
+        let other = serde_json::to_string(&read).unwrap();
+        assert!(goes_on(&open, &other, SystemTime::now()).is_err());
+        assert!(now(&open).is_some());
+    }
+    // Nor is it for the marks, where those came to be in doubt since.
+    seen::some_marks_are_missing();
+    assert!(goes_on(&open, &shown.read, SystemTime::now()).is_err());
+    assert!(seen::is_marked("a-chat-from-before"));
+    let shown = now(&open).expect("it says so");
 
     goes_on(&open, &shown.read, SystemTime::now()).expect("it is the one shown");
 
@@ -214,5 +232,17 @@ fn the_chats_of_a_project_whose_asks_are_masked_are_named_for_what_they_ask() {
     a_chat(&held, "Docs");
     seen::refused_in(held.values_told().project());
     let open = [Arc::clone(&held)];
-    assert_eq!(named(&now(&open).expect("it is kept")), [("Docs", true)]);
+    let shown = now(&open).expect("it is kept");
+    assert_eq!(named(&shown), [("Docs", true)]);
+    assert!(!shown.every_project);
+
+    // One more chat is one more to name, and no other cause.
+    a_chat(&held, "Footer");
+    let more = now(&open).expect("it is kept");
+    assert_eq!(more.chats.len(), 2);
+    assert_ne!(more.read, shown.read);
+    assert_eq!(more.cause, shown.cause);
+    // One more refused is another.
+    seen::refused_in(held.values_told().project());
+    assert_ne!(now(&open).expect("it is kept").cause, shown.cause);
 }

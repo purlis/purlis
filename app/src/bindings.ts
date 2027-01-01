@@ -1658,6 +1658,8 @@ export const commands = {
 	phonesHeldBack: () => typedError<{
 	/**  What the press names: all of this, as it was read. */
 	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
 	/**  Nothing of the chats from before is shown. */
 	from_before: boolean,
 	/**  Each open chat that phones are shown more of after the press. */
@@ -1666,6 +1668,8 @@ export const commands = {
 	projects: string[],
 	/**  How many projects that are not open here it is so of too. */
 	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
 	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
 	another_app: boolean,
 } | null, string>(__TAURI_INVOKE("phones_held_back")),
@@ -13213,6 +13217,8 @@ export type HeldActShown = {
 export type HeldBack = {
 	/**  What the press names: all of this, as it was read. */
 	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
 	/**  Nothing of the chats from before is shown. */
 	from_before: boolean,
 	/**  Each open chat that phones are shown more of after the press. */
@@ -13221,6 +13227,8 @@ export type HeldBack = {
 	projects: string[],
 	/**  How many projects that are not open here it is so of too. */
 	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
 	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
 	another_app: boolean,
 };
