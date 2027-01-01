@@ -161,7 +161,7 @@ export function FinishedWork({ id }: { id: string }) {
   // The tick says that nothing is doubtful, and that what is read was in sight.
   const well = !t.proof.warn && !["nothing", "no file"].includes(piece.proof.is) && !works && !t.undone && !t.discarded && !((back || !fresh) && unread !== "");
   const hide = t.plant === "read" && !fresh && t.read, head = hide ? { says: `You read this at ${t.read}`, warn: false } : t.proof;
-  const leaves = main[0].startsWith("Done");
+  const leaves = main[0].startsWith(done_);
   const more = [
     ...(canMerge && (tight || state === "failed") ? [{ id: "merge", says: "Merge…", act: merge }] : []),
     ...(fin.gone && !unsent ? [{ id: "again", says: "Start from this record", act: again }] : []),

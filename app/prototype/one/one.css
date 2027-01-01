@@ -328,6 +328,7 @@ html:not([data-keys]) .w-window .sf-settings h1:focus-visible { outline: none !i
 .wi-main { flex: 1; min-block-size: 0; display: grid; overflow: auto; margin: 0 var(--d8) var(--d8); padding: var(--d24); border: 1px solid var(--frame-line); border-radius: var(--r12); background: var(--surface-raised); }
 .wi-step { display: grid; gap: var(--d12); inline-size: min(400px, 100%); }
 .wi-main > *, .wi-main > form { margin: auto; }
+.wi-main > form { inline-size: min(400px, 100%); }
 .wi-step > h1 { margin: 0; font-size: var(--t18); line-height: var(--d24); font-weight: var(--w6); outline: none; }
 .wi-step > p { margin: 0; color: var(--text-secondary); }
 .wi-step > .wi-quiet { font-size: var(--t12); line-height: var(--l16); color: var(--text-muted); }
