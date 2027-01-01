@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798841244035,
+  "lastUpdate": 1798842087101,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96894,6 +96894,48 @@ window.BENCHMARK_DATA = {
             "value": 102.751506,
             "unit": "ms",
             "extra": "median of 5 runs: 102.080, 102.125, 102.752, 103.325, 103.470 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "17bc897f379138e1ab526684373451debba6c52a",
+          "message": "A chat merges requests from further down once you accept it (#10671) (#11262)\n\n* A chat merges requests from further down once the person accepts it (#10671)\n\nThe committed and accepted [merge_lineage] key is acted on, and its row in\nSettings > Project > Policy is drawn. An acceptance kept before the key\ncounted covers none of it. A merge held for the distance says where the\nperson can let it go.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8KME5Q6P7ZCSQWA69QKTDE\nPurlis-Persona: steward\n\n* Story pictures: a merge held for the distance says where to let it go (#10671)\n\nDrawn by the pull request's stories run, in Chromium and WebKit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8KME5Q6P7ZCSQWA69QKTDE\nPurlis-Persona: steward\n\n* The guard oracle runs its whole list on this head (#10671)\n\nThe next commit removes the marker.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8KME5Q6P7ZCSQWA69QKTDE\nPurlis-Persona: steward\n\n* The guard oracle's whole-list marker is removed (#10671)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8KME5Q6P7ZCSQWA69QKTDE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T21:07:30Z",
+          "tree_id": "404a2b366a4d105e4c88dbcdd27b9bd2b9c7e63c",
+          "url": "https://github.com/purlis/purlis/commit/17bc897f379138e1ab526684373451debba6c52a"
+        },
+        "date": 1798842069389,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.670095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.652, 0.663, 0.670, 0.688, 0.695 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.569069499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.460, 16.525, 16.569, 16.611, 16.770 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.36419599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.991, 101.246, 101.364, 102.255, 102.381 ms"
           }
         ]
       }
