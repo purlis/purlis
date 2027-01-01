@@ -47,7 +47,13 @@ struct Held {
 pub(in crate::planegit) fn move_onto(root: &Path, onto: &str, target: &str) -> Result<(), String> {
     let mut refused = String::new();
     for _ in 0..TRIES {
-        let held = held_in_the_way(root, onto, target)?;
+        let held = match held_in_the_way(root, onto, target) {
+            Ok(held) => held,
+            Err(why) if refused.is_empty() => return Err(why),
+            // A move that failed part-way leaves files it had made, which would read here as
+            // a person's: git's own refusal is the truth to say.
+            Err(_) => break,
+        };
         if let Err(why) = set_back(root, &held) {
             put_back(root, &held);
             refused = why;
