@@ -149,8 +149,19 @@ mod carried_out {
         let plane = planes.open(&project.root);
         let held = planes.held(&plane).expect("held");
         held.arrival_followed().store(true, Ordering::SeqCst);
-        held.with_repos_events(|events| events.until_told(2))
-            .expect("the model follows");
+        // Past every window under way, so what was told goes out.
+        let window_passes = |events: &crate::reposevents::Emitter| {
+            let window = Limits::default().coalesce_measuring.as_millis();
+            clock.advance(u64::try_from(window).expect("ms"));
+            events.until_caught_up(clock.monotonic());
+            events.until_idle();
+        };
+        // The window has the row before it goes.
+        held.with_repos_events(|events| {
+            events.until_told(2);
+            window_passes(events);
+        })
+        .expect("the model follows");
         let app = model::an_app(planes);
         let id = model::id_of("api", "done");
         let list = model::folders_preview(&app, &plane, std::slice::from_ref(&id));
@@ -159,10 +170,7 @@ mod carried_out {
         tauri::async_runtime::block_on(hand(&planes, &plane, list)).expect("taken up");
         held.with_repos_events(|events| {
             events.until_acted();
-            let window = Limits::default().coalesce_measuring.as_millis();
-            clock.advance(u64::try_from(window).expect("ms"));
-            events.until_caught_up(clock.monotonic());
-            events.until_idle();
+            window_passes(events);
         })
         .expect("the model follows");
 

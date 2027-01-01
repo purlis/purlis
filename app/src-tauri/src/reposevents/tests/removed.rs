@@ -221,6 +221,10 @@ fn a_set_aside_entry_shows_before_and_after_removed() {
     let records = StateRecords::at(&state)
         .with_project(&purlis_core::names::state(&project.root))
         .with_plane(held.root());
+    // The first line of two is told to no one, so the one read that follows finds both.
+    let quietly = StateRecords::at(&state)
+        .with_project(&purlis_core::names::state(&project.root))
+        .telling_no_one();
 
     let line = a_line("one", at(0, 11));
     let mark = Mark {
@@ -259,13 +263,12 @@ fn a_set_aside_entry_shows_before_and_after_removed() {
         writer: Writer { pid: 1 },
     }));
     let was = told();
-    records.step(&mark, marked).expect("marked");
+    quietly.step(&mark, marked).expect("marked");
     records
         .step(&mark, aside(SetAsideWhy::CouldNotFinish(FailWhy::InUse)))
         .expect("set aside");
     after_the_run(&planes, &plane, &clock, was + 1);
     let model = crate::reposmodel::of_held(&held);
-    // Both lines may be read in one scan: wait for the last of them.
     let state_of = |model: &ReposModel| row_of(model, "one").map(|row| row.state.clone());
     assert!(
         matches!(
@@ -286,16 +289,8 @@ fn a_set_aside_entry_shows_before_and_after_removed() {
         .append("alpha", &line)
         .expect("its line");
     let was = told();
-    StateRecords::at(&state)
-        .with_project(&purlis_core::names::state(&project.root))
-        .telling_no_one()
-        .step(
-            &mark,
-            Step::Removed {
-                ts: line.ts.clone(),
-            },
-        )
-        .expect("removed");
+    let ts = line.ts.clone();
+    quietly.step(&mark, Step::Removed { ts }).expect("removed");
     records
         .step(&mark, aside(SetAsideWhy::ChangedAfterRemoval))
         .expect("set aside again");
