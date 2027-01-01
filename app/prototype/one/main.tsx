@@ -47,6 +47,7 @@ import { add, fill, finish, listen, make, marked, no as answerNo, put, q, remind
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
 import { ByKeys } from "./bykeys";
+import { GoldLine } from "./gold";
 import { Broke, restAs, resume } from "../whole/rests";
 import { openPage } from "../whole/pages";
 import { churn, heavy } from "./heavy";
@@ -180,7 +181,7 @@ function App() {
     <Look.Provider value={{ theme, choices, two: true }}>
       <Slot.Provider value={{ hand: <TheHand />, gear: <GearButton />, saved: <Saved />, main: <Main />, over: <Over />, asks: (groups) => <Asks groups={groups} />, pane: paneIn, showAsks: inWalk }}>
         {broke === "window" ? <div className="w-window w-window-broke"><Broke what="window" /></div> : <Shell key={run} />}
-        <Announcer /><Settled /><ByKeys /><Dialogs /><WayIn begin={() => { opened.clear(); start(SCENES.empty.size); setRun(run + 1); }} />
+        <Announcer /><Settled /><ByKeys /><GoldLine /><Dialogs /><WayIn begin={() => { opened.clear(); start(SCENES.empty.size); setRun(run + 1); }} />
       </Slot.Provider>
       {asked.get("bar") !== "off" && (
         <Bar

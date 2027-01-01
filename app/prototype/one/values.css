@@ -25,3 +25,6 @@
 :root[data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --border-input: #7e7d89 !important; --needs-you-base: #7d5600 !important; --needs-you-text: #ffffff !important; --needs-you-count: #7d5600 !important; --needs-you-count-text: #ffffff !important; }
 :root[data-own-theme] { --frame-line: var(--tree-guide); --chosen-line: color-mix(in srgb, var(--tree-guide) 55%, var(--text-muted)); }
 :root[data-calm][data-contrast="more"] { --frame-line: var(--edge-front); --chosen-line: var(--edge-front) !important; }
+
+/* Gold in light, to be judged (Try): the count is the dark window's, and the small hands are deep enough to be seen on white. */
+:root { --gold-count: #efc14f; --gold-ink: #1f1800; --gold-small: #9a6a00; }

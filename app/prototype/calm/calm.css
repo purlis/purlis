@@ -200,7 +200,7 @@
   inset-block: 0 -2px;
   inset-inline-start: calc(var(--row-pad) + var(--at));
   inline-size: calc(4 * var(--row-in));
-  background-image: linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line)), linear-gradient(var(--calm-line), var(--calm-line));
+  background-image: linear-gradient(var(--line-0, var(--calm-line)), var(--line-0, var(--calm-line))), linear-gradient(var(--line-1, var(--calm-line)), var(--line-1, var(--calm-line))), linear-gradient(var(--line-2, var(--calm-line)), var(--line-2, var(--calm-line))), linear-gradient(var(--line-leads, var(--calm-line)), var(--line-leads, var(--calm-line)));
   background-repeat: no-repeat;
   background-position: 0 0, var(--row-in) 0, calc(2 * var(--row-in)) 0, calc(var(--drawn, 0) * var(--row-in)) 100%;
   background-size: calc(var(--pass-0, 0) * 1px) 100%, calc(var(--pass-1, 0) * 1px) 100%, calc(var(--pass-2, 0) * 1px) 100%, calc(var(--leads, 0) * 1px) calc(50% - var(--mark) / 2 + 2px);
@@ -214,8 +214,8 @@
   box-sizing: border-box;
   inline-size: 6.5px;
   block-size: calc(50% - 0.5px);
-  border-inline-start: 1px solid var(--calm-line);
-  border-block-end: 1px solid var(--calm-line);
+  border-inline-start: 1px solid var(--line-side, var(--line-turn, var(--calm-line)));
+  border-block-end: 1px solid var(--line-turn, var(--calm-line));
   border-end-start-radius: min(var(--r6), var(--radius-md));
   pointer-events: none;
 }

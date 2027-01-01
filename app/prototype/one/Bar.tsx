@@ -102,7 +102,7 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         <button type="button" onClick={after(notifyAway)}>The one notification of an absence, numbers only</button>
         <button type="button" onClick={after(ownEdits)}>A chat edits its own folder and does not ask</button></div>
       <h2>The finish</h2>
-      <div><button type="button" onClick={after(() => document.documentElement.toggleAttribute("data-few-edges"))}>Fewer edges, on and off</button>
+      <div>{([["data-sheet", "Settings on the sheet"], ["data-gold", "Gold in light"], ["data-answers", "The line that answers"], ["data-few-edges", "Fewer edges, for the icons of the rails"]] as const).map(([name, says]) => <button key={name} type="button" onClick={after(() => document.documentElement.toggleAttribute(name))}>{says}, on and off</button>)}
         <button type="button" onClick={after(() => { const on = document.documentElement.toggleAttribute("data-quieter"); document.documentElement.toggleAttribute("data-few-edges", on); set((s) => ({ byHand: { ...s.byHand, right: on ? s.byHand.right ?? false : null } })); })}>Quieter window, on and off</button>
         <button type="button" onClick={after(() => { const root = document.documentElement; if (root.dataset.question) delete root.dataset.question; else root.dataset.question = "line"; set({}); if (root.dataset.question) { const id = frontOf(get()); if (id) add(make("question", id)); } })}>The question over a chat: floating, or a line of its own</button>
         <button type="button" onClick={after(() => { set((s) => ({ saysRead: !s.saysRead })); openFinished("0:9101"); pickChat("0:9101"); })}>"Done, next", or "Read, next"</button></div>

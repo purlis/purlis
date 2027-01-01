@@ -1067,10 +1067,10 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .w-window .pg-sheet, .w-window .lp-sides > article { border-radius: 12px; }
 .w-window [aria-expanded] > [data-part="icon"] > .lucide-chevron-down, .dg-place svg { vertical-align: middle !important; inline-size: 12px; block-size: 12px; }
 /* Fewer edges, to be judged (Try): the bright edge stays on the chosen row, the workspace and the fields. */
-[data-few-edges] .w-window :is(.w-view-icon, .w-parts, .sf-levels, .w-end) { --pick-line: transparent; }
-[data-few-edges] .w-window :is(.w-seg[aria-pressed="true"], .w-view-icon[data-lit="open"], .sf-levels [data-selected])::before { background: var(--front); box-shadow: none; }
+[data-few-edges] .w-window .w-view-icon { --pick-line: transparent; }
+[data-few-edges] .w-window .w-view-icon[data-lit="open"]::before { background: var(--front); box-shadow: none; }
 /* Quieter window, to be judged (Try), with Fewer edges: one blue button, never in a card; the hand at the count and in the waiting row only. */
-[data-quieter] .w-window :is(.n-ask, .n-view, .n-over) [data-variant="primary"][data-scope="button"] { background: var(--step-3) !important; color: var(--text-primary) !important; border-color: transparent !important; }
+[data-quieter] .w-window :is(.n-ask, .n-view, .n-over) [data-variant="primary"][data-scope="button"] { background: color-mix(in srgb, var(--text-primary) 8.5%, transparent) !important; color: var(--text-primary) !important; border-color: transparent !important; }
 [data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"] > svg { display: none; }
 [data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"] { display: inline-grid; place-items: center; }
 [data-quieter] .w-window :is(.w-tabs, .w-ws, .w-project-now, .w-view-icon, .w-crowd) .calm-shape[data-state="needs"]::before { content: ""; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--needs-you-base); }
@@ -1166,3 +1166,37 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .fw-rest .pg-file { margin: 0; }
 /* One inset round a list with a page beside it: as far under the pane's edge as from its sides. */
 .w-window .lp-list.lp-list { padding-block-start: var(--d8) !important; }
+
+/* ---- The finish, second time (attack 41) ---- */
+/* 1. One groove under every switch, also on the light sheet. */
+.w-window .w-parts { background: color-mix(in srgb, var(--text-primary) 8.5%, transparent); }
+/* 2. The head of finished work: signs at one left edge, words at one, 12 above and below. */
+.fw-top { padding-block: var(--d12); }
+.fw-facts { grid-template-columns: max-content minmax(0, 1fr); padding-inline-start: var(--d24); }
+.fw-where { padding-inline-start: var(--d24); }
+.fw-where .fw-by button { block-size: var(--l16); min-block-size: 0; }
+.fw-bar { padding-inline-start: 39px; }
+/* 3. An ask of the project itself stands at its card's own edge. */
+.w-window .n-asker:not(:has(.n-asker-name, .one-same)) > span:first-child { padding-inline-start: var(--d24); }
+/* 4. What is new to read stands at the right, before the dots, in the quiet grey. */
+.w-window .w-pane-head > .w-new-files { margin-inline: auto var(--d8); color: var(--text-secondary); font-weight: var(--w4); }
+.w-window .w-pane-head > .w-new-files:has(~ .w-pane-buttons > .w-no-stop) { position: relative; z-index: 1; margin-inline-end: -28px; }
+.w-window .w-pane-head > .w-new-files ~ .w-space { display: none; }
+.w-window .w-pane-head > .w-new-files ~ .w-pane-buttons { margin-inline-start: 0; }
+/* 5. One distance from a sign to its words in every tree. */
+.w-window [data-view="repos"] [data-scope="tree"][data-part="root"] { column-gap: var(--d8) !important; }
+/* 6. A name ends 8 before the dots. */
+.w-window [data-part="root"]:has([data-part="trail"] > .calm-more) { --under: var(--h32, 32px) !important; }
+/* 7. A field for words grows with them, in the window's own letters. */
+:is([role="dialog"], [role="alertdialog"]) [data-scope="textarea"] textarea { resize: none; field-sizing: content; min-block-size: 76px; max-block-size: 40vh; font-family: var(--font-ui) !important; }
+/* 8. One edge: the ring takes the place of the field's own. */
+:is([data-scope="text-input"], [data-scope="textarea"])[data-part="root"][data-focus-within] { border-color: transparent !important; }
+/* ---- Each a choice under Try, off at first ---- */
+/* A. Settings on the sheet every page lies on: its groups are parted by lines, its words stay left. */
+[data-sheet] .sf-settings[data-v="c"] .sf-page { --ground-back: var(--front); margin: 0 var(--d8) 0 0; border: 1px solid var(--frame-line); border-radius: var(--r12); background: var(--front); }
+[data-sheet] .sf-settings[data-v="c"] .sf-rows { border-width: 1px 0 0; border-color: var(--border-subtle); border-radius: 0; background: transparent; }
+[data-sheet] .sf-settings[data-v="c"] .r2-main { grid-column-end: -1; padding-inline-end: var(--d8); }
+[data-sheet] .sf-settings[data-v="c"] .r2-main :is(.sf-group, [data-scope="page-tabs"][data-part="list"]), [data-sheet] .sf-settings[data-v="c"] .r2-main > :not(.r2-head) { box-sizing: border-box; inline-size: 100%; max-inline-size: var(--sheet); }
+/* B. Gold stays gold in light: the count is the dark window's own, the small hands a deeper one. */
+:root[data-gold][data-calm="light"]:not([data-own-theme]):not([data-contrast]) { --needs-you-base: var(--gold-small) !important; }
+:root[data-gold][data-calm="light"]:not([data-own-theme]):not([data-contrast]) .w-hand[data-lit] { background: var(--gold-count) !important; color: var(--gold-ink) !important; }
