@@ -310,8 +310,10 @@ struct Kept {
     back: Result<Vec<ComesBack>, String>,
     /// The chats said to be stopped or closed.
     stopped: Vec<String>,
-    /// How often it was said that none of a project's runs.
-    none_ran: usize,
+    /// Each project none of whose chats was said to run, and which were said to all the same.
+    none_ran: Vec<(String, Vec<String>)>,
+    /// The project whose stops wait, and on what.
+    stopping_waits: Option<(String, Latch)>,
     /// How many more times that, or a close, cannot be written.
     fails_to_stop: usize,
     /// What telling the numbers dealt waits on, and how many asked.
@@ -344,7 +346,8 @@ impl Default for Kept {
             began_as: None,
             back: Ok(Vec::new()),
             stopped: Vec::new(),
-            none_ran: 0,
+            none_ran: Vec::new(),
+            stopping_waits: None,
             fails_to_stop: 0,
             telling_waits: None,
             told_dealt: 0,
@@ -510,15 +513,26 @@ impl Homes for Keeps {
         Ok(())
     }
 
-    fn stopped(&self, _: &Path, id: &str) -> Result<(), String> {
+    fn stopped(&self, path: &Path, id: &str) -> Result<(), String> {
+        let waits = self.0.lock().unwrap().stopping_waits.clone();
+        if let Some((_, gate)) = waits.filter(|(its, _)| Path::new(its) == path) {
+            gate.wait();
+        }
         let mut kept = self.0.lock().unwrap();
         kept.writes_a_stop()?;
         kept.stopped.push(id.to_owned());
         Ok(())
     }
 
-    fn none_runs(&self, _: &Path) -> Result<(), String> {
-        self.0.lock().unwrap().none_ran += 1;
+    fn none_runs(
+        &self,
+        path: &Path,
+        but: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        let mut kept = self.0.lock().unwrap();
+        kept.writes_a_stop()?;
+        let but = but.iter().cloned().collect();
+        kept.none_ran.push((path.display().to_string(), but));
         Ok(())
     }
 
@@ -2123,7 +2137,233 @@ async fn chats_that_run_as_a_project_comes_home_are_kept_as_running_until_it_is_
     assert_eq!(home.keeps.0.lock().unwrap().went, [(chat, true)]);
 
     leaves(&window, &home.path).await.unwrap();
-    assert_eq!(home.keeps.0.lock().unwrap().none_ran, 1);
+    assert_eq!(none_ran(&home), [home.path.as_str()]);
+}
+
+/// The projects none of whose chats was said to run, sorted.
+fn none_ran(home: &Home) -> Vec<String> {
+    let kept = home.keeps.0.lock().unwrap();
+    let mut each: Vec<_> = kept.none_ran.iter().map(|(path, _)| path.clone()).collect();
+    each.sort();
+    each
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(PATIENCE, async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what} never happened"));
+}
+
+/// A chat of a window's is being stopped as its project comes home.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_being_stopped_as_its_project_comes_home_is_not_kept_as_running() {
+    let home = a_home();
+    let (window, other) = (home.linked().await, home.linked().await);
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+    let chat = starts(&window).await.unwrap();
+    let ends = Gate::default();
+    home.runs.last().seen().stop_waits = Some(ends.0.clone());
+    let stops = tokio::spawn(async move { other.stop(&chat).await });
+    is_being_stopped(&home).await;
+
+    home.opens(&window, Some(DIGEST)).await.unwrap();
+
+    assert!(home.keeps.0.lock().unwrap().went.is_empty());
+    ends.0.open();
+    stops.await.unwrap().unwrap();
+}
+
+/// Five chats are to come back, and a stop of every agent comes as the first three start. It is one of
+/// those that wait their turn too, and of a project that is closed here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_of_every_agent_stops_what_its_home_was_still_to_start() {
+    let home = a_home();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(5);
+        kept.back = Ok((1..=5).map(|number| was_open(number, HANGS)).collect());
+        kept.list.push("/closed".into());
+    }
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    home.composes.has_begun(3).await;
+    let device = home.linked().await;
+
+    device.call(Command::StopAll).await.unwrap();
+    let mut both = [home.path.clone(), "/closed".to_owned()];
+    both.sort();
+    assert_eq!(none_ran(&home), both);
+
+    // Nor do they start once agents may run again.
+    device.rearm().await.unwrap();
+    hangs.0.open();
+    tokio::time::sleep(AFTER * 2).await;
+    assert_eq!(home.composes.1.lock().unwrap().begun, 3);
+}
+
+/// `purlis stop --all` while no host ran.
+struct StoppedElsewhere;
+
+impl purlis_host::StopsElsewhere for StoppedElsewhere {
+    fn last_stop(&self) -> Option<String> {
+        Some("a stop".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_from_before_the_host_is_one_of_what_it_was_to_start() {
+    let mut home = a_home();
+    home.hosting = home.hosting.heeding(StoppedElsewhere);
+    home.keeps.0.lock().unwrap().back = Ok(vec![was_open(1, "work")]);
+
+    let home = home.started_with_its_project();
+
+    assert_eq!(none_ran(&home), [home.path.as_str()]);
+    let device = home.linked().await;
+    assert_eq!(home.projects(&device).await[0].stands, HomeStands::Open);
+    tokio::time::sleep(AFTER).await;
+    assert_eq!(home.composes.1.lock().unwrap().begun, 0);
+}
+
+/// What could not be written is written again, and then says nothing of what was started meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_of_every_agent_kept_late_says_nothing_of_a_chat_started_since() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+    home.keeps.0.lock().unwrap().fails_to_stop = 1;
+    device.call(Command::StopAll).await.unwrap();
+    assert!(none_ran(&home).is_empty());
+    device.rearm().await.unwrap();
+    let chat = starts(&device).await.unwrap();
+
+    until("it is kept", || !none_ran(&home).is_empty()).await;
+
+    let kept = home.keeps.0.lock().unwrap().none_ran.clone();
+    assert_eq!(kept, [(home.path.clone(), vec![chat])]);
+}
+
+/// A disk that hangs holds up what is on it, and no other project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_whose_disk_hangs_holds_up_no_stop_in_another() {
+    let home = a_home();
+    let other = Path::new(&home.path).with_file_name("other");
+    std::fs::create_dir(&other).unwrap();
+    let other = other.display().to_string();
+    let hangs = Gate::default();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.list.push(other.clone());
+        kept.approved.push(other.clone());
+        kept.stopping_waits = Some((home.path.clone(), hangs.0.clone()));
+    }
+    let home = home.started_with_its_project();
+    let (here, there) = (home.linked().await, home.linked().await);
+    here.hold_project(PROJECT, &home.path).await.unwrap();
+    there.hold_project(PROJECT, &other).await.unwrap();
+    let in_its = |number: u32| StartProgram {
+        program: Some(was_open(number, "work").id),
+        number: Some(number),
+        ..in_run("its")
+    };
+    let hung = here.start_program(in_its(1)).await.unwrap();
+    let fine = there.start_program(in_its(2)).await.unwrap();
+    let stops = tokio::spawn(async move { here.stop(&hung).await });
+    tokio::time::sleep(AFTER).await;
+    assert!(!stops.is_finished(), "its disk hangs");
+
+    tokio::time::timeout(AFTER * 3, there.stop(&fine))
+        .await
+        .expect("the other's disk holds it up")
+        .unwrap();
+    assert!(was_stopped(&home, &fine));
+    // And its own stop goes on all the same.
+    let its = home.runs.ran()[0].1.clone();
+    until("it is stopped", || its.seen().stopped).await;
+    hangs.0.open();
+    stops.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_leave_that_is_refused_says_nothing_of_the_chats_there() {
+    let home = a_home().started_with_its_project();
+    let device = home.linked().await;
+
+    leaves(&device, "/elsewhere").await.unwrap_err();
+
+    assert!(none_ran(&home).is_empty());
+}
+
+/// A chat being started keeps the project here as it is left, and it is another hold all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_left_and_opened_again_starts_none_of_what_it_was_still_to_start() {
+    let home = a_home();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(4);
+        kept.back = Ok((1..=4).map(|number| was_open(number, HANGS)).collect());
+    }
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    home.composes.has_begun(3).await;
+    let device = home.linked().await;
+    leaves(&device, &home.path).await.unwrap();
+    home.opens(&device, None).await.unwrap();
+
+    hangs.0.open();
+    tokio::time::sleep(AFTER * 2).await;
+
+    assert_eq!(home.composes.1.lock().unwrap().begun, 3);
+}
+
+/// One that begins as a window waits for another does not hold its question up anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_waits_for_its_homes_starts_once_in_all() {
+    let mut home = a_home();
+    home.hosting = home.hosting.waiting_for_a_homes_starts(AFTER * 4);
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    let starts_one = || {
+        let hosting = home.hosting.clone();
+        let chat = NamedChat {
+            profile: Some(HANGS.into()),
+            ..a_named_chat()
+        };
+        tokio::spawn(async move { hosting.start_as_home(chat, None).await })
+    };
+    let first = starts_one();
+    home.composes.has_begun(1).await;
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+
+    let asked = std::time::Instant::now();
+    let opens = tokio::spawn(async move { window.programs_of(PROJECT).await.map(|_| ()) });
+    tokio::time::sleep(AFTER * 3).await;
+    let second = starts_one();
+    home.composes.has_begun(2).await;
+    opens.await.unwrap().unwrap();
+    assert!(asked.elapsed() < AFTER * 6, "{:?}", asked.elapsed());
+
+    hangs.0.open();
+    first.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+}
+
+/// Or they would come back once it is unpaired.
+#[tokio::test]
+async fn a_machine_that_is_a_runner_now_keeps_no_chat_as_running() {
+    let home = a_home().started_with_its_project();
+    home.keeps.0.lock().unwrap().paired = true;
+    until("it is kept", || none_ran(&home) == [home.path.as_str()]).await;
+
+    // And where it was paired while no host ran.
+    let home = a_home();
+    home.keeps.0.lock().unwrap().paired = true;
+    let home = home.started_with_its_project();
+    until("it is kept", || none_ran(&home) == [home.path.as_str()]).await;
 }
 
 /// A start that hangs is waited for once, however often a window asks.

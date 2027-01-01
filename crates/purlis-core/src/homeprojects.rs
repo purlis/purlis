@@ -529,8 +529,12 @@ impl purlis_host::Homes for Homes {
         crate::homechats::runs_no_more(path, id)
     }
 
-    fn none_runs(&self, path: &Path) -> Result<(), String> {
-        crate::homechats::none_runs(path)
+    fn none_runs(
+        &self,
+        path: &Path,
+        but: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        crate::homechats::none_runs(path, but)
     }
 
     fn come_back(

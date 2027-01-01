@@ -9145,8 +9145,11 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   not be run. One that was not run because its sandbox could not be applied, because what is kept of it
   could not be written, or because a window came, is not counted. At three the home leaves that chat for
   a window, and the next start of it that comes up ends the count. `running` is the run each chat was last started in
-  here: written once it is up, and as the project comes home while it runs, and taken off before a person,
-  a hibernation or the kill switch stops it, as it is closed, and for every chat as the project is left.
+  here: written once it is up, and as the project comes home while it runs, but for one that was taken
+  back from the last host, which stays as it was kept. It is taken off as a person, a hibernation or the
+  kill switch stops it and as it is closed, and for every chat as every agent is stopped, as the project
+  is left and as the machine is paired as a runner. A stop waits two seconds at most for that before it
+  ends the program: a host that dies before it is written starts the chat again.
   **Only a chat in `running` is started again as its home starts**, also one that `app/reopen.json` alone
   names. One that ended by itself stays in it. As the home starts, both go for a chat that neither this
   file nor `app/reopen.json` names, and `failed` also for one that was closed. Each chat has `id` (a

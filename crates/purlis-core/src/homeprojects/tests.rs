@@ -273,7 +273,9 @@ fn a_stop_is_kept_in_any_project_a_chat_was_kept_as_running_in() {
     homes.start_went(&one.path, id, None, true).unwrap();
     for project in [&one, &other] {
         homes.stopped(&project.path, id).unwrap();
-        homes.none_runs(&project.path).unwrap();
+        homes
+            .none_runs(&project.path, &std::collections::HashSet::new())
+            .unwrap();
     }
     assert!(crate::homechats::running(&one.path).unwrap().is_empty());
     assert!(!crate::homechats::path(&other.path).exists());

@@ -619,6 +619,8 @@ struct Began(
     Arc<Mutex<Vec<Started>>>,
     /// And the chats it was told were stopped.
     Arc<Mutex<Vec<String>>>,
+    /// The project it is the home of, and the chats it was told run there.
+    Arc<Mutex<(Option<PathBuf>, Vec<String>)>>,
 );
 
 impl Homes for Began {
@@ -632,7 +634,17 @@ impl Homes for Began {
         Ok(())
     }
     fn kept(&self) -> Result<Vec<AtHome>, String> {
-        Ok(Vec::new())
+        let its = self.3.lock().unwrap().0.clone();
+        let open = its.map(|path| AtHome {
+            project: PROJECT.into(),
+            path: path.display().to_string(),
+            stands: session::HomeStands::Open,
+        });
+        Ok(open.into_iter().collect())
+    }
+    fn start_went(&self, _: &Path, id: &str, _: Option<&str>, _: bool) -> Result<(), String> {
+        self.3.lock().unwrap().1.push(id.to_owned());
+        Ok(())
     }
     fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
         Err("this test opens none".into())
@@ -695,6 +707,33 @@ async fn its_projects_home_is_told_the_process_it_runs_on_as() {
         *began.0.lock().unwrap(),
         [(program, Some("run-1".to_owned()), process)]
     );
+}
+
+/// What the last host kept of it stands: where it kept nothing, it was being stopped, or may have been.
+#[tokio::test]
+async fn a_chat_taken_back_is_not_kept_as_running_anew_as_its_project_opens_at_home() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+
+    let homes = Began::default();
+    homes.3.lock().unwrap().0 = Some(std::fs::canonicalize(service.project.path()).unwrap());
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(homes.clone());
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+    next.hosting.open_its_projects();
+
+    assert_eq!(homes.3.lock().unwrap().1, [""; 0]);
+    // One started here is.
+    let window = service.window(&next).await;
+    let other = StartProgram {
+        program: Some("01K6W0RKER0000000000000002".into()),
+        number: Some(2),
+        ..a_chat("run-2")
+    };
+    let other = window.start_program(other).await.unwrap();
+    assert_eq!(homes.3.lock().unwrap().1, [other]);
 }
 
 #[tokio::test]

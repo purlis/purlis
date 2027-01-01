@@ -843,6 +843,7 @@ impl Hosting {
             state.programs.insert(
                 program.to_owned(),
                 Hosted {
+                    taken_back: true,
                     kind: left.kind,
                     at: at.clone(),
                     number: started.number,

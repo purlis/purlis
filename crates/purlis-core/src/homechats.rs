@@ -391,13 +391,14 @@ pub fn runs_no_more(root: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-/// No chat of the project at `root` is among the [`running`]: this machine is its home no more.
-pub fn none_runs(root: &Path) -> Result<(), String> {
-    if read(root)?.running.is_empty() {
+/// No chat of the project at `root` is among the [`running`], `but` these where they are: every agent was
+/// stopped, or this machine is its home no more.
+pub fn none_runs(root: &Path, but: &HashSet<String>) -> Result<(), String> {
+    if read(root)?.running.keys().all(|id| but.contains(id)) {
         return Ok(());
     }
     change_file(root, |kept| {
-        kept.running.clear();
+        kept.running.retain(|id, _| but.contains(id));
         Ok(())
     })
 }
@@ -925,7 +926,7 @@ mod tests {
             runs
         };
         runs_no_more(&root, ONE).unwrap();
-        none_runs(&root).unwrap();
+        none_runs(&root, &HashSet::new()).unwrap();
         assert!(
             !path(&root).exists(),
             "nothing was kept, so nothing is written"
@@ -939,7 +940,11 @@ mod tests {
 
         runs_no_more(&root, ONE).unwrap();
         assert_eq!(runs(), [TWO]);
-        none_runs(&root).unwrap();
+        const THREE: &str = "01K6W0RKER000000000000000C";
+        start_went(&root, THREE, None, true).unwrap();
+        none_runs(&root, &[ONE, THREE].map(str::to_owned).into()).unwrap();
+        assert_eq!(runs(), [THREE], "one that was not there is not put there");
+        none_runs(&root, &HashSet::new()).unwrap();
         assert!(runs().is_empty());
     }
 

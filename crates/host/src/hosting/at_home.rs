@@ -8,7 +8,7 @@
 //! held here. Holding one is what a window's hold is, less the link: its hook channel and its
 //! decider are opened once, and a window that holds it too finds them as they are.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -54,6 +54,13 @@ const GIVING_UP: &str = "this chat was being started again when the project was 
 /// disk holds a stop up.
 const KEPT_WITHIN: Duration = Duration::from_secs(2);
 
+/// Writes, of the chats of one project, what may be started again no more, as they are once it is called.
+/// It blocks.
+type Writes = Arc<dyn Fn(&Hosting) -> Result<(), String> + Send + Sync>;
+
+/// What writes one project's part of a stop. It blocks.
+type Job = Box<dyn FnOnce() + Send>;
+
 /// Why a home's start of a chat again came to nothing where a window was told of none.
 pub(super) const A_WINDOW_HAS_IT: &str =
     "a window opened its project meanwhile, and starts it itself";
@@ -97,6 +104,14 @@ impl Hosting {
         let asks = std::thread::Builder::new()
             .name("purlisd-asks-if-home".into())
             .spawn(move || {
+                // Paired while no host ran: what ran here before does not come back once it is unpaired.
+                if !opened
+                    && homes.is_a_runners() == Ok(true)
+                    && let Some(inner) = host.upgrade()
+                {
+                    let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
+                    Hosting { inner }.no_chat_is_to_run(Vec::new());
+                }
                 loop {
                     std::thread::sleep(ASKS_AGAIN_AFTER);
                     // It ends with its host.
@@ -150,6 +165,8 @@ impl Hosting {
         drop(gone);
         self.inner.changed.notify_one();
         crate::say("this machine is a desktop's runner now, so it is the home of no project");
+        // Nor do its chats come back once it is a runner no more.
+        self.no_chat_is_to_run(Vec::new());
     }
 
     fn opens_each_that_may(&self, homes: &dyn crate::Homes) {
@@ -163,13 +180,20 @@ impl Hosting {
                 return;
             }
         };
+        // Counted before it is asked, so a stop that comes between the two is one of them.
+        let stops = self.inner.stops_thrown.load(Ordering::SeqCst);
+        let stopped = self.is_stopped_now();
         for one in kept {
             match &one.stands {
                 HomeStands::Open => match self.hold_at_home(&one) {
-                    Ok(()) => self.brings_its_chats_back(HeldAt {
-                        project: one.project.clone(),
-                        path: PathBuf::from(&one.path),
-                    }),
+                    Ok(()) if stopped => {}
+                    Ok(()) => self.brings_its_chats_back(
+                        HeldAt {
+                            project: one.project.clone(),
+                            path: PathBuf::from(&one.path),
+                        },
+                        stops,
+                    ),
                     Err(why) => crate::say(&format!(
                         "project {} at {} is not opened: {why}",
                         one.project, one.path
@@ -185,13 +209,18 @@ impl Hosting {
                 )),
             }
         }
+        // A stop from before this host: what ran until then is not started once agents may run again.
+        if stopped {
+            self.no_chat_is_to_run(Vec::new());
+        }
     }
 
     /// **Starts the chats that were open at `at` again** (#10618), as this host starts or becomes the
     /// home, a few at a time in their order: each under its id and number, decided as any start of
     /// this home's own is. One that does not start is said, and holds up no other. A window that
-    /// holds the project puts its chats back itself, so from then on this starts no more.
-    fn brings_its_chats_back(&self, at: HeldAt) {
+    /// holds the project puts its chats back itself, so from then on this starts no more. Nor does it
+    /// from a stop of every agent on, also once they may run again: `stops` is how many there were.
+    fn brings_its_chats_back(&self, at: HeldAt, stops: u64) {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
             return;
         };
@@ -227,6 +256,9 @@ impl Hosting {
                     return;
                 };
                 let hosting = Hosting { inner };
+                if hosting.inner.stops_thrown.load(Ordering::SeqCst) != stops {
+                    break;
+                }
                 // A window that came knows the chats better than what was read before it, also where it
                 // has gone again.
                 if !no_window_came(&hosting.state(), &at, links_came) {
@@ -293,6 +325,10 @@ impl Hosting {
             home: false,
             channel: None,
         });
+        // One left and opened again is another hold, also where a chat kept it here meanwhile.
+        if !held.home {
+            held.links_came = links_came;
+        }
         held.home = true;
         held.channel = channel;
         state.unheld_since.remove(at);
@@ -302,7 +338,8 @@ impl Hosting {
     }
 
     /// Keeps each chat that runs at `at`, whose home this host is now, as running: a window's that was
-    /// started before, and one taken back from the last host. It blocks.
+    /// started before. One taken back from the last host stays as it was kept: what is not kept of it may
+    /// be a stop that host did not live to finish. It blocks.
     fn keeps_what_runs_there(&self, at: &HeldAt) {
         let Some(homes) = self.inner.homes.get() else {
             return;
@@ -312,6 +349,7 @@ impl Hosting {
             .programs
             .iter()
             .filter(|(_, hosted)| hosted.at == *at && !hosted.ended && hosted.number > 0)
+            .filter(|(_, hosted)| !hosted.taken_back)
             .map(|(id, hosted)| (id.clone(), hosted.run.clone()))
             .collect();
         for (id, run) in there {
@@ -334,7 +372,8 @@ impl Hosting {
         id: &str,
         run: Option<&str>,
     ) -> Result<(), String> {
-        let _one_step = self.keeping_what_runs();
+        let its = self.keeping_what_runs(&at.path);
+        let _one_step = held(&its);
         let runs = {
             let state = self.state();
             is_home_at(&state, at)
@@ -349,11 +388,10 @@ impl Hosting {
         }
     }
 
-    fn keeping_what_runs(&self) -> MutexGuard<'_, ()> {
-        self.inner
-            .keeping_what_runs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// What is held while what runs in the project at `path` is written.
+    fn keeping_what_runs(&self, path: &Path) -> Arc<Mutex<()>> {
+        let mut each = held(&self.inner.keeping_what_runs);
+        Arc::clone(each.entry(path.to_owned()).or_default())
     }
 
     /// Lets go of any other project held in the folder of `at`: its folder has another id now, and
@@ -452,18 +490,18 @@ impl Hosting {
             .asks_its_homes(path, |homes, path| Ok(homes.leave(path)))
             .await?;
         let ended = self.is_home_no_more(&said, &left).await;
-        // From here on none is kept as running there, so what is kept goes once.
-        let (hosting, root) = (self.clone(), left.root.clone());
-        let none = self.of_its_numbers(move |homes| {
-            let _one_step = hosting.keeping_what_runs();
-            homes.none_runs(&root)
-        });
-        if let Err(why) = none.await {
-            crate::say(&format!(
-                "which chats ran in {} is still kept: {}",
-                left.root.display(),
-                why.why
-            ));
+        // From here on none is kept as running there, so what is kept goes once: where it was left.
+        if left.was == Ok(true) || ended {
+            let (hosting, root) = (self.clone(), left.root.clone());
+            let none =
+                self.of_its_numbers(move |homes| hosting.writes_that_none_runs(homes, &root));
+            if let Err(why) = none.await {
+                crate::say(&format!(
+                    "which chats ran in {} is still kept: {}",
+                    left.root.display(),
+                    why.why
+                ));
+            }
         }
         match left.was {
             Ok(was) if was || ended => Ok(Answer::Done),
@@ -748,29 +786,76 @@ impl Hosting {
     }
 
     /// **Each of `ending` is about to be ended by an act, and is kept as running no more first**, so a
-    /// host that dies between the two does not start it again. Where that takes too long or cannot be
-    /// written the stop goes on, and it is written again. It blocks.
+    /// host that dies between the two does not start it again. Where that takes longer than
+    /// [`KEPT_WITHIN`] or cannot be written the stop goes on, which is said, and it is written all the
+    /// same. It blocks.
     pub(super) fn is_no_more_to_run(&self, ending: Vec<ClosedRun>) {
-        if self.inner.homes.get().is_none() || ending.is_empty() {
+        if self.inner.homes.get().is_some() {
+            says_if_late(all_within(self.ends_of(ending), KEPT_WITHIN));
+        }
+    }
+
+    /// [`Self::is_no_more_to_run`], and no chat at all of the projects this host is the home of, or was
+    /// until this machine was paired: every agent was stopped, or they are the home's no more. It blocks.
+    pub(super) fn no_chat_is_to_run(&self, ending: Vec<ClosedRun>) {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
             return;
-        }
-        let runtime = tokio::runtime::Handle::try_current().ok();
-        let (working, is_done) = std::sync::mpsc::channel::<()>();
-        let hosting = self.clone();
-        let keeps = move || {
-            let _working = working;
-            for one in ending {
-                hosting.keeps_its_end(one, NotToRun::Stopped, runtime.clone());
-            }
         };
-        match std::thread::Builder::new()
-            .name("purlisd-keeping".into())
-            .spawn(keeps)
-        {
-            // Nothing is sent: it is over once the thread lets go of its end.
-            Ok(_) => drop(is_done.recv_timeout(KEPT_WITHIN)),
-            Err(why) => crate::say(&format!("a stop could not be kept before it: {why}")),
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        let mut jobs = self.ends_of(ending);
+        let open: HashSet<PathBuf> = {
+            let state = self.state();
+            let homes_of = state.projects.iter().filter(|(_, held)| held.home);
+            homes_of.map(|(at, _)| at.path.clone()).collect()
+        };
+        for path in open.clone() {
+            let (hosting, runtime) = (self.clone(), runtime.clone());
+            jobs.push(Box::new(move || {
+                hosting.keeps_none_running(path, runtime);
+            }));
         }
+        // And each it does not hold now, where no other host is their home.
+        let hosting = self.clone();
+        jobs.push(Box::new(move || {
+            if homes.is_the_home() != Ok(true) && homes.is_a_runners() != Ok(true) {
+                return;
+            }
+            let kept = match homes.kept() {
+                Ok(kept) => kept,
+                Err(why) => {
+                    return crate::say(&format!(
+                        "which projects are closed here could not be read, so chats of them may be \
+                         started again with no window: {why}"
+                    ));
+                }
+            };
+            for one in kept {
+                let path = PathBuf::from(&one.path);
+                if !open.contains(&path) && homes.still_there(&one).is_ok() {
+                    hosting.keeps_none_running(path, runtime.clone());
+                }
+            }
+        }));
+        says_if_late(all_within(jobs, KEPT_WITHIN));
+    }
+
+    /// What keeps each of `ending` as running no more: a job for each project, so none waits on
+    /// another's disk.
+    fn ends_of(&self, ending: Vec<ClosedRun>) -> Vec<Job> {
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        let mut each: HashMap<PathBuf, Vec<ClosedRun>> = HashMap::new();
+        for one in ending {
+            each.entry(one.at.path.clone()).or_default().push(one);
+        }
+        let job = |ending: Vec<ClosedRun>| -> Job {
+            let (hosting, runtime) = (self.clone(), runtime.clone());
+            Box::new(move || {
+                for one in ending {
+                    hosting.keeps_its_end(one, NotToRun::Stopped, runtime.clone());
+                }
+            })
+        };
+        each.into_values().map(job).collect()
     }
 
     /// [`Self::is_no_more_to_run`], off the runtime.
@@ -805,7 +890,8 @@ impl Hosting {
         over: &ClosedRun,
         how: NotToRun,
     ) -> Result<(), String> {
-        let _one_step = self.keeping_what_runs();
+        let its = self.keeping_what_runs(&over.at.path);
+        let _one_step = held(&its);
         if matches!(how, NotToRun::Closed) {
             homes.is_over(&over.at.path, &over.chat, over.run.as_deref())?;
         }
@@ -816,6 +902,43 @@ impl Hosting {
             return Ok(());
         }
         homes.stopped(&over.at.path, &over.chat)
+    }
+
+    /// Writes that no chat of the project at `path` is to be started again, but those that run there by
+    /// now with this host as its home: they were started since. It blocks.
+    fn writes_that_none_runs(&self, homes: &dyn crate::Homes, path: &Path) -> Result<(), String> {
+        let its = self.keeping_what_runs(path);
+        let _one_step = held(&its);
+        let but = {
+            let state = self.state();
+            let runs = state.programs.iter().filter(|(_, hosted)| {
+                hosted.at.path == path
+                    && !hosted.ended
+                    && !is_stopping(hosted)
+                    && is_home_at(&state, &hosted.at)
+            });
+            runs.map(|(id, _)| id.clone()).collect()
+        };
+        homes.none_runs(path, &but)
+    }
+
+    /// [`Self::writes_that_none_runs`]. Where that cannot be written it is said, and written again on
+    /// `runtime` until it is. It blocks.
+    fn keeps_none_running(&self, path: PathBuf, runtime: Option<tokio::runtime::Handle>) {
+        let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
+            return;
+        };
+        let its = path.clone();
+        let writes: Writes =
+            Arc::new(move |hosting| hosting.writes_that_none_runs(homes.as_ref(), &its));
+        if let Err(why) = writes(self) {
+            crate::say(&format!(
+                "the chats of {} were stopped, and that is not kept, so they may be started again \
+                 with no window: {why}",
+                path.display()
+            ));
+            self.writes_until_kept(writes, runtime);
+        }
     }
 
     /// Keeps that the run `over` names is not to be started again. Where that cannot be written it is
@@ -829,18 +952,25 @@ impl Hosting {
         let Some(homes) = self.inner.homes.get().map(Arc::clone) else {
             return;
         };
-        let Err(why) = self.writes_its_end(homes.as_ref(), &over, how) else {
-            return;
-        };
-        crate::say(&format!(
-            "chat {} {}, and that is not kept, so it may be started again with no window: {why}",
-            over.chat,
-            how.said()
-        ));
+        let chat = over.chat.clone();
+        let writes: Writes =
+            Arc::new(move |hosting| hosting.writes_its_end(homes.as_ref(), &over, how));
+        if let Err(why) = writes(self) {
+            crate::say(&format!(
+                "chat {chat} {}, and that is not kept, so it may be started again with no window: \
+                 {why}",
+                how.said()
+            ));
+            self.writes_until_kept(writes, runtime);
+        }
+    }
+
+    /// What `writes` could not write is written again on `runtime`, until it is.
+    fn writes_until_kept(&self, writes: Writes, runtime: Option<tokio::runtime::Handle>) {
         let Some(runtime) = runtime else {
             return;
         };
-        let (host, over) = (Arc::downgrade(&self.inner), Arc::new(over));
+        let host = Arc::downgrade(&self.inner);
         runtime.spawn(async move {
             let (mut after, longest) = WRITES_AGAIN_AFTER;
             loop {
@@ -850,10 +980,8 @@ impl Hosting {
                     return;
                 };
                 let hosting = Hosting { inner };
-                let (homes, its) = (Arc::clone(&homes), Arc::clone(&over));
-                let kept = tokio::task::spawn_blocking(move || {
-                    hosting.writes_its_end(homes.as_ref(), &its, how)
-                });
+                let writes = Arc::clone(&writes);
+                let kept = tokio::task::spawn_blocking(move || writes(&hosting));
                 if matches!(kept.await, Ok(Ok(()))) {
                     return;
                 }
@@ -893,10 +1021,12 @@ impl Hosting {
     /// of `peer`, which holds it: that is told every chat that runs, and starts none of them twice.
     /// From its hold on, the home begins to start no other again. One that takes longer than a window
     /// waits is given up: it is not to run once that window was told of the others. Each is waited for
-    /// once: another that asks does not wait for it anew.
+    /// once: another that asks does not wait for it anew. Nor is it waited longer than that in all,
+    /// however late one of them began.
     pub(super) async fn its_home_has_started_its_chats(&self, project: &str, peer: &Peer) {
         let within = self.inner.home_starts_within.get().copied();
         let within = within.unwrap_or(ITS_STARTS_WITHIN);
+        let ends = Instant::now() + within;
         loop {
             {
                 let mut state = self.state();
@@ -909,7 +1039,8 @@ impl Hosting {
                     if *its != at || !one.by_its_home || one.given_up {
                         continue;
                     }
-                    if now < *one.waited_for_until.get_or_insert(now + within) {
+                    let its_own = *one.waited_for_until.get_or_insert(now + within);
+                    if now < its_own && now < ends {
                         under_way = true;
                     } else {
                         one.given_up = one.comes_back;
@@ -1034,6 +1165,43 @@ struct Began {
     chat: String,
     run: Option<String>,
     process: Option<u32>,
+}
+
+fn held<T>(one: &Mutex<T>) -> MutexGuard<'_, T> {
+    one.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Does each of `jobs` on a thread of its own, and answers whether all were over `within`. One that was
+/// not goes on.
+fn all_within(jobs: Vec<Job>, within: Duration) -> bool {
+    let until = Instant::now() + within;
+    let (working, is_done) = std::sync::mpsc::channel::<()>();
+    for job in jobs {
+        let working = working.clone();
+        let does = move || {
+            let _working = working;
+            job();
+        };
+        let goes = std::thread::Builder::new().name("purlisd-keeping".into());
+        if let Err(why) = goes.spawn(does) {
+            crate::say(&format!("a stop could not be kept before it: {why}"));
+        }
+    }
+    drop(working);
+    // Nothing is sent: they are over once the last thread lets go of its end.
+    let over = is_done.recv_timeout(until.saturating_duration_since(Instant::now()));
+    over != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+}
+
+fn says_if_late(all_were_over: bool) {
+    if !all_were_over {
+        crate::say(&format!(
+            "a stop is not kept after {} seconds, so it goes on: a chat it ends may be started again \
+             with no window where this host ends before it is",
+            KEPT_WITHIN.as_secs()
+        ));
+    }
 }
 
 /// Whether `stopped` is an act that ends a chat, and not its host's own end.
@@ -1468,5 +1636,22 @@ mod tests {
             may_name(Some(8), 7, scope, false).unwrap_err();
             may_name(None, 7, scope, false).unwrap();
         }
+    }
+
+    /// What is late is said, and goes on.
+    #[test]
+    fn jobs_that_take_too_long_are_told_apart_from_those_that_were_over() {
+        let (lets_on, waits) = std::sync::mpsc::channel::<()>();
+        let (says, said) = std::sync::mpsc::channel::<()>();
+        let quick: Job = Box::new(|| {});
+        let slow: Job = Box::new(move || {
+            let _ = waits.recv();
+            let _ = says.send(());
+        });
+        assert!(all_within(vec![quick], Duration::from_secs(5)));
+        assert!(all_within(Vec::new(), Duration::from_secs(5)));
+        assert!(!all_within(vec![slow], Duration::from_millis(50)));
+        lets_on.send(()).unwrap();
+        said.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 }

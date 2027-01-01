@@ -154,10 +154,15 @@ pub trait Homes: Send + Sync + 'static {
         let _ = (path, id);
         Ok(())
     }
-    /// This host is the home of the project at `path` no more: none of its chats [`Self::come_back`]
-    /// until it is started again at home. May write a file, so it blocks.
-    fn none_runs(&self, path: &Path) -> Result<(), String> {
-        let _ = path;
+    /// Every agent was stopped, or this host is the home of the project at `path` no more: none of its
+    /// chats [`Self::come_back`] until it is started again at home, `but` these, which were. May write a
+    /// file, so it blocks.
+    fn none_runs(
+        &self,
+        path: &Path,
+        but: &std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        let _ = (path, but);
         Ok(())
     }
     /// The chats of the project at `path` to start again as this host starts, in their order, or why

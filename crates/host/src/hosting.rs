@@ -70,7 +70,7 @@ pub use taking_over::{Restarting, ToTakeOver};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -929,9 +929,12 @@ struct Inner {
     /// written, so files the window has yet to clear after its re-arm stop nothing again, and
     /// a stop written after that, while the files still say stopped, is heard.
     seen_elsewhere: Mutex<Option<String>>,
-    /// Held while it is written which chats run at their home, or run no more: taken before the
-    /// state's own lock, never after it.
-    keeping_what_runs: Mutex<()>,
+    /// By a project's folder, what is held while it is written which of its chats run at their home, or
+    /// run no more: taken before the state's own lock, never after it. One for each folder, so a disk
+    /// that hangs holds up no other project.
+    keeping_what_runs: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    /// How often every agent was stopped here: what was to start as one was is not started after it.
+    stops_thrown: AtomicU64,
     /// What links a window's link to a runner this machine keeps, by the runner's name (#2679):
     /// the binary's, or nothing, and every `relay_to` is refused.
     relays: OnceLock<crate::routing::RelaysTo>,
@@ -1423,6 +1426,8 @@ struct Hosted {
     size: Size,
     /// Its process as it started, kept for the admission check after it ends.
     process: Option<u32>,
+    /// Whether the last host started it, and this one took it back.
+    taken_back: bool,
     /// Where it started, where its start said: what its project's saver asks.
     cwd: Option<PathBuf>,
     /// Since when this host holds it.
@@ -1817,6 +1822,7 @@ impl Hosting {
                 unattended: crate::unattended::Links::default(),
                 seen_elsewhere: Mutex::new(None),
                 keeping_what_runs: Mutex::default(),
+                stops_thrown: AtomicU64::default(),
                 quit: tokio::sync::watch::Sender::new(false),
                 build: OnceLock::new(),
                 makes_way: OnceLock::new(),
@@ -1910,6 +1916,18 @@ impl Hosting {
             );
             self.stop_all().await;
         }
+    }
+
+    /// [`Self::is_stopped_anywhere`], but for a stop written elsewhere that this host heard already: it
+    /// may have been re-armed past that one.
+    fn is_stopped_now(&self) -> bool {
+        let last = self.inner.elsewhere.get().and_then(|one| one.last_stop());
+        let heard = || {
+            let seen = self.inner.seen_elsewhere.lock();
+            seen.unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        };
+        self.inner.switch.is_stopped() || (last.is_some() && last != heard())
     }
 
     /// Whether every agent is stopped, by this host's own switch or by a stop written elsewhere
@@ -3444,6 +3462,7 @@ impl Hosting {
         // `switch_now`.
         let already = self.inner.switch.is_stopped();
         self.inner.switch.stop();
+        self.inner.stops_thrown.fetch_add(1, Ordering::SeqCst);
         let mut ending = Vec::new();
         let programs: Vec<Arc<dyn Running>> = self
             .state()
@@ -3456,7 +3475,9 @@ impl Hosting {
                 Arc::clone(&hosted.running)
             })
             .collect();
-        self.are_no_more_to_run(ending).await;
+        // Those this home is still to start again too, and those of a project that is closed here.
+        let hosting = self.clone();
+        let _ = tokio::task::spawn_blocking(move || hosting.no_chat_is_to_run(ending)).await;
         let _ = tokio::task::spawn_blocking(move || {
             stop_together(programs, Instant::now() + ENDS_WITHIN)
         })
@@ -4075,6 +4096,7 @@ impl Hosting {
             state.programs.insert(
                 program.clone(),
                 Hosted {
+                    taken_back: false,
                     kind: start.kind,
                     at: at.clone(),
                     number,
@@ -4426,6 +4448,7 @@ impl Hosting {
         state.programs.insert(
             program.clone(),
             Hosted {
+                taken_back: false,
                 kind: ProgramKind::Browser,
                 at,
                 number: 0,
