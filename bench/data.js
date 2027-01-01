@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798819104370,
+  "lastUpdate": 1798820965689,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96558,6 +96558,48 @@ window.BENCHMARK_DATA = {
             "value": 101.47480300000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.470, 101.248, 101.475, 102.647, 102.747 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c3ced4fb353d40eca707a17cd341e90795bb21ad",
+          "message": "What purlis keeps expires only when the clocks agree (#8161) (#11236)\n\n* What purlis keeps expires only when the clocks agree: the tests, red (#8161)\n\nThe seams are there as stubs that expire nothing, so each test fails on its own assertion.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What purlis keeps of a removal expires after 30 days, once the clocks agree (#8161)\n\nExpiring adds to the sweeper's Steady what an expiry needs: an earlier run of\nthe same launch, and 24 observed hours after a gap of over 30 days. One daily\npass then drops hidden refs at the commit read, old months, ended marks, their\nopen markers and orphan locks, each by name. A removal set aside is listed from\nits mark while its folder is there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A set-aside folder counts as gone only where the folder that held it was reached (#8161)\n\nWith its root not there (a disk not mounted now) or a folder above it renamed,\nwhere it is cannot be told: its mark and its hidden ref stay, Removed lists it,\nand recovery writes no deleted for it. The commit-read test gives git its\nidentity and checks each setup step.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The set-aside test makes its folders private, as purlis does (#8161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Recovery's rows name the place a folder really stands at (#8161)\n\nThe two rows of a folder set aside where it stands named a path that was never\nthere. purlis writes the folder's own path below the plane.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The set-aside test makes the state's trash itself private (#8161)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations (#8161)\n\n43 breaks, one named test each. The next commit reverts this one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert \"DO NOT MERGE: mutations (#8161)\"\n\nThis reverts commit fc580d90c5860a647245ef248d25795bfdf0f818. The tree is that of\nfae327d9af040b94c886b97be2db50ce98b09aa4.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An entry is gone too where its trash was emptied by hand (#8161)\n\nA set-aside entry stands in trash/<mark>/, which is purlis's own folder for\nthe one removal. When a person empties the trash, that folder goes with it,\nso its hidden ref and its line were kept for ever. The trash that was reached\nand has no such folder now says the entry is gone. A trash that is itself\nrenamed or not mounted still says nothing, and a place below the plane keeps\nthe strict rule.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T15:21:20Z",
+          "tree_id": "332b75e561d6d02552e75cd61732c6dbfecb257f",
+          "url": "https://github.com/purlis/purlis/commit/c3ced4fb353d40eca707a17cd341e90795bb21ad"
+        },
+        "date": 1798820947432,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.708933,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.685, 0.697, 0.709, 0.709, 0.711 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.492785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.331, 16.448, 16.493, 16.699, 16.734 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.230633,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.199, 101.759, 102.231, 102.828, 103.557 ms"
           }
         ]
       }
