@@ -98,6 +98,7 @@ end() {
   if [ "${KEEP:-}" != 1 ]; then
     kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
     kind delete cluster --name "$cluster-setup" >/dev/null 2>&1 || true
+    kind delete cluster --name "$cluster-older" >/dev/null 2>&1 || true
     docker rm -f "$registry" >/dev/null 2>&1 || true
     rm -f "$KUBECONFIG"
     rm -rf "$helm_home"
@@ -459,3 +460,28 @@ POOL_SETUP_TEST_CONTEXT=kind-$setup_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$oper
 POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
   "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
   --test it -- pool_setup_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture
+
+# A push to main runs no more than it did: a pull request, the merge queue and the nightly run
+# this one.
+if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+  echo "not run on a push: an older cluster operator's update"
+  exit 0
+fi
+
+step "an older published cluster operator is updated while a runner of it runs"
+# The operator main published on 2026-11-22, by digest from its public package, on a cluster of its
+# own (operator/e2e/older-operator/), then updated to this run's by Pool setup. The setup cluster
+# goes first, for its memory.
+[ "${KEEP:-}" = 1 ] || kind delete cluster --name "$setup_cluster"
+older_cluster=$cluster-older
+printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\n' |
+  kind create cluster --name "$older_cluster" --image "$node" --wait 120s --config -
+for n in $(kind get nodes --name "$older_cluster"); do
+  docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
+  printf '[host."http://%s:5000"]\n' "$registry" |
+    docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
+done
+OLDER_OPERATOR_TEST_CONTEXT=kind-$older_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$operator \
+POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
+  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
+  --test it -- an_older_cluster_operator_is_updated_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture

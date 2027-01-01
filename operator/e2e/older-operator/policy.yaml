@@ -1,0 +1,1173 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# Who may use a Pool is the cluster's own access control on it: a Claim is admitted only when
+# the person making it may `use` the Pool it names, asked of the cluster's authorizer as that
+# person. Applied before purlis's definitions (crds.yaml), so no Claim is admitted before it
+# holds, and before the operator.
+#
+# Rendered from the chart, charts/purlis-cluster-operator/; never edited by hand. Regenerate
+# with
+#   PURLIS_OPERATOR_BLESS=1 cargo test --test the_chart
+#
+# A cluster admin grants `use` with RBAC, on one pool or on all of them:
+#
+#   apiGroups: [runners.purlis.dev]
+#   resources: [pools]
+#   resourceNames: [team]
+#   verbs: [use]
+#
+# A Claim's pool never changes after it is made (crds.yaml), so creating one is the only time
+# this is asked. operator/tests/the_install_manifests.rs holds it, and the kind tests check that
+# the cluster refuses a Claim from someone who may not use its pool.
+#
+# Upstream's claims on a purlis pool's warm pool, and warm pools of its template, are made by
+# the operator alone, so a runner from a pool is had only through a Claim (#2055). A stopped
+# Claim is run again by its requester alone.
+#
+# The second policy, purlis-runner-namespaces (#2055): only the operator makes a runner
+# namespace (purlis-runners-*) or changes who it is for, and the operator binds
+# purlis-runner-owner, and makes the quota purlis-person, in a runner namespace alone, for the
+# one person that namespace is for, who is not the operator.
+#
+# The third policy, purlis-operator-changes-only-a-sandboxs-mode, narrows the operator's own
+# `patch` on upstream's sandboxes (#2058), which RBAC cannot scope to a field or an owner: the
+# operator may change only a Sandbox's spec.operatingMode, and only on a Sandbox a SandboxClaim
+# controls; and its spec.podTemplate only while it is Suspended in a runner namespace (#3982).
+#
+# The fourth policy, purlis-forge (#4206): whoever writes a Pool's spec.forge needs `use` on the
+# key it names (forgekeys), and only a Claim's requester changes the repos it names. On a Pool that
+# mints, changing its image, turning its minting on and running it again once it is stopped take
+# `use` on its key too. A Pool that names a key says who wrote its forge
+# (runners.purlis.dev/forge-writer), by that writer's own name, and only the operator says, as it
+# makes an upstream claim, that it was born on a Pool naming a key (runners.purlis.dev/born-minting).
+# The operator mints only for a Claim and a Pool made once its binding has settled.
+#
+# The fifth policy, purlis-operator-deletes-only-a-retained-claim (#3981): the operator deletes
+# only a kept Claim, not stopped, that carries its own RetentionEnded condition.
+#
+# The sixth policy, purlis-only-the-operator-writes-a-claims-status (#3981): what the operator acts
+# on is what a Claim's status says, so no one else writes it.
+#
+# The seventh policy, purlis-operator-writes-only-a-runners-shape (#3754): the operator writes
+# upstream's templates, claims and warm pools in a runner namespace alone, a template's pod only in
+# purlis's runner shape.
+#
+# The eighth policy, purlis-operator-writes-what-its-pool-says: the operator's template for a
+# Pool runs that Pool's image in every container, and a kept claim's volume is made in the
+# storage class its Pool names and keeps the class it was made in. Each Pool is its parameter,
+# so a template or claim named for no Pool is compared with none.
+---
+# Source: purlis-cluster-operator/templates/forge-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-forge
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [runners.purlis.dev]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [pools]
+      - apiGroups: [runners.purlis.dev]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [claims]
+      - apiGroups: [extensions.agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [sandboxclaims]
+  variables:
+    # Who a Pool says wrote its forge, as a list of at most one, so that none said matches none
+    # said; and who it said before this write.
+    - name: forgeWriter
+      expression: >-
+        has(object.metadata.annotations) &&
+        'runners.purlis.dev/forge-writer' in object.metadata.annotations ?
+        [object.metadata.annotations['runners.purlis.dev/forge-writer']] : []
+    - name: heldForgeWriter
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+        'runners.purlis.dev/forge-writer' in oldObject.metadata.annotations ?
+        [oldObject.metadata.annotations['runners.purlis.dev/forge-writer']] : []
+    # Whether an upstream claim says it was born on a Pool naming a key, the same way.
+    - name: bornMinting
+      expression: >-
+        has(object.metadata.annotations) &&
+        'runners.purlis.dev/born-minting' in object.metadata.annotations ?
+        [object.metadata.annotations['runners.purlis.dev/born-minting']] : []
+    - name: heldBornMinting
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+        'runners.purlis.dev/born-minting' in oldObject.metadata.annotations ?
+        [oldObject.metadata.annotations['runners.purlis.dev/born-minting']] : []
+  validations:
+    # Writing a Pool's spec.forge is spending the key it names, so the writer needs `use` on that
+    # key. Any other change to a Pool, and taking its forge off, asks nothing.
+    - expression: >-
+        request.resource.resource != 'pools' || !has(object.spec.forge) ||
+        (request.operation == 'UPDATE' && has(oldObject.spec.forge) &&
+        object.spec.forge == oldObject.spec.forge) ||
+        authorizer.group('runners.purlis.dev').resource('forgekeys')
+        .name(object.spec.forge.appKeySecretRef.name).check('use').allowed()
+      messageExpression: >-
+        'You may not use the GitHub App key ' + object.spec.forge.appKeySecretRef.name + '. A cluster admin can grant use on it (forgekeys).'
+      reason: Forbidden
+    # On a Pool that mints, its image holds the link keys the operator vouches for, so changing
+    # it is spending the key too, and so is turning minting on, which adopts the image the Pool
+    # already names, whoever set it.
+    - expression: >-
+        request.resource.resource != 'pools' || request.operation != 'UPDATE' ||
+        !has(object.spec.forge) || !object.spec.forge.mintInCluster ||
+        (object.spec.image == oldObject.spec.image &&
+        has(oldObject.spec.forge) && oldObject.spec.forge.mintInCluster) ||
+        authorizer.group('runners.purlis.dev').resource('forgekeys')
+        .name(object.spec.forge.appKeySecretRef.name).check('use').allowed()
+      messageExpression: >-
+        'This pool mints with the GitHub App key ' + object.spec.forge.appKeySecretRef.name + ', so changing its image, or turning its minting on, takes use on that key (forgekeys).'
+      reason: Forbidden
+    # A stopped Pool that mints gets no token minted for its runners, so running it again is
+    # spending its key: whoever may write the Pool but holds no `use` on the key may stop it, and
+    # no more. Revoking `use` on the key is what takes it away from a Pool's writers.
+    - expression: >-
+        request.resource.resource != 'pools' || request.operation != 'UPDATE' ||
+        !oldObject.spec.stopped || object.spec.stopped ||
+        !has(object.spec.forge) || !object.spec.forge.mintInCluster ||
+        authorizer.group('runners.purlis.dev').resource('forgekeys')
+        .name(object.spec.forge.appKeySecretRef.name).check('use').allowed()
+      messageExpression: >-
+        'This pool mints with the GitHub App key ' + object.spec.forge.appKeySecretRef.name + ', so running it again once it is stopped takes use on that key (forgekeys).'
+      reason: Forbidden
+    # The repos a claim names say what its runner's token may cover, within its Pool's allow-list.
+    # Someone else who may patch claims in the namespace has no say in that, and nor has its
+    # requester once they may no longer use the pool. Any other patch is left alone, so a
+    # finalizer's removal never depends on the authorizer.
+    - expression: >-
+        request.resource.resource != 'claims' ||
+        (has(object.spec.forge) ?
+        has(oldObject.spec.forge) && object.spec.forge == oldObject.spec.forge :
+        !has(oldObject.spec.forge)) ||
+        (request.userInfo.username == object.spec.requester &&
+        authorizer.group('runners.purlis.dev').resource('pools')
+        .name(object.spec.pool).check('use').allowed())
+      messageExpression: >-
+        'Only ' + object.spec.requester + ', who asked for this claim, while they may use its pool, may change the repos it names.'
+      reason: Forbidden
+    # Whoever writes a Pool's forge, or who it says wrote it, says so in the same write, by their
+    # own name: the operator asks before each mint whether that person may still use the key.
+    # A Pool that names no key needs no writer, and taking its forge off asks nothing. Any other
+    # change to a Pool leaves both as they were and asks nothing.
+    - expression: >-
+        request.resource.resource != 'pools' ||
+        (request.operation == 'UPDATE' &&
+        (has(object.spec.forge) ?
+        has(oldObject.spec.forge) && object.spec.forge == oldObject.spec.forge :
+        !has(oldObject.spec.forge)) &&
+        variables.forgeWriter == variables.heldForgeWriter) ||
+        variables.forgeWriter == [request.userInfo.username] ||
+        (!has(object.spec.forge) &&
+        (variables.forgeWriter == [] || variables.forgeWriter == variables.heldForgeWriter))
+      messageExpression: >-
+        'A pool that names a GitHub App key says who wrote its forge: set its annotation runners.purlis.dev/forge-writer to ' + request.userInfo.username + ' in the same write.'
+      reason: Forbidden
+    # Whether an upstream claim was born on a Pool naming a key is what a mint asks of it: only
+    # the operator says it, as it makes the claim, and nobody adds, changes or removes it after.
+    # The operator's own writes are held further by the policy on what it writes.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        (request.operation == 'CREATE' ?
+        variables.bornMinting == [] ||
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator' :
+        variables.bornMinting == variables.heldBornMinting)
+      message: >-
+        Only purlis's cluster operator says whether a claim is born minting
+        (runners.purlis.dev/born-minting), as it makes the claim, and nobody changes it after.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+# Kept when the release is uninstalled, as Helm keeps the definitions in crds/: a Claim is never
+# admitted without it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-claims-use-their-pool
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [runners.purlis.dev]
+        apiVersions: ["*"]
+        # Who may change the repos a claim names is the policy purlis-forge's (#4206). An
+        # update is held only when it runs a stopped claim again.
+        operations: [CREATE, UPDATE]
+        resources: [claims]
+      # Upstream's objects, so that a runner from a purlis pool is had only through a Claim
+      # (#2055): its warm pools and claims, on purlis's templates and warm pools, and purlis's
+      # templates themselves.
+      - apiGroups: [extensions.agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
+  validations:
+    - expression: >-
+        request.resource.group != 'runners.purlis.dev' || request.operation != 'CREATE' ||
+        authorizer.group('runners.purlis.dev').resource('pools')
+        .name(object.spec.pool).check('use').allowed()
+      messageExpression: >-
+        'You may not use the pool ' + object.spec.pool + '. A cluster admin can grant use on it.'
+      reason: Forbidden
+    # Who asked for a claim is stamped on it, as the cluster signed them in, and never changes
+    # (crds.yaml): the operator vouches for it with the runner's link key (#2056).
+    - expression: >-
+        request.resource.group != 'runners.purlis.dev' || request.operation != 'CREATE' ||
+        object.spec.requester == request.userInfo.username
+      messageExpression: >-
+        'A claim names who makes it: set spec.requester to ' + request.userInfo.username + '.'
+      reason: Forbidden
+    # An upstream claim on a purlis pool's warm pool, or a warm pool of a purlis pool's template,
+    # is made by the operator alone, for a Claim it acts on: one made directly would have a
+    # runner without the checks above. Nor is one moved onto or off a purlis pool's object by
+    # anyone else. Purlis's names start purlis-pool- (operator/src/upstream.rs).
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        request.userInfo.username == 'system:serviceaccount:purlis-system:purlis-cluster-operator' ||
+        (request.operation == 'UPDATE' ?
+        oldObject.spec.warmPoolRef.name == object.spec.warmPoolRef.name ||
+        !oldObject.spec.warmPoolRef.name.startsWith('purlis-pool-') &&
+        !object.spec.warmPoolRef.name.startsWith('purlis-pool-') :
+        !object.spec.warmPoolRef.name.startsWith('purlis-pool-'))
+      messageExpression: >-
+        'Runners from a purlis pool are claimed with a Claim (runners.purlis.dev): only the purlis
+        cluster operator puts an upstream claim on the warm pool of a purlis pool, or takes one off it.'
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'sandboxwarmpools' ||
+        request.userInfo.username == 'system:serviceaccount:purlis-system:purlis-cluster-operator' ||
+        (request.operation == 'UPDATE' ?
+        oldObject.spec.sandboxTemplateRef.name == object.spec.sandboxTemplateRef.name ||
+        !oldObject.spec.sandboxTemplateRef.name.startsWith('purlis-pool-') &&
+        !object.spec.sandboxTemplateRef.name.startsWith('purlis-pool-') :
+        !object.spec.sandboxTemplateRef.name.startsWith('purlis-pool-'))
+      messageExpression: >-
+        'Runners from a purlis pool are claimed with a Claim (runners.purlis.dev): only the purlis
+        cluster operator puts a warm pool on the template of a purlis pool, or takes one off it.'
+      reason: Forbidden
+    # Neither upstream nor the operator writes this label on a claim of a purlis pool.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        !object.spec.warmPoolRef.name.startsWith('purlis-pool-') ||
+        !has(object.metadata.labels) ||
+        !('agents.x-k8s.io/created-by' in object.metadata.labels)
+      message: An upstream claim on the warm pool of a purlis pool does not carry a created-by label.
+      reason: Forbidden
+    # Nor does either add env, a lifecycle, or labels or annotations for the pod on one, whoever
+    # writes it: upstream copies additionalPodMetadata into the runner's pod. The empty
+    # additionalPodMetadata upstream writes as it adopts a warm runner adds nothing, and passes.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        !object.spec.warmPoolRef.name.startsWith('purlis-pool-') ||
+        (!has(object.spec.env) && !has(object.spec.lifecycle) &&
+        (!has(object.spec.additionalPodMetadata) ||
+        (!has(object.spec.additionalPodMetadata.labels) &&
+        !has(object.spec.additionalPodMetadata.annotations))))
+      message: >-
+        An upstream claim on the warm pool of a purlis pool sets no env, lifecycle, or pod labels or
+        annotations: the purlis pool and its Claim say what the runner gets and how long it lives.
+      reason: Forbidden
+    # A purlis pool's template is made by the operator alone, and its spec changed by it alone.
+    # Upstream's controller labels every template: an update that leaves the spec as it is passes.
+    - expression: >-
+        request.resource.resource != 'sandboxtemplates' ||
+        request.userInfo.username == 'system:serviceaccount:purlis-system:purlis-cluster-operator' ||
+        !object.metadata.name.startsWith('purlis-pool-') ||
+        request.operation == 'UPDATE' && object.spec == oldObject.spec
+      messageExpression: >-
+        'Only the purlis cluster operator makes the template of a purlis pool, or changes what it
+        runs: ' + object.metadata.name + ' is named as one.'
+      reason: Forbidden
+    # A stopped claim's runner gets no key vouched for and no token minted, so running it again
+    # is its requester's alone: someone else who may patch claims in the namespace may stop it,
+    # and no more. Any other update is left alone, so a finalizer's removal never depends on it.
+    - expression: >-
+        request.resource.group != 'runners.purlis.dev' || request.operation != 'UPDATE' ||
+        !oldObject.spec.stopped || object.spec.stopped ||
+        request.userInfo.username == object.spec.requester
+      messageExpression: >-
+        'Only ' + object.spec.requester + ', who asked for this claim, may run it again once it is stopped.'
+      reason: Forbidden
+    # In a runner namespace, upstream's claims, templates and warm pools are made by the operator
+    # alone, so what it finds there under its own names, controlled by the namespace, is its own.
+    - expression: >-
+        request.resource.group != 'extensions.agents.x-k8s.io' || request.operation != 'CREATE' ||
+        !request.namespace.startsWith('purlis-runners-') ||
+        request.userInfo.username == 'system:serviceaccount:purlis-system:purlis-cluster-operator'
+      messageExpression: >-
+        'Only the purlis cluster operator makes upstream objects in a runner namespace, and ' +
+        request.namespace + ' is one.'
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/retention-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+# The operator's `delete` on Claims, narrowed by the cluster (#3981, ruled 2026-11-01): RBAC cannot
+# name which, so this policy refuses its service account any deletion but of a kept Claim that is
+# not stopped and carries its own RetentionEnded condition. Kept when the release is uninstalled,
+# as the policy on Claims is.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-operator-deletes-only-a-retained-claim
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [runners.purlis.dev]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [claims]
+  matchConditions:
+    - name: by-the-operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator'
+  validations:
+    - expression: >-
+        oldObject.spec.kept == true && oldObject.spec.stopped != true &&
+        has(oldObject.status) && has(oldObject.status.conditions) &&
+        oldObject.status.conditions.exists(c, c.type == 'RetentionEnded' && c.status == 'True')
+      message: purlis's cluster operator deletes only a kept Claim whose retention has ended.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/retention-policy.yaml
+# What the operator acts on is what a Claim's status says of it, so only the operator writes it,
+# whatever else a role grants (#3981).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-only-the-operator-writes-a-claims-status
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [runners.purlis.dev]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [claims/status]
+  validations:
+    - expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator'
+      message: Only purlis's cluster operator writes a Claim's status.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/runner-namespaces-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-runner-namespaces
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces, namespaces/status, namespaces/finalize, resourcequotas]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings]
+      - apiGroups: [networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies]
+  variables:
+    - name: operator
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:purlis-system:purlis-cluster-operator'
+    - name: runners
+      expression: >-
+        request.resource.resource == 'namespaces' ?
+        object.metadata.name.startsWith('purlis-runners-') :
+        request.namespace.startsWith('purlis-runners-')
+    # Who a runner namespace is for, by the marks the operator puts on it.
+    - name: marks
+      expression: >-
+        request.resource.resource != 'namespaces' ? [] :
+        [has(object.metadata.labels) && 'app.kubernetes.io/managed-by' in object.metadata.labels ?
+        object.metadata.labels['app.kubernetes.io/managed-by'] : '',
+        has(object.metadata.annotations) && 'runners.purlis.dev/requester' in object.metadata.annotations ?
+        object.metadata.annotations['runners.purlis.dev/requester'] : '']
+    - name: oldMarks
+      expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'UPDATE' ? [] :
+        [has(oldObject.metadata.labels) && 'app.kubernetes.io/managed-by' in oldObject.metadata.labels ?
+        oldObject.metadata.labels['app.kubernetes.io/managed-by'] : '',
+        has(oldObject.metadata.annotations) && 'runners.purlis.dev/requester' in oldObject.metadata.annotations ?
+        oldObject.metadata.annotations['runners.purlis.dev/requester'] : '']
+    # Who the runner namespace a role binding is made in is for: the one subject it may name.
+    - name: requester
+      expression: >-
+        request.resource.resource == 'rolebindings' && namespaceObject != null &&
+        has(namespaceObject.metadata.annotations) &&
+        'runners.purlis.dev/requester' in namespaceObject.metadata.annotations ?
+        namespaceObject.metadata.annotations['runners.purlis.dev/requester'] : ''
+  validations:
+    # A runner namespace is made by the operator alone, and who it is for is changed by no one
+    # else.
+    - expression: >-
+        request.resource.resource != 'namespaces' || variables.operator || !variables.runners ||
+        request.operation == 'UPDATE' && variables.marks == variables.oldMarks
+      messageExpression: >-
+        'Only the purlis cluster operator makes a runner namespace (purlis-runners-*), or changes who it is for.'
+      reason: Forbidden
+    # The operator's mark on a namespace opens its mint port to it (#4206), so no one else puts
+    # it on a namespace that is not a runner namespace. An update that leaves the marks as they
+    # were is let through, so a namespace marked before this policy held can still be deleted
+    # (its finalize and status updates) or have the mark taken off.
+    - expression: >-
+        request.resource.resource != 'namespaces' || variables.operator || variables.runners ||
+        variables.marks[0] != 'purlis-cluster-operator' ||
+        request.operation == 'UPDATE' && variables.marks == variables.oldMarks
+      messageExpression: >-
+        'Only the purlis cluster operator marks a namespace as its own, and only a runner namespace.'
+      reason: Forbidden
+    # The operator makes no other namespace.
+    - expression: >-
+        request.resource.resource != 'namespaces' || !variables.operator || variables.runners
+      messageExpression: >-
+        'The purlis cluster operator makes runner namespaces (purlis-runners-*) alone.'
+      reason: Forbidden
+    # The operator binds one role, purlis-runner-owner, in a runner namespace alone, to the one
+    # person that namespace is for, who is not the operator itself.
+    - expression: >-
+        request.resource.resource != 'rolebindings' || !variables.operator ||
+        variables.runners && variables.requester != '' &&
+        variables.requester != 'system:serviceaccount:purlis-system:purlis-cluster-operator' &&
+        object.metadata.name == 'purlis-runner-owner' &&
+        object.roleRef.kind == 'ClusterRole' && object.roleRef.name == 'purlis-runner-owner' &&
+        has(object.subjects) && size(object.subjects) == 1 &&
+        (object.subjects[0].kind == 'User' && !object.subjects[0].name.startsWith('system:') &&
+        object.subjects[0].name == variables.requester ||
+        object.subjects[0].kind == 'ServiceAccount' && has(object.subjects[0].namespace) &&
+        'system:serviceaccount:' + object.subjects[0].namespace + ':' + object.subjects[0].name ==
+        variables.requester)
+      messageExpression: >-
+        'The purlis cluster operator binds purlis-runner-owner alone, in a runner namespace alone, to the one person it is for, who is not the operator.'
+      reason: Forbidden
+    # The operator caps a person in their runner namespace alone, with purlis-person.
+    - expression: >-
+        request.resource.resource != 'resourcequotas' || !variables.operator ||
+        variables.runners && object.metadata.name == 'purlis-person'
+      messageExpression: >-
+        'The purlis cluster operator makes the quota purlis-person, in a runner namespace alone.'
+      reason: Forbidden
+    # The operator makes two NetworkPolicies, in a runner namespace alone: its way to the mint
+    # port (#4206), a way out, to its own pods, on that port, and nothing else; and the one that
+    # lets every pod there out only where another lets it, which opens nothing.
+    - expression: >-
+        request.resource.resource != 'networkpolicies' || !variables.operator ||
+        variables.runners && (object.metadata.name == 'purlis-forge-mint' &&
+        object.spec.policyTypes == ['Egress'] && !has(object.spec.ingress) &&
+        size(object.spec.egress) == 1 && size(object.spec.egress[0].to) == 1 &&
+        object.spec.egress[0].to[0].namespaceSelector.matchLabels['kubernetes.io/metadata.name'] == 'purlis-system' &&
+        object.spec.egress[0].to[0].podSelector.matchLabels['app.kubernetes.io/name'] == 'purlis-cluster-operator' &&
+        size(object.spec.egress[0].ports) == 1 && object.spec.egress[0].ports[0].port == 8443 ||
+        object.metadata.name == 'purlis-deny-egress' && object.spec.policyTypes == ['Egress'] &&
+        !has(object.spec.ingress) && !has(object.spec.egress) &&
+        !has(object.spec.podSelector.matchLabels) && !has(object.spec.podSelector.matchExpressions))
+      messageExpression: >-
+        'The purlis cluster operator makes the NetworkPolicies purlis-forge-mint, to its own mint port alone, and purlis-deny-egress, which opens nothing, in a runner namespace alone.'
+      reason: Forbidden
+    # A runner namespace the operator makes admits only pods meeting the restricted Pod Security
+    # Standard (#3824).
+    - expression: >-
+        request.resource.resource != 'namespaces' || !variables.operator ||
+        request.operation != 'CREATE' ||
+        has(object.metadata.labels) && 'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
+        object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+        (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) ||
+        object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest')
+      messageExpression: >-
+        'The purlis cluster operator makes a runner namespace only under the restricted Pod Security Standard.'
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/sandbox-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+# The operator's `patch` on upstream's sandboxes, narrowed by the cluster (#2058): RBAC cannot
+# name a field or an owner, so this policy refuses any change the operator's service account
+# makes to a Sandbox but its spec.operatingMode, and any change at all to a Sandbox no
+# SandboxClaim controls. Its containers' images and plain resources may change only on a Sandbox
+# already Suspended in a runner namespace (#3982, ruled 2026-11-01): a kept runner next starts on
+# its pool's image. The operator may not change policies or their bindings, so it cannot
+# lift this. Kept when the release is uninstalled, as the policy on Claims is.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-operator-changes-only-a-sandboxs-mode
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [sandboxes]
+  matchConditions:
+    - name: by-the-operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator'
+  variables:
+    # A suspended runner's renewal: each container's image and plain resources may differ, and
+    # nothing else of the pod (operator/tests/the_install_manifests.rs holds the lists).
+    - name: renewed
+      expression: >-
+        has(object.spec.podTemplate.metadata) == has(oldObject.spec.podTemplate.metadata) &&
+        (!has(object.spec.podTemplate.metadata) || object.spec.podTemplate.metadata == oldObject.spec.podTemplate.metadata) &&
+        has(object.spec.podTemplate.spec.activeDeadlineSeconds) == has(oldObject.spec.podTemplate.spec.activeDeadlineSeconds) &&
+        (!has(object.spec.podTemplate.spec.activeDeadlineSeconds) || object.spec.podTemplate.spec.activeDeadlineSeconds == oldObject.spec.podTemplate.spec.activeDeadlineSeconds) &&
+        has(object.spec.podTemplate.spec.affinity) == has(oldObject.spec.podTemplate.spec.affinity) &&
+        (!has(object.spec.podTemplate.spec.affinity) || object.spec.podTemplate.spec.affinity == oldObject.spec.podTemplate.spec.affinity) &&
+        has(object.spec.podTemplate.spec.dnsConfig) == has(oldObject.spec.podTemplate.spec.dnsConfig) &&
+        (!has(object.spec.podTemplate.spec.dnsConfig) || object.spec.podTemplate.spec.dnsConfig == oldObject.spec.podTemplate.spec.dnsConfig) &&
+        has(object.spec.podTemplate.spec.dnsPolicy) == has(oldObject.spec.podTemplate.spec.dnsPolicy) &&
+        (!has(object.spec.podTemplate.spec.dnsPolicy) || object.spec.podTemplate.spec.dnsPolicy == oldObject.spec.podTemplate.spec.dnsPolicy) &&
+        has(object.spec.podTemplate.spec.ephemeralContainers) == has(oldObject.spec.podTemplate.spec.ephemeralContainers) &&
+        (!has(object.spec.podTemplate.spec.ephemeralContainers) || object.spec.podTemplate.spec.ephemeralContainers == oldObject.spec.podTemplate.spec.ephemeralContainers) &&
+        has(object.spec.podTemplate.spec.evictionResponders) == has(oldObject.spec.podTemplate.spec.evictionResponders) &&
+        (!has(object.spec.podTemplate.spec.evictionResponders) || object.spec.podTemplate.spec.evictionResponders == oldObject.spec.podTemplate.spec.evictionResponders) &&
+        has(object.spec.podTemplate.spec.hostAliases) == has(oldObject.spec.podTemplate.spec.hostAliases) &&
+        (!has(object.spec.podTemplate.spec.hostAliases) || object.spec.podTemplate.spec.hostAliases == oldObject.spec.podTemplate.spec.hostAliases) &&
+        has(object.spec.podTemplate.spec.hostIPC) == has(oldObject.spec.podTemplate.spec.hostIPC) &&
+        (!has(object.spec.podTemplate.spec.hostIPC) || object.spec.podTemplate.spec.hostIPC == oldObject.spec.podTemplate.spec.hostIPC) &&
+        has(object.spec.podTemplate.spec.hostNetwork) == has(oldObject.spec.podTemplate.spec.hostNetwork) &&
+        (!has(object.spec.podTemplate.spec.hostNetwork) || object.spec.podTemplate.spec.hostNetwork == oldObject.spec.podTemplate.spec.hostNetwork) &&
+        has(object.spec.podTemplate.spec.hostPID) == has(oldObject.spec.podTemplate.spec.hostPID) &&
+        (!has(object.spec.podTemplate.spec.hostPID) || object.spec.podTemplate.spec.hostPID == oldObject.spec.podTemplate.spec.hostPID) &&
+        has(object.spec.podTemplate.spec.hostUsers) == has(oldObject.spec.podTemplate.spec.hostUsers) &&
+        (!has(object.spec.podTemplate.spec.hostUsers) || object.spec.podTemplate.spec.hostUsers == oldObject.spec.podTemplate.spec.hostUsers) &&
+        has(object.spec.podTemplate.spec.hostname) == has(oldObject.spec.podTemplate.spec.hostname) &&
+        (!has(object.spec.podTemplate.spec.hostname) || object.spec.podTemplate.spec.hostname == oldObject.spec.podTemplate.spec.hostname) &&
+        has(object.spec.podTemplate.spec.hostnameOverride) == has(oldObject.spec.podTemplate.spec.hostnameOverride) &&
+        (!has(object.spec.podTemplate.spec.hostnameOverride) || object.spec.podTemplate.spec.hostnameOverride == oldObject.spec.podTemplate.spec.hostnameOverride) &&
+        has(object.spec.podTemplate.spec.imagePullSecrets) == has(oldObject.spec.podTemplate.spec.imagePullSecrets) &&
+        (!has(object.spec.podTemplate.spec.imagePullSecrets) || object.spec.podTemplate.spec.imagePullSecrets == oldObject.spec.podTemplate.spec.imagePullSecrets) &&
+        has(object.spec.podTemplate.spec.nodeName) == has(oldObject.spec.podTemplate.spec.nodeName) &&
+        (!has(object.spec.podTemplate.spec.nodeName) || object.spec.podTemplate.spec.nodeName == oldObject.spec.podTemplate.spec.nodeName) &&
+        has(object.spec.podTemplate.spec.nodeSelector) == has(oldObject.spec.podTemplate.spec.nodeSelector) &&
+        (!has(object.spec.podTemplate.spec.nodeSelector) || object.spec.podTemplate.spec.nodeSelector == oldObject.spec.podTemplate.spec.nodeSelector) &&
+        has(object.spec.podTemplate.spec.os) == has(oldObject.spec.podTemplate.spec.os) &&
+        (!has(object.spec.podTemplate.spec.os) || object.spec.podTemplate.spec.os == oldObject.spec.podTemplate.spec.os) &&
+        has(object.spec.podTemplate.spec.overhead) == has(oldObject.spec.podTemplate.spec.overhead) &&
+        (!has(object.spec.podTemplate.spec.overhead) || object.spec.podTemplate.spec.overhead == oldObject.spec.podTemplate.spec.overhead) &&
+        has(object.spec.podTemplate.spec.preemptionPolicy) == has(oldObject.spec.podTemplate.spec.preemptionPolicy) &&
+        (!has(object.spec.podTemplate.spec.preemptionPolicy) || object.spec.podTemplate.spec.preemptionPolicy == oldObject.spec.podTemplate.spec.preemptionPolicy) &&
+        has(object.spec.podTemplate.spec.priority) == has(oldObject.spec.podTemplate.spec.priority) &&
+        (!has(object.spec.podTemplate.spec.priority) || object.spec.podTemplate.spec.priority == oldObject.spec.podTemplate.spec.priority) &&
+        has(object.spec.podTemplate.spec.priorityClassName) == has(oldObject.spec.podTemplate.spec.priorityClassName) &&
+        (!has(object.spec.podTemplate.spec.priorityClassName) || object.spec.podTemplate.spec.priorityClassName == oldObject.spec.podTemplate.spec.priorityClassName) &&
+        has(object.spec.podTemplate.spec.readinessGates) == has(oldObject.spec.podTemplate.spec.readinessGates) &&
+        (!has(object.spec.podTemplate.spec.readinessGates) || object.spec.podTemplate.spec.readinessGates == oldObject.spec.podTemplate.spec.readinessGates) &&
+        has(object.spec.podTemplate.spec.resourceClaims) == has(oldObject.spec.podTemplate.spec.resourceClaims) &&
+        (!has(object.spec.podTemplate.spec.resourceClaims) || object.spec.podTemplate.spec.resourceClaims == oldObject.spec.podTemplate.spec.resourceClaims) &&
+        has(object.spec.podTemplate.spec.resources) == has(oldObject.spec.podTemplate.spec.resources) &&
+        (!has(object.spec.podTemplate.spec.resources) || object.spec.podTemplate.spec.resources == oldObject.spec.podTemplate.spec.resources) &&
+        has(object.spec.podTemplate.spec.restartPolicy) == has(oldObject.spec.podTemplate.spec.restartPolicy) &&
+        (!has(object.spec.podTemplate.spec.restartPolicy) || object.spec.podTemplate.spec.restartPolicy == oldObject.spec.podTemplate.spec.restartPolicy) &&
+        has(object.spec.podTemplate.spec.runtimeClassName) == has(oldObject.spec.podTemplate.spec.runtimeClassName) &&
+        (!has(object.spec.podTemplate.spec.runtimeClassName) || object.spec.podTemplate.spec.runtimeClassName == oldObject.spec.podTemplate.spec.runtimeClassName) &&
+        has(object.spec.podTemplate.spec.schedulerName) == has(oldObject.spec.podTemplate.spec.schedulerName) &&
+        (!has(object.spec.podTemplate.spec.schedulerName) || object.spec.podTemplate.spec.schedulerName == oldObject.spec.podTemplate.spec.schedulerName) &&
+        has(object.spec.podTemplate.spec.schedulingGates) == has(oldObject.spec.podTemplate.spec.schedulingGates) &&
+        (!has(object.spec.podTemplate.spec.schedulingGates) || object.spec.podTemplate.spec.schedulingGates == oldObject.spec.podTemplate.spec.schedulingGates) &&
+        has(object.spec.podTemplate.spec.schedulingGroup) == has(oldObject.spec.podTemplate.spec.schedulingGroup) &&
+        (!has(object.spec.podTemplate.spec.schedulingGroup) || object.spec.podTemplate.spec.schedulingGroup == oldObject.spec.podTemplate.spec.schedulingGroup) &&
+        has(object.spec.podTemplate.spec.setHostnameAsFQDN) == has(oldObject.spec.podTemplate.spec.setHostnameAsFQDN) &&
+        (!has(object.spec.podTemplate.spec.setHostnameAsFQDN) || object.spec.podTemplate.spec.setHostnameAsFQDN == oldObject.spec.podTemplate.spec.setHostnameAsFQDN) &&
+        has(object.spec.podTemplate.spec.shareProcessNamespace) == has(oldObject.spec.podTemplate.spec.shareProcessNamespace) &&
+        (!has(object.spec.podTemplate.spec.shareProcessNamespace) || object.spec.podTemplate.spec.shareProcessNamespace == oldObject.spec.podTemplate.spec.shareProcessNamespace) &&
+        has(object.spec.podTemplate.spec.subdomain) == has(oldObject.spec.podTemplate.spec.subdomain) &&
+        (!has(object.spec.podTemplate.spec.subdomain) || object.spec.podTemplate.spec.subdomain == oldObject.spec.podTemplate.spec.subdomain) &&
+        has(object.spec.podTemplate.spec.terminationGracePeriodSeconds) == has(oldObject.spec.podTemplate.spec.terminationGracePeriodSeconds) &&
+        (!has(object.spec.podTemplate.spec.terminationGracePeriodSeconds) || object.spec.podTemplate.spec.terminationGracePeriodSeconds == oldObject.spec.podTemplate.spec.terminationGracePeriodSeconds) &&
+        has(object.spec.podTemplate.spec.tolerations) == has(oldObject.spec.podTemplate.spec.tolerations) &&
+        (!has(object.spec.podTemplate.spec.tolerations) || object.spec.podTemplate.spec.tolerations == oldObject.spec.podTemplate.spec.tolerations) &&
+        has(object.spec.podTemplate.spec.topologySpreadConstraints) == has(oldObject.spec.podTemplate.spec.topologySpreadConstraints) &&
+        (!has(object.spec.podTemplate.spec.topologySpreadConstraints) || object.spec.podTemplate.spec.topologySpreadConstraints == oldObject.spec.podTemplate.spec.topologySpreadConstraints) &&
+        has(object.spec.podTemplate.spec.automountServiceAccountToken) == has(oldObject.spec.podTemplate.spec.automountServiceAccountToken) &&
+        (!has(object.spec.podTemplate.spec.automountServiceAccountToken) || object.spec.podTemplate.spec.automountServiceAccountToken == oldObject.spec.podTemplate.spec.automountServiceAccountToken) &&
+        has(object.spec.podTemplate.spec.enableServiceLinks) == has(oldObject.spec.podTemplate.spec.enableServiceLinks) &&
+        (!has(object.spec.podTemplate.spec.enableServiceLinks) || object.spec.podTemplate.spec.enableServiceLinks == oldObject.spec.podTemplate.spec.enableServiceLinks) &&
+        has(object.spec.podTemplate.spec.securityContext) == has(oldObject.spec.podTemplate.spec.securityContext) &&
+        (!has(object.spec.podTemplate.spec.securityContext) || object.spec.podTemplate.spec.securityContext == oldObject.spec.podTemplate.spec.securityContext) &&
+        has(object.spec.podTemplate.spec.serviceAccount) == has(oldObject.spec.podTemplate.spec.serviceAccount) &&
+        (!has(object.spec.podTemplate.spec.serviceAccount) || object.spec.podTemplate.spec.serviceAccount == oldObject.spec.podTemplate.spec.serviceAccount) &&
+        has(object.spec.podTemplate.spec.serviceAccountName) == has(oldObject.spec.podTemplate.spec.serviceAccountName) &&
+        (!has(object.spec.podTemplate.spec.serviceAccountName) || object.spec.podTemplate.spec.serviceAccountName == oldObject.spec.podTemplate.spec.serviceAccountName) &&
+        has(object.spec.podTemplate.spec.volumes) == has(oldObject.spec.podTemplate.spec.volumes) &&
+        (!has(object.spec.podTemplate.spec.volumes) || object.spec.podTemplate.spec.volumes == oldObject.spec.podTemplate.spec.volumes) &&
+        has(object.spec.podTemplate.spec.containers) == has(oldObject.spec.podTemplate.spec.containers) &&
+        (!has(object.spec.podTemplate.spec.containers) ||
+        (size(object.spec.podTemplate.spec.containers) == size(oldObject.spec.podTemplate.spec.containers) &&
+        object.spec.podTemplate.spec.containers.all(c, oldObject.spec.podTemplate.spec.containers.exists(o, o.name == c.name &&
+        has(c.command) == has(o.command) && (!has(c.command) || c.command == o.command) &&
+        has(c.envFrom) == has(o.envFrom) && (!has(c.envFrom) || c.envFrom == o.envFrom) &&
+        has(c.imagePullPolicy) == has(o.imagePullPolicy) && (!has(c.imagePullPolicy) || c.imagePullPolicy == o.imagePullPolicy) &&
+        has(c.lifecycle) == has(o.lifecycle) && (!has(c.lifecycle) || c.lifecycle == o.lifecycle) &&
+        has(c.livenessProbe) == has(o.livenessProbe) && (!has(c.livenessProbe) || c.livenessProbe == o.livenessProbe) &&
+        has(c.ports) == has(o.ports) && (!has(c.ports) || c.ports == o.ports) &&
+        has(c.readinessProbe) == has(o.readinessProbe) && (!has(c.readinessProbe) || c.readinessProbe == o.readinessProbe) &&
+        has(c.resizePolicy) == has(o.resizePolicy) && (!has(c.resizePolicy) || c.resizePolicy == o.resizePolicy) &&
+        has(c.restartPolicy) == has(o.restartPolicy) && (!has(c.restartPolicy) || c.restartPolicy == o.restartPolicy) &&
+        has(c.restartPolicyRules) == has(o.restartPolicyRules) && (!has(c.restartPolicyRules) || c.restartPolicyRules == o.restartPolicyRules) &&
+        has(c.startupProbe) == has(o.startupProbe) && (!has(c.startupProbe) || c.startupProbe == o.startupProbe) &&
+        has(c.stdin) == has(o.stdin) && (!has(c.stdin) || c.stdin == o.stdin) &&
+        has(c.stdinOnce) == has(o.stdinOnce) && (!has(c.stdinOnce) || c.stdinOnce == o.stdinOnce) &&
+        has(c.tty) == has(o.tty) && (!has(c.tty) || c.tty == o.tty) &&
+        has(c.volumeDevices) == has(o.volumeDevices) && (!has(c.volumeDevices) || c.volumeDevices == o.volumeDevices) &&
+        has(c.workingDir) == has(o.workingDir) && (!has(c.workingDir) || c.workingDir == o.workingDir) &&
+        has(c.args) == has(o.args) && (!has(c.args) || c.args == o.args) &&
+        has(c.env) == has(o.env) && (!has(c.env) || c.env == o.env) &&
+        has(c.securityContext) == has(o.securityContext) && (!has(c.securityContext) || c.securityContext == o.securityContext) &&
+        has(c.terminationMessagePath) == has(o.terminationMessagePath) && (!has(c.terminationMessagePath) || c.terminationMessagePath == o.terminationMessagePath) &&
+        has(c.terminationMessagePolicy) == has(o.terminationMessagePolicy) && (!has(c.terminationMessagePolicy) || c.terminationMessagePolicy == o.terminationMessagePolicy) &&
+        has(c.volumeMounts) == has(o.volumeMounts) && (!has(c.volumeMounts) || c.volumeMounts == o.volumeMounts) &&
+        (!has(c.resources) || (!has(c.resources.claims) &&
+        (!has(c.resources.requests) || c.resources.requests.all(k, k in ['cpu', 'memory', 'ephemeral-storage'])) &&
+        (!has(c.resources.limits) || c.resources.limits.all(k, k in ['cpu', 'memory', 'ephemeral-storage']))))))))
+        &&
+        has(object.spec.podTemplate.spec.initContainers) == has(oldObject.spec.podTemplate.spec.initContainers) &&
+        (!has(object.spec.podTemplate.spec.initContainers) ||
+        (size(object.spec.podTemplate.spec.initContainers) == size(oldObject.spec.podTemplate.spec.initContainers) &&
+        object.spec.podTemplate.spec.initContainers.all(c, oldObject.spec.podTemplate.spec.initContainers.exists(o, o.name == c.name &&
+        has(c.command) == has(o.command) && (!has(c.command) || c.command == o.command) &&
+        has(c.envFrom) == has(o.envFrom) && (!has(c.envFrom) || c.envFrom == o.envFrom) &&
+        has(c.imagePullPolicy) == has(o.imagePullPolicy) && (!has(c.imagePullPolicy) || c.imagePullPolicy == o.imagePullPolicy) &&
+        has(c.lifecycle) == has(o.lifecycle) && (!has(c.lifecycle) || c.lifecycle == o.lifecycle) &&
+        has(c.livenessProbe) == has(o.livenessProbe) && (!has(c.livenessProbe) || c.livenessProbe == o.livenessProbe) &&
+        has(c.ports) == has(o.ports) && (!has(c.ports) || c.ports == o.ports) &&
+        has(c.readinessProbe) == has(o.readinessProbe) && (!has(c.readinessProbe) || c.readinessProbe == o.readinessProbe) &&
+        has(c.resizePolicy) == has(o.resizePolicy) && (!has(c.resizePolicy) || c.resizePolicy == o.resizePolicy) &&
+        has(c.restartPolicy) == has(o.restartPolicy) && (!has(c.restartPolicy) || c.restartPolicy == o.restartPolicy) &&
+        has(c.restartPolicyRules) == has(o.restartPolicyRules) && (!has(c.restartPolicyRules) || c.restartPolicyRules == o.restartPolicyRules) &&
+        has(c.startupProbe) == has(o.startupProbe) && (!has(c.startupProbe) || c.startupProbe == o.startupProbe) &&
+        has(c.stdin) == has(o.stdin) && (!has(c.stdin) || c.stdin == o.stdin) &&
+        has(c.stdinOnce) == has(o.stdinOnce) && (!has(c.stdinOnce) || c.stdinOnce == o.stdinOnce) &&
+        has(c.tty) == has(o.tty) && (!has(c.tty) || c.tty == o.tty) &&
+        has(c.volumeDevices) == has(o.volumeDevices) && (!has(c.volumeDevices) || c.volumeDevices == o.volumeDevices) &&
+        has(c.workingDir) == has(o.workingDir) && (!has(c.workingDir) || c.workingDir == o.workingDir) &&
+        has(c.args) == has(o.args) && (!has(c.args) || c.args == o.args) &&
+        has(c.env) == has(o.env) && (!has(c.env) || c.env == o.env) &&
+        has(c.securityContext) == has(o.securityContext) && (!has(c.securityContext) || c.securityContext == o.securityContext) &&
+        has(c.terminationMessagePath) == has(o.terminationMessagePath) && (!has(c.terminationMessagePath) || c.terminationMessagePath == o.terminationMessagePath) &&
+        has(c.terminationMessagePolicy) == has(o.terminationMessagePolicy) && (!has(c.terminationMessagePolicy) || c.terminationMessagePolicy == o.terminationMessagePolicy) &&
+        has(c.volumeMounts) == has(o.volumeMounts) && (!has(c.volumeMounts) || c.volumeMounts == o.volumeMounts) &&
+        (!has(c.resources) || (!has(c.resources.claims) &&
+        (!has(c.resources.requests) || c.resources.requests.all(k, k in ['cpu', 'memory', 'ephemeral-storage'])) &&
+        (!has(c.resources.limits) || c.resources.limits.all(k, k in ['cpu', 'memory', 'ephemeral-storage']))))))))
+        &&
+        true
+  validations:
+    - expression: >-
+        has(oldObject.metadata.ownerReferences) &&
+        oldObject.metadata.ownerReferences.exists(r, has(r.controller) && r.controller &&
+        r.kind == 'SandboxClaim' && r.apiVersion.startsWith('extensions.agents.x-k8s.io/'))
+      message: purlis's cluster operator changes only a Sandbox a SandboxClaim controls.
+      reason: Forbidden
+    # Every field of the pinned upstream's Sandbox spec but operatingMode, each as it was
+    # (operator/tests/the_install_manifests.rs holds the list to the vendored definitions).
+    - expression: >-
+        has(object.spec.podTemplate) == has(oldObject.spec.podTemplate) &&
+        (!has(object.spec.podTemplate) || object.spec.podTemplate == oldObject.spec.podTemplate ||
+        (request.namespace.startsWith('purlis-runners-') && has(oldObject.spec.operatingMode) &&
+        oldObject.spec.operatingMode == 'Suspended' && variables.renewed)) &&
+        has(object.spec.service) == has(oldObject.spec.service) &&
+        (!has(object.spec.service) || object.spec.service == oldObject.spec.service) &&
+        has(object.spec.shutdownPolicy) == has(oldObject.spec.shutdownPolicy) &&
+        (!has(object.spec.shutdownPolicy) || object.spec.shutdownPolicy == oldObject.spec.shutdownPolicy) &&
+        has(object.spec.shutdownTime) == has(oldObject.spec.shutdownTime) &&
+        (!has(object.spec.shutdownTime) || object.spec.shutdownTime == oldObject.spec.shutdownTime) &&
+        has(object.spec.volumeClaimTemplates) == has(oldObject.spec.volumeClaimTemplates) &&
+        (!has(object.spec.volumeClaimTemplates) || object.spec.volumeClaimTemplates == oldObject.spec.volumeClaimTemplates)
+      message: >-
+        purlis's cluster operator changes only a Sandbox's spec.operatingMode, and its
+        spec.podTemplate's images and resources only while it is Suspended in a runner namespace.
+      reason: Forbidden
+    - expression: >-
+        has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+        (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+        has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+        has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+        (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+        has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+        (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+      message: purlis's cluster operator changes no label, annotation, owner or finalizer of a Sandbox.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/shape-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+# What the operator's service account writes of upstream's objects, held by the cluster (#3754):
+# only in runner namespaces, and a template's pod only in purlis's runner shape, so a mistake in
+# the operator, or its token used as it is, can write nothing else of these. What it may change
+# of a Sandbox is the policy in sandbox-policy.yaml's. It says nothing of what
+# others write. The operator may not change policies or their bindings, so it cannot lift this.
+# Kept when the release is uninstalled, as the policy on Claims is.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-operator-writes-only-a-runners-shape
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [extensions.agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [sandboxclaims, sandboxtemplates, sandboxwarmpools]
+  matchConditions:
+    - name: by-the-operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator'
+  variables:
+    - name: template
+      expression: request.resource.resource == 'sandboxtemplates'
+    - name: pod
+      expression: object.spec.podTemplate.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+  validations:
+    # Only a runner namespace, which keeps every system namespace out without a list to keep.
+    - expression: request.namespace.startsWith('purlis-runners-')
+      message: purlis's cluster operator writes upstream's objects in a runner namespace alone.
+      reason: Forbidden
+    # A claim as upstream writes it: its update as it adopts a warm runner leaves
+    # additionalPodMetadata empty, which is present but adds nothing.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        (object.spec.warmPoolRef.name.startsWith('purlis-pool-') &&
+        !has(object.spec.env) &&
+        (!has(object.spec.additionalPodMetadata) ||
+        (!has(object.spec.additionalPodMetadata.labels) &&
+        !has(object.spec.additionalPodMetadata.annotations))) &&
+        !has(object.spec.lifecycle) &&
+        (!has(object.spec.volumeClaimTemplates) ||
+        (size(object.spec.volumeClaimTemplates) == 1 &&
+        object.spec.volumeClaimTemplates[0].metadata.name == 'purlis-kept' &&
+        object.spec.volumeClaimTemplates[0].spec.accessModes == ['ReadWriteOnce'] &&
+        !has(object.spec.volumeClaimTemplates[0].spec.volumeName) &&
+        !has(object.spec.volumeClaimTemplates[0].spec.dataSource) &&
+        !has(object.spec.volumeClaimTemplates[0].spec.dataSourceRef) &&
+        !has(object.spec.volumeClaimTemplates[0].spec.selector) &&
+        !has(object.spec.volumeClaimTemplates[0].metadata.labels) &&
+        !has(object.spec.volumeClaimTemplates[0].metadata.annotations) &&
+        !has(object.spec.volumeClaimTemplates[0].spec.volumeAttributesClassName) &&
+        !has(object.spec.volumeClaimTemplates[0].spec.volumeMode))))
+      message: >-
+        purlis's cluster operator claims a purlis pool's warm pool, with a kept volume at most and
+        nothing added to the pod.
+      reason: Forbidden
+    - expression: >-
+        request.resource.resource != 'sandboxwarmpools' ||
+        (object.spec.sandboxTemplateRef.name.startsWith('purlis-pool-') && object.spec.replicas <= 20 &&
+        object.spec.updateStrategy.type == 'Recreate')
+      message: purlis's cluster operator keeps a purlis pool's template warm, at most 20 of them.
+      reason: Forbidden
+    # Every field of the pinned upstream's template spec but the pod
+    # (operator/tests/the_install_manifests.rs holds the list to the vendored definitions).
+    - expression: >-
+        !variables.template ||
+        (!has(object.spec.networkPolicy) && !has(object.spec.service) &&
+        !has(object.spec.volumeClaimTemplates) &&
+        (!has(object.spec.networkPolicyManagement) || object.spec.networkPolicyManagement == 'Managed') &&
+        (!has(object.spec.envVarsInjectionPolicy) || object.spec.envVarsInjectionPolicy == 'Disallowed') &&
+        object.spec.volumeClaimTemplatesPolicy == 'Allowed')
+      message: purlis's cluster operator's template sets nothing of upstream's but its pod.
+      reason: Forbidden
+    # The default service account, no token mounted, nothing of the node's: of every field of the
+    # pinned upstream's pod spec, only what its template sets.
+    - expression: >-
+        !variables.template ||
+        ((!has(object.spec.podTemplate.metadata) ||
+        (!has(object.spec.podTemplate.metadata.labels) && !has(object.spec.podTemplate.metadata.annotations))) &&
+        (!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName == 'default') &&
+        (!has(variables.pod.serviceAccount) || variables.pod.serviceAccount == 'default') &&
+        variables.pod.automountServiceAccountToken == false &&
+        variables.pod.enableServiceLinks == false &&
+        !has(variables.pod.activeDeadlineSeconds) &&
+        !has(variables.pod.affinity) &&
+        !has(variables.pod.dnsConfig) &&
+        !has(variables.pod.dnsPolicy) &&
+        !has(variables.pod.ephemeralContainers) &&
+        !has(variables.pod.evictionResponders) &&
+        !has(variables.pod.hostAliases) &&
+        !has(variables.pod.hostIPC) &&
+        !has(variables.pod.hostNetwork) &&
+        !has(variables.pod.hostPID) &&
+        !has(variables.pod.hostUsers) &&
+        !has(variables.pod.hostname) &&
+        !has(variables.pod.hostnameOverride) &&
+        !has(variables.pod.imagePullSecrets) &&
+        !has(variables.pod.nodeName) &&
+        !has(variables.pod.nodeSelector) &&
+        !has(variables.pod.os) &&
+        !has(variables.pod.overhead) &&
+        !has(variables.pod.preemptionPolicy) &&
+        !has(variables.pod.priority) &&
+        !has(variables.pod.priorityClassName) &&
+        !has(variables.pod.readinessGates) &&
+        !has(variables.pod.resourceClaims) &&
+        !has(variables.pod.resources) &&
+        !has(variables.pod.restartPolicy) &&
+        !has(variables.pod.runtimeClassName) &&
+        !has(variables.pod.schedulerName) &&
+        !has(variables.pod.schedulingGates) &&
+        !has(variables.pod.schedulingGroup) &&
+        !has(variables.pod.setHostnameAsFQDN) &&
+        !has(variables.pod.shareProcessNamespace) &&
+        !has(variables.pod.subdomain) &&
+        !has(variables.pod.terminationGracePeriodSeconds) &&
+        !has(variables.pod.tolerations) &&
+        !has(variables.pod.topologySpreadConstraints) &&
+        !has(variables.pod.securityContext.appArmorProfile) &&
+        !has(variables.pod.securityContext.runAsGroup) &&
+        !has(variables.pod.securityContext.runAsNonRoot) &&
+        !has(variables.pod.securityContext.runAsUser) &&
+        !has(variables.pod.securityContext.seLinuxChangePolicy) &&
+        !has(variables.pod.securityContext.seLinuxOptions) &&
+        !has(variables.pod.securityContext.seccompProfile) &&
+        !has(variables.pod.securityContext.supplementalGroups) &&
+        !has(variables.pod.securityContext.supplementalGroupsPolicy) &&
+        !has(variables.pod.securityContext.sysctls) &&
+        !has(variables.pod.securityContext.windowsOptions) &&
+        variables.pod.securityContext.fsGroup == 10001 &&
+        variables.pod.securityContext.fsGroupChangePolicy == 'OnRootMismatch')
+      message: >-
+        purlis's cluster operator's template runs as the default service account, with no token
+        mounted and nothing of the node's.
+      reason: Forbidden
+    # Only purlis's volumes, each a folder of the pod's own.
+    - expression: >-
+        !variables.template ||
+        (has(variables.pod.volumes) && variables.pod.volumes.all(v,
+        v.name in ['purlis-link', 'purlis-kept'] && has(v.emptyDir)))
+      message: purlis's cluster operator's template holds only purlis's own volumes.
+      reason: Forbidden
+    # The confinement the operator's template sets, on each container: of every field of the
+    # pinned upstream's container, only what its template sets.
+    - expression: >-
+        !variables.template ||
+        (size(variables.pod.containers) == 1 && variables.pod.containers[0].name == 'runner' &&
+        variables.containers.all(c, c.name in ['runner', 'link-key'] &&
+        c.securityContext.runAsNonRoot == true &&
+        c.securityContext.allowPrivilegeEscalation == false &&
+        c.securityContext.capabilities.drop == ['ALL'] && !has(c.securityContext.capabilities.add) &&
+        c.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        !has(c.securityContext.appArmorProfile) &&
+        !has(c.securityContext.privileged) &&
+        !has(c.securityContext.procMount) &&
+        !has(c.securityContext.readOnlyRootFilesystem) &&
+        !has(c.securityContext.runAsGroup) &&
+        !has(c.securityContext.runAsUser) &&
+        !has(c.securityContext.seLinuxOptions) &&
+        !has(c.securityContext.windowsOptions) &&
+        !has(c.command) &&
+        !has(c.envFrom) &&
+        !has(c.imagePullPolicy) &&
+        !has(c.lifecycle) &&
+        !has(c.livenessProbe) &&
+        !has(c.ports) &&
+        !has(c.readinessProbe) &&
+        !has(c.resizePolicy) &&
+        !has(c.restartPolicy) &&
+        !has(c.restartPolicyRules) &&
+        !has(c.startupProbe) &&
+        !has(c.stdin) &&
+        !has(c.stdinOnce) &&
+        !has(c.tty) &&
+        !has(c.volumeDevices) &&
+        !has(c.workingDir) &&
+        (!has(c.resources) || !has(c.resources.claims)) &&
+        (!has(c.env) || c.env.all(e, !has(e.valueFrom) || has(e.valueFrom.fieldRef))) &&
+        (!has(c.volumeMounts) || c.volumeMounts.all(m, m.name in ['purlis-link', 'purlis-kept']))))
+      message: purlis's cluster operator's template confines each container as purlis's runner is.
+      reason: Forbidden
+    # A claim's own labels and annotations: the operator adds its mark of the Claim once, and
+    # leaves everything else as it is, neither adding, changing nor removing any of it. As it makes
+    # a claim, and only then, it may also say the claim is born on a Pool naming an App's key,
+    # which a mint asks of the claim: after that it is held as it was made, like the rest.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' ||
+        (request.operation == 'UPDATE' ?
+        ((!has(object.metadata.labels) || object.metadata.labels.all(k,
+        has(oldObject.metadata.labels) && k in oldObject.metadata.labels &&
+        oldObject.metadata.labels[k] == object.metadata.labels[k])) &&
+        (!has(oldObject.metadata.labels) || oldObject.metadata.labels.all(k,
+        has(object.metadata.labels) && k in object.metadata.labels)) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations.all(k,
+        has(oldObject.metadata.annotations) && k in oldObject.metadata.annotations ?
+        oldObject.metadata.annotations[k] == object.metadata.annotations[k] :
+        k == 'runners.purlis.dev/claim-uid')) &&
+        (!has(oldObject.metadata.annotations) || oldObject.metadata.annotations.all(k,
+        has(object.metadata.annotations) && k in object.metadata.annotations))) :
+        (!has(object.metadata.labels) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations.all(k,
+        k == 'runners.purlis.dev/claim-uid' ||
+        (k == 'runners.purlis.dev/born-minting' &&
+        object.metadata.annotations[k] == 'true')))))
+      message: >-
+        purlis's cluster operator writes only its own mark on a claim, and whether it is born
+        minting only as it makes it.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/shape-policy.yaml
+# What the operator writes of upstream's objects, held to what its Pool says: a pool's template
+# runs the Pool's image in each of its containers, and a kept claim's volume is made in the
+# storage class the Pool names, or in the cluster's default when it names none. A mistake in the
+# operator, or its token used as it is, can neither swap a pool's image nor move a kept volume to
+# another class. The Pool is the policy's parameter: the binding matches every Pool, so each
+# write is judged once per Pool and each rule says nothing of a template or claim of another
+# Pool's. The API server reads the Pools itself, so neither the operator nor anyone else needs a
+# right on them for this to hold. With no Pool at all there is nothing to compare with, and a
+# write is admitted. Kept when the release is uninstalled, as the policy on Claims is.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: purlis-operator-writes-what-its-pool-says
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: runners.purlis.dev/v1alpha1
+    kind: Pool
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [extensions.agents.x-k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [sandboxclaims, sandboxtemplates]
+  matchConditions:
+    - name: by-the-operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:purlis-system:purlis-cluster-operator'
+  variables:
+    # The name of this Pool's template and warm pool in a runner namespace.
+    - name: pools
+      expression: "'purlis-pool-' + params.metadata.name"
+    - name: pod
+      expression: object.spec.podTemplate.spec
+    # A storage class as a list of at most one, so that none named matches none named. A class
+    # the Pool sets to null is none named, as the operator reads it (dyn, since the Pool's schema
+    # types it as a string, which is never null to the type checker).
+    - name: poolsClass
+      expression: >-
+        has(params.spec.keptVolume) && has(params.spec.keptVolume.storageClassName) &&
+        dyn(params.spec.keptVolume.storageClassName) != null ?
+        [params.spec.keptVolume.storageClassName] : []
+    - name: claimsClass
+      expression: >-
+        has(object.spec.volumeClaimTemplates) && size(object.spec.volumeClaimTemplates) > 0 &&
+        has(object.spec.volumeClaimTemplates[0].spec.storageClassName) ?
+        [object.spec.volumeClaimTemplates[0].spec.storageClassName] : []
+    - name: heldClass
+      expression: >-
+        has(oldObject.spec.volumeClaimTemplates) && size(oldObject.spec.volumeClaimTemplates) > 0 &&
+        has(oldObject.spec.volumeClaimTemplates[0].spec.storageClassName) ?
+        [oldObject.spec.volumeClaimTemplates[0].spec.storageClassName] : []
+  validations:
+    # Every container of this Pool's template, the step that makes the link key among them, runs
+    # the Pool's image as it is now.
+    - expression: >-
+        request.resource.resource != 'sandboxtemplates' ||
+        object.metadata.name != variables.pools ||
+        (variables.pod.containers +
+        (has(variables.pod.initContainers) ? variables.pod.initContainers : []))
+        .all(c, has(c.image) && c.image == params.spec.image)
+      message: purlis's cluster operator's template runs its Pool's image.
+      reason: Forbidden
+    # A new kept volume is made in the class the Pool names now.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' || request.operation != 'CREATE' ||
+        object.spec.warmPoolRef.name != variables.pools ||
+        !has(object.spec.volumeClaimTemplates) ||
+        variables.claimsClass == variables.poolsClass
+      message: purlis's cluster operator makes a kept volume in the storage class its Pool names.
+      reason: Forbidden
+    # A kept volume keeps the class it was made in, whatever its Pool says since, since upstream
+    # makes a sandbox's volumes once. The same for every Pool, so it needs no name.
+    - expression: >-
+        request.resource.resource != 'sandboxclaims' || request.operation != 'UPDATE' ||
+        variables.claimsClass == variables.heldClass
+      message: purlis's cluster operator keeps a kept volume in the storage class it was made in.
+      reason: Forbidden
+---
+# Source: purlis-cluster-operator/templates/forge-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-forge
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-forge
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-claims-use-their-pool
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-claims-use-their-pool
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/retention-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-operator-deletes-only-a-retained-claim
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-operator-deletes-only-a-retained-claim
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/retention-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-only-the-operator-writes-a-claims-status
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-only-the-operator-writes-a-claims-status
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/runner-namespaces-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-runner-namespaces
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-runner-namespaces
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/sandbox-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-operator-changes-only-a-sandboxs-mode
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-operator-changes-only-a-sandboxs-mode
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/shape-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-operator-writes-only-a-runners-shape
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-operator-writes-only-a-runners-shape
+  validationActions: [Deny]
+---
+# Source: purlis-cluster-operator/templates/shape-policy.yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: purlis-operator-writes-what-its-pool-says
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  policyName: purlis-operator-writes-what-its-pool-says
+  # Every Pool, each one the policy's parameter in turn. None at all admits the write.
+  paramRef:
+    selector: {}
+    parameterNotFoundAction: Allow
+  validationActions: [Deny]
