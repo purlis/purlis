@@ -317,7 +317,7 @@ export function closeTab(id: string) {
   const next = [...trail].reverse().map((one) => all.find((two) => two.id === one && one !== id)).find(Boolean) ?? all[at + 1] ?? all[at - 1];
   const before = { tabs: state.tabs, front: state.front };
   set((s) => ({ tabs: s.tabs.filter((one) => one.id !== id), front: tabOf(s)?.id === id && next ? { ...s.front, [`${s.project}/${wsOf(s)}`]: next.id } : s.front }));
-  say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : "Tab closed. Its chats go on.", before);
+  say(all[at] && panesOf(all[at].tree).every((one) => one.startsWith("page:")) ? "Closed" : `Tab closed. Its chats go on${whole && panesOf(whole.tree).some((one) => state.words[one]?.trim() || state.fin[one]?.words?.trim() || state.fin[one]?.comments.length) ? ", and what you wrote is kept" : ""}.`, before);
   back();
 }
 /** The keyboard to the first of these places that is there. What just closed (a menu, ⌘K) hands

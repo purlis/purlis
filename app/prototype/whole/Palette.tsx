@@ -87,7 +87,7 @@ export function Palette() {
       [`Show ${one.name}`, "", () => { if (ends.on) showEnd(one.side, one.id); else if (s[one.side].top !== one.id) pressView(one.side, one.id); toView(one.id); }],
       ...(one.id === "asks" ? [] : [[ends.on ? `Move ${one.name} to the lower part` : `Show ${one.name} below`, "", () => (ends.on && s.lows[one.side].includes(one.id)) || moveView(one.side, one.id, "low")] as [string, string, () => void]]),
     ]),
-    ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), ["Snooze all asks", "", () => say("Snoozed for an hour")],
+    ...(ends.on ? [] : [["Mark all updates read", "", () => say("All updates are read")] as [string, string, () => void]]), [s.quiet ? "End Quiet" : "Quiet for an hour", "", () => set({ quiet: !s.quiet })],
     ["Clear finished chats", "", two ? clearFinished : () => say("Finished chats cleared from the list")], ["Copy the project's path", "", () => say("Copied the path")],
     [s.stopped === null ? `Stop ${PROJECTS[s.project]}: ${wouldStop(s, true).length} chats` : "Let chats start", "", () => pressStop(true)], ...(s.stopped === null ? [[`Stop everything: ${wouldStop(s, false).length} chats, in every project`, "", () => stopAll(false)] as [string, string, () => void]] : []),
     ...workspacesOf(s).map((one): [string, string, () => void] => [`Go to ${one}`, "Workspace", () => { set({ ws: { ...s.ws, [s.project]: one } }); toTerminal(); }]),

@@ -9,7 +9,6 @@ import { signs } from "../whole/views";
 import { CARDS, type Made } from "../notices/cards";
 import { clear, fill, finish, listen as onQueue, make, marked, put as putQ, q } from "../notices/queue";
 import { EXPECTED } from "../settings/data";
-import { EXPECTS_SAYS } from "../settings/blocks";
 import { allowDevops, DEVOPS_SAYS } from "../settings/two/pages";
 import { lookIn, pickedOf } from "../settings/two/theme";
 import type { Look } from "../calm/themes";
@@ -22,7 +21,7 @@ const card = (more: Pick<Made, "short" | "q" | "facts" | "rules" | "command" | "
 });
 const yes = (says: string) => ({ says, working: "Allowing", done: "Allowed on this machine", variant: "grants" as const, ms: 120 });
 CARDS.expects = { says: "What the project expects of this machine", ask: card({
-  short: "Allow what this project expects", q: "Allow two things this project expects of this machine?", facts: [{ says: EXPECTS_SAYS }],
+  short: "Allow what this project expects", q: "Allow two things this project expects of this machine?", facts: [{ says: "With the socket a chat can start and stop every container on this Mac. Every chat here has both from its next start, until you take them back in Settings." }],
   rules: EXPECTED.map((one) => [one.kind.replace("The ", "").replace(/^./, (first) => first.toUpperCase()), one.target]), yes: yes("Allow both"),
 }, "expects") };
 CARDS.hosts = { says: "A persona's hosts changed", ask: card({

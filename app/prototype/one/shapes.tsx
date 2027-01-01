@@ -79,7 +79,7 @@ const LOOK: Record<Answer["kind"], "secondary" | "primary" | "danger" | "grants"
 const START: Record<Shape, boolean> = { "Question, two answers": true, "Destructive, with what is lost": true, "Trust page": true, "It leaves this Mac": true, Form: false, "Steps and sign-ins": false, "Pick from a list": false, "Read only": false };
 /** Over the window it holds everything; in its place it is a picture that can be pressed. */
 export function Shaped({ of, onDone, place = false, page = false, step = 0, refused = false, busy = false, about = "" }: { /** What the form is for: its words wait there. */ about?: string; of: Modal; onDone: (answer: string, says?: string) => void; place?: boolean; page?: boolean; step?: number; refused?: boolean; busy?: boolean }) {
-  const [at, setAt] = useState(step), [works, setWorks] = useState(false), [more, setMore] = useState(false);
+  const [at, setAt] = useState(step), [works, setWorks] = useState(false), [more, setMore] = useState(false), [told, setTold] = useState(false);
   const [fixed, setFixed] = useState<string[]>([]);
   const keeps = about !== "" && !place && !START[of.shape];
   const [values, setAll] = useState<Record<string, string>>(() => (keeps ? formOf(about) : {}));
@@ -125,6 +125,7 @@ export function Shaped({ of, onDone, place = false, page = false, step = 0, refu
     <div className="sh-body" data-shape={of.shape} ref={inside}>
       {face.facts && face.fields.length === 0 && <Allows lists={face.facts.map(([label, text]) => ({ label, rows: [{ text }] }))} />}
       {lines.length > 0 && <div className="sh-lines">{lines.map((one) => <p key={one}>{one}</p>)}</div>}
+      {of.details && at === 0 && <div className="sh-told"><Button variant="ghost" size="sm" className="sh-more" icon={<ChevronRight aria-hidden="true" />} aria-expanded={told} onPress={() => setTold(!told)}>{told ? "Less" : "More"}</Button>{told && <p>{of.details}</p>}</div>}
       {first.length > 0 && <div className="dg-form">{first.map((one) => <OneField key={one.label} of={one} held={held} value={values[one.label] ?? one.sample} refused={field === one ? of.refusal : undefined} to={(value) => setValues({ ...values, [one.label]: value })} />)}
         {face.fields.length > 5 && <Button variant="ghost" className="sh-more" icon={<ChevronRight aria-hidden="true" />} aria-expanded={more} onPress={() => setMore(!more)}>{more ? "Fewer choices" : `${face.fields.length - 5} more ${face.fields.length === 6 ? "choice" : "choices"}`}</Button>}</div>}
       {pick ? face.lists.map((list) => <section key={list.label} className="sh-list">{face.lists.length > 1 && <h3 aria-hidden="true">{list.label}</h3>}<List aria-label={list.label} className="sh-pick" onAction={(id) => onDone(String(id))}>{list.rows.map((one) => <ListRow key={one.text} id={one.text} textValue={one.text}><RowLabel>{one.text}</RowLabel>{one.says && <RowTrail>{one.says}</RowTrail>}</ListRow>)}</List></section>)

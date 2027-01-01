@@ -34,12 +34,12 @@ await step("comments", async () => {
   const lines = fw.locator("[data-line]"), tops = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)).join()), was = await tops(), above = (all) => all.split(",").slice(0, 4).join();
   await lines.nth(3).click(); await wait(250); await shot("3-writing"); check("a comment field opens under its line; that line and all above it stay", await fw.locator(".fw-write textarea").count() === 1 && above(await tops()) === above(was) && await tops() !== was, null);
   await page.keyboard.type("Keep the name sum here"); await page.keyboard.press("Enter"); await wait(250);
-  check("Return keeps it; the button says Send 1 comment", (await main.innerText()) === "Send 1 comment" && above(await tops()) === above(was), await state());
+  check("Return keeps it; the button says Send", (await main.innerText()) === "Send" && above(await tops()) === above(was), await state());
   const a = await lines.nth(6).boundingBox(), b = await lines.nth(5).boundingBox();
   await page.mouse.move(b.x + 200, b.y + 6); await page.mouse.down(); await page.mouse.move(a.x + 200, a.y + 6, { steps: 4 }); await page.mouse.up(); await wait(250);
   check("over several lines", (await fw.locator(".fw-write textarea").getAttribute("aria-label")) === "Comment on 2 lines", null);
   await page.keyboard.type("Say from which day"); await page.keyboard.press("Escape"); await wait(250);
-  check("Escape closes and keeps", (await main.innerText()) === "Send 2 comments", await state()); await shot("4-two-comments");
+  check("Escape closes and keeps", (await main.innerText()) === "Send" && await page.evaluate(() => window.whole.get().fin["0:9102"].comments.length) === 2, await state()); await shot("4-two-comments");
   await page.keyboard.press("Meta+Shift+D"); await wait(300); const no = await state(); check("⌘⇧D with words unsent marks nothing", no.front === "0:9102" && no.under === "Send or remove your 2 comments first.", no);
   await fw.locator(".fw-foot textarea").click(); await page.keyboard.type("Two small things"); await page.keyboard.press("Meta+Enter"); await wait(500); const at = await state();
   check("sent as one message; one stays; it works again", at.front === "0:9102" && at.proof === "3 edits came after npm test passed" && (await fw.locator(".fw-now").innerText()).startsWith("It works again. You see") && at.main === "Next", at); await shot("5-works-again");

@@ -19,7 +19,7 @@ export type Face = Omit<WasFace, "answers" | "lists"> & {
   /** What another choice makes of the main answer. */
   turn?: (chosen: Record<string, string>) => Partial<Face> | undefined;
 };
-export type Modal = Face & Omit<WasModal, keyof WasFace | "shape" | "secondStep"> & { shape: Shape; secondStep?: Face; /** The next step comes by itself, once the other end has done its part. */ comesNext?: boolean };
+export type Modal = Face & { /** True, and not needed to answer: behind More. */ details?: string } & Omit<WasModal, keyof WasFace | "shape" | "secondStep"> & { shape: Shape; secondStep?: Face; /** The next step comes by itself, once the other end has done its part. */ comesNext?: boolean };
 
 const NONE = "There is no undo.";
 const LEAVES: Shape = "It leaves this Mac";

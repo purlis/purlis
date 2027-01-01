@@ -73,7 +73,7 @@ export function real(one: Modal, of: Of): Modal {
     if (one.row === 70) return is.commits === 0 ? nothing(one, "Nothing to merge yet", ...none) : {
       ...one, title: `Merge ${name} into main?`, answers: last(one, doubts.short ? `Merge${doubts.short}` : `Merge ${many(is.commits, "commit")}`),
       facts: [["What goes", `${many(is.commits, "commit")} of ${name}, with ${many(is.files.length, "changed file")}`], ["Where to", `main in ${is.repo}, in the copy purlis keeps on this Mac`], ...doubts.says.map((says): [string, string] => [/files? not read/.test(says) ? "Not read" : /secret key/.test(says) ? "A secret" : "Tests", says]), ...(is.piece?.beside ? [["Beside it", `“${is.piece.beside}” changes the same lines`] as [string, string]] : []), ["Your own folder", isFolder(s) ? "It gets these files. A version of it is kept first" : "It does not change. Push main, then pull it there to have it"]],
-      lines: ["purlis only moves main forward. It writes no merge commit and never forces one."],
+      lines: ["There is no undo."], details: "purlis only moves main forward. It writes no merge commit and never forces one.",
       refusal: `main has commits ${name} does not have, so it can't move forward. Merge main into ${name} first, then merge again.`,
     };
     if (one.row === 73 && name === "main") return aheadOf(s) === 0 ? nothing(one, "Nothing to push", "main has nothing that its remote does not have.") : {

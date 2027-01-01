@@ -8,7 +8,8 @@ import { Tooltip } from "../../src/ui/tooltip/Tooltip";
 import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Shape } from "../calm/Shape";
 import { openChat } from "../whole/store";
-import { Icon, useAll } from "../whole/ui";
+import { Icon, useAll, useLook } from "../whole/ui";
+import { Mark } from "../calm/parts";
 import { AskAct, useFar } from "./Act";
 import { FileName, inMiddle, Words } from "./Cut";
 import { isSmall, riskOf } from "./face";
@@ -200,7 +201,7 @@ export function LastCard({ ask, from, close, last }: CardProps) {
     : ask.brief ? (unread(ask) ? "Its end is not seen yet." : `Opened at ${opened.at}.`)
     : missed.length > 0 ? `${missed.length} of ${files.length} files not seen yet.`
     : all.fresh[ask.id]?.waits ? "A new line to read."
-    : `${ask.kind === "push" && switches.flow === "b" ? "No undo. " : ""}Opened at ${opened.at}.`;
+    : `${ask.kind === "push" ? "No undo. " : ""}Opened at ${opened.at}.`;
   const send = () => void (draft.trim() && act(ask, "send", "Sending", `Answered: ${draft.trim()}`, () => wait(90)));
   return (
     <article ref={box} className="n-ask" data-kind={ask.kind} data-ask={ask.id} data-rest="" tabIndex={-1} aria-label={ask.short}>
@@ -348,6 +349,7 @@ export function Changes({ ask }: { ask: Ask }) {
   useEffect(() => { if (why !== undefined || halted) setSure(false); }, [why, halted]);
   useWhy(box, why);
   const push = ask.kind === "push";
+  const asker = useAll().chats[ask.chat ?? ""], { theme } = useLook();
   const straight = ask.brief !== undefined || (push && switches.flow === "b");
   const fresh = all.fresh[ask.id];
   const leave = () => { put({ shows: null }); keyTo(() => document.querySelector<HTMLElement>(`[data-ask="${ask.id}"]`)); setTimeout(() => { if (document.activeElement === document.body) { byPurlis(); goBack(); } }, 200); };
@@ -366,6 +368,7 @@ export function Changes({ ask }: { ask: Ask }) {
       <header>
         <Icon aria-label="Back to the ask" icon={<ArrowLeft aria-hidden="true" />} onPress={leave} />
         <h2>{ask.brief ? "What the task is told" : push ? <>What goes to <code>{into}</code></> : <Rich text={ask.q.replace("?", "")} />}</h2>
+        {asker && <span className="n-view-who"><Mark who={asker.who} theme={theme} /><span>{asker.name}</span></span>}
       </header>
       <div ref={scroll} className="n-view-scroll" tabIndex={0} role="region" aria-label={ask.brief ? "The brief" : "Changed files"}>
         <div className="n-view-in">

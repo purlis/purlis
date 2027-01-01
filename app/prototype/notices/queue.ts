@@ -2,7 +2,7 @@
 // work under way, what is half written, how each ended, and when the one signal moves. All of it is
 // here and not in a card, so every place that shows an ask shows the same.
 import { STILL } from "../one/times";
-import { faceOf, riskOf, withheldOf } from "./face";
+import { faceOf, onOneLine, riskOf, withheldOf } from "./face";
 import { harmOf } from "./face";
 import { keyOf } from "./sight";
 import { useSyncExternalStore } from "react";
@@ -95,11 +95,17 @@ export function holds(ask: Ask) {
 }
 /** How long it has waited, from two minutes on. */
 export const waited = (since: number) => { const m = Math.floor((Date.now() - since) / min); return m < 2 ? "" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h`; };
+/** ONE DOOR: every part that reads an ask gets one it can read. What can't be read comes in as a row that says so, with a No (attack 43). */
+function sound(ask: Ask): Ask {
+  try { titleOf(ask); riskOf(ask); harmOf(ask); withheldOf(ask); onOneLine(ask).replaceAll("`", ""); return ask; }
+  catch { return { id: ask.id, kind: "question", project: ask.project ?? get().project, chat: ask.chat ?? null, since: ask.since ?? Date.now(), short: "An ask that can't be shown", q: "An ask that can't be shown", lost: true, no: ask.no } as Ask; }
+}
 export function put(next: Partial<Q> | ((s: Q) => Partial<Q>)) {
   const was = state.asks;
   const given = typeof next === "function" ? next(state) : next;
   // The same words twice are said twice: a screen reader hears only what changed.
   if (given.said && given.said === state.said) given.said += "\u00a0";
+  if (given.asks && given.asks !== was) { const had = new Set(was); given.asks = given.asks.map((one) => (had.has(one) ? one : sound(one))); }
   state = { ...state, ...given };
   if (state.asks !== was) {
     mirrored = state.asks.map((one) => ({ id: one.id, project: one.project, chat: one.chat ?? "", kind: "permission", asks: one.short, age: "now" }));

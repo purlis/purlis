@@ -29,10 +29,10 @@ const ICON: Record<string, LucideIcon> = { push: Upload, merge: GitMerge, tag: T
 export function AskCard({ look = switches.look, ...rest }: CardProps & { look?: string }) {
   const gone = useAll().chats[rest.ask.chat ?? ""] === undefined && rest.ask.chat !== null;
   const plain = <NotDrawn ask={rest.ask} why={gone ? "Its chat is gone" : "It can't be shown"} />;
-  return gone ? plain : <Alone instead={plain}>{look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />}</Alone>;
+  return gone || rest.ask.lost ? plain : <Alone instead={plain}>{look === "last" ? <LastCard {...rest} /> : <Calm {...rest} look={look} />}</Alone>;
 }
 /** One broken ask never takes the list away: it is a row that says so, with No, and the others stand. */
-class Alone extends Component<{ instead: ReactNode; children: ReactNode }, { broke: boolean }> {
+export class Alone extends Component<{ instead: ReactNode; children: ReactNode }, { broke: boolean }> {
   state = { broke: false };
   static getDerivedStateFromError() { return { broke: true }; }
   render() { return this.state.broke ? this.props.instead : this.props.children; }

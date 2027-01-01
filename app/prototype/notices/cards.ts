@@ -23,7 +23,7 @@ export type Yes = {
 };
 /** One ask as facts, so one part draws every kind. Words in backticks are drawn as code. */
 export type Ask = {
-  id: string; kind: string; project: number; chat: string | null; since: number;
+  id: string; kind: string; project: number; chat: string | null; since: number; /** It could not be read. */ lost?: boolean;
   /** Its one line: in a closed row, in a pane's floating line, for a screen reader. */
   short: string;
   /** What a yes cannot take back, or how far it goes, so its row says it too. */

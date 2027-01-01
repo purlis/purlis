@@ -225,15 +225,17 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
   if (chat.state !== "ended") return undefined;
   const t = truthOf(s, chat.id);
   if (t.gone === "only") return { says: "Lost with its runner", warn: true };
+  if (t.discarded) return { says: "Discarded" };
   if (t.merged === "all" && t.doubt) return { says: `${[t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost 4 lines"].filter(Boolean).join(", ").replace(/^./, (one) => one.toUpperCase())}, in main`, warn: true };
   if (t.merged === "some") return { says: `${some(t.later.length, "change")} not in main`, warn: true };
+  if (t.merged === "all") return { says: "In main" };
   const says = t.doubt ? [t.secret.length > 0 && "a line looks like a secret key", t.proof.warn && t.proof.short, t.cut.length > 0 && "a test lost lines", t.unsaved && "not committed"].filter(Boolean).join(", ") : chat.news && FIVE[chat.id] && t.merged === "no" ? t.proof.short : "";
   return says ? { says: says[0].toUpperCase() + says.slice(1), warn: t.doubt } : undefined;
 }
 /** Finished, with something on its branch that is in no main. */
 export const notMerged = (s: S) => s.order.filter((id) => { const chat = s.chats[id]; if (!chat || chat.project !== s.project || chat.state !== "ended" || chat.from !== undefined || id.startsWith("page:")) return false; const t = truthOf(s, id); return t.branch !== undefined && t.merged !== "all" && t.piece.files.length > 0; });
 /** The branches of the pieces that stand ready, as Repos says them. */
-export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost" : t.discarded ? "discarded" : t.loose.length ? `${t.loose.length} new` : t.merged === "some" ? `${t.later.length} ahead` : t.merged === "all" ? "" : "1 ahead" }; });
+export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost" : t.discarded ? "discarded" : t.loose.length ? `${t.loose.length} new` : t.merged === "some" ? `${t.later.length} ahead` : t.merged === "all" ? "in main" : "1 ahead" }; });
 /** Read from its row, without going on. */
 export function readHere(id: string) {
   const s = get(), t = truthOf(s, id);

@@ -1224,3 +1224,8 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .n-asker-ws, .n-row-ws { flex: none; max-inline-size: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-quiet, var(--text-muted)); }
 .w-window .n-row .n-row-who { display: flex; gap: var(--d4); }
 .n-row-who > span:first-child { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-view-who { flex: 0 1 auto; min-inline-size: 0; display: flex; align-items: center; gap: var(--d8); margin-inline-start: auto; color: var(--text-secondary); font-size: var(--t13); white-space: nowrap; }
+.n-view-who > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.w-window .n-view h2 { flex: 0 1 auto; min-inline-size: 40%; }
+.n-line-what > .calm-mark { margin-block-start: 0; }
+.sh-told { display: grid; gap: var(--d4); justify-items: start; color: var(--text-secondary); }

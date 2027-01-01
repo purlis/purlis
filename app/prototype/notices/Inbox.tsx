@@ -12,21 +12,21 @@ import { More, Parts, useAll, useLook, type Group } from "../whole/ui";
 import { AskList } from "./AskList";
 import { Left } from "./Card";
 import { keyTo } from "./place";
-import { belongs, grave, inScope, put, q, urgent, useQ } from "./queue";
+import { belongs, grave, inScope, needsYou, put, q, urgent, useQ } from "./queue";
 
 const SCOPES: [Scope, string][] = [["chat", "In view"], ["workspace", "Workspace"], ["project", "Project"]];
 export function Asks({ groups = [] }: { groups?: Group[] }) {
   const s = useAll();
   const all = useQ();
   const here = inScope(all.asks, s, all.scope);
-  const every = inScope(all.asks, s, "project");
+  const every = inScope(all.asks, s, "project"), many = needsYou(all.asks, s);
   // The end of the list says what waits beside the chosen view, the workspace first.
   const near = all.scope === "chat" ? inScope(all.asks, s, "workspace").filter((one) => !here.includes(one)).length : 0;
   const overs = all.ended.filter((one) => one.how === "over" && (one.ask.project !== s.project || belongs(one.ask, s, "project")));
   return (
     <>
       <header className="w-head">
-        <h2>Asks{every.length > 0 && <span><span className="sr-only">, </span>{every.length}<span className="sr-only"> waiting</span></span>}</h2>
+        <h2>Asks{many > 0 && <span><span className="sr-only">, </span>{many}<span className="sr-only"> waiting</span></span>}</h2>
         <Came />
         <More label="More for Asks" groups={[{ rows: [{ id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) }] }, ...groups]} />
       </header>
@@ -35,7 +35,7 @@ export function Asks({ groups = [] }: { groups?: Group[] }) {
         <More className="w-scope-menu" label={`Whose asks: ${SCOPES.find(([scope]) => scope === all.scope)![1]}`} icon={<><span>{SCOPES.find(([scope]) => scope === all.scope)![1]}</span><ChevronDown aria-hidden="true" /></>} groups={[{ rows: SCOPES.map(([scope, says]) => ({ id: scope, says, act: () => put({ scope }) })) }]} />
       </div>
       {s.quiet && <div className="w-quiet"><span>Quiet: nothing hops or sounds</span><Button size="sm" onPress={() => set({ quiet: false })}>End</Button></div>}
-      <AskList key={`${s.project} ${all.scope} ${all.scope === "project" ? "" : wsOf(s)}`} from="asks" asks={here} overs={overs} rest={near || every.length - here.length} restSays={near ? `${near} waiting in this workspace` : undefined} onRest={() => put({ scope: near ? "workspace" : "project" })} />
+      <AskList key={`${s.project} ${all.scope} ${all.scope === "project" ? "" : wsOf(s)}`} from="asks" asks={here} overs={overs} rest={near || every.length - here.length} restSays={near ? `${near} waiting in this workspace${every.length - here.length > near ? `, ${every.length - here.length - near} more in this project` : ""}` : undefined} onRest={() => put({ scope: near ? "workspace" : "project" })} />
     </>
   );
 }

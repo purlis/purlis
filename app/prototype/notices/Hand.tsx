@@ -88,8 +88,9 @@ export function inWalk() {
 function rowInSight(id: string) {
   const row = document.querySelector(`[data-view="asks"] [data-ask="${id}"]`), at = row?.getBoundingClientRect();
   if (!row || !at || at.width === 0 || document.hidden) return false;
-  const on = document.elementFromPoint(at.left + at.width / 2, at.top + Math.min(12, at.height / 2));
-  return on !== null && row.contains(on);
+  const seen = (x: number, y: number) => { const on = document.elementFromPoint(x, y); return on !== null && row.contains(on); };
+  const left = row.querySelector(".n-left")?.getBoundingClientRect();
+  return seen(at.left + at.width / 2, at.top + Math.min(12, at.height / 2)) && (!left || seen(left.left + left.width / 2, left.top + left.height / 2));
 }
 const warned = new Set<string>();
 /** What runs out within five minutes and cannot be seen, and its time as the hand says it. Read twice a second, drawn when it changes. */

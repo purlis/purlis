@@ -136,7 +136,6 @@ function Asks({ groups }: Props) {
         groups={[
           { rows: [
             { id: "quiet", says: s.quiet ? "End Quiet" : "Quiet for an hour", act: () => set({ quiet: !s.quiet }) },
-            { id: "snooze", says: "Snooze all for an hour", act: () => say("Snoozed for an hour") },
           ] },
           ...groups,
         ]}
