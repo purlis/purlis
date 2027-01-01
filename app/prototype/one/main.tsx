@@ -47,6 +47,7 @@ import { add, fill, finish, listen, make, marked, no as answerNo, put, q, remind
 import { furnish } from "../whole/Tabs";
 import { Settled } from "./settled";
 import { ByKeys } from "./bykeys";
+import { savedSays, saveSays, standOf } from "./stands";
 import { GoldLine } from "./gold";
 import { Broke, restAs, resume } from "../whole/rests";
 import { openPage } from "../whole/pages";
@@ -104,7 +105,8 @@ function Saved() {
   const stuck = useQ().asks.find((one) => one.kind === "save" && one.project === s.project);
   // A folder without a repo is saved nowhere either: the same words as for a new project (the first hour, S4).
   // Once it went out the title bar says where, and a press shows it: never Publish again (the first hour, fourth time, 1).
-  if (s.published) return <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 16 })}>{s.published.open ? "Public" : "Private"} on {s.published.on}</Button>;
+  const stands = standOf(s);
+  if (stands.at && s.first) return <Button variant="ghost" onPress={() => askFor({ is: "modal", row: 16 })}>{stands.title}</Button>;
   if (s.local || isFolder(s)) return <OnlyHere />;
   if (stuck) {
     const go = () => { put((was) => ({ turned: { ...was.turned, [stuck.id]: true } })); openAsks("project"); keyTo(() => document.querySelector<HTMLElement>('.n-asks [data-kind="save"] .w-answers button')); };
@@ -112,9 +114,9 @@ function Saved() {
   }
   if (s.toSave.length) {
     const n = s.toSave.length, files = `${n} ${n === 1 ? "file" : "files"}`;
-    return <Button variant="ghost" tooltip={`${files} to save. They are committed and pushed to origin/main`} onPress={() => { set({ toSave: [] }); say(`Saved ${files} and pushed to origin/main`); }}><span className="w-unsaved" data-quiet="">Save and push</span></Button>;
+    return <Button variant="ghost" tooltip={`${files} to save. They are ${saveSays(stands)}`} onPress={() => { set({ toSave: [] }); say(savedSays(stands, files), undefined, "foot"); }}><span className="w-unsaved" data-quiet="">Save and push</span></Button>;
   }
-  return <span className="w-saved">Project saved</span>;
+  return <Button variant="ghost" tooltip="Saved" onPress={() => askFor({ is: "modal", row: 16 })}>{stands.title}</Button>;
 }
 const GearButton = () => { const { open } = useSettings(); return <Icon aria-label="Settings" tooltip="⌘," aria-pressed={open} icon={<Gear aria-hidden="true" />} onPress={turnSettings} />; };
 

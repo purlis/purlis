@@ -5,7 +5,8 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { add, make } from "../notices/queue";
 import { leaveFor, wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
-import { frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
+import { back, frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
+import { standAt } from "./wayback";
 import { goTo, put as putSettings } from "../settings/state";
 import { naming } from "../whole/things";
 import { MODALS } from "./mends";
@@ -62,7 +63,7 @@ function Field({ css, label, value, taken = [], done }: Typed) {
       <input ref={box} aria-label={label} aria-invalid={wrong !== "" || undefined} aria-describedby={wrong ? "hm-wrong" : undefined} value={words} spellCheck={false} dir="auto"
         onChange={(event) => { setWords(event.target.value); setWrong(""); }}
         onBlur={(event) => { const box = event.currentTarget; if (performance.now() - since.current < 1000 && !box.matches(":active") && words === value) return void setTimeout(() => box.focus()); if (wrong) { over.current = true; type(null); } else end(words.trim() !== ""); }}
-        onKeyDown={(event) => { event.stopPropagation(); if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(() => document.querySelector<HTMLElement>(place)?.focus(), 60); }} />
+        onKeyDown={(event) => { event.stopPropagation(); if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(back, 60); }} />
       {wrong && <p id="hm-wrong" role="alert">{wrong}</p>}
     </div>
   );
@@ -94,7 +95,7 @@ export function newFile() {
   const drop = () => putFiles({ made: files.made.filter((one) => one !== NEW) });
   setTimeout(() => type({
     css: row(NEW), label: "File name", value: "", taken: ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx", ...files.made.map((one) => one.split("/").at(-1)!)],
-    done: (to) => { putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`, undefined, "explorer"); },
+    done: (to) => { standAt("explorer", `src/basket/${to}`); putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`, undefined, "explorer"); },
   }), 60);
   // Left without a name: the row goes with the field.
   const timer = setInterval(() => { if (typed?.css === row(NEW)) return; clearInterval(timer); drop(); }, 300);

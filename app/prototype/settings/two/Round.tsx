@@ -1,6 +1,8 @@
 // PROTOTYPE (#10906), throwaway: never merged. Settings, round two: B's sheet, 640 wide, with A's row in
 // it. One rule for every page: a group is a sheet; a row is a name with its help under it, and one
 // control in the column; what is not one control goes under the name; a sheet never holds a sheet.
+import { get } from "../../whole/store";
+import { standOf } from "../../one/stands";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, ListFilter, PanelLeft, Search, X } from "lucide-react";
 import { Button, IconButton } from "../../../src/ui/button/Button";
@@ -152,7 +154,7 @@ function PageIn({ finding, onList }: { finding: boolean; onList: () => void }) {
       <div className="r2-main">
         {head(listed.label, says, { menu: page !== undefined && !pools })}
         {pools ? <div className="r2-first"><div className="sf-rows"><PoolList /></div><AddPool /></div> : page ? <Sheets sheets={page.sheets(s)} /> : <Undrawn id={s.page} />}
-        {IN_SETTINGS[s.page] && <section className="sf-group" aria-label="What can be done here"><div className="sf-group-head"><h2 className="calm-heading">What can be done here</h2></div><div className="sf-rows">{IN_SETTINGS[s.page].map(([row, name, says]) => <Row key={row} id={`way:${row}`} name={name}><Button aria-label={`${says} ${name}`} onPress={() => way.go(row, row === 16 ? { name: PROJECTS[0] } : undefined)}>{says}</Button></Row>)}</div></section>}
+        {IN_SETTINGS[s.page] && <section className="sf-group" aria-label="What can be done here"><div className="sf-group-head"><h2 className="calm-heading">What can be done here</h2></div><div className="sf-rows">{IN_SETTINGS[s.page].map(([row, name, says]): [number, string, string] => (row === 16 && standOf(get()).at ? [row, standOf(get()).says, "Where it is"] : row === 16 ? [row, standOf(get()).says, says] : [row, name, says])).map(([row, name, says]) => <Row key={row} id={`way:${row}`} name={name}><Button aria-label={`${says} ${name}`} onPress={() => way.go(row, row === 16 ? { name: PROJECTS[0] } : undefined)}>{says}</Button></Row>)}</div></section>}
       </div>
     </div>
   );

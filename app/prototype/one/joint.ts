@@ -3,7 +3,7 @@
 import { SCENES } from "../scenes";
 import { PERSONAS } from "../world";
 import type { Size } from "../world";
-import { begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
+import { back, begin, ends, starts, get, listen as onWindow, panesOf, second, set, tabOf } from "../whole/store";
 import { follow } from "./leaders";
 import { signs } from "../whole/views";
 import { CARDS, type Made } from "../notices/cards";
@@ -121,7 +121,6 @@ export const look = () => lookIn(now());
 export const drawLook = (to: Look) => put({ themes: { you: pickedOf(to), project: null, workspace: null } });
 
 // ---- Settings, a page over the work --------------------------------------------------------------------
-let was: HTMLElement | null = null;
 export function openSettings(page?: string, row?: string) {
   if (page) goTo(page, row ?? null); else put({ open: true, words: "", setHere: false });
 }
@@ -133,10 +132,9 @@ export function joined() {
     agree();
     const { open } = now();
     if (open === get().covered) return;
-    if (open) was = document.activeElement as HTMLElement | null;
-    set({ covered: open });
+        set({ covered: open });
     // Closed, the keyboard is back where it was, unless what closed it has taken it.
-    if (!open) setTimeout(() => { if (document.activeElement === document.body && was?.isConnected) was.focus(); }, 60);
+    if (!open) setTimeout(() => { if (document.activeElement === document.body) back(); }, 60);
   });
   // A view of the rail, the hand or its key: the page goes, and the view is there.
   onWindow(() => { if (now().open && !get().covered) put({ open: false }); });

@@ -1,5 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. All of the window's state, in memory: a reload
 // starts again.
+import { home } from "../one/wayback";
 import type { Holds } from "../one/loss";
 import type { Edit, Version } from "./folder";
 import type { Fin } from "./finished";
@@ -27,7 +28,7 @@ export type Answered = { says: string; name: string; at: number };
 /** A split with no room: why, and the other way if that has room. */
 export type Refused = { id: string; why: string; offer: "row" | "column" | null; beside?: string };
 /** The first chat of a project just opened: what it lacks or where it works. */
-export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added" | "folder"; repo?: string; repos: string[]; /** A folder without a repo: what is in it, and where it is. */ files?: File[]; folder?: string; /** It was cloned: there was no folder of the person's before. */ cloned?: boolean; harness: "ready" | "missing" | "out" };
+export type First = { chat: string; code: "repo" | "none" | "many" | "adding" | "added" | "folder"; repo?: string; repos: string[]; /** A folder without a repo: what is in it, and where it is. */ files?: File[]; folder?: string; /** It was cloned: there was no folder of the person's before. */ cloned?: boolean; /** From where. */ from?: string; harness: "ready" | "missing" | "out" };
 /** A view or a page with nothing to show, since when. */
 export type Bad = { how: "reading" | "empty" | "failed" | "offline"; at: number };
 export type S = {
@@ -323,13 +324,13 @@ export function closeTab(id: string) {
 /** The keyboard to the first of these places that is there. What just closed (a menu, ⌘K) hands
  *  the keyboard back a moment later, so it is asked for again until the person presses anything. */
 let seeking = 0;
-export function keyTo(...places: string[]) {
+export function keyTo(...places: (string | (() => HTMLElement | null))[]) {
   const mine = ++seeking;
   const go = () => {
     if (mine !== seeking) return;
-    const to = places.map((css) => document.querySelector<HTMLElement>(css)).find(Boolean);
+    const to = places.map((css) => (typeof css === "string" ? document.querySelector<HTMLElement>(css) : css())).find(Boolean);
     // What opened since (⌘K, a dialog, a name being typed) keeps the keyboard.
-    if (to?.closest(".w-pane, .w-start") && (state.palette || state.dialog || state.way || document.activeElement?.closest(".hm-typed"))) return;
+    if ((to?.closest(".w-pane, .w-start") || places[0] === home) && (state.palette || state.dialog || state.way || document.activeElement?.closest(".hm-typed"))) return;
     if (to && document.activeElement !== to) to.focus();
   };
   for (const at of [0, 50, 150, 300]) setTimeout(() => requestAnimationFrame(go), at);
@@ -342,8 +343,8 @@ export function keyTo(...places: string[]) {
 const FRONT = [".w-pane[data-front] :is(.w-term, .n-term textarea, .pg[tabindex], .pg .cm-content, .pg .pg-web, .fw)", ".w-start button"];
 /** To type in at once: the terminal of the pane in front. */
 export const toTerminal = () => keyTo(...FRONT);
-/** After Close or Stop: what was pressed is gone, so the keyboard goes to the pane in front. */
-export const back = () => { if (isTwo) toTerminal(); };
+/** The one way back after an act, a menu or a dialog: where the keyboard came from (one/wayback.ts). Never by itself to a prompt. */
+export const back = () => keyTo(home);
 const toAsk = () => keyTo('[data-view="asks"] .w-ask :is(.w-answers button, .w-reply input)', '[data-view="asks"] .w-rest', ...FRONT);
 /** While everything is stopped no chat starts, as in the app (ADR 0071). */
 export const isStopped = (s: S) => s.stopped !== null && (s.stoppedHere === null || (s.stoppedHere === s.project && (s.stoppedWs === null || s.stoppedWs === wsOf(s))));

@@ -7,12 +7,12 @@ import { menuAct, menuFor } from "./moves";
 import { worksOn } from "./data";
 import { goTo } from "../settings/state";
 import { LISTED } from "../settings/data";
-import { way } from "../one/ways";
+import { groupsOf, way } from "../one/ways";
 import { useEffect, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { pressStop, askFor, stopAsks } from "./dialogs";
 import { findInPane } from "../notices/Term";
-import { besideTab, lately, moveTab, projectsOf, emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
+import { back as wayBack, besideTab, hibernate, panesOf, lately, moveTab, projectsOf, emptyTab, showTab, wsOf, clearFinished, closePane, handled, frontOf, get, moveView, openChat, pinTab, pressView, wouldStop, say, set, showAsks, split, stopChat, tabOf, tabsOf, tileAll, toggleLow, toTerminal, under, workspacesOf, ends, showEnd, keyTo, stopAll } from "./store";
 import { toNext, toOrigin } from "../one/leaders";
 import { PROJECTS } from "../world";
 import { VIEWS } from "./views";
@@ -33,12 +33,18 @@ const branchLines = (front: string): [string, string, () => void][] => {
   const id = place.join("/");
   return menuFor("branch", id).filter((one) => !one.startsWith("Go to") && !(noRemote(get()) && /Push|pull request/.test(one))).map((one) => [`${one.replace("…", "")}: ${place[1]}${one.endsWith("…") ? "…" : ""}`, "", () => { menuAct("branch", one, id, { id, name: place[1] }); }]);
 };
+/** What only stood in the head of a pane, for the pane with the keyboard (attack 46, M3): it says whose it is, for three may stand beside each other. */
+const headLines = (front: string): [string, string, () => void][] => {
+  const chat = get().chats[front], of = { chat: front, name: chat.name }, tab = tabOf(get());
+  const task = chat.from === undefined ? [] : groupsOf("task", of).flatMap((one) => one.rows).filter((one) => !/its (branch|folder)/.test(one.says)).map((one): [string, string, () => void] => [/task/.test(one.says) ? one.says : `Its task: ${one.says}`, chat.name, () => one.act()]);
+  return [...task, ...(chat.open ? [] : [["Restart without the sandbox…", chat.name, () => askFor({ is: "modal", row: 42, name: chat.name, chat: front })] as [string, string, () => void]]), ["Hibernate this chat", chat.name, () => hibernate(front)],
+    ...(tab && panesOf(tab.tree).length > 1 ? [["Move this pane to its own tab", chat.name, () => { closePane(front); openChat(front); }] as [string, string, () => void]] : [])];
+};
 const NAMES: Record<string, string> = { tabs: "Find a tab", places: "Find a file or a project" };
 export function Palette() {
   const [asked, setAsked] = useState("");
   const [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  const back = useRef(document.activeElement as HTMLElement | null);
   const s = get();
   const front = frontOf(s);
   const { two } = useLook();
@@ -72,7 +78,7 @@ export function Palette() {
     ["Save all…", "", () => askFor({ is: "modal", row: 76 })], ["Quit purlis", "", () => askFor({ is: "modal", row: 2 })],
     ["Use skill…", "", () => second(31)], ["Open vault…", "", () => second(90)], ["New file", "", () => { showEnd("left", "explorer"); setTimeout(newFile, 300); }],
     ["Updates", "", () => openPage("modal", "5")], ["About purlis", "", () => openPage("modal", "7")], ["Doctor", "", () => openPage("modal", "8")], ["Extensions", "", () => goTo("project.extensions")],
-    ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Hand this chat to…", "", () => askFor({ is: "hand", id: front })], ...branchLines(front), ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
+    ...(front && !front.startsWith("page:") ? [["Rename this chat", "", () => renameChat(front, true)], ["Hand this chat to…", "", () => askFor({ is: "hand", id: front })], ...headLines(front), ...branchLines(front), ["Links in this pane…", "", () => second(60)], ["Link to work item…", "", () => second(30)]] as [string, string, () => void][] : []),
     ["Saving", "", () => openPage("saving", "all")], ["Skill studio", "", () => openPage("skills", "all")],
     ["Next chat that needs you, or is to read", "", toNext], ["Back to where you were", "", toOrigin],
     ...(front && s.chats[front]?.news ? [["Read this chat, and go on", "⌘⇧D", () => handled(front)] as [string, string, () => void]] : []),
@@ -108,15 +114,14 @@ export function Palette() {
   const shown = found.slice(0, 60);
   const close = () => {
     set({ palette: false, among: null });
-    if (two && back.current === document.body) toTerminal();
-    back.current?.focus();
+    wayBack();
   };
   const run = (one: (typeof all)[number] | undefined) => {
     if (one === undefined) return;
     close();
     one[2]();
     // What had the keyboard may be gone with it (Close this pane, Tile all).
-    setTimeout(() => { if (document.activeElement === document.body && !get().dialog) toTerminal(); }, 200);
+    setTimeout(() => { if (document.activeElement === document.body && !get().dialog) wayBack(); }, 200);
   };
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }, [at]);
   return (

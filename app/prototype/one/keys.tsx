@@ -6,7 +6,7 @@ import { hasBoth } from "../whole/finished";
 import { doneByKey } from "../whole/Brought";
 import { save } from "../whole/things";
 import { useEffect } from "react";
-import { emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
+import { back, emptyTab, get, handled, listen, set, showEnd, showTab, tabOf, tabsOf, toggleEnd, toTerminal, frontOf, pinnedFirst, pinsOf, goWs, lowOpen, ends, type Side } from "../whole/store";
 import { askFor } from "../whole/dialogs";
 import { inWalk } from "../notices/Hand";
 import { findInPane } from "../notices/Term";
@@ -211,7 +211,7 @@ export function useStops() {
 }
 
 /** After a press or a key that took its own place away (a list that closes, a name that was typed, a dialog), the keyboard goes
- *  to the front chat's prompt, never to nothing. The one place where this is decided (146, S5). */
+ *  back where it came from, never to nothing and never to a prompt. The one place where this is decided (146, S5). */
 const settles = (event: Event) => {
   if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== "Escape") return;
   const on = event.target;
@@ -226,7 +226,7 @@ const settles = (event: Event) => {
     const view = list && $('[data-view="asks"]');
     if (view) return keyTo(() => then.map((id) => $(`[data-ask="${CSS.escape(id)}"]`, view)).find(Boolean) ?? $(".n-asks", view) ?? $("button", view));
     byPurlis();
-    toTerminal();
+    back();
   }, 360);
 };
 addEventListener("click", settles, true);

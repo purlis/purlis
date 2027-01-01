@@ -12,7 +12,7 @@ import { Button } from "../../src/ui/button/Button";
 import { TextField } from "../../src/ui/field/Field";
 import { askFor, closeNow, endAsks, leaves, stopAsks } from "./dialogs";
 import { colourOfWs } from "./place";
-import { clearFinished, frontOf, get, handled, hibernate, openChat, pickChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
+import { back, clearFinished, frontOf, get, handled, hibernate, openChat, pickChat, panesOf, say, set, split, stopChat, listedIn, openIn, takeHome, tabOf, toTerminal, wsOf, workspacesOf } from "./store";
 import { called, type Chat } from "./data";
 import { besideIn } from "./pick";
 import { openAsks } from "../notices/Hand";
@@ -166,7 +166,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     if (endAsks(id)) return askFor({ is: "end", id });
     if (leaves(id)) return askFor({ is: "leave", id });
     closeNow(id);
-    return two ? toTerminal() : undefined;
+    return back();
   };
 
   const withPlace = (id: string, list: string[] | undefined) => id.startsWith("for:") ? [...(order.includes(id.slice(4)) ? ["Go to the chat that asked"] : []), open.has(id) ? "Fold" : "Unfold"]
@@ -298,7 +298,7 @@ export function Chats({ groups }: { groups: Group[] }) {
     clear();
     setNear(false);
     setFinding(false);
-    if (two) toTerminal();
+    back();
   };
   const picks = (
     <div className={two ? "w-line w-narrowed" : "w-choices"} role="group" aria-label="Show" onBlur={two ? left : undefined} onKeyDown={two ? escape : undefined}>

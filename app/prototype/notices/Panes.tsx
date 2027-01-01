@@ -9,7 +9,7 @@ import { Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { saidIn, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
+import { back, saidIn, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
 import { NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
@@ -237,7 +237,7 @@ const Count = ({ ask, work, more }: { ask: Ask; work?: Work; more: number }) => 
 /** Eight seconds; it waits while the pointer or the keyboard is on it. Undo is never cut. */
 export function UndoIt() {
   const { result } = useAll();
-  return result?.undo ? <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); toTerminal(); }}>Undo</Button> : null;
+  return result?.undo ? <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); back(); }}>Undo</Button> : null;
 }
 export function Result() {
   const { result } = useAll();

@@ -14,7 +14,7 @@ import { TabPicture } from "../../src/ui/tabs/Tabs";
 import { pictureOf } from "../../src/layoutPicture";
 import type { Layout } from "../../src/tabs";
 import { bits, screenFor, type Bit } from "./data";
-import {
+import { back,
   besideTab, moveTab, emptyTab, closePane, closeTab, panesOf, focusPane, frontOf, get, hibernate, openChat, pinnedFirst, pinTab, say, set, setShare, showTab, split, splitRefused, stopChat, tabOf,
   tabsOf, toTerminal, typeInto, wsOf, type Pane, type Refused, type Tab,
 } from "./store";
@@ -211,7 +211,7 @@ export function PaneButtons({ id, always }: { id: string; always: boolean }) {
 
 /** A split that has no room: why, and the way that has. Nothing in view goes away for a new pane. */
 export function RefusedSplit({ refused }: { refused: Refused }) {
-  const close = () => { set({ refused: null }); toTerminal(); };
+  const close = () => { set({ refused: null }); back(); };
   return (
     <div
       className="w-peek w-refused" role="alert" tabIndex={-1} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}
@@ -279,7 +279,7 @@ function PaneBox({ id, tab, inBar }: { id: string; tab: Tab; inBar: boolean }) {
         {result && (
           <span className="w-result" role="status">
             <span>{result.says}</span>
-            {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); if (two) toTerminal(); }}>Undo</Button>}
+            {result.undo && <Button size="sm" onPress={() => { set({ ...result.undo, result: null }); back(); }}>Undo</Button>}
           </span>
         )}
         <span className="w-space" />

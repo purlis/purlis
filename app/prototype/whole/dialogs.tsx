@@ -1,6 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. Dialogs with forms, on the app's own dialog, field and choice.
 // One shape: the label over its field, 16 px between two fields, 4 px between a label and its field; a refused field
 // says why under itself, and an answer that is off says why on the footer's line, where the summary stands.
+import { savedSays, standOf } from "../one/stands";
 import { mainWent, discardOf, isFive, looseSays, mergeOf, putFin, truthOf } from "./finished";
 import { branchOf, cutFor } from "./data";
 import { HandTo, Help, Versions } from "./moves";
@@ -21,7 +22,7 @@ import { addRepo } from "./AtPrompt";
 import { put as putSettings } from "../settings/state";
 import { lines, sendTo } from "../notices/told";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, under, workspacesOf, wouldStop, wsOf } from "./store";
+import { back, frontOf, closePane, deleteWs, get, makeWs, panesOf, say, set, startChat, stopAll, stopTree, tabOf, under, workspacesOf, wouldStop, wsOf } from "./store";
 import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q, receipt } from "../notices/queue";
@@ -80,11 +81,9 @@ export const askFor = (dialog: Asked) => {
   putAway(); came = document.activeElement?.closest(".w-palette, .one-bar") ? null : document.activeElement; set({ dialog }); };
 const close = () => {
   set({ dialog: null });
-  setTimeout(() => { if (get().dialog || (document.activeElement && document.activeElement !== document.body)) return; if (came?.isConnected && came !== document.body) (came as HTMLElement).focus(); else toRow(); }, 60);
+  back();
 };
-/** After a question the keyboard is never put into an agent's terminal: the row of the chat in front has it, else its tab. */
-const toRow = () => { const id = frontOf(get()); (document.querySelector<HTMLElement>(`[data-view="chats"] [data-row="${id}"]`) ?? document.querySelector<HTMLElement>('.w-tabs [role="tab"][aria-selected="true"]'))?.focus(); };
-const rowSoon = () => { setTimeout(toRow, 60); };
+const rowSoon = back;
 
 /** One thing to choose: its label over it, as the field family draws its own. */
 const Choose = ({ label, children }: { label: string; children: ReactNode }) => <div className="dg-field"><span aria-hidden="true">{label}</span>{children}</div>;
@@ -398,6 +397,8 @@ export function Dialogs() {
       if (row === 73 || row === 74) { const says = row === 73 ? `Pushed \`${dialog.name ?? "its branch"}\`. Its pull request is open` : `Merged the pull request of \`${dialog.name ?? "its branch"}\` into \`main\``; receipt(says, chat ?? frontOf(get()) ?? null); return undefined; }
       // The project's state, and no word about a chat.
       if (row === 16) { set({ published: { ...going }, local: false }); return say(`${PROJECTS[get().project]} is ${going.open ? "public" : "private"} on ${going.on} now, at ${going.at}`, undefined, "foot"); }
+      // What came of it stands at the foot, whole: a tab cuts it.
+      if (row === 76 && get().first) return say(savedSays(standOf(get()), "3 files"), undefined, "foot");
       if (row === 14) putSettings({ loosened: true });
       if (row === 42 && chat) set((s) => ({ chats: { ...s.chats, [chat]: { ...s.chats[chat], open: true, state: "idle", doing: "Restarted without the sandbox" } } }));
       say(row === 76 ? "Saved 3, pushed 2" : row === 66 ? `Published ${dialog.name ?? "checkout-flow"}. Whoever can read the repo can read it` : row === 14 ? `3 rules are loosened in ${PROJECTS[get().project]}. New chats follow it; a chat already running follows it once you restart it.` : `${answer}: pressed. Nothing goes here, it is a prototype`);

@@ -1,5 +1,6 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
+import { saveSays, standOf } from "./stands";
 import { aheadOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
@@ -49,13 +50,14 @@ export function real(one: Modal, of: Of): Modal {
   const s = get(), chat = of.chat === undefined ? undefined : s.chats[of.chat], ws = wsOf(s), project = PROJECTS[s.project];
   // The question that sends everything out names the project that is open (the first hour, S5).
   if (one.row === 16) {
-    if (s.published) return nothing(one, `${s.published.open ? "Public" : "Private"} on ${s.published.on}`, `${project} is at ${s.published.at}. Saves push there.`, s.published.open ? "Everyone can read it." : "Only you and those you invite can read it.");
+    const stands = standOf(s);
+    if (stands.is !== "here") return nothing(one, stands.title, stands.says);
     const turn = one.turn, short = project.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"), n = factsOf.is?.commits ?? 42;
     const goes = isFolder(s) ? "All files in this folder, as they are now. Earlier versions stay on this Mac" : `All ${n} commits of this project, from the first to ${headOf(project).slice(0, 7)}`;
     const mine = <T,>(what: T): T => swap(what, "lantern's", `${project}'s`);
     return { ...mine(one), fields: one.fields.map((each) => (each.label === "Name" ? { ...each, sample: short } : each)), secondStep: undefined, ...(turn ? { turn: (chosen: Record<string, string>) => {
       going.on = chosen["Where it goes"]; going.open = chosen["Who can see it"] === "Public"; going.at = `${going.on.toLowerCase()}.com/${chosen.Owner.split(" ")[0]}/${chosen.Name}`;
-      const face = mine(turn(chosen)); return { ...face, ...(isFolder(s) ? { title: `Publish ${project} to ${going.on}?` } : {}), facts: face?.facts?.map(([what, says]): [string, string] => [what, what === "What goes" ? goes : says]) };
+      const face = mine(turn(chosen)); return { ...face, ...(isFolder(s) ? { title: `Publish ${project} to ${going.on}?` } : {}), facts: face?.facts?.map(([what, says]): [string, string] => [what, what === "What goes" ? goes : what === "What it does" ? `${says}. Later saves go there too` : says]) };
     } } : {}) };
   }
   if (one.row === 17) {
@@ -134,7 +136,7 @@ export function real(one: Modal, of: Of): Modal {
   }
   const open = people().filter((each) => each.ws === (of.name ?? ws) && each.edited);
   // The project the person made or opened themselves has only what is in it.
-  if (one.row === 76 && s.first) return { ...one, title: `Save ${project}?`, lines: ["Its settings and what its chats wrote down are committed on this Mac. Nothing is pushed."], lists: [], answers: last(one, "Save") };
+  if (one.row === 76 && s.first) return { ...one, title: `Save ${project}?`, lines: [`Its settings and what its chats wrote down are ${saveSays(standOf(s))}.`], lists: [], answers: last(one, standOf(s).at ? "Save and push" : "Save") };
   if (one.row === 67 && (s.first || s.made[s.project]?.includes(of.name ?? ws))) {
     const name = of.name ?? ws;
     const risk = open.flatMap((each) => {

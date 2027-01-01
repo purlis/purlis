@@ -2,6 +2,7 @@
 // the way back and one main answer. It ends in a chat that can work: from "Open a folder" that is the picker, one yes and the
 // words. No name is asked for: the folder has one, and a workspace takes its repo's or its first words'.
 // "Only on this Mac" is said once in full, when the project is made. After that it stands in the title bar.
+import { plainAt, standOf } from "../one/stands";
 import { arrives, goOpen, isOpen } from "../one/worlds";
 import { keepVersion, textsOf } from "./folder";
 import { factsOf, ownWs, presets, ROWS, type Facts } from "../settings/data";
@@ -15,7 +16,7 @@ import { TextField } from "../../src/ui/field/Field";
 import { Working } from "../calm/Working";
 import { PROJECTS, WORKSPACES } from "../world";
 import { folderOf, folderSays, useDraft } from "./drafts";
-import { get, say, set, startChat, tabOf, toTerminal, type First } from "./store";
+import { back, get, say, set, startChat, tabOf, toTerminal, type First } from "./store";
 import { useAll } from "./ui";
 import type { File } from "./data";
 import { forget } from "../notices/told";
@@ -26,14 +27,14 @@ let left: Way | null = null;
 export const wayTo = (way: Way | null) => { if (way === null) left = null; set({ way }); };
 /** From the window: what is open stays. */
 export const leaveFor = (way: Way) => { left = way; set({ way }); };
-const stay = () => { wayTo(null); toTerminal(); };
+const stay = () => { wayTo(null); back(); };
 /** One step back; from the step that was opened from the window, back to it. */
 const backFrom = (here: Way) => () => (left === here ? stay() : wayTo("welcome"));
 /** Where what a chat reads goes: to whoever makes the model of the programs this project uses. */
 const leaves = (makers: string[]) => `What a chat reads goes to the maker of its model, here ${makers.join(" and ")}.`;
 
 /** The folders this Mac has here, one of each kind. */
-type Found = { /** The programs its chats run in, by the maker of their model. */ makers?: string[]; cloned?: boolean; name: string; at: string; repos: string[]; files?: File[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
+type Found = { /** The programs its chats run in, by the maker of their model. */ makers?: string[]; cloned?: boolean; from?: string; name: string; at: string; repos: string[]; files?: File[]; isRepo?: boolean; runs?: string[]; hosts?: string[] };
 const FOLDERS: Found[] = [
   { name: "lantern", at: "~/code/lantern", repos: ["lantern"], isRepo: true, runs: ["npm install"], hosts: ["registry.example.com", "cdn.example.com", "api.example.com"] },
   { name: "work", at: "~/code/work", repos: ["storefront", "ledger-service", "parcel-api"], makers: ["Claude", "Codex"] },
@@ -145,7 +146,7 @@ function Clone() {
     if (works === "") return undefined;
     const at = setTimeout(() => {
       const name = nameIn(from.value);
-      chosen = { ...FOLDERS[0], name, at: `~/code/${name}`, repos: [name], cloned: true };
+      chosen = { ...FOLDERS[0], name, at: `~/code/${name}`, repos: [name], cloned: true, from: plainAt(from.value) };
       from.done(); after = null; wayTo("trust");
     }, works === "signed" ? 2600 : 1600);
     return () => clearTimeout(at);
@@ -193,7 +194,7 @@ function Trust({ enter }: { enter: In }) {
   const { name, at, repos, isRepo, cloned } = chosen, facts_ = factsFrom(chosen), { runs, hosts, own } = facts_;
   const small = (says: string) => <small><code>{says}</code></small>;
   const facts: [string, ReactNode][] = [
-    ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac.` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself."],
+    ["Adds", cloned ? `The repo ${name}. It is in ${at}, on this Mac. ${standOf({ published: null, local: false, first: { cloned, from: chosen.from } as First }).says}` : isRepo ? `The repo ${name}, as a copy. Nothing is written into your folder.` : repos.length ? `Nothing yet. You choose one of its ${repos.length} repos in the chat.` : "Nothing. It has no repo, so chats work in the folder itself."],
     ...(isRepo || repos.length ? [] : [["Versions", "Versions are kept on this Mac. purlis sends them nowhere."] as [string, ReactNode]]),
     // In sight, on every one of these pages: the text itself does leave (the first hour, third time, M1).
     ["Leaves this Mac", leaves([...facts_.makers])],
@@ -211,7 +212,7 @@ function Trust({ enter }: { enter: In }) {
       ["Asks for looser rules", <span>Not given: chats with no sandbox, merges without your yes, pushes to release branches. You can read them in Settings, Project.</span>],
     ] as [string, ReactNode][]),
   ];
-  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "folder", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, files: chosen.files, folder: at, cloned }, { project: name, workspace: isRepo ? name : LATER }, false, facts_);
+  const yes = () => enter({ code: isRepo ? "repo" : repos.length ? "many" : "folder", repo: isRepo ? name : undefined, repos: isRepo ? [] : repos, files: chosen.files, folder: at, cloned, from: chosen.from }, { project: name, workspace: isRepo ? name : LATER }, false, facts_);
   // It opens at its top, on its title. Its yes waits until the end was in sight, and what is below is said beside it (161.4).
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -287,4 +288,4 @@ export function WayIn({ begin }: { begin: () => void }) {
   );
 }
 /** In the title bar, where "Saved" stands. */
-export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => askFor({ is: "modal", row: 16, name: PROJECTS[get().project] })}>Only on this Mac</Button>;
+export const OnlyHere = () => <Button variant="ghost" tooltip="Nothing of this project is kept anywhere else" onPress={() => askFor({ is: "modal", row: 16, name: PROJECTS[get().project] })}>{standOf(get()).title}</Button>;
