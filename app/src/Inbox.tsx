@@ -434,7 +434,8 @@ export const Inbox = memo(function Inbox({
   useLayoutEffect(() => {
     if (keptKeys !== "") drafts.gone(new Set(keptKeys.split("\n")));
   }, [drafts, keptKeys]);
-  if (asks !== undefined && drawsAsks) noteSeen(plane, asks);
+  // The kept ones too, or one forgets when it was first seen and moves as if it were new.
+  if (asks !== undefined && drawsAsks) noteSeen(plane, [...asks, ...kept]);
   /** How many lines the window lists in this Inbox, and where it draws them. */
   const windowLinesCount = windowLines?.count ?? 0;
   // **Only while this project is in front** (`projectShown.tsx`). The window has one list and

@@ -2901,6 +2901,18 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(screen.getByText(GONE_REPLY)).toBeTruthy();
   });
 
+  it("stays where its ask was among the others", async () => {
+    core();
+    const other = { ...QUESTION, session: 7, ask: "question:7", chain: ["steward 7"] };
+    const { again } = draw([QUESTION, other]);
+    expect(chats()).toEqual(["steward 6", "steward 7"]);
+    await userEvent.type(replyBox(), "Yes, but");
+
+    again([other]);
+
+    expect(chats()).toEqual(["steward 6", "steward 7"]);
+  });
+
   it("keeps what was typed while a reply was being sent", async () => {
     let arrive = () => {};
     const calls = core({
