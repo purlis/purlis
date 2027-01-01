@@ -258,8 +258,15 @@ pub(super) fn until_it_runs(
     before: Option<&str>,
     refused_before: bool,
 ) -> Result<(), Refused> {
-    let Err((why, ended)) = runs(run, refused_before) else {
-        return Ok(());
+    let (why, ended) = match runs(run, refused_before) {
+        Ok(()) => return Ok(()),
+        Err(NotRunning::Down(why, ended)) => (why, ended),
+        Err(NotRunning::Unread(why)) => {
+            return Err(Refused::Other(format!(
+                "the operator was applied, and whether it runs couldn't be read: {}. Try again.",
+                why.trim_end_matches('.')
+            )));
+        }
     };
     let said = ended
         .and_then(|pod| last_words(run, &pod))
@@ -277,39 +284,55 @@ pub(super) fn until_it_runs(
     )))
 }
 
+/// Why the operator isn't said to run.
+enum NotRunning {
+    /// It doesn't, why, and the pod where the operator in it ended.
+    Down(String, Option<String>),
+    /// That couldn't be read, and why.
+    Unread(String),
+}
+
 /// Waits for the rollout, then for [`STEADY`] more with the same pod up and not started again: the
 /// operator has no readiness probe, so its pod is ready the moment its program starts. Else why
-/// not, and the pod where the operator in it ended.
-fn runs(run: &Run<'_>, refused_before: bool) -> Result<(), (String, Option<String>)> {
-    let rolled = rollout::until_up(
-        run,
-        &rollout::Awaited {
-            namespace: SYSTEM_NAMESPACE,
-            deployment: OPERATOR_DEPLOYMENT,
-            step: "see the operator start",
-            refused_before,
-        },
-    )
-    .map_err(|why| (why, None));
-    let look = || stands(run).map_err(|why| (why.to_string(), None));
+/// not. One that is up only after the wait counts as one that was up in it.
+fn runs(run: &Run<'_>, refused_before: bool) -> Result<(), NotRunning> {
+    let operator = rollout::Awaited {
+        namespace: SYSTEM_NAMESPACE,
+        deployment: OPERATOR_DEPLOYMENT,
+        step: "see the operator start",
+        refused_before,
+    };
+    let rolled = rollout::until_up(run, &operator).map_err(|why| match why {
+        rollout::NotUp::Down(why) => NotRunning::Down(why, None),
+        rollout::NotUp::Unread(why) => NotRunning::Unread(why),
+    });
+    let look = || stands(run).map_err(|why| NotRunning::Unread(why.to_string()));
     let first = match look() {
         Ok(Stands::Not { why, ended }) => {
             // Where the wait said the same and more, its words are kept.
             return Err(match rolled {
-                Err((more, _)) if more.contains(why.trim_end_matches('.')) => (more, ended),
-                _ => (why, ended),
+                Err(NotRunning::Down(more, _)) if more.contains(why.trim_end_matches('.')) => {
+                    NotRunning::Down(more, ended)
+                }
+                _ => NotRunning::Down(why, ended),
             });
         }
         Ok(first) => first,
         // The rollout's own refusal says more than a second one.
         Err(why) => return Err(rolled.err().unwrap_or(why)),
     };
-    rolled?;
+    // A pod that is ready may be the one before this apply: only the Deployment says.
+    if rolled.is_err() && !rollout::is_up(run, &operator) {
+        return rolled;
+    }
     std::thread::sleep(STEADY);
     match look()? {
         last if last == first => Ok(()),
-        Stands::Not { why, ended } => Err((why, ended)),
-        Stands::Ready(pod, _) => Err(("it stopped and was started again".to_owned(), Some(pod))),
+        Stands::Not { why, ended } => Err(NotRunning::Down(why, ended)),
+        Stands::Ready(pod, _) => Err(NotRunning::Down(
+            "it stopped and was started again".to_owned(),
+            Some(pod),
+        )),
     }
 }
 

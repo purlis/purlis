@@ -574,8 +574,12 @@ pub fn apply(
                 },
             )
             .map_err(|why| {
+                let (said, why) = match &why {
+                    rollout::NotUp::Down(why) => ("it isn't running", why),
+                    rollout::NotUp::Unread(why) => ("whether it runs couldn't be read", why),
+                };
                 Refused::Other(format!(
-                    "agent-sandbox was applied, and it isn't running: {}. Try again.",
+                    "agent-sandbox was applied, and {said}: {}. Try again.",
                     why.trim_end_matches('.')
                 ))
             })?;

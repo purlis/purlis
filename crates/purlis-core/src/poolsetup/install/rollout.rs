@@ -44,6 +44,15 @@ pub(super) fn refuses_its_pod(deployment: &Value) -> bool {
     condition(deployment, "ReplicaFailure", "True").is_some()
 }
 
+/// Why a wait ended without its Deployment up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NotUp {
+    /// It isn't running, and why.
+    Down(String),
+    /// Whether it runs couldn't be read to the end of the wait, and why: nothing is said of it.
+    Unread(String),
+}
+
 /// How a Deployment stands at one look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stands {
@@ -64,21 +73,24 @@ enum Stands {
 }
 
 /// **Waits until `of` runs as it was applied**, or says why it doesn't.
-pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
+pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), NotUp> {
     let began = Instant::now();
     // The container last seen between two tries: its next failure is a second one.
     let mut failed_once: Option<String> = None;
     let mut no_pod = false;
-    let mut unread = false;
     let mut last = None;
     loop {
+        // Why this look read nothing, where it did.
+        let unread: Option<String>;
         match stands(run, of) {
             Ok(Stands::Up) => return Ok(()),
-            Ok(Stands::Never(why)) => return Err(why),
+            Ok(Stands::Never(why)) => return Err(NotUp::Down(why)),
             // Said twice, since what an earlier try left may still stand at the first look.
-            Ok(Stands::NoPod(why)) if no_pod && !of.refused_before => return Err(why),
+            Ok(Stands::NoPod(why)) if no_pod && !of.refused_before => {
+                return Err(NotUp::Down(why));
+            }
             Ok(Stands::NoPod(why)) => {
-                (no_pod, unread) = (true, false);
+                (no_pod, unread) = (true, None);
                 last = Some(why);
             }
             Ok(Stands::NotDownloading {
@@ -89,20 +101,22 @@ pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
                 if between_tries {
                     failed_once = Some(container);
                 } else if failed_once.as_ref() == Some(&container) {
-                    return Err(why);
+                    return Err(NotUp::Down(why));
                 }
-                (no_pod, unread) = (false, false);
+                (no_pod, unread) = (false, None);
                 last = Some(why);
             }
             Ok(Stands::Coming(why)) => {
-                (no_pod, unread) = (false, false);
+                (no_pod, unread) = (false, None);
                 last = why;
             }
-            // One read that fails is no answer about the Deployment.
-            Err(why) if unread => return Err(why.to_string()),
-            Err(_) => unread = true,
+            // A read that fails is no answer about the Deployment.
+            Err(why) => unread = Some(why.to_string()),
         }
         if began.elapsed() >= UP_TO {
+            if let Some(why) = unread {
+                return Err(NotUp::Unread(why));
+            }
             let said = last.map_or_else(String::new, |why| format!(". The cluster says: {why}"));
             let later = if no_pod && of.refused_before {
                 ". It said so before this too. If you have mended it since, the cluster may take \
@@ -110,14 +124,19 @@ pub(super) fn until_up(run: &Run<'_>, of: &Awaited<'_>) -> Result<(), String> {
             } else {
                 ""
             };
-            return Err(format!(
+            return Err(NotUp::Down(format!(
                 "it wasn't up after {} minutes{}{later}",
                 UP_TO.as_secs() / 60,
                 said.trim_end_matches('.')
-            ));
+            )));
         }
         std::thread::sleep(EVERY);
     }
+}
+
+/// Whether `of` runs as it was applied, at one look.
+pub(super) fn is_up(run: &Run<'_>, of: &Awaited<'_>) -> bool {
+    matches!(stands(run, of), Ok(Stands::Up))
 }
 
 fn stands(run: &Run<'_>, of: &Awaited<'_>) -> Result<Stands, Refused> {

@@ -82,7 +82,11 @@ fn waited_after(
             step: "see it start",
             refused_before,
         },
-    );
+    )
+    .map_err(|why| match why {
+        NotUp::Down(why) => why,
+        NotUp::Unread(why) => format!("unread: {why}"),
+    });
     (answer, taken.get())
 }
 
@@ -212,12 +216,13 @@ fn a_pod_of_an_earlier_image_says_nothing_of_this_one() {
 }
 
 #[test]
-fn one_read_that_fails_is_tried_again_and_two_in_a_row_end_the_wait() {
-    let (answer, _) = waited(&[(None, none()), (Some(rolled(coming())), none())]);
-    assert_eq!(answer, Ok(()));
-    let (answer, looks) = waited(&[(None, none())]);
-    assert!(answer.unwrap_err().contains("no route to the cluster"));
-    assert_eq!(looks, 2);
+fn reads_that_fail_are_tried_again_to_the_end_of_the_wait_and_said_as_unread() {
+    let fails = || (None, none());
+    let (answer, looks) = waited(&[fails(), fails(), fails(), (Some(rolled(coming())), none())]);
+    assert_eq!((answer, looks), (Ok(()), 4));
+    let (answer, looks) = waited(&[(Some(coming()), none()), fails()]);
+    assert_eq!(answer.unwrap_err(), "unread: no route to the cluster");
+    assert!(looks > 3, "{looks}");
 }
 
 #[test]
