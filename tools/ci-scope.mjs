@@ -213,6 +213,7 @@ export const READ_BY_RUST = [
   "app/src/ui/select/select.css",
   "app/src/ui/separator/separator.css",
   "app/src/ui/status/status.css",
+  "app/src/ui/tab-bar/tab-bar.css",
   "app/src/ui/table/table.css",
   "app/src/ui/tabs/tabs.css",
   "app/src/ui/titlebar/titlebar.css",
@@ -225,14 +226,16 @@ export const READ_BY_RUST = [
 export const READ_BY_WEB = ["crates/purlis-core/src/theme/built-in/"];
 
 // What the iPhone app's page and bridge are built from, outside `ios/` (#9910): the window's
-// families, theme and stylesheet, which `ios/web` imports, and the one crate the bridge links. A
-// change to one runs `ios` as well as what its path runs. `app/.storybook/` and the built-in
+// families, theme and stylesheet, which `ios/web` imports, the one crate the bridge links, and
+// Usage data's, which it will and the job builds for an iPhone (#10806). A change to one runs `ios`
+// as well as what its path runs. `app/.storybook/` and the built-in
 // themes already run everything. A folder ends in `/`.
 export const READ_BY_IOS = [
   "app/src/styles.css",
   "app/src/theme/",
   "app/src/ui/",
   "crates/client-protocol/",
+  "crates/usage-data/",
 ];
 
 // Vitest's files (from `app/`) that read Rust: `copy.rust.test.ts` holds the window's copy written
@@ -254,6 +257,7 @@ export const RUST_READERS = [
   "src/artifactPage.test.ts",
   "src/askLabels.guard.test.ts",
   "src/copy.rust.test.ts",
+  "src/keptUpdates.rust.test.ts",
   "src/layoutProjects.test.ts",
   "src/phone/home.test.ts",
   "src/settings/linkedGroups.test.ts",
@@ -291,7 +295,7 @@ export const GATES = {
   "confinement":
     "^(crates/studio-probe/|\\.github/actions/studio-probe-names/|crates/purlis-core/src/(executor|extension)(\\.rs|/)|crates/purlis-core/src/sandbox/(seatbelt|confined|egress|reach|wrapper|hosts|localport|door|tunnel|sshproxy|floor_tests|codex|opencode|claude)(\\.rs|/)|crates/purlis-core/src/names\\.rs|crates/purlis-core/src/hookwire/serve(\\.rs|/)|crates/purlis-core/src/secrets/(brokered|keyhold)(\\.rs|/)|crates/purlis-cli/src/listen/|crates/purlis-core/tests/it/a_sandboxed_chat_listens_nowhere_under_seatbelt\\.rs|crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox\\.rs|Cargo\\.lock$|rust-toolchain\\.toml$)",
   "parity":
-    "^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-harness|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back)\\.rs$|crates/purlis-core/tests/support/(first_send|outage|real_infra|remote_docker|remote_rig)\\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\\.mjs|history-of-size\\.sh)$|Cargo\\.lock$|rust-toolchain\\.toml$|\\.github/workflows/ci\\.yml$)",
+    "^(crates/(host|session-protocol|linux-sandbox|browser-engine|fake-forge|fake-harness|fixture-forge|terminal|stand-in)/|crates/purlis-core/src/(sandbox|browser|hook|runner|eventlog|linkkey|host|dockerpool|dockercontext|driver|pools|poolsetup|sshroute|tlsroute|codelink|session)[^/]*(\\.rs$|/)|crates/purlis-core/src/(heldact/pushread|forge/(hostroute|proxy/listener|runobjects|runprotection))(\\.rs$|/)|crates/purlis-core/tests/it/a_remote_(docker|podman)_pool_(is_reached_(over_(ssh|tls)|through_a_docker_context)|doctor_names_each_fault)\\.rs$|crates/purlis-core/tests/it/an_ssh_runner_(takes_a_new_version_beside_the_old|host_outlives_the_sign_out_and_a_restart)\\.rs$|crates/purlis-core/tests/it/(a_live_remote_chat_survives_the_faults_that_define_trust|a_missing_real_infra_fixture_fails_in_ci|a_chat_moves_to_a_docker_pools_runner_and_back|a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|a_whole_first_send_reaches_a_(remote_)?docker_pools_runner|code_crosses_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite)(\\.rs$|/)|crates/purlis-core/tests/support/(first_send|native_forge|outage|real_infra|remote_docker|remote_rig)\\.rs$|crates/purlis-cli/src/(bridge|mcp|hooks|browsing|main)[^/]*(\\.rs$|/)|app/src-tauri/plugin/|app/src-tauri/src/(behaviour|host|session|hooks|killswitch|browser|chatbrowsers|routedsessions|runner|dockerpools|poolsetuptab|sandboxing|poolfollow)[^/]*(\\.rs$|/)|runner-image/|tests/(parity|remote-docker|remote-podman|ssh-runner|remote-faults)/|tools/(fixture-images\\.mjs|history-of-size\\.sh)$|Cargo\\.lock$|rust-toolchain\\.toml$|\\.github/workflows/ci\\.yml$)",
   // No step of its own greps this one: the job's steps are the scenario legs'. What the Skill
   // studio's outcome bars measure, and the suite and its stand-ins (#4343).
   "outcome-bars":
@@ -303,7 +307,7 @@ export const GATES = {
   // Code version its pool runner installs, and `fixture-images.mjs` with every fixture its manifest
   // builds (#8457). `ci-scope.test.mjs` finds each of these from the run itself.
   "pool-setup":
-    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|clusterpool|runners|pools|poolcode|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
+    "^(app/src/(poolsetup/|PoolSetup|AddDockerPool|pools\\.ts|settings/pools\\.tsx$)|app/src-tauri/src/(poolsetuptab|dockerpools|clusterpools|runnerlinks|routedsessions)[^/]*(\\.rs$|/)|crates/purlis-core/src/(poolsetup|dockerpool|driver|clusterpool|runners|pools|poolcode|sshroute|tlsroute)[^/]*(\\.rs$|/)|crates/cluster-doctor/|operator/(src/|deploy/|vendor/|Dockerfile$|build-here\\.sh$|Cargo\\.(toml|lock)$|e2e/kind-node\\.txt$)|runner-image/|app/src-tauri/plugin/|tests/(remote-docker|remote-podman|kind-cluster)/|tests/ssh-runner/(sshd\\.Dockerfile|systemd\\.Dockerfile|sshd-entrypoint\\.sh)$|tests/parity/fixture-images\\.json$|tests/fixtures/harness-versions/claude\\.txt$|tools/fixture-images\\.mjs$|app/e2e/(pool-runner\\.Dockerfile$|wdio\\.pool\\.conf|poolsetup\\.ts$|specs/[^/]*\\.pool\\.e2e\\.ts$)|\\.github/(workflows/ci\\.yml|actions/kind/))",
   "bench":
     "^(crates/session-protocol/|Cargo\\.toml$|Cargo\\.lock$|rust-toolchain\\.toml$|fixtures/corpora/|tools/bench\\.mjs$|tools/latency-gate\\.mjs$|\\.github/workflows/ci\\.yml$)",
 };
@@ -328,6 +332,11 @@ export const WHOLE_TREE_GUARDS = [
   { crate: "purlis-core", test: "only_attendance_compares_permission_mode_with_bypass" },
   // It reads `crates/` and `app/src-tauri/`, which run Rust, and `ios/`, which does not (#9910).
   { crate: "purlis-core", test: "seven_unsafe_blocks" },
+  // It reads `runner-image/Dockerfile` and the plugin, whose changes alone run no Rust (#10066).
+  {
+    crate: "purlis-core",
+    test: "the_runner_image_and_its_plugin_change_only_with_the_runner_contract",
+  },
 ];
 
 // The files at the root a change to which runs the docs alone: what an agent reads to steer

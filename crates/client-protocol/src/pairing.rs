@@ -9,6 +9,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64;
 use serde::{Deserialize, Serialize};
 
+use crate::Unlock;
+
 /// What the text of a QR code opens with. It is no link, so a phone's camera app hands it to no
 /// other app.
 pub const OPENS_WITH: &str = "PURLIS-PAIR-1:";
@@ -90,6 +92,32 @@ pub struct Introduction {
     pub name: String,
     /// The app's version.
     pub app: String,
+    /// What the signing key is (1.10). None from an app before approval keys, which a home that
+    /// knows the kinds refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<BringsKey>,
+    /// The phone this one was, where it pairs again (1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Replaces>,
+}
+
+/// **What a phone that pairs brings to approve with** (1.10, ADR 0136 as amended 2026-12-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BringsKey {
+    /// [`Introduction::signing_key`] is an approval key, which takes this unlock.
+    ApprovalKey { unlock: Unlock },
+    /// None: the phone is reading only. Its signing key and that key's signature are empty.
+    Nothing {},
+}
+
+/// **The device id a phone had before it pairs again**, signed by the device key it had then, so
+/// its new record takes the old one's place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Replaces {
+    pub device: String,
+    /// The old device key's signature over [`crate::signed::replaces_bytes`].
+    pub signature: String,
 }
 
 /// What the home answers a phone that pairs.
@@ -116,6 +144,12 @@ pub enum HomeSays {
 /// would not see in it taken out by `unhidden`, which the home's binary brings. A name with nothing
 /// left is *Phone*.
 pub fn name_kept(name: &str, unhidden: impl Fn(&str) -> String) -> String {
+    line_kept(name, unhidden).unwrap_or_else(|| "Phone".to_owned())
+}
+
+/// **`name` kept as [`name_kept`] keeps it, or none where nothing a reader would see is left**:
+/// for a name with nothing to stand in for it, as the computer's own (#10130).
+pub fn line_kept(name: &str, unhidden: impl Fn(&str) -> String) -> Option<String> {
     // A line break is a space here, so it is taken as one before what is hidden goes.
     let one_line: String = name
         .chars()
@@ -129,11 +163,7 @@ pub fn name_kept(name: &str, unhidden: impl Fn(&str) -> String) -> String {
         .take(MOST_NAME_CHARS)
         .collect();
     let shown = shown.trim_end();
-    if shown.is_empty() {
-        "Phone".to_owned()
-    } else {
-        shown.to_owned()
-    }
+    (!shown.is_empty()).then(|| shown.to_owned())
 }
 
 #[cfg(test)]
@@ -186,6 +216,13 @@ mod tests {
         assert_eq!(kept("Sam\u{202E}'s \niPhone"), "Sam's iPhone");
         assert_eq!(kept("\u{202E}\n "), "Phone");
         assert_eq!(kept(&"x".repeat(200)).chars().count(), MOST_NAME_CHARS);
+    }
+
+    #[test]
+    fn a_name_of_only_hidden_characters_is_kept_as_none_where_nothing_stands_in() {
+        let kept = |name: &str| line_kept(name, |line| line.replace('\u{202E}', ""));
+        assert_eq!(kept("\u{202E}\n "), None);
+        assert_eq!(kept("Studio\u{202E} Mac").as_deref(), Some("Studio Mac"));
     }
 
     #[test]

@@ -5,27 +5,29 @@
 //! GraphQL APIs (version `2022-11-28`) spell it. Each request is built once, as a
 //! [`Call`], and sent by whichever transport the backend was built over.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::backend::{
-    About, Asker, BranchRules, Caller, Capabilities, Capability, Fork, Issues, NewWorkItem, Owner,
-    PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier, Unavailable,
-    UnknownWhy, Visibility, WorkItems,
+    About, Asker, BaseRules, BranchRules, Caller, Capabilities, Capability, Fork, Issues,
+    NewWorkItem, Owner, PushProtection, Reach, Reason, RepoRecord, Repos, Requests, Support, Tier,
+    Unavailable, UnknownWhy, Visibility, WorkItems,
 };
 use super::checks::{self, Annotation, Checks, FailedCheck};
 use super::pr::{
     AutoMerge, Changes, GITHUB_AUTO_MERGE_NOT_ALLOWED, GITHUB_METHODS, GITHUB_NOTHING_TO_WAIT_FOR,
     Gate, Gated, HeadAt, Image, Landing, MergeAs, MergedAt, Opened, Pinned, Pr, Ready, Request,
-    Review, ReviewState, Reviewer, State, check_gate, commit_named, first,
+    Review, ReviewState, Reviewer, State, check_gate, commit_named, first, github_refused_saying,
     held_to_the_forges_clock, is_object_name, is_ours, none_will_run, not_queued_when,
     not_this_saves, pr_of, unknown_state,
 };
-use super::transport::{Call, Field, Method, NoAnswer};
+use super::transport::{Call, Field, Method, NoAnswer, Reply};
 use super::{
     ForgeError, Kind, LIST_TIMEOUT, Raised, STATUS_TIMEOUT, falsy, first_field, listed_branch,
     listed_description, listed_id, listed_str, listed_topics, mapped, parse, quote, word_of,
 };
 
+#[cfg(test)]
+mod auto_merge_tests;
 // `WorkItems::read` (FW-6a) calls the reads; the writes, and the board queries, have only their
 // tests until the seam takes them, so the compiler would call them dead.
 #[allow(dead_code)]
@@ -39,6 +41,8 @@ mod read;
 #[cfg(test)]
 mod read_tests;
 mod readiness;
+#[cfg(test)]
+mod status_tests;
 #[allow(dead_code)]
 pub(crate) mod work;
 
@@ -221,13 +225,7 @@ impl GitHub {
                 }
             };
             if !answer.ok() {
-                let blob = answer.both();
-                if org_probe
-                    && page == 1
-                    && (answer.status == Some(404)
-                        || blob.contains("HTTP 404")
-                        || blob.contains("\"status\":\"404\""))
-                {
+                if org_probe && page == 1 && no_such_org(&answer) {
                     return Err(Paged::NotAnOrg);
                 }
                 return Err(Paged::Failed(ForgeError::of(
@@ -638,6 +636,15 @@ const BRANCH_NOT_FOUND: &str = "Branch not found";
 /// classic protection, protected or not (Q252).
 const NOT_FOUND: &str = "Not Found";
 
+/// How GitHub's `403` messages begin that say a branch's classic protection is not for this
+/// sign-in to read (#10421): an App's or a fine-grained token's missing permission, an account's
+/// missing role, and a private repo whose plan has no branch protection, whoever asks.
+const PROTECTION_NOT_SHOWN: [&str; 3] = [
+    "Resource not accessible by ",
+    "Must have admin rights to ",
+    "Upgrade to GitHub ",
+];
+
 /// The rule types that only shape a write to a branch (#9296, #9851): what may be deleted or
 /// force-pushed, the history's shape, signatures, the patterns a commit, an email or a name
 /// must match, the limits on a pushed file's path, extension and size, and the automatic
@@ -665,27 +672,59 @@ const SHAPE_ONLY: [&str; 14] = [
 /// rule after it.
 const RULES_PER_PAGE: usize = 100;
 
+/// Whether GitHub answered that no organisation has the name asked: a `404` by its status
+/// ([`Reply::refused_in_words`], #10393), never one another failure quotes, nor `gh`'s bare
+/// `HTTP 404`, nor a body with no status said of it (#10421).
+fn no_such_org(answer: &Reply) -> bool {
+    answer.refused_in_words() == Some(404)
+}
+
+/// Whether GitHub would not show the sign-in a branch's classic protection: a `403` that says so
+/// in one of [`PROTECTION_NOT_SHOWN`]'s ways. GitHub says a spent rate limit, an organisation's
+/// single sign-on or restriction, and a blocked account with a `403` too; those, and any words
+/// purlis does not know, are a failed read (#10421).
+fn protection_not_shown(reply: &Reply) -> bool {
+    matches!(readiness::refusal(reply), readiness::Refusal::Plain)
+        && [body_message(reply).as_deref(), gh_message(reply, 403)]
+            .into_iter()
+            .flatten()
+            .any(|said| {
+                PROTECTION_NOT_SHOWN
+                    .iter()
+                    .any(|begins| said.starts_with(begins))
+            })
+}
+
+/// The `message` of the body GitHub refused with.
+fn body_message(reply: &Reply) -> Option<String> {
+    serde_json::from_str::<Value>(&reply.out)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned))
+}
+
+/// GitHub's message as `gh` says it of a refusal with `status`: `gh: <message> (HTTP <status>)`.
+fn gh_message(reply: &Reply, status: u16) -> Option<&str> {
+    reply
+        .err
+        .trim()
+        .strip_prefix("gh: ")
+        .and_then(|said| said.strip_suffix(&format!(" (HTTP {status})")))
+}
+
 /// Whether `reply` is GitHub's own `404 Branch not protected`: the one refusal of
 /// `branches/{b}/protection` that means no classic protection (Q252). A plain `404 Not Found`
 /// (a login without admin access, protected or not) and a 403 are not.
-fn branch_not_protected(reply: &super::transport::Reply) -> bool {
+fn branch_not_protected(reply: &Reply) -> bool {
     a_404_saying(reply, &[BRANCH_NOT_PROTECTED])
 }
 
 /// Whether GitHub answered `404` with one of `messages` as its own words: in the body's
 /// `message`, or as `gh` says it (`gh: <message> (HTTP 404)`). A `404` with any other words is
-/// not it (Q252).
-fn a_404_saying(reply: &super::transport::Reply, messages: &[&str]) -> bool {
-    let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
-    let message = serde_json::from_str::<Value>(&reply.out)
-        .ok()
-        .and_then(|body| body["message"].as_str().map(str::to_owned));
-    let said = reply
-        .err
-        .trim()
-        .strip_prefix("gh: ")
-        .and_then(|said| said.strip_suffix(" (HTTP 404)"));
-    a_404
+/// not it (Q252), nor is another failure that quotes them (#10393).
+fn a_404_saying(reply: &Reply, messages: &[&str]) -> bool {
+    let message = body_message(reply);
+    let said = gh_message(reply, 404);
+    reply.refused_in_words() == Some(404)
         && messages
             .iter()
             .any(|m| message.as_deref() == Some(*m) || said == Some(*m))
@@ -725,6 +764,24 @@ fn review_of(listed: &Value) -> Option<Review> {
         state,
         commit: commit.to_owned(),
     })
+}
+
+impl GitHub {
+    /// `branch` as GitHub shows it to any reader, its classic protection's required checks among
+    /// what it says; `None` where there is no such branch.
+    fn branch_shown(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<Option<Value>, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let (owner, name) = (quote(owner), quote(name));
+        let api = format!("repos/{owner}/{name}/branches/{}", quote(branch));
+        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        self.0
+            .found(caller, &api, &checks::reading_required(path, branch), gone)
+    }
 }
 
 impl Requests for GitHub {
@@ -885,11 +942,35 @@ impl Requests for GitHub {
             conflicts: record["state"] != "closed"
                 && (record["mergeable_state"] == "dirty"
                     || record["mergeable"] == Value::Bool(false)),
+            from: super::pr::HeadBranch::of(
+                repo["id"].as_u64(),
+                record["head"]["repo"]["id"].as_u64(),
+                record["head"]["ref"].as_str(),
+            ),
         })
     }
 
     fn lock_facts(&self, caller: &Caller, path: &str, publishing: &[String]) -> super::lock::Facts {
         lock::facts(&self.0, caller, path, publishing)
+    }
+
+    /// **Both facts of one read** (#10800): the lock reads every ruleset's detail and the classic
+    /// protection, which name the required checks too. What it could not read, or could not match
+    /// to the branch, is asked of GitHub as [`Requests::required_checks`] asks it, so a lock that
+    /// is unread (a sign-in without admin) leaves the required checks as well known as before.
+    fn base_rules(&self, caller: &Caller, path: &str, branch: &str) -> BaseRules {
+        let (lock, requiring) = lock::facts_and_requiring(&self.0, caller, path, branch);
+        let required = match (requiring.rules, requiring.classic) {
+            (Some(rules), Some(classic)) => {
+                let classic = classic.map(|protection| json!({ "protection": protection }));
+                Ok(checks::github_required(&rules, classic.as_ref()))
+            }
+            (Some(rules), None) => self
+                .branch_shown(caller, path, branch)
+                .map(|shown| checks::github_required(&rules, shown.as_ref())),
+            (None, _) => self.required_checks(caller, path, branch),
+        };
+        BaseRules { lock, required }
     }
 
     /// **Whether a merge into `branch` is gated** (Q248): by a rule GitHub's rulesets give the
@@ -949,10 +1030,11 @@ impl Requests for GitHub {
     ///
     /// Only GitHub's own `404 Branch not protected`, and `404 Branch not found` for a branch not
     /// made yet, are no classic protection. GitHub answers a sign-in without admin access a plain
-    /// `404 Not Found` or a `403` for it, protected or not; then the branch's own `protected`
-    /// (`branches/{branch}`, read access) answers instead; GitHub may set it for a ruleset of
-    /// any kind as well, so it may refuse more, never less. Any other answer is an error, so the
-    /// push is refused, and so is a page of rules that may have more behind it.
+    /// `404 Not Found` or a `403` that says so (`protection_not_shown`) for it, protected or
+    /// not; then the branch's own `protected` (`branches/{branch}`, read access) answers instead;
+    /// GitHub may set it for a ruleset of any kind as well, so it may refuse more, never less. Any
+    /// other answer, a rate limit's or a single sign-on's `403` included, is an error, so the push
+    /// is refused, and so is a page of rules that may have more behind it.
     ///
     /// What this cannot see: a classic protection pattern that would cover a branch not made yet
     /// (GitHub reads classic protection only by a branch that exists, and lists its patterns only
@@ -988,16 +1070,15 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        // GitHub answers a sign-in without admin access `404 Not Found` or `403`, protected or
-        // not: the branch's own `protected`, which read access gives, answers in its place.
+        // GitHub answers a sign-in without admin access `404 Not Found` or a `403` that says so,
+        // protected or not: the branch's own `protected`, which read access gives, answers in its
+        // place. A `403` of any other kind is a failed read ([`protection_not_shown`]).
         let not_admin = std::cell::Cell::new(false);
-        let missing = |reply: &super::transport::Reply| {
+        let missing = |reply: &Reply| {
             if a_404_saying(reply, &[BRANCH_NOT_PROTECTED, BRANCH_NOT_FOUND]) {
                 return true;
             }
-            let refused = reply.status == Some(403)
-                || reply.err.contains("(HTTP 403)")
-                || a_404_saying(reply, &[NOT_FOUND]);
+            let refused = protection_not_shown(reply) || a_404_saying(reply, &[NOT_FOUND]);
             not_admin.set(refused);
             refused
         };
@@ -1009,7 +1090,7 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}", quote(branch));
         let doing = format!("reading whether {branch} is protected in {path}");
-        let gone = |reply: &super::transport::Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
         let Some(record) = self.0.found(caller, &api, &doing, gone)? else {
             return Ok(BranchRules::Open);
         };
@@ -1282,10 +1363,12 @@ impl Requests for GitHub {
             LIST_TIMEOUT,
         );
         match self.0.said(caller, &call) {
-            Ok(Err(why)) if why.contains(GITHUB_AUTO_MERGE_NOT_ALLOWED) => Ok(not_allowed(why)),
+            Ok(Err(why)) if github_refused_saying(&why, &[GITHUB_AUTO_MERGE_NOT_ALLOWED]) => {
+                Ok(not_allowed(why))
+            }
             said => not_queued_when(
                 said,
-                &GITHUB_NOTHING_TO_WAIT_FOR,
+                |why| github_refused_saying(why, &GITHUB_NOTHING_TO_WAIT_FOR),
                 &format!("asking {path} to auto-merge #{number}"),
             ),
         }
@@ -1456,7 +1539,7 @@ impl Requests for GitHub {
                 message: None,
             };
             return Ok(match self.enqueue_at(caller, path, pr, head_sha, &how) {
-                Ok(()) => Ready::Queued(format!(
+                Ok(_) => Ready::Queued(format!(
                     "#{number} is in its base branch's merge queue, which merges it in its turn"
                 )),
                 // GitHub's words for a branch that takes only signed commits (#5630): named.
@@ -1560,9 +1643,10 @@ impl Requests for GitHub {
         fields.push(Field::text("sha", head_sha));
         let call = Call::write(Method::Put, api, fields);
         let doing = format!("merging pull request #{} of {path} ({method})", pr.number);
-        let answer = self.0.ask(caller, &call, &doing)?;
+        let answer = self.0.ask_write(caller, &call, &doing)?;
+        // A 200 that does not say merged leaves the merge unknown (#9949).
         if answer["merged"] != Value::Bool(true) {
-            return Err(ForgeError::new(format!(
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitHub did not confirm a merge ({})",
                 answer["message"].as_str().unwrap_or("no message")
             )));
@@ -1579,8 +1663,11 @@ impl Requests for GitHub {
         pr: &Pr,
         head_sha: &str,
         _how: &MergeAs,
-    ) -> Result<(), ForgeError> {
-        let found = self.queue_probe(caller, path, pr)?;
+    ) -> Result<super::pr::Enqueued, ForgeError> {
+        // A failed probe sent no write (#10062): never read as a request that may be queued.
+        let found = self
+            .queue_probe(caller, path, pr)
+            .map_err(ForgeError::before_any_write)?;
         let Some(id) = found["id"].as_str() else {
             return Err(ForgeError::new(format!(
                 "reading #{} of {path}: GitHub named no pull request id",
@@ -1591,7 +1678,7 @@ impl Requests for GitHub {
             "putting #{} of {path} in its merge queue at {head_sha}",
             pr.number
         );
-        let answer = self.0.ask(
+        let answer = self.0.ask_write(
             caller,
             &Call::mutation(
                 graphql::enqueue::QUERY,
@@ -1603,12 +1690,18 @@ impl Requests for GitHub {
         // `expectedHeadOid` is what pins the head: GitHub refuses the mutation at any other.
         // The entry's `headCommit` is no check of it, since an entry still waiting for its
         // checks names none (the schema lets it be null), so any entry GitHub answers is one.
-        if !answer["data"]["enqueuePullRequest"]["mergeQueueEntry"].is_object() {
-            return Err(ForgeError::new(format!(
+        let entry = &answer["data"]["enqueuePullRequest"]["mergeQueueEntry"];
+        if !entry.is_object() {
+            // Whether it was queued is not known (#9949): never read as a refusal.
+            return Err(ForgeError::unconfirmed(format!(
                 "{doing}: GitHub answered with no merge queue entry"
             )));
         }
-        Ok(())
+        Ok(super::pr::Enqueued {
+            position: entry["position"]
+                .as_u64()
+                .and_then(|at| u32::try_from(at).ok()),
+        })
     }
 
     /// The pull request's `merged`, `closed`, `headRefOid`, `baseRefName` and `mergeQueueEntry`,
@@ -1696,6 +1789,31 @@ impl Requests for GitHub {
         })
     }
 
+    fn required_checks(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<checks::Required, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let repo = format!("repos/{}/{}", quote(owner), quote(name));
+        let api = format!(
+            "{repo}/rules/branches/{}?per_page={RULES_PER_PAGE}",
+            quote(branch)
+        );
+        let doing = checks::reading_required(path, branch);
+        let unreadable = |why: &str| Ok(checks::Required::Unreadable(why.to_owned()));
+        let rules = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let Some(rules) = rules.as_array() else {
+            return unreadable("GitHub answered no list of rules");
+        };
+        if rules.len() >= RULES_PER_PAGE {
+            return unreadable("GitHub gave a full page of rules, and purlis reads only one");
+        }
+        let shown = self.branch_shown(caller, path, branch)?;
+        Ok(checks::github_required(rules, shown.as_ref()))
+    }
+
     fn annotations(
         &self,
         caller: &Caller,
@@ -1780,11 +1898,13 @@ impl Requests for GitHub {
                     .about(caller, &RepoRecord::addressed_by(path, Kind::GitHub))?
                     .visibility)
             })?;
-        let record = self.0.ask(caller, &call, &doing)?;
+        let record = self.0.ask_write(caller, &call, &doing)?;
         record["html_url"]
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| ForgeError::new(format!("{doing}: the answer named no html_url")))
+            .ok_or_else(|| {
+                ForgeError::unconfirmed(format!("{doing}: the answer named no html_url"))
+            })
     }
 }
 

@@ -332,9 +332,9 @@ async fn host_a_refuses_a_start_without_the_sandbox_from_any_client_but_its_wind
     assert!(runs.ran().is_empty());
 }
 
-/// **Only the window's start keeps the ids it names on host B** (#2446): host B keeps the ids
-/// its peer sends on, so a start from any other client of host A is sent on without them, and
-/// host B gives it ids of its own.
+/// **Only the window's start keeps the ids and the number it names on host B** (#2446, #10618):
+/// host B keeps those its peer sends on, so a start from any other client of host A is sent on
+/// without them, and host B gives it its own.
 #[tokio::test]
 async fn a_start_from_a_client_that_is_not_the_window_is_sent_on_without_its_ids() {
     let runs = StandIns::default();
@@ -351,6 +351,7 @@ async fn a_start_from_a_client_that_is_not_the_window_is_sent_on_without_its_ids
     let named = || StartProgram {
         program: Some("01J9CHAT000000000000000000".into()),
         run: Some("01J9RUN0000000000000000000".into()),
+        number: Some(7),
         ..StartProgram::of(PROJECT, ProgramKind::Shell)
     };
 
@@ -360,6 +361,10 @@ async fn a_start_from_a_client_that_is_not_the_window_is_sent_on_without_its_ids
     assert_ne!(theirs, "01J9CHAT000000000000000000");
     assert_eq!(the_windows, "01J9CHAT000000000000000000");
     assert_eq!(runs.ran().len(), 2);
+    let listed = window.list().await.unwrap();
+    let number_of = |chat: &str| listed.iter().find(|one| one.chat == chat)?.number;
+    assert_eq!(number_of(&theirs), Some(1), "host B's to deal");
+    assert_eq!(number_of(&the_windows), Some(7));
     // Each began a run host B wrote: the terminal's under a run host B minted.
     let written = log.0.lock().unwrap().clone();
     let run_of = |chat: &str| {
@@ -925,4 +930,24 @@ async fn a_code_transfer_logs_its_start_bytes_and_take() {
         !said.contains(projects.to_str().unwrap()),
         "no path in the log: {said}"
     );
+}
+
+#[tokio::test]
+async fn which_projects_a_host_is_the_home_of_is_relayed_to_no_other_host() {
+    let window = a_window(over_the_link).await;
+    let path = || "/a/project".to_owned();
+    for asked in [
+        session::Command::OpenAtHome {
+            path: path(),
+            approving: None,
+        },
+        session::Command::LeaveHome { path: path() },
+        session::Command::HomeProjects,
+    ] {
+        let refused = window.client.call(asked).await.unwrap_err();
+        let refusal = refused.refusal().expect("host A's refusal");
+        assert_eq!(refusal.code, session::NOT_ALLOWED);
+        // Host B refuses it too, in other words: this is host A's own.
+        assert!(refusal.why.contains("is relayed to no other"), "{refusal}");
+    }
 }

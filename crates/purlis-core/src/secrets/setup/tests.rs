@@ -1693,6 +1693,7 @@ fn a_project_a_window_had_open_is_asked_too() {
         store.windows.push(crate::machine::Window {
             planes: vec![other.path().to_path_buf()],
             active: 0,
+            rest: Default::default(),
         });
     })
     .unwrap();
@@ -2158,11 +2159,27 @@ fn a_process_below_a_sandboxed_chat_reads_as_sandboxed_whatever_its_environment_
     let set = Set::new("unused");
     a_chat_run(&set, 30, "claude", Some("main"), false);
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Yes
     );
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(70), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(70),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Yes,
         "below it by its parents alone, in a session of its own"
     );
@@ -2173,7 +2190,15 @@ fn a_process_below_a_chat_whose_record_says_it_ran_without_the_sandbox_reads_as_
     let set = Set::new("unused");
     a_chat_run(&set, 30, "claude", Some("main"), true);
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::No
     );
 }
@@ -2183,13 +2208,29 @@ fn a_process_in_a_plain_shell_tab_reads_as_unsandboxed() {
     let set = Set::new("unused");
     a_chat_run(&set, 30, "/bin/zsh", None, false);
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::No
     );
     // A harness started on no profile is a chat all the same.
     a_chat_run(&set, 30, "/usr/local/bin/claude", None, false);
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Yes
     );
 }
@@ -2203,7 +2244,7 @@ fn the_persons_own_terminal_reads_as_unsandboxed_with_a_sandboxed_chat_open() {
         _ => Some(1),
     };
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, terminal, |_| Ok(60), |_| None, None),
+        sandboxed_chat_around(&set.ctx, 70, terminal, |_| Ok(60), |_| None, |_| None, None),
         Sandboxed::No
     );
 }
@@ -2220,17 +2261,17 @@ fn the_app_and_what_it_runs_outside_any_chat_read_as_unsandboxed() {
         _ => Some(1),
     };
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 20, parents, |_| Ok(20), before, None),
+        sandboxed_chat_around(&set.ctx, 20, parents, |_| Ok(20), before, |_| None, None),
         Sandboxed::No,
         "the app itself"
     );
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 40, parents, |_| Ok(40), before, None),
+        sandboxed_chat_around(&set.ctx, 40, parents, |_| Ok(40), before, |_| None, None),
         Sandboxed::No,
         "a program the app started in no recorded chat"
     );
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 30, parents, |_| Ok(30), before, None),
+        sandboxed_chat_around(&set.ctx, 30, parents, |_| Ok(30), before, |_| None, None),
         Sandboxed::Yes,
         "the chat's own program"
     );
@@ -2242,12 +2283,258 @@ fn a_record_that_cannot_be_read_is_a_doubt_that_says_why() {
     let record = crate::reopen::path(set.tmp.path());
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(&record, "not json").unwrap();
-    let Sandboxed::Unsure(why) =
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None)
-    else {
+    let Sandboxed::Unsure(why) = sandboxed_chat_around(
+        &set.ctx,
+        70,
+        below_chat_30,
+        |_| Ok(30),
+        |_| None,
+        |_| None,
+        None,
+    ) else {
         panic!("an unreadable record is a doubt");
     };
     assert!(why.contains("record of its open chats"), "{why}");
+}
+
+/// The home's file of the project: one chat in `sandbox`, with what else its entry says.
+fn a_home_chat(set: &Set, sandbox: &str, rest: &str) {
+    let file = crate::homechats::path(set.tmp.path());
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let chat =
+        format!(r#"{{"id":"01K6W0RKER000000000000000A","number":7,"sandbox":"{sandbox}"{rest}}}"#);
+    std::fs::write(file, format!(r#"{{"v":1,"chats":[{chat}]}}"#)).unwrap();
+}
+
+/// Process `pid` of this boot, which started at `1000`, as the home's file spells it.
+fn at_1000(pid: u32) -> String {
+    let process = crate::homechats::Process {
+        pid,
+        started: Some("1000".into()),
+        boot: crate::process::this_boot(),
+    };
+    serde_json::to_string(&process).unwrap()
+}
+
+/// Where process 70 runs, by `parent` and in `session`, where every process started at `exact`.
+fn asked_with(
+    set: &Set,
+    parent: fn(u32) -> Option<u32>,
+    session: u32,
+    exact: fn(u32) -> Option<String>,
+) -> Sandboxed {
+    sandboxed_chat_around(&set.ctx, 70, parent, |_| Ok(session), |_| None, exact, None)
+}
+
+/// #10618: a chat the project's home started stands in the home's file alone.
+#[test]
+fn a_process_below_a_chat_the_home_started_reads_as_that_chat_ran() {
+    let its = format!(r#","began":true,"process":{}"#, at_1000(30));
+    let set = Set::new("unused");
+    let asked = |exact| asked_with(&set, below_chat_30, 30, exact);
+    for sandbox in ["on", "some_day"] {
+        a_home_chat(&set, sandbox, &its);
+        assert_eq!(asked(|_| Some("1000".into())), Sandboxed::Yes, "{sandbox}");
+    }
+    for sandbox in ["off", "none"] {
+        a_home_chat(&set, sandbox, &its);
+        assert_eq!(asked(|_| Some("1000".into())), Sandboxed::No, "{sandbox}");
+    }
+    a_home_chat(&set, "on", &its);
+    assert_eq!(
+        asked(|_| Some("2000".into())),
+        Sandboxed::No,
+        "another process has the number now"
+    );
+    assert_eq!(asked(|_| None), Sandboxed::Yes, "it cannot be told");
+}
+
+/// The clock says when a process started by when the machine did, and is set meanwhile.
+#[test]
+fn a_chat_the_home_started_is_the_same_process_whatever_the_clock_says() {
+    let set = Set::new("unused");
+    let its = format!(r#","began":true,"process":{}"#, at_1000(30));
+    a_home_chat(&set, "on", &its);
+    let a_day_ahead =
+        |_| Some(std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 60 * 60));
+    assert_eq!(
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            a_day_ahead,
+            |_| Some("1000".into()),
+            None
+        ),
+        Sandboxed::Yes
+    );
+}
+
+/// #10618: until the home has kept which process its chat is, whatever is below the home is in
+/// doubt, and so is what may be left of a chat. Nothing else is.
+#[test]
+fn a_process_below_a_home_whose_chat_has_no_process_yet_is_a_doubt() {
+    let set = Set::new("unused");
+    a_home_chat(&set, "on", &format!(r#","home":{}"#, at_1000(20)));
+    let exact = |_: u32| Some("1000".to_owned());
+    let unsure = |answer: Sandboxed| matches!(answer, Sandboxed::Unsure(_));
+    assert!(unsure(asked_with(&set, below_chat_30, 30, exact)));
+    assert_eq!(
+        sandboxed_chat_around(
+            &set.ctx,
+            20,
+            below_chat_30,
+            |_| Ok(20),
+            |_| None,
+            exact,
+            None
+        ),
+        Sandboxed::No,
+        "the home itself"
+    );
+    assert_eq!(
+        asked_with(&set, |_| Some(1), 70, exact),
+        Sandboxed::No,
+        "the person's own terminal"
+    );
+    let below_a_shell = |pid| Some(if pid == 70 { 60 } else { 1 });
+    assert_eq!(
+        asked_with(&set, below_a_shell, 60, exact),
+        Sandboxed::No,
+        "in a shell's session there"
+    );
+
+    // Its own parent has gone, and it stays in the session it was started in.
+    let left = |pid| match pid {
+        70 => Some(1),
+        30 => Some(20),
+        20 => Some(1),
+        _ => None,
+    };
+    assert!(unsure(asked_with(&set, left, 30, exact)), "a home's chat's");
+    assert!(
+        unsure(asked_with(&set, left, 31, exact)),
+        "one that is gone"
+    );
+}
+
+/// #10618: which program the chat is was never kept, and whoever started it cannot say now.
+#[test]
+fn a_chat_with_no_process_and_no_home_that_runs_is_a_doubt_everywhere() {
+    let set = Set::new("unused");
+    let exact = |_: u32| Some("1000".to_owned());
+    let another = |_: u32| Some("2000".to_owned());
+    let home = format!(r#","home":{}"#, at_1000(20));
+    let began = format!(r#","began":true{home}"#);
+    for (rest, exact) in [
+        ("", exact as fn(u32) -> Option<String>),
+        (r#","began":true"#, exact),
+        (&home, another),
+        (&began, another),
+        (&began, |_| None),
+    ] {
+        a_home_chat(&set, "on", rest);
+        for parent in [below_chat_30 as fn(u32) -> Option<u32>, in_a_terminal] {
+            let Sandboxed::Unsure(why) = asked_with(&set, parent, 70, exact) else {
+                panic!("{rest}: which program chat 7 is cannot be told");
+            };
+            assert!(why.contains("chat 7") && why.contains("Close"), "{why}");
+        }
+    }
+    // Below an app that started a chat of a window's: it may be this one.
+    a_home_chat(&set, "on", "");
+    a_chat_run(&set, 30, "claude", Some("main"), false);
+    let before = written(&set) - std::time::Duration::from_secs(60);
+    let below_the_app = |pid| Some(if pid == 1 || pid == 20 { 1 } else { 20 });
+    let asked = sandboxed_chat_around(
+        &set.ctx,
+        70,
+        below_the_app,
+        |_| Ok(70),
+        |_| Some(before),
+        exact,
+        None,
+    );
+    assert!(matches!(asked, Sandboxed::Unsure(_)), "{asked:?}");
+}
+
+/// Nothing of another boot runs.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_whose_home_ran_before_the_machine_started_again_is_no_doubt() {
+    let set = Set::new("unused");
+    let home = r#","home":{"pid":20,"started":"1000","boot":"another"}"#;
+    a_home_chat(&set, "on", home);
+    let exact = |_: u32| Some("1000".to_owned());
+    assert_eq!(asked_with(&set, in_a_terminal, 70, exact), Sandboxed::No);
+}
+
+/// What may not be read cannot be told, of this project or of another.
+#[cfg(unix)]
+#[test]
+fn another_projects_files_that_may_not_be_read_are_a_doubt() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let config = tempfile::tempdir().unwrap();
+    let home = config.path().to_string_lossy().into_owned();
+    let set = Set::with_env("unused", &[("PURLIS_CONFIG_HOME", &home)]);
+    let above = tempfile::tempdir().unwrap();
+    let other = above.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    a_project_with_a_chat(&other, 90);
+    crate::machine::update(config.path(), |store| store.remember(&other, 1)).unwrap();
+    let homes = crate::homechats::path(&other);
+    std::fs::create_dir_all(homes.parent().unwrap()).unwrap();
+    std::fs::write(&homes, r#"{"v":1,"chats":[]}"#).unwrap();
+    let asked = || asked_with(&set, in_a_terminal, 70, |_| None);
+    assert_eq!(asked(), Sandboxed::No, "the premise: each is read");
+
+    let to = |file: &std::path::Path, mode| {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let record = crate::reopen::path(&other);
+    for file in [homes.as_path(), record.as_path(), above.path()] {
+        let was = std::fs::metadata(file).unwrap().permissions().mode();
+        to(file, 0);
+        let answer = asked();
+        to(file, was);
+        assert!(matches!(answer, Sandboxed::Unsure(_)), "{}", file.display());
+    }
+
+    // Whatever that project's other record is.
+    std::fs::write(&record, "not a record").unwrap();
+    assert_eq!(asked(), Sandboxed::No);
+    let chat = format!(
+        r#"{{"id":"01K6W0RKER000000000000000A","number":7,"process":{}}}"#,
+        at_1000(30)
+    );
+    std::fs::write(&homes, format!(r#"{{"v":1,"chats":[{chat}]}}"#)).unwrap();
+    assert_eq!(
+        asked_with(&set, below_chat_30, 30, |_| None),
+        Sandboxed::Yes
+    );
+}
+
+#[test]
+fn a_homes_file_that_cannot_be_read_is_a_doubt_that_names_it() {
+    let set = Set::new("unused");
+    a_home_chat(&set, "on", "");
+    std::fs::write(crate::homechats::path(set.tmp.path()), "not json").unwrap();
+    let Sandboxed::Unsure(why) = sandboxed_chat_around(
+        &set.ctx,
+        70,
+        below_chat_30,
+        |_| Ok(30),
+        |_| None,
+        |_| None,
+        None,
+    ) else {
+        panic!("an unreadable file is a doubt");
+    };
+    assert!(
+        why.contains("home.json") && why.contains("delete it"),
+        "{why}"
+    );
 }
 
 #[test]
@@ -2255,7 +2542,7 @@ fn an_ancestry_that_cannot_be_read_is_a_doubt() {
     let set = Set::new("unused");
     a_chat_run(&set, 30, "claude", Some("main"), false);
     assert!(matches!(
-        sandboxed_chat_around(&set.ctx, 70, |_| None, |_| Ok(70), |_| None, None),
+        sandboxed_chat_around(&set.ctx, 70, |_| None, |_| Ok(70), |_| None, |_| None, None),
         Sandboxed::Unsure(_)
     ));
 }
@@ -2279,7 +2566,15 @@ fn a_process_below_a_chat_started_with_no_sandbox_and_no_opt_out_reads_as_unsand
     };
     crate::reopen::write(set.tmp.path(), &record).unwrap();
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::No
     );
     let read = crate::reopen::read_or_refusal(set.tmp.path()).unwrap();
@@ -2298,7 +2593,15 @@ fn two_records_of_one_process_read_as_sandboxed_if_either_does() {
     ] {
         std::fs::write(&record, format!(r#"{{"chats": {chats}}}"#)).unwrap();
         assert_eq!(
-            sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+            sandboxed_chat_around(
+                &set.ctx,
+                70,
+                below_chat_30,
+                |_| Ok(30),
+                |_| None,
+                |_| None,
+                None
+            ),
             Sandboxed::Yes,
             "{chats}"
         );
@@ -2320,7 +2623,15 @@ fn another_projects_record_or_a_machine_store_it_cannot_read_leaves_a_terminal_r
     crate::machine::update(config.path(), |store| store.remember(other.path(), 1)).unwrap();
     std::fs::write(crate::reopen::path(other.path()), "not a record").unwrap();
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, in_a_terminal, |_| Ok(70), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            in_a_terminal,
+            |_| Ok(70),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::No,
         "another project's record"
     );
@@ -2333,7 +2644,15 @@ fn another_projects_record_or_a_machine_store_it_cannot_read_leaves_a_terminal_r
     let store = crate::machine::dir(config.path());
     std::fs::write(store.join(crate::machine::FILE), "not a store").unwrap();
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, in_a_terminal, |_| Ok(70), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            in_a_terminal,
+            |_| Ok(70),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::No,
         "a machine store"
     );
@@ -2345,7 +2664,15 @@ fn this_projects_own_record_it_cannot_read_is_still_a_doubt_in_a_terminal() {
     a_chat_run(&set, 30, "claude", Some("main"), false);
     std::fs::write(crate::reopen::path(set.tmp.path()), "not a record").unwrap();
     assert!(matches!(
-        sandboxed_chat_around(&set.ctx, 70, in_a_terminal, |_| Ok(70), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            in_a_terminal,
+            |_| Ok(70),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Unsure(_)
     ));
 }
@@ -2378,7 +2705,15 @@ fn a_chat_a_readable_record_names_counts_whatever_another_project_or_store_says(
     .unwrap();
     std::fs::write(crate::reopen::path(garbled.path()), "not a record").unwrap();
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Yes,
         "a chat of another project, past one that cannot be read"
     );
@@ -2388,7 +2723,15 @@ fn a_chat_a_readable_record_names_counts_whatever_another_project_or_store_says(
     let store = crate::machine::dir(config.path());
     std::fs::write(store.join(crate::machine::FILE), "not a store").unwrap();
     assert_eq!(
-        sandboxed_chat_around(&set.ctx, 70, below_chat_30, |_| Ok(30), |_| None, None),
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            below_chat_30,
+            |_| Ok(30),
+            |_| None,
+            |_| None,
+            None
+        ),
         Sandboxed::Yes,
         "this project's record, past a store that cannot be read"
     );
@@ -2404,6 +2747,7 @@ fn an_ancestry_it_cannot_read_is_still_a_doubt_with_every_record_read() {
             70,
             |_| Some(1),
             |_| Err(std::io::Error::other("gone")),
+            |_| None,
             |_| None,
             None
         ),

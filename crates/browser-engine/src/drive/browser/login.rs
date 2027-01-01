@@ -211,11 +211,13 @@ pub(super) fn said_of(error: &CallError) -> String {
         // The engine's words are echoed only where they are known to name nothing: any other
         // could carry an address.
         CallError::Engine { code, message } => {
-            const KNOWN: [&str; 4] = [
+            const KNOWN: [&str; 6] = [
                 "Cannot find context with specified id",
                 "No frame for given id found",
                 "Session with given id not found",
                 "Target closed",
+                "Not attached to an active page",
+                "Inspected target navigated or closed",
             ];
             match KNOWN.iter().find(|known| message.trim() == **known) {
                 Some(known) => format!("CDP error {code}: {known}"),
@@ -923,10 +925,9 @@ impl Browser {
             let first_new = still.pages.len();
             for page in new {
                 let session = self.page_session(&page).map_err(|why| why.to_string())?;
-                let on = Some(session.as_str());
-                self.devtools()
-                    .call("Page.stopLoading", json!({}), on)
-                    .map_err(|why| self.would_not_hold_still(&page, "stopping its loads", &why))?;
+                if !self.loads_stopped(&page, &session)? {
+                    continue;
+                }
                 // A frame in a process of its own has loads of its own.
                 for own in self.frame_sessions_of(&page, &session) {
                     let _ = self
@@ -942,6 +943,42 @@ impl Browser {
             }
             self.confirm_held_still(still, first_new, &mut arming)?;
         }
+    }
+
+    /// Stops `page`'s loads, and says whether the page is still there to be held. The engine may
+    /// refuse the request for a moment (-32000), as it did of a page purlis had just sent blank
+    /// (#10088), so it is asked again, for [`Self::freeze_grace`] at most. A page that still
+    /// refuses then is closed where it holds nothing of anyone's, and a failure where it may.
+    fn loads_stopped(&self, page: &str, session: &str) -> Result<bool, String> {
+        let until = Instant::now() + self.freeze_grace();
+        loop {
+            let Err(why) = self
+                .devtools()
+                .call("Page.stopLoading", json!({}), Some(session))
+            else {
+                return Ok(true);
+            };
+            // A page that went meanwhile runs nothing.
+            if !self.targets().contains(page) {
+                return Ok(false);
+            }
+            let refused = matches!(why, CallError::Engine { code: -32000, .. });
+            if refused && Instant::now() < until {
+                self.pause(LOOK_AGAIN).map_err(|why| why.to_string())?;
+                continue;
+            }
+            if refused && self.nothing_to_keep(page) {
+                self.close_page(page)?;
+                return Ok(false);
+            }
+            return Err(self.would_not_hold_still(page, "stopping its loads", &why));
+        }
+    }
+
+    /// How long a login waits for a page to take a request or say it is frozen before a blank one
+    /// is closed instead ([`FREEZE_GRACE`]).
+    fn freeze_grace(&self) -> Duration {
+        (self.inner.limits.login_within / 3).min(FREEZE_GRACE)
     }
 
     /// The failure of a page that would not take a request to hold it still: what kind of page it
@@ -1264,7 +1301,7 @@ impl Browser {
     ) -> Result<(), String> {
         let started = Instant::now();
         let deadline = started + self.inner.limits.login_within;
-        let grace = (self.inner.limits.login_within / 3).min(FREEZE_GRACE);
+        let grace = self.freeze_grace();
         loop {
             let mut waiting = Vec::new();
             let mut nothing_to_keep = Vec::new();

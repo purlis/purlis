@@ -3,8 +3,10 @@
 
 //! **Each removal's trash place, on its folder's own disk** (A3a, #8146, design §3.5). A trash
 //! entry is `<trash>/<mark>/<piece>`, the mark folder holding the renamed folder and nothing
-//! else. [`move_in`] tries the places in order, and which one is used is decided by the rename's
-//! own error, never by comparing devices, which a bind mount or a Btrfs subvolume would fool:
+//! else; a clearing's mark folder holds its build outputs instead, each `<n>-<name>`
+//! ([`output_in`], #8206). [`move_in`] tries the places in order, and which one is used is
+//! decided by the rename's own error, never by comparing devices, which a bind mount or a Btrfs
+//! subvolume would fool:
 //!
 //! 1. `<state>/trash/`, the app state's ([`PlaceRoot::State`]);
 //! 2. on `EXDEV`, `<project>/<state folder>/trash/`, the project's ([`PlaceRoot::Project`]);
@@ -202,19 +204,7 @@ pub fn move_in(
         (PlaceRoot::State, places.state),
         (PlaceRoot::Project, places.project_state),
     ] {
-        let trash = trash_folder(root, places, place)?;
-        let entry = match trash.open_dir(&mark, true) {
-            // A full disk spends this volume's reserve, and the mark folder is made once more
-            // (design §3.4, *A full disk*).
-            Err(why) if why.kind() == io::ErrorKind::StorageFull && spend_reserve(place) => {
-                trash.open_dir(&mark, true)
-            }
-            made => made,
-        }
-        .map_err(|why| Refused::Trash {
-            path: trash.path().join(&mark).display().to_string(),
-            why,
-        })?;
+        let (trash, entry) = mark_folder(root, places, place, &mark)?;
         // The mark folder holds the renamed folder and nothing else.
         match entry.is_empty() {
             Ok(true) => {}
@@ -268,6 +258,93 @@ pub fn move_in(
         }
     }
     Ok(Landed::OtherDisk)
+}
+
+/// The trash folder of the place `root`, checked ([`trash_folder`]), and mark `mark`'s folder in
+/// it, made where it is not there. A full disk spends this volume's reserve, and the mark folder
+/// is made once more (design §3.4, *A full disk*).
+fn mark_folder(
+    root: PlaceRoot,
+    places: &Places<'_>,
+    place: &Path,
+    mark: &str,
+) -> Result<(PrivateDirectory, PrivateDirectory), Refused> {
+    let trash = trash_folder(root, places, place)?;
+    let entry = match trash.open_dir(mark, true) {
+        Err(why) if why.kind() == io::ErrorKind::StorageFull && spend_reserve(place) => {
+            trash.open_dir(mark, true)
+        }
+        made => made,
+    }
+    .map_err(|why| Refused::Trash {
+        path: trash.path().join(mark).display().to_string(),
+        why,
+    })?;
+    Ok((trash, entry))
+}
+
+/// **Where a build output went** ([`output_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputLanded {
+    /// In a trash place's `trash/<mark>/`.
+    Trash,
+    /// Both places answered `EXDEV`: it is on another disk, and is where it was.
+    OtherDisk,
+}
+
+/// **Moves the build output `name`, in the folder `from` holds, into `trash/<mark>/` as `to`**
+/// (D4.1, R-240): the places tried in [`move_in`]'s order, by one `renameat` between held
+/// descriptors, each trash folder checked as a move's is. What it moved must be the folder
+/// `(dev, ino)` names, or it goes back. The mark's folder holds the clearing's other entries too,
+/// and one left empty by a rename that failed goes.
+pub(crate) fn output_in(
+    places: &Places<'_>,
+    mark: ulid::Ulid,
+    from: &HeldDirectory,
+    name: &str,
+    to: &str,
+    (dev, ino): (u64, u64),
+    rename: &dyn Rename,
+) -> Result<OutputLanded, Refused> {
+    let mark = mark.to_string();
+    let output = from.path().join(name);
+    for (root, place) in [
+        (PlaceRoot::State, places.state),
+        (PlaceRoot::Project, places.project_state),
+    ] {
+        let (trash, entry) = mark_folder(root, places, place, &mark)?;
+        match rename.rename(from, name, &entry, to) {
+            Ok(()) => {
+                let Err(why) = the_same(&entry, to, (dev, ino)) else {
+                    return Ok(OutputLanded::Trash);
+                };
+                let why = match entry.rename_back(to, from, name) {
+                    Ok(()) => why,
+                    Err(also) => format!(
+                        "{why}; it could not be put back, and is at {} ({also})",
+                        entry.path().join(to).display()
+                    ),
+                };
+                let _ = trash.remove_dir(&mark);
+                return Err(Refused::Swapped {
+                    path: output.display().to_string(),
+                    why,
+                });
+            }
+            // `rmdir` takes only an empty folder: one holding another entry stays.
+            Err(why) if is_another_disk(&why) => {
+                let _ = trash.remove_dir(&mark);
+            }
+            Err(why) => {
+                let _ = trash.remove_dir(&mark);
+                return Err(Refused::Move {
+                    path: output.display().to_string(),
+                    why,
+                });
+            }
+        }
+    }
+    Ok(OutputLanded::OtherDisk)
 }
 
 /// **Puts the folder `folder` of workspace `ws` back from its trash entry `place`** (step 11,
@@ -725,9 +802,10 @@ pub fn left(
                         continue;
                     }
                 }
+                // Ended, and its entry the child's to delete: a removal's, or a clearing's.
                 let removed = lines
                     .iter()
-                    .any(|line| line.step.kind() == StepKind::Removed);
+                    .any(|line| matches!(line.step.kind(), StepKind::Removed | StepKind::Cleared));
                 if removed
                     && last != Some(StepKind::Deleted)
                     && super::child::refuses(data, id).is_none()

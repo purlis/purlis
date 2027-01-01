@@ -273,6 +273,37 @@ fn a_reopen_record_older_than_chat_numbers_leaves_every_session_file_alone() {
     assert!(sessions.join("1.workspace").exists());
 }
 
+/// #10618: a chat the project's home started may run on for longer than what it left is kept, and
+/// the reopen record names none of them.
+#[test]
+fn what_a_chat_of_the_projects_home_was_handed_is_kept_however_old_it_is() {
+    for (home, kept) in [
+        (
+            r#"{"v":1,"chats":[{"id":"01K6W0RKER000000000000000A","number":3}]}"#,
+            [true, false],
+        ),
+        ("not json", [true, true]),
+    ] {
+        let (_d, root) = plane();
+        let named = crate::secrets::handedto::dir(&root);
+        let sessions = root.join(".charter/sessions");
+        for number in [3, 4] {
+            aged(&named.join(format!("{number}.names")), OLD);
+            aged(&sessions.join(format!("{number}.workspace")), OLD);
+        }
+        let file = crate::homechats::path(&root);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, home).unwrap();
+
+        on_open(&root, SystemTime::now());
+
+        let names = [3, 4].map(|number| named.join(format!("{number}.names")).exists());
+        assert_eq!(names, kept, "{home}");
+        let markers = [3, 4].map(|number| sessions.join(format!("{number}.workspace")).exists());
+        assert_eq!(markers, kept, "{home}");
+    }
+}
+
 /// A reopen record holding `text`, and one month-old file of chat 3 in each session store.
 fn a_record_saying(root: &Path, text: &str) {
     let record = crate::reopen::path(root);
@@ -722,6 +753,7 @@ fn a_record_that_still_owes_its_report_is_kept_thirty_days_from_when_it_became_o
                 outcome: crate::dispatchrecord::Outcome::Done,
                 text: "Done.".to_owned(),
                 changed: crate::dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },

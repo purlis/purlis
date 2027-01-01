@@ -6,8 +6,11 @@
  * ordered, what was answered here lately, and the bytes a reply is typed as. No commands and no
  * markup, so each rule is tested on its own; `Inbox.tsx` draws them.
  */
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import type { Shown } from "./bindings";
+
+/** How long an update is kept: a day (I-6), as the core keeps it. */
+export const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
 
 /** The asks of one chat, as the Inbox draws them under its chain. */
 export type ChatGroup = {
@@ -234,7 +237,30 @@ export function useAnsweredWhenGone(
   plane: string,
   asks: readonly Shown[] | undefined,
 ): (ask: Shown, answer: string) => void {
+  const { touched, touch } = useTouched();
+  useNotedWhenGone(plane, asks, touched);
+  return touch;
+}
+
+/** The answers pressed whose asks have not gone yet, by the ask's key. */
+export type Touched = RefObject<Map<string, { ask: Shown; answer: string }>>;
+
+/** The two halves of {@link useAnsweredWhenGone}, for a view whose asks are read below it
+ *  (#11108): what was pressed is held here, and noted where the asks are read. */
+export function useTouched(): { touched: Touched; touch: (ask: Shown, answer: string) => void } {
   const touched = useRef(new Map<string, { ask: Shown; answer: string }>());
+  const touch = useCallback((ask: Shown, answer: string) => {
+    touched.current.set(askKey(ask), { ask, answer });
+  }, []);
+  return { touched, touch };
+}
+
+/** Notes each answer of `touched` whose ask `asks` no longer lists, once each. */
+export function useNotedWhenGone(
+  plane: string,
+  asks: readonly Shown[] | undefined,
+  touched: Touched,
+): void {
   useEffect(() => {
     const listed = new Set((asks ?? []).map(askKey));
     for (const [key, { ask, answer }] of touched.current) {
@@ -249,9 +275,6 @@ export function useAnsweredWhenGone(
       });
     }
   });
-  return useCallback((ask: Shown, answer: string) => {
-    touched.current.set(askKey(ask), { ask, answer });
-  }, []);
 }
 
 /** Forgets every project's order and answers: for a test, which starts with none. */

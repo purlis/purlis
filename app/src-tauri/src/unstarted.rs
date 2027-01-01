@@ -108,6 +108,7 @@ pub(crate) fn recorded_as(
             workspace: works_in(held, task.asker),
             by_person: task.by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: task.persona.clone(),
         // The chat it would have been: a number and no id for one no chat ever was, so the
@@ -122,6 +123,7 @@ pub(crate) fn recorded_as(
             harness: None,
             profile: task.profile.clone(),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(task.name.clone()),
         place: dispatchrecord::Place {
@@ -132,6 +134,7 @@ pub(crate) fn recorded_as(
                 .map(|folder| crate::dispatches::folder(root, folder)),
             // Named only where it is still there: one taken back whole is nothing to find.
             worktree: task.worktree.clone(),
+            rest: Default::default(),
         },
         brief: task.brief.clone(),
         report_owed: mode == dispatchrecord::Mode::Task,
@@ -446,21 +449,13 @@ pub(crate) fn listed_for(
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
+            waiting: None,
             finished: false,
             // A launch could not start it again: no program of it runs, and this app cannot
             // reach it until the person starts it (#3900).
             liveness: Some(purlis_core::dispatchliveness::Liveness::orphaned()),
         })
-        .collect()
-}
-
-/// The tasks of chat `asker` a launch could not start again, by number and name (#3900): what
-/// its turn's roster marks as orphaned by the restart.
-pub(crate) fn orphans_of(held: &Held, asker: u32) -> Vec<(u32, String)> {
-    waiting(held)
-        .into_iter()
-        .filter(|task| task.asker == asker)
-        .map(|task| (task.number, task.name))
         .collect()
 }
 
@@ -474,6 +469,41 @@ pub(crate) fn standing(held: &Held, asker: u32, of: u32) -> Option<(String, Stri
         .map(|task| (task.name, didnotstart::waiting_on_the_person(&task.why)))
 }
 
+/// Whether chat `id`, which a launch could not start, is a task that waits on its request.
+fn waits_on_its_request(held: &Held, id: &str) -> bool {
+    held.chats().waiting_to_start().into_iter().any(|one| {
+        one.chat.identity.id.as_deref() == Some(id)
+            && one
+                .chat
+                .from
+                .is_some_and(|from| from.report.request().is_some())
+    })
+}
+
+/// [`end`], of a task that waited on its request: it had reported, so it did not fail to start, it
+/// is closed (#10653). It is no row of [`waiting`], which lists tasks that owe their report
+/// (#11059). Put back where its dispatch's running record does not end. **Where it has none there is
+/// nothing to end** (#11132): it is let go, as a Forget of it lets it go
+/// ([`crate::restored::forgetting`]).
+fn end_waiting(held: &Held, id: &str) -> Result<(), String> {
+    let taken = held
+        .chats()
+        .take_waiting(id)
+        .ok_or_else(|| "That task is no longer waiting to start.".to_owned())?;
+    if !crate::waitback::let_go_unopened(held, &taken.chat)
+        && crate::waitback::has_a_running_record(held, &taken.chat)
+    {
+        held.chats().keep_waiting(taken);
+        return Err(
+            "That task was not ended: its dispatch's record could not be ended.".to_owned(),
+        );
+    }
+    crate::chatpush::lost_as_let_go(held, &taken.chat);
+    held.rows_changed();
+    crate::restored::let_go(held, &taken.chat);
+    Ok(())
+}
+
 /// **End task** (#1497, D-1497-14): the person ends the task `id`, which a launch could not
 /// start again. Its dispatch record ends failed with why and keeps its conversation, so
 /// Reopen on its row carries it on; it leaves the reopen record; and the chat that asked is
@@ -484,6 +514,9 @@ pub(crate) fn standing(held: &Held, asker: u32, of: u32) -> Option<(String, Stri
 /// ended. **And nothing is lost where the record does not end**: the chat is put back among
 /// the ones waiting to start, and the person is told why here.
 pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
+    if waits_on_its_request(held, id) {
+        return end_waiting(held, id);
+    }
     let task = waiting(held)
         .into_iter()
         .find(|task| task.id == id)
@@ -574,6 +607,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         task.name,
         task.why
     );
+    // Its push asks, set aside while it waited to start, go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, chat);
     held.rows_changed();
     told(
         held,
@@ -586,6 +621,7 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         },
         &task.why,
     );
+    crate::restored::let_go(held, chat);
     // The chat that asked is flagged for nothing (#1491): the person pressed End task
     // themselves, and has just seen its row.
     Ok(())

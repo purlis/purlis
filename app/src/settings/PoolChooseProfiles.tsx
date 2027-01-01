@@ -115,7 +115,7 @@ export function ChooseProfiles({ pool, plane }: { pool: string; plane: string | 
     );
   }
   if (read && asked !== undefined && asked !== "asking" && !("kept" in asked)) {
-    // The pool's lines say why, with Ask again.
+    // The pool's lines say why, with Check sign-ins again.
     return <PoolProfiles pool={pool} plane={plane} />;
   }
   if (rows === undefined || ticked === undefined) {
@@ -198,14 +198,15 @@ export function ChooseProfiles({ pool, plane }: { pool: string; plane: string | 
       <div className="pool-sign-in-foot">
         <Button
           variant="primary"
-          isDisabled={n === 0 || at.at === "recording"}
+          pending={at.at === "recording"}
+          isDisabled={n === 0}
           onPress={() => void signIn()}
         >
           {`Sign in ${profiles(n)}`}
         </Button>
         <Button
           variant="ghost"
-          isDisabled={at.at === "recording"}
+          unavailable={at.at === "recording"}
           onPress={() => setAt({ at: "lines" })}
         >
           Not now

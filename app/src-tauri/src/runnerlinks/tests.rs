@@ -384,6 +384,65 @@ fn a_start_is_refused_unless_its_runner_is_kept_and_not_draining() {
     assert!(!drains(config.path(), "builds/builds-11111111"));
 }
 
+/// **A native SSH host's own runner takes chats, and an older version of it none** (#10269): it is
+/// in none of Docker's rows, so before this every start on one was refused as a draining runner's.
+#[test]
+fn a_start_on_a_native_host_goes_to_its_own_version_and_never_to_an_older_one() {
+    use purlis_core::runners::{HostKept, HostPool, lock, sshhost};
+    use purlis_core::sshroute::{HostKey, Route};
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let one = |device: &str| Pinned {
+        device: device.into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let pool = HostPool::new(
+        "box",
+        Route::parse("ssh://ada@build-box").unwrap(),
+        HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let old = HostKept {
+        name: "box".into(),
+        version: "1.2.3".into(),
+        binary: "/home/ada/.config/purlis/server/1.2.3/purlis".into(),
+        pinned: one("01JB0RUNNER0000000000000000"),
+        paired: 1_800_000_000,
+        landlock: None,
+    };
+    let ours = one("01JA0DESKT0P00000000000000");
+    sshhost::keep_host_locked(config, &pool, &old, &ours, &lock(config)).unwrap();
+    let named = |kept: &HostKept| format!("box/{}", kept.runner_name());
+    assert!(!drains(config, &named(&old)));
+    // What the pool's one runner was called before: a link of that name is to the older one.
+    assert!(!drains(config, "box/box"));
+
+    let new = HostKept {
+        version: "1.2.4".into(),
+        binary: "/home/ada/.config/purlis/server/1.2.4/purlis".into(),
+        ..old.clone()
+    };
+    sshhost::move_host_locked(config, &old, &new, &lock(config)).unwrap();
+    assert!(drains(config, &named(&old)));
+    assert!(drains(config, "box/box"));
+    assert!(!drains(config, &named(&new)));
+
+    // Settings › Pools says the older one runs still, until it is let go of (#10451).
+    let older = || crate::nativehosts::rows(config).unwrap().remove(0).older;
+    let runs_still = crate::dockerpools::NativeOlder {
+        version: "1.2.3".into(),
+        chats: None,
+    };
+    assert_eq!(older(), Some(vec![runs_still]));
+    sshhost::forget_drained_host(config, &old).unwrap();
+    assert_eq!(older(), None);
+}
+
 /// **A project reaches a pool's runner through the window, for real** (#2046): the window's
 /// chats of a workspace set to the pool are routed to a link the desktop's host relays to the
 /// pool's runner through `docker exec`; the runner holds the project where it keeps it, and the
@@ -987,6 +1046,7 @@ fn a_runner_running(program: &str, args: &[&str], check: Duration, answer: Durat
         pool: "docker".to_owned(),
         answer,
         limits: purlis_core::poollimits::Chosen::default(),
+        wakes: false,
     }
 }
 
@@ -1167,7 +1227,7 @@ fn a_link_that_fails_after_a_slow_check_says_why_and_where_to_look_not_that_it_w
         said.contains("did not finish the link's handshake within"),
         "{said}"
     );
-    assert!(said.contains("Pool setup"), "{said}");
+    assert!(said.contains("Settings › Pools"), "{said}");
 }
 
 #[test]
@@ -1281,4 +1341,41 @@ async fn a_machine_with_sshd_up_and_dockerd_late_is_linked_again_without_a_click
         .expect("a second try was made on its own");
     assert!(matches!(second, Some(Linked::Down(_))), "cat is no host");
     assert!(checks.load(Ordering::SeqCst) >= 2);
+}
+
+/// **A runner an update kept, of another purlis that keeps this build's runner contract, is no
+/// runner of another version** (#10066): its sign-in and sign-out are driven, and no link warns
+/// of it. One whose image says another contract, or none, or whose version could not be read,
+/// still stands apart, as before.
+#[test]
+fn a_runner_that_keeps_the_runner_contract_stands_with_this_desktop() {
+    let ours = "0.4.2-dev.17";
+    let keeps = || Some(purlis_core::runnerimage::contract());
+    assert_eq!(
+        how_it_stands("builds-1", Ok("0.4.2-dev.16".to_owned()), keeps, ours),
+        None
+    );
+    assert_eq!(
+        how_it_stands("builds-1", Ok(ours.to_owned()), || None, ours),
+        None
+    );
+    for said in [None, Some("session-1.link-1.runner-0".to_owned())] {
+        assert_eq!(
+            how_it_stands(
+                "builds-1",
+                Ok("0.4.2-dev.16".to_owned()),
+                || said.clone(),
+                ours
+            ),
+            Some(
+                "runner builds-1 runs purlis 0.4.2-dev.16, and this desktop runs 0.4.2-dev.17"
+                    .to_owned()
+            ),
+            "{said:?}"
+        );
+    }
+    assert!(
+        how_it_stands("builds-1", Err("no answer".to_owned()), keeps, ours)
+            .is_some_and(|why| why.contains("could not be read")),
+    );
 }

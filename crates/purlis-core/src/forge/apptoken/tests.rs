@@ -1403,3 +1403,44 @@ fn a_422_about_permissions_says_none_was_widened_and_another_422_does_not() {
         "Validation Failed: repository not accessible (HTTP 422)"
     )));
 }
+
+/// **The App is "not installed" only by GitHub's own 404, and the permissions are refused only by
+/// its own 422** (#10393): the status the refusal ends with, never one a 502's message quotes,
+/// nor `gh`'s bare line.
+#[test]
+fn only_a_line_final_status_is_github_s_own_refusal_of_the_app() {
+    use crate::forge::transport::Reply;
+    let cli = |err: &str| Reply::of(1, String::new(), err.to_owned());
+    let native = |status, err: &str| Reply {
+        status: Some(status),
+        ..cli(err)
+    };
+    assert!(super::not_found(&cli("gh: Not Found (HTTP 404)\n")));
+    assert!(super::not_found(&native(404, "Not Found (HTTP 404)")));
+    assert!(super::permission_refusal(&cli(
+        "gh: The permissions requested are not granted (HTTP 422)\n"
+    )));
+    let mut wrong = Vec::new();
+    for reply in [
+        cli("gh: upstream said Not Found (HTTP 404) (HTTP 502)\n"),
+        cli("gh: Not Found (HTTP 404)\ngh: HTTP 502\n"),
+        cli("gh: HTTP 404\n"),
+        native(502, "upstream said Not Found (HTTP 404) (HTTP 502)"),
+    ] {
+        if super::not_found(&reply) {
+            wrong.push(reply);
+        }
+    }
+    for reply in [
+        cli("gh: upstream said permission refused (HTTP 422) (HTTP 502)\n"),
+        native(
+            502,
+            "upstream said permission refused (HTTP 422) (HTTP 502)",
+        ),
+    ] {
+        if super::permission_refusal(&reply) {
+            wrong.push(reply);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

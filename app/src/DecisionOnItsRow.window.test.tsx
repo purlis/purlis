@@ -461,11 +461,28 @@ const FACTS: MergeShown = {
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
+  app_unchecked: false,
+  waiting: [],
+  failed: [],
+  unknown: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
   lock_changed: false,
+  lock_late: false,
   unaccepted: false,
+  key_only: false,
+  reason: null,
+  owner: null,
+  pushes_unread: null,
+  vouch: null,
   look: "not-viewed",
   approved_by: null,
   since_viewed: null,
@@ -491,6 +508,7 @@ const MERGE: Shown = {
     number: 12,
     head: "0123456789abcdef0123456789abcdef01234567",
     facts: FACTS,
+    queues: false,
     performing: null,
   },
   risk: {
@@ -604,6 +622,7 @@ describe("a held merge in Asks (R-115)", () => {
       number: 12,
       head: MOVED_HEAD,
       facts: FACTS,
+      queues: false,
       performing: null,
     },
     risk: {
@@ -670,6 +689,7 @@ describe("a held merge in Asks (R-115)", () => {
       number: 12,
       head: "0123456789abcdef0123456789abcdef01234567",
       facts: { ...FACTS, ...facts },
+      queues: false,
       performing: null,
     },
   });
@@ -684,7 +704,7 @@ describe("a held merge in Asks (R-115)", () => {
     );
     await confirming(view);
 
-    await moves([showing({ ruleset: "protects", read_at: REREAD_AT + 60 })]);
+    await moves([showing({ ruleset: "protects", question: 2, read_at: REREAD_AT + 60 })]);
 
     await waitFor(() =>
       expect(
@@ -694,6 +714,28 @@ describe("a held merge in Asks (R-115)", () => {
     expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
     expect(rowOf(view, "steward 3")).not.toHaveTextContent("The repo's lock does not cover main");
     expect(asked("merge_held_request")).toEqual([]);
+  });
+
+  it("takes an open confirmation back while its press is not offered, the question the same (#10785)", async () => {
+    // A required check runs again, or which are required can't be read: the core still asks the
+    // same question, and offers no Merge. What confirms it must go with it, and come back with it.
+    const { view, asked, moves } = await opened([MERGE]);
+    await confirming(view);
+    const group = () =>
+      screen.queryByRole("group", { name: "Merge request 12 of o/r at 0123456 into main?" });
+    const unread = showing({ required_unread: true, read_at: REREAD_AT });
+
+    await moves([{ ...unread, options: unread.options.filter((one) => !one.allows) }]);
+
+    await waitFor(() => expect(group()).toBeNull());
+    expect(rowOf(view, "steward 3")).toHaveTextContent(
+      "purlis cannot read which checks its base requires, and asks the forge again by itself.",
+    );
+    expect(asked("merge_held_request")).toEqual([]);
+
+    await moves([showing({ read_at: REREAD_AT + 60 })]);
+
+    await waitFor(() => expect(group()).not.toBeNull());
   });
 
   it("re-reads the request before it asks once more, and shows the checks as of that read", async () => {
@@ -824,6 +866,7 @@ describe("a held merge in Asks (R-115)", () => {
         number: 12,
         head: "0123456789abcdef0123456789abcdef01234567",
         facts: { ...FACTS, ruleset: "unknown", ruleset_why },
+        queues: false,
         performing: null,
       },
     });
@@ -835,6 +878,51 @@ describe("a held merge in Asks (R-115)", () => {
     const { view: plain } = await opened([unknown(null)]);
     expect(rowOf(plain, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
       "purlis could not tell whether the repo's lock covers main.",
+    );
+  });
+
+  it("says a press may not go through yet while the lock is still to be read (#11125)", async () => {
+    const late = (
+      queues: boolean,
+      unconfirmed: string[] = [],
+      ruleset_why = "the forge did not say in time",
+    ): Shown => ({
+      ...MERGE,
+      answer: {
+        via: "merge-hold",
+        repo: "o/r",
+        number: 12,
+        head: "0123456789abcdef0123456789abcdef01234567",
+        facts: {
+          ...FACTS,
+          ruleset: "unknown",
+          ruleset_why,
+          lock_late: true,
+          by_required: true,
+          unconfirmed,
+        },
+        queues,
+        performing: null,
+      },
+    });
+    const { view } = await opened([late(false)]);
+    expect(rowOf(view, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "purlis could not tell whether the repo's lock covers main: the forge did not say in time. Merge may not go through yet. purlis asks again by itself. You can also merge the request on the forge.",
+    );
+    cleanup();
+    // Nor does it promise that GitHub checks the app: that is the lock's to say.
+    const { view: queued } = await opened([late(true, ["gate"])]);
+    const row = rowOf(queued, "steward 3");
+    expect(row).toHaveTextContent("Enqueue may not go through yet.");
+    expect(row).toHaveTextContent(
+      "Passed, app not confirmed: gate. purlis has not read yet whether GitHub confirms which app posted a status.",
+    );
+    expect(row).not.toHaveTextContent("when it merges");
+    cleanup();
+    // A read that failed in time is the forge's answer, not a slow forge.
+    const { view: failed } = await opened([late(false, [], "GitHub answered 502")]);
+    expect(rowOf(failed, "steward 3").querySelector(".merge-protection")).toHaveTextContent(
+      "whether the repo's lock covers main: GitHub answered 502. Merge may not go through yet.",
     );
   });
 

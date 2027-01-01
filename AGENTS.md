@@ -89,8 +89,9 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
   `crates/purlis-core/tests/it/seven_unsafe_blocks.rs` names all seven and fails if `unsafe` or an
   allow of the lint appears anywhere else, or a block appears in `win_ffi` without its count
   there changing. It reads every Rust file under `ios/` too, failing on `unsafe` written by hand
-  there, and fails if a crate other than `ios/bridge` uses UniFFI. A ninth is a new ruling, not
-  an edit.
+  there, and fails if a crate other than `ios/bridge` uses UniFFI or if the iPhone workspace's
+  members, its denied `unsafe_code` or the bridge's dependencies change. A ninth is a new ruling,
+  not an edit.
 - **UI is built from the component families in `app/src/ui`, never hand-rolled markup** (ADR
   0104): each wraps its React Aria primitive once, and lint refuses a control drawn by hand. Before
   any UI work, follow [`docs/building-ui.md`](docs/building-ui.md): the families, parts, stories
@@ -124,9 +125,10 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
 
 ## Checks
 
-Run what CI runs before pushing (commands in `docs/development.md`). Clippy runs with
-`-D warnings`. Tests describe behaviour in their names. A test is only trusted once it has been
-seen to fail for the right reason.
+Run what CI runs before pushing (commands in `docs/development.md`); for the app, run
+`npm run check` in `app/` before you push. Clippy runs with `-D warnings`. Tests describe
+behaviour in their names. A test is only trusted once it has been seen to fail for the right
+reason.
 
 Two that have each cost a red `main`:
 
@@ -177,9 +179,9 @@ is told, is `tools/mutants-report.py notice`, tested in `tools/mutants-report.te
 
 ### Issue tracker
 
-GitHub Issues on `purlis/purlis`, through `gh`. See `docs/agents/issue-tracker.md`. Every issue gets
-a milestone when it is filed, unless it is filed with `needs-triage` (triage sets one) or labelled
-`bot-maintained`; that file says which milestone.
+GitHub Issues on `purlis/purlis`, through `gh`. See `docs/agents/issue-tracker.md`. Every open
+issue has a milestone, one with `needs-triage` and one a workflow writes included; that file says
+which milestone.
 
 ### Triage labels
 

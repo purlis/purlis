@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 import { LOGS } from "./processes.js";
 import { writtenWhole } from "./writtenWhole.js";
 
@@ -245,8 +246,15 @@ export const A_FINDER_LAUNCHS_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
  * fake harness — but it is reached by its BARE NAME out of the registry, which is the part no
  * other scenario exercises.
  */
-/** What a stand-in Claude Code answers `--version` with, as `stand_in::CLAUDE_CODE_VERSION`. */
-export const CLAUDE_CODE_VERSION = "2.1.300 (Claude Code)";
+/**
+ * What a stand-in Claude Code answers `--version` with: the version purlis supports, read from the
+ * file the pool job builds its runner image's stand-in from. A profile is pinned to it, and a runner
+ * finds that profile's Claude Code only at the version it is pinned to.
+ */
+export const CLAUDE_CODE_VERSION = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../../tests/fixtures/harness-versions/claude.txt"),
+  "utf8",
+).trim();
 
 /** The line that answers `--version` as Claude Code, wherever among the words it is asked. */
 const ANSWERS_AS_CLAUDE_CODE = `for word in "$@"; do [ "$word" = --version ] && { echo '${CLAUDE_CODE_VERSION}'; exit 0; }; done`;
@@ -636,6 +644,17 @@ export const RUNS_A_SECRET = join(THE_RUNS_TREE, "runs-a-secret");
 
 /** The vault {@link RUNS_A_SECRET}'s command reads, named after the persona, as in #5227. */
 export const SECRET_VAULT = "steward";
+
+/**
+ * **Removes the file a spec kept {@link SECRET_VAULT} in**, in project `plane`, and the rotation
+ * record beside it, which filling a value writes. A record left alone makes the vault read as gone
+ * rather than empty: the next run's ask names no value to fill, so a spec's second attempt fails
+ * whatever its first one failed on (#10691).
+ */
+export function removeSecretVaultFile(plane: string): void {
+  for (const name of [`${SECRET_VAULT}-e2e.json`, `${SECRET_VAULT}-e2e.meta.json`])
+    rmSync(join(plane, ".charter", "vaults", name), { force: true });
+}
 
 /** The key it hands `curl`, which the vault lacks until the person fills it. */
 export const SECRET_KEY = "some-page";
@@ -1134,7 +1153,7 @@ function theProfilesProgram(program: string): string {
     '  mkdir -p "$SEEN"',
     `  printf '%s' "\${CHARTER_HOOK_SOCKET:-}" > "$SEEN/socket-$CHARTER_CHAT"`,
     "  # The binary the bundled plugin's hooks run (`purlis_core::plugin::BINARY_ENV`).",
-    `  printf '%s' "\${CHARTER_HOOK_BINARY:-}" > "$SEEN/hookbinary-$CHARTER_CHAT"`,
+    `  printf '%s' "\${PURLIS_HOOK_BINARY:-}" > "$SEEN/hookbinary-$CHARTER_CHAT"`,
     "fi",
     "# What this start was handed, before the loop below drops it, for a stand-in that records",
     "# it (`STARTED_WITH`): the wrapper execs its program with no arguments.",

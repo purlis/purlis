@@ -90,6 +90,19 @@ jobs:
       # The tool that decides what is taken, from the base branch: nothing the pull request
       # changed runs in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout-trusted
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          sparse-checkout: tools/story-baselines.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout-trusted.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: trusted
@@ -97,6 +110,17 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout-pr
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          path: pr
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout-pr.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           path: pr

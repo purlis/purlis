@@ -724,9 +724,9 @@ while (accept(my $c, $s)) {
             &mut std::io::BufReader::new(server.stdout.take().expect("its output")),
             &mut ready,
         );
-        let port = free_port();
         let carried = if ready.trim() == "yes" {
-            let door = door::Door::open(port, &socket).expect("the door opens");
+            let door = door::Door::open_on_a_picked_port(&socket).expect("the door opens");
+            let port = door.port();
             let carried = ask(port, &format!("127.0.0.1:{port}"));
             drop(door);
             carried

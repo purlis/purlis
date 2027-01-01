@@ -15,14 +15,16 @@ export function UndoTurn({
   number,
   files,
   undoing,
+  busy = undoing,
   onUndo,
 }: {
   /** The turn's number. */
   number: number;
   /** Every path the undo writes, sorted, as the core lists them. */
   files: string[];
-  /** An undo on its way: the button waits for it. */
+  /** Whether its undo is on its way, and whether anything is being written back. */
   undoing: boolean;
+  busy?: boolean;
   onUndo: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -32,7 +34,7 @@ export function UndoTurn({
       : `These ${files.length} files go back as they were before the turn.`;
   return (
     <>
-      <Button size="sm" isDisabled={undoing} onPress={() => setAsking(true)}>
+      <Button size="sm" pending={undoing} unavailable={busy} onPress={() => setAsking(true)}>
         {`Undo turn ${number}…`}
       </Button>
       {asking && (

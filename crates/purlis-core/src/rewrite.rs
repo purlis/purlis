@@ -314,7 +314,7 @@ pub enum Mode {
     /// `workspace.json`, a generated `settings.json`. An existing file keeps its permissions,
     /// and one somebody made read-only is refused. A new file gets the umask's answer.
     Kept,
-    /// [`Mode::Kept`], except that a new file is created 0600 — the Settings tab's
+    /// [`Mode::Kept`], except that a new file is created 0600 — Settings'
     /// files, which nobody else on the machine has any business reading.
     KeptOrPrivate,
     /// Charter's own state — a consent record, a hook's bookkeeping. 0600 whatever the file
@@ -552,18 +552,58 @@ pub const TEMP_PREFIX: &str = crate::names::GENERATED_TEMP_PREFIX.write;
 ///   power cut cannot leave the new name pointing at an empty inode.
 /// - On any failure the temp file is removed and the target is left as it was.
 pub fn replace(root: &Path, path: &Path, bytes: &[u8], mode: Mode) -> io::Result<()> {
+    replace_through(root, path, &temp_beside(path)?, bytes, mode)
+}
+
+/// [`replace`], and never over anything (#10245): `Ok(false)`, writing nothing, when something is
+/// at `path` by the time the whole file is ready. For a file that whoever is first makes, and
+/// every process then reads.
+pub fn create_new(root: &Path, path: &Path, bytes: &[u8], mode: Mode) -> io::Result<bool> {
+    match write_through(root, path, &temp_beside(path)?, bytes, mode, Put::New) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// How a finished temp file gets its target's name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Put {
+    /// Over whatever has it ([`replace`]).
+    Over,
+    /// Only if nothing has it ([`create_new`]).
+    New,
+}
+
+/// Gives the finished `temp` the name `path`, or [`io::ErrorKind::AlreadyExists`] when something
+/// has it. By a link, which every process sees made once; where the disk has no links, by
+/// [`crate::guest::rename_new`].
+fn install_new(temp: &Path, path: &Path) -> io::Result<()> {
+    match std::fs::hard_link(temp, path) {
+        Ok(()) => {
+            // The file is in place, so a temp name that will not go does not undo it.
+            let _ = std::fs::remove_file(temp);
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if crate::guest::rename_new(temp, path)? => Ok(()),
+        Err(_) => Err(io::ErrorKind::AlreadyExists.into()),
+    }
+}
+
+/// The temp file one write of `path` goes through, beside it.
+fn temp_beside(path: &Path) -> io::Result<PathBuf> {
     let dir = directory_of(path)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     // Hidden, and unique per call: the pid separates two processes and the tag two threads.
-    let temp = dir.join(temp_name(
+    Ok(dir.join(temp_name(
         &name,
         &std::process::id().to_string(),
         &crate::workspaces::scratch_tag(),
-    ));
-    replace_through(root, path, &temp, bytes, mode)
+    )))
 }
 
 /// The temp [`replace`] writes `name` through: `<prefix><name>.<pid>.<tag>.tmp`, which
@@ -610,6 +650,19 @@ fn replace_through(
     bytes: &[u8],
     mode: Mode,
 ) -> io::Result<()> {
+    write_through(root, path, temp, bytes, mode, Put::Over)
+}
+
+/// The write of [`replace`] and [`create_new`]: `temp` made, filled and flushed, then given the
+/// name `path` as `put` says.
+fn write_through(
+    root: &Path,
+    path: &Path,
+    temp: &Path,
+    bytes: &[u8],
+    mode: Mode,
+    put: Put,
+) -> io::Result<()> {
     use std::io::Write;
 
     crate::contain::no_link_on_the_way(root, path)?;
@@ -617,6 +670,9 @@ fn replace_through(
     let now = std::fs::symlink_metadata(path)
         .ok()
         .map(|m| m.permissions());
+    if put == Put::New && now.is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
     // A file somebody made read-only is theirs to open up again. A rename needs only the
     // directory's permission, so without this the replace would go straight past what an
     // in-place write used to refuse.
@@ -627,8 +683,10 @@ fn replace_through(
         ));
     }
     // A secret with a second name would keep its old bytes under that name once the rename
-    // gives this one a new inode, where nothing that writes the secret can see them.
-    if mode == Mode::Secret && has_a_second_name(path) {
+    // gives this one a new inode, where nothing that writes the secret can see them. Only a
+    // replace asks: a file another process is creating has two names for a moment
+    // ([`install_new`]).
+    if put == Put::Over && mode == Mode::Secret && has_a_second_name(path) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             SecondName {
@@ -664,7 +722,10 @@ fn replace_through(
         drop(out);
         #[cfg(test)]
         hook::before_rename(path, temp)?;
-        std::fs::rename(temp, path)
+        match put {
+            Put::Over => std::fs::rename(temp, path),
+            Put::New => install_new(temp, path),
+        }
     })();
     if let Err(e) = result {
         let _ = std::fs::remove_file(temp);

@@ -631,6 +631,10 @@ fn a_task_asking_the_session_does_not_hold_the_session_s_end() {
     hears(&held, &told, task, Event::UserPromptSubmit);
     let asked = asks(&held, &id, task, question("Which queue?"));
     assert!(matches!(asked, Answer::Task(_)), "{asked:?}");
+    // The ask wakes the session on a thread of its own (#5772), which finds it mid-turn and types
+    // nothing. Waited for before the session's turn ends, or it types the line as that end is
+    // looked at.
+    crate::dispatched::woke_later::settled();
     hears(&held, &told, task, Event::Stop);
     assert_eq!(crate::dispatched::waits(&held, steward).tasks, 0);
 

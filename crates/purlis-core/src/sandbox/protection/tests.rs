@@ -213,6 +213,7 @@ fn each_records(cases: &[Case]) {
 fn asked(above: Option<Vec<Option<String>>>) -> Made {
     Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above,
     }
 }

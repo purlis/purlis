@@ -991,6 +991,21 @@ test("a job that only asks whether it is needed is not started on a pull request
   yes("crates/purlis-core/src/sandbox/sshproxy.rs", "confinement");
   yes("crates/purlis-cli/tests/it/a_chats_ssh_route_carries_from_inside_its_sandbox.rs", "confinement");
   yes("crates/host/src/lib.rs", "parity");
+  // Where chats run, and the suite every driver passes (#10264).
+  yes("crates/purlis-core/src/driver.rs", "parity");
+  yes("crates/purlis-core/src/driver/cluster.rs", "parity");
+  yes("crates/purlis-core/tests/it/every_driver_passes_one_conformance_suite.rs", "parity");
+  // Its pushes from a native SSH host, and the forge and the gate they meet (#10267).
+  yes(
+    "crates/purlis-core/tests/it/every_driver_passes_one_conformance_suite/on_an_ssh_host/pushes.rs",
+    "parity",
+  );
+  yes("crates/purlis-core/tests/support/native_forge.rs", "parity");
+  yes("crates/fake-forge/src/lib.rs", "parity");
+  yes("crates/fixture-forge/src/tls.rs", "parity");
+  yes("crates/purlis-core/src/heldact/pushread.rs", "parity");
+  yes("crates/purlis-core/src/forge/proxy/listener/serve.rs", "parity");
+  yes("crates/purlis-core/src/forge/runprotection.rs", "parity");
   // The fault suite and what it is built from (#7188).
   yes("crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs", "parity");
   yes("crates/purlis-core/tests/support/outage.rs", "parity");
@@ -1245,10 +1260,12 @@ test("a draft pull request runs no macOS job but app builds, and marking it read
   const ci = read(".github/workflows/ci.yml");
   const jobs = ci.slice(ci.indexOf("\njobs:\n"));
   const names = [...jobs.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1]);
+  // Without the lines that are only a comment: a comment gives no job a runner, and the one above
+  // the next job is inside this slice.
   const body = (name) => {
     const at = jobs.indexOf(`\n  ${name}:\n`);
     const next = names[names.indexOf(name) + 1];
-    return jobs.slice(at, next ? jobs.indexOf(`\n  ${next}:\n`, at + 1) : undefined);
+    return jobs.slice(at, next ? jobs.indexOf(`\n  ${next}:\n`, at + 1) : undefined).replace(/^ *#.*\n/gm, "");
   };
   // Every job that can hold a macOS runner on a pull request: `app` is the one exception, and the
   // nightly-only jobs never run on one.
@@ -1256,9 +1273,11 @@ test("a draft pull request runs no macOS job but app builds, and marking it read
   const nightly = (n) =>
     /\n    if: (github\.event_name == 'schedule'|\$\{\{ github\.event_name == 'schedule' \}\})\n/.test(body(n));
   // `scenario` runs on no pull request at all, the next test's claim.
+  // Nor does a job of the merge queue alone.
+  const queued = (n) => /\n    if: \$\{\{ !cancelled\(\) && github\.event_name == 'merge_group' \}\}\n/.test(body(n));
   // The macOS outcome bars run in `outcome-bars.yml`, on main's push and the nightly alone (the
   // steward's rulings of 2026-11-23 and 2026-11-26), so a pull request never reaches them.
-  const gated = onMac.filter((n) => n !== "app" && n !== "scenario" && !nightly(n));
+  const gated = onMac.filter((n) => n !== "app" && n !== "scenario" && !nightly(n) && !queued(n));
   assert.ok(!onMac.includes("outcome-bars") && onMac.includes("scenario") && gated.length > 0, gated.join(", "));
   // The draft clause must bind the whole condition: no `||` outside parentheses before it.
   const topLevelOr = (expr) => {
@@ -1295,6 +1314,57 @@ test("the macOS scenarios run in the merge queue and on main, never on a pull re
   );
   // Linux runs the same specs on the pull request.
   assert.doesNotMatch(job("scenario-linux", "outcome-bars-linux"), /event_name != 'pull_request'/);
+});
+
+// Clippy on Linux compiles no `cfg(target_os = "macos")` code, so a rule such as the fork lock's
+// (`disallowed-methods`) held only what Linux builds (#10498). A required check reads the job, or
+// its red would stop nothing: the queue merges once the required checks pass.
+test("the merge queue lints every crate that holds macOS code on macOS, and a required check reads it", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const at = ci.indexOf("\n  lint-macos:\n");
+  assert.ok(at > 0, "ci.yml has the job");
+  const job = ci.slice(at, at + ci.slice(at + 1).search(/\n  [a-z][a-z0-9-]*:\n/) + 1);
+  assert.match(job, /\n    if: \$\{\{ !cancelled\(\) && github\.event_name == 'merge_group' \}\}\n/);
+  assert.match(job, /\n    runs-on: macos-latest\n/);
+  // Every crate; the app's own tests left out, for the time they take.
+  assert.match(job, /cargo clippy --workspace --exclude purlis-app --all-targets --locked -- -D warnings\n/);
+  assert.match(job, /cargo clippy -p purlis-app --lib --bins --locked -- -D warnings\n/);
+  // A required check waits for it, and the queue drops a group whose checks take 90 minutes.
+  assert.ok(Number(/\n    timeout-minutes: (\d+)\n/.exec(job)[1]) <= 60);
+
+  const greps = new RegExp(/grep -qE '([^']+)'/.exec(job)[1]);
+  const members = /\nmembers = \[([^\]]+)\]/.exec(read("Cargo.toml"))[1].match(/[^", ]+/g);
+  // Asked of git, which reads the tree many times faster than this would.
+  const holdsMacCode = git(
+    "grep",
+    "-lE",
+    'target_os = "macos"|target_vendor = "apple"|not\\((any\\()?target_os = "linux"',
+    "--",
+    ...members.flatMap((member) => [`${member}/*.rs`, `${member}/Cargo.toml`]),
+  );
+  assert.ok(holdsMacCode.length > 100, "the walk finds macOS code");
+  for (const path of [
+    ...holdsMacCode,
+    "crates/host/clippy.toml",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".github/workflows/ci.yml",
+  ]) {
+    assert.match(path, greps, `a change to ${path} is linted on macOS`);
+  }
+  for (const path of ["docs/spec.md", "app/src/App.tsx", "crates/changelog/src/lib.rs"]) {
+    assert.doesNotMatch(path, greps, `${path} holds no macOS code`);
+  }
+
+  const checks = ci.slice(ci.indexOf("\n  rust-checks:\n"), ci.indexOf("\n  parity:\n"));
+  assert.match(checks, /\n    needs: \[.*\blint-macos\b.*\]\n/);
+  assert.match(checks, /\n          MACOS: \$\{\{ needs\.lint-macos\.result \}\}\n/);
+  assert.match(
+    checks,
+    /\n          if \[ "\$EVENT" = merge_group \]; then macos=success; else macos=skipped; fi\n/,
+  );
+  assert.match(checks, /\n          test "\$MACOS" = "\$macos"\n/);
 });
 
 // A gate says what the job's own step decides: the step stays, for the merge group and the push,
@@ -1916,6 +1986,7 @@ test("what the iPhone app is built from runs its job as well as its own scopes",
   assert.deepEqual(of(["app/src/ui/button/Button.tsx"]), [...window, "ios"].sort());
   assert.deepEqual(of(["app/src/theme/motion.ts"]), [...window, "ios"].sort());
   assert.deepEqual(of(["crates/client-protocol/src/lib.rs"]), [...rustOnly, "ios"].sort());
+  assert.deepEqual(of(["crates/usage-data/src/lib.rs"]), [...rustOnly, "ios"].sort());
   assert.deepEqual(of(["app/src/App.tsx"]), window, "the rest of the window does not");
   assert.deepEqual(of(["crates/host/src/lib.rs"]), rustOnly, "nor the rest of the Rust");
 });

@@ -28,7 +28,7 @@ pub fn line(
             let purlis = purlis.ok_or(NO_PURLIS)?;
             Ok((
                 purlis.display().to_string(),
-                purlis_linux_sandbox::line(&profile, program, rest),
+                on_linux(&profile, program, rest),
             ))
         }
         _ => Ok((
@@ -36,6 +36,15 @@ pub fn line(
             [vec!["-p".to_owned(), profile, program], rest].concat(),
         )),
     }
+}
+
+/// The arguments of purlis's own wrap for `program` and `rest`, held at the Landlock version this
+/// process holds its chats at ([`super::backend::landlock`]). A kernel with less than it may use
+/// is said the version every chat needs, and the wrap refuses to start there.
+#[must_use]
+pub fn on_linux(profile: &str, program: String, rest: Vec<String>) -> Vec<String> {
+    let version = super::backend::landlock().unwrap_or(purlis_linux_sandbox::MIN_ABI);
+    purlis_linux_sandbox::line_at(version, profile, program, rest)
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ import {
   expectAnchored,
   expectFocusInSight,
   inAWindow,
+  keysOnTheEnginesKeyboard,
   pictureNow,
   untilFocused,
 } from "../../stories.testkit";
@@ -26,6 +27,7 @@ import { TextField } from "../field/Field";
 import { AlertDialog, Dialog, type DialogSize } from "./Dialog";
 import { ListFilter, noMatchSaid, useListFilter } from "../list/ListFilter";
 import { Reserved } from "./Reserved";
+import { ScrollBox } from "./ScrollBox";
 
 /** What a person reads after answering: which answer was taken, in words. */
 function Said({ said }: { said: string }) {
@@ -145,6 +147,75 @@ export const EscapeCloses: Story = {
       "New workspace: the keyboard starts in Name",
     );
     await pictureNow();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(page.getByRole("status", { hidden: true })).toHaveTextContent("Cancelled"),
+    );
+    await expect(page.queryByRole("dialog")).toBeNull();
+  },
+};
+
+/** A reply to an ask, as the phone asks for one: a sheet from the bottom of the screen. */
+function AReply() {
+  return (
+    <Opened label="Reply instead">
+      {(close) => (
+        <Dialog
+          size="sheet"
+          onClose={() => close("Cancelled")}
+          title="Reply to Order page"
+          main={{ children: "Send reply", onPress: () => close("Sent") }}
+        >
+          <Box label="Reply" />
+        </Dialog>
+      )}
+    </Opened>
+  );
+}
+
+/**
+ * **A sheet** (#10100), the phone's: it stands on the bottom edge across the whole width, its
+ * answers a finger's (at least 44 px) sharing the width, Cancel first. It starts on its field;
+ * Tab goes round its answers and back; Esc closes it.
+ */
+export const ASheet: Story = {
+  render: () => <AReply />,
+  play: async ({ userEvent }) => {
+    // A dialog is drawn over the page, outside the story's page.
+    const page = within(document.body);
+    const sheet = await page.findByRole("dialog", { name: "Reply to Order page" });
+    await expect(sheet).toHaveAttribute("data-size", "sheet");
+    await answersInPlace(sheet, ["Cancel", "Send reply"]);
+    const reply = page.getByRole("textbox", { name: "Reply" });
+    await untilFocused(() => reply, "A sheet: the keyboard starts in Reply");
+    // On the bottom edge, across the whole width, once it has risen; its field in sight then.
+    await waitFor(() => {
+      const box = sheet.getBoundingClientRect();
+      expect(Math.abs(box.bottom - window.innerHeight)).toBeLessThan(1);
+      expect(Math.abs(box.width - document.documentElement.clientWidth)).toBeLessThan(1);
+    });
+    expectFocusInSight();
+    const cancel = page.getByRole("button", { name: "Cancel" });
+    const send = page.getByRole("button", { name: "Send reply" });
+    for (const answer of [cancel, send])
+      await expect(answer.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect(
+      Math.abs(cancel.getBoundingClientRect().width - send.getBoundingClientRect().width),
+    ).toBeLessThan(1);
+    // Sharing the width: each takes nearly half of it.
+    for (const answer of [cancel, send])
+      await expect(answer.getBoundingClientRect().width).toBeGreaterThan(
+        sheet.getBoundingClientRect().width / 3,
+      );
+    await pictureNow();
+    await userEvent.tab();
+    await expect(cancel).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(send).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.tab();
+    await expect(reply).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await waitFor(() =>
       expect(page.getByRole("status", { hidden: true })).toHaveTextContent("Cancelled"),
@@ -357,6 +428,144 @@ async function answersInAWindow(size: { width: number; height: number }) {
     await expect(inside(answer, footer.getBoundingClientRect())).toBe(true);
   }
 }
+
+/** Thirty lines of text and nothing in them to press: more than a short window holds. */
+const LINES = Array.from({ length: 30 }, (_, at) => `Chat ${at + 1} ends`);
+
+/** A dialog, or an alert, that holds only text to read. */
+function OnlyText({ alert = false }: { alert?: boolean }) {
+  const Kind = alert ? AlertDialog : Dialog;
+  return (
+    <Opened label="Delete workspace">
+      {(close) => (
+        <Kind
+          onClose={() => close("Kept")}
+          title="Delete workspace writing?"
+          description={<p>Every chat in it ends.</p>}
+          // No danger in the plain dialog, so Return in a field there would find it.
+          main={{
+            children: "Delete",
+            onPress: () => close("Deleted"),
+            ...(alert && { variant: "danger" }),
+          }}
+        >
+          <ul>
+            {LINES.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Kind>
+      )}
+    </Opened>
+  );
+}
+
+/** Opens on Cancel, then reaches `OnlyText`'s last line with the engine's own keys, and comes back
+ *  to the answers with nothing answered. */
+async function readToTheEnd(role: "dialog" | "alertdialog") {
+  const page = within(document.body);
+  const dialog = await page.findByRole(role, { name: "Delete workspace writing?" });
+  if (!(await inAWindow(SHORT_WINDOW.width, SHORT_WINDOW.height))) return;
+  const cancel = () => page.getByRole("button", { name: "Cancel" });
+  await untilFocused(cancel, "the keyboard starts on Cancel, as in a dialog that does not scroll");
+  const body = dialog.querySelector('[data-part="body"]') as HTMLElement;
+  const last = page.getByText(LINES[LINES.length - 1]);
+  const seen = () => inside(last.getBoundingClientRect(), body.getBoundingClientRect());
+  await expect(seen()).toBe(false);
+  await keysOnTheEnginesKeyboard("{Shift>}{Tab}{/Shift}");
+  await untilFocused(
+    () => within(dialog).getByRole("group", { name: "Delete workspace writing?" }),
+    "the text is the stop before the answers",
+  );
+  expectFocusInSight();
+  await expect(getComputedStyle(body).outlineStyle).toBe("solid");
+  await keysOnTheEnginesKeyboard("{End}");
+  await waitFor(() => expect(seen()).toBe(true));
+  // Return on the text answers nothing.
+  await keysOnTheEnginesKeyboard("{Enter}");
+  await expect(dialog).toBeVisible();
+  await keysOnTheEnginesKeyboard("{Tab}");
+  await untilFocused(cancel, "Tab goes on to the answers");
+}
+
+/** **Text longer than the window is read to its last line by the keyboard alone** (#11105, WCAG
+ *  2.1.1). No picture: the window is resized for this story. */
+export const ReadToTheEndByTheKeyboard: Story = {
+  render: () => <OnlyText />,
+  parameters: { screenshot: false },
+  play: () => readToTheEnd("dialog"),
+};
+
+/** **And so is an alert's**, which opens on its safe answer still. No picture: the window is
+ *  resized for this story. */
+export const AnAlertReadToTheEndByTheKeyboard: Story = {
+  render: () => <OnlyText alert />,
+  parameters: { screenshot: false },
+  play: () => readToTheEnd("alertdialog"),
+};
+
+/**
+ * **The window grows until all of the text is in sight, with the keyboard on it**: it is no stop any
+ * more, and the keyboard stays in the dialog, not on the page behind. No picture: the window is
+ * resized for this story.
+ */
+export const KeepsTheKeyboardAsItComesToFit: Story = {
+  render: () => <OnlyText />,
+  parameters: { screenshot: false },
+  play: async () => {
+    const page = within(document.body);
+    const dialog = await page.findByRole("dialog", { name: "Delete workspace writing?" });
+    if (!(await inAWindow(SHORT_WINDOW.width, SHORT_WINDOW.height))) return;
+    const cancel = () => page.getByRole("button", { name: "Cancel" });
+    const text = () => page.getByRole("group", { name: "Delete workspace writing?" });
+    await untilFocused(cancel, "the keyboard starts on Cancel");
+    await waitFor(() => expect(text()).toHaveAttribute("tabindex", "0"));
+    await keysOnTheEnginesKeyboard("{Shift>}{Tab}{/Shift}");
+    await untilFocused(text, "the keyboard is on the text");
+    await inAWindow(SHORT_WINDOW.width, 1600);
+    await waitFor(() =>
+      expect(page.queryByRole("group", { name: "Delete workspace writing?" })).toBeNull(),
+    );
+    await untilFocused(() => dialog, "the keyboard is on the dialog itself");
+    await keysOnTheEnginesKeyboard("{Tab}");
+    await untilFocused(cancel, "Tab goes on to the answers");
+  },
+};
+
+/** **A box in it that scrolls by itself is read to its end the same way**, though the dialog fits.
+ *  No picture: it ends scrolled, and draws nothing the family's other pictures do not. */
+export const ABoxInItReadToTheEndByTheKeyboard: Story = {
+  render: () => (
+    <Opened label="Updates">
+      {(close) => (
+        <Dialog onClose={() => close("Closed")} title="Updates" cancel={{ children: "Close" }}>
+          <ScrollBox aria-label="What 2.1 brings" className="max-h-48 overflow-y-auto">
+            {LINES.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </ScrollBox>
+        </Dialog>
+      )}
+    </Opened>
+  ),
+  parameters: { screenshot: false },
+  play: async () => {
+    const page = within(document.body);
+    const dialog = await page.findByRole("dialog", { name: "Updates" });
+    const close = () => page.getByRole("button", { name: "Close" });
+    await untilFocused(close, "the keyboard starts on Close, not on the box");
+    const box = within(dialog).getByRole("group", { name: "What 2.1 brings" });
+    await expect(within(dialog).queryByRole("group", { name: "Updates" })).toBeNull();
+    if (!(await keysOnTheEnginesKeyboard("{Tab}"))) return;
+    await untilFocused(() => box, "the box is a stop, and the body, which fits, is none");
+    expectFocusInSight();
+    await keysOnTheEnginesKeyboard("{End}");
+    const last = page.getByText(LINES[LINES.length - 1]);
+    await waitFor(() =>
+      expect(inside(last.getBoundingClientRect(), box.getBoundingClientRect())).toBe(true),
+    );
+  },
+};
 
 const PERSONAS = [
   "steward",

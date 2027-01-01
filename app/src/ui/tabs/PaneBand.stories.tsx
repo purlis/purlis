@@ -23,6 +23,8 @@ import { NOTICE_MOVED_JUST_NOW, SETTLE_MS, paneBand } from "../../noticeSettle";
 import { PaneActions, PaneBellAt, PaneBellOf, PaneHead } from "../../LayoutPanes";
 import { HOLDS_NOTHING, type BandHolds, type PaneNoticesShown } from "../../paneNotices";
 import { PANE_NOTICES } from "../../paneNoticesPref";
+import { PANE_FLOOR } from "../../paneDrop";
+import { PaneFoot, PaneFootStart } from "../pane-foot/PaneFoot";
 import type { Offer } from "../../actions";
 import { ChatMark } from "../chat-mark/ChatMark";
 import { useTabIds } from "./TabStrip";
@@ -31,6 +33,7 @@ import { TabCell, TabCloser, tabPart, tabsPart } from "./Tabs";
 import {
   expectDrawnWhole,
   expectFocusInSight,
+  pictureNow,
   untilFocused,
   untilSettled,
 } from "../../stories.testkit";
@@ -217,9 +220,12 @@ function Pane({
   warnings,
   focused,
   band,
+  foot = false,
   round = 0,
 }: {
   name: string;
+  /** Its foot under the terminal, which takes its room before the terminal does. */
+  foot?: boolean;
   warnings: readonly Warning[];
   focused: boolean;
   /** Each new round raises the pane's warnings again, every one put away before standing anew. */
@@ -288,6 +294,13 @@ function Pane({
           </div>
         </div>
       </div>
+      {foot && (
+        <PaneFoot className="pane-foot" label={`${name}: where it runs and its context`}>
+          <PaneFootStart>
+            <span className="pane-where">alpha</span>
+          </PaneFootStart>
+        </PaneFoot>
+      )}
     </div>
   );
 }
@@ -300,6 +313,7 @@ function PaneBand({
   width = 760,
   height = 460,
   split = false,
+  shortest = false,
   round = 0,
 }: {
   warnings: readonly Warning[];
@@ -311,6 +325,8 @@ function PaneBand({
   height?: number;
   /** The chosen tab split in two, the warnings in its first pane, the keyboard in its second. */
   split?: boolean;
+  /** Each pane as short as a split lets it be (`PANE_FLOOR`), with its foot. */
+  shortest?: boolean;
 }) {
   const idOf = useTabIds();
   const chosen = 1;
@@ -371,8 +387,14 @@ function PaneBand({
           {panes.map((pane, at) => (
             <Fragment key={pane.name}>
               {at > 0 && <div data-separator="" aria-hidden="true" />}
-              <div style={{ flex: "1 1 0", minInlineSize: 0, blockSize: "100%" }}>
-                <Pane {...pane} round={round} />
+              <div
+                style={{
+                  flex: "1 1 0",
+                  minInlineSize: 0,
+                  blockSize: shortest ? PANE_FLOOR.height : "100%",
+                }}
+              >
+                <Pane {...pane} round={round} foot={shortest} />
               </div>
             </Fragment>
           ))}
@@ -536,6 +558,50 @@ export const Minimised: Story = {
     await userEvent.keyboard("{Enter}");
     await untilFocused(
       () => canvas.getByRole("button", { name: /^1 waiting · Vault\s*·\s*Show$/ }),
+      "the fold gives the keyboard back to the line",
+    );
+    expectFocusInSight();
+    atRest();
+  },
+};
+
+/**
+ * **The shortest pane a split allows, with a decision waiting** (#10933): the folded line keeps its
+ * whole height, as in a tall pane, under the header and clear of the foot, and the terminal takes
+ * what is left. Opened, the band gives way and scrolls, and the terminal keeps its lines (#5215).
+ * Pictured folded, before it is opened.
+ */
+export const MinimisedInTheShortestPane: Story = {
+  args: { shown: "minimised", warnings: ["vault-refused"], shortest: true, height: 200 },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const waits = { name: /^1 waiting · Vault\s*·\s*Show$/ };
+    const line = await canvas.findByRole("button", waits);
+    await waitFor(() => expect(rowsOf(canvasElement).warnings).toHaveLength(0));
+    const { frame, head, band, terminal } = rowsOf(canvasElement);
+    const foot = frame.querySelector(".pane-foot");
+    expect(boxOf(frame).height).toBeCloseTo(PANE_FLOOR.height, 0);
+    // The line whole inside its band, never under a target's 24px (WCAG 2.5.8).
+    expect(boxOf(line).height).toBeGreaterThanOrEqual(24);
+    expect(boxOf(line).top).toBeGreaterThanOrEqual(boxOf(band).top);
+    expect(boxOf(line).bottom).toBeLessThanOrEqual(boxOf(band).bottom);
+    expect(boxOf(band).top).toBeGreaterThanOrEqual(boxOf(head).bottom - 1);
+    // Nothing over anything, and nothing past the pane.
+    expect(boxOf(band).bottom).toBeLessThanOrEqual(boxOf(terminal).top + 1);
+    expect(boxOf(terminal).height).toBeGreaterThan(0);
+    expect(boxOf(foot).bottom).toBeLessThanOrEqual(boxOf(frame).bottom + 1);
+    // Before it is opened: once a band this short has been opened and folded, WebKit gave no two
+    // pictures alike (stories run 52439910403), with nothing in the page moving.
+    await pictureNow();
+
+    line.focus();
+    await userEvent.keyboard("{Enter}");
+    const fold = await canvas.findByRole("button", { name: "Fold the band" });
+    await untilFocused(() => fold, "Show gives the keyboard to the fold");
+    const size = parseFloat(getComputedStyle(terminal as Element).fontSize);
+    expect(boxOf(terminal).height).toBeGreaterThanOrEqual(3 * size);
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("button", waits),
       "the fold gives the keyboard back to the line",
     );
     expectFocusInSight();
@@ -944,16 +1010,53 @@ export const ConsentRewraps: Story = {
 };
 
 /**
- * **Holds the page's `performance.now()` where it is now** until the returned function lets it
- * go (#4685): what the press-settle guard reads as the time, so a press that took long to arrive
- * from outside the page is read as one made at once. Letting go twice is letting go once.
+ * **Holds the page's clock where it is now** until the returned function lets it go (#4685): both
+ * `performance.now()` and the time each event carries (`event.timeStamp`, #11194), which are what
+ * the press-settle guard measures between, so a press that took long to arrive from outside the
+ * page is read as one made at once. Letting go twice is letting go once.
  */
 function holdTheClock(): () => void {
   const real = performance.now;
+  const stamped = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp");
+  if (stamped === undefined) throw new Error("no event here says when it was made");
   const at = real.call(performance);
   performance.now = () => at;
+  Object.defineProperty(Event.prototype, "timeStamp", { ...stamped, get: () => at });
   return () => {
     performance.now = real;
+    Object.defineProperty(Event.prototype, "timeStamp", stamped);
+  };
+}
+
+/** How long {@link hearsPresses} holds the page up, and how long into that its press is let go. */
+const HELD_UP_MS = 1_000;
+const LET_GO_MS = 300;
+
+/**
+ * **Hears when the engine says each event of a press was made** (#11194), and when the page came to
+ * it, until `stop`. The page is held up from just after the pointer goes down, so a press let go
+ * {@link LET_GO_MS} later waits in the engine's queue: `freed` says when the page was let go on.
+ */
+function hearsPresses() {
+  const heard: { type: string; made: number; came: number }[] = [];
+  const page = { freed: Infinity };
+  const hear = ({ type, timeStamp }: Event) => {
+    heard.push({ type, made: timeStamp, came: performance.now() });
+    if (type !== "pointerdown") return;
+    setTimeout(() => {
+      const until = performance.now() + HELD_UP_MS;
+      while (performance.now() < until);
+      page.freed = performance.now();
+    });
+  };
+  const types = ["pointerdown", "pointerup", "click"];
+  for (const type of types) window.addEventListener(type, hear, true);
+  return {
+    heard,
+    page,
+    stop: () => {
+      for (const type of types) window.removeEventListener(type, hear, true);
+    },
   };
 }
 
@@ -969,8 +1072,13 @@ function holdTheClock(): () => void {
  * out of the page to the test runner and Playwright, which waits for the Allow to be stable, and
  * comes back as the engine's own mouse. On a loaded runner that trip took longer than the settle
  * time, so the guard rightly let the press through: the consent had stood still for 1.5 s by
- * the clock the guard reads (`performance.now()`). Held, that clock says the press came at once,
+ * the clock the guard reads (`holdTheClock`). Held, that clock says the press came at once,
  * however long the trip; let go, the second press waits the settle time for real.
+ *
+ * **The second press also holds that the engine dates its events as the hand makes them, and on
+ * that clock** (#11194), which the guard counts a press from: the page is held up while the button
+ * is down, and the release it comes to late says a time from before the page was let go on. An
+ * engine that dated an event as the page handles it would say one from after.
  */
 export const ConsentPressedByThePointer: Story = {
   args: { warnings: ["skills-missing", "vault-refused"] },
@@ -991,7 +1099,22 @@ export const ConsentPressedByThePointer: Story = {
       expect(await canvas.findByText(NOTICE_MOVED_JUST_NOW)).toBeVisible();
 
       await new Promise((done) => setTimeout(done, SETTLE_MS + 100));
-      await mouse.click(allow);
+      const from = performance.now();
+      const presses = hearsPresses();
+      try {
+        await mouse.click(allow, { delay: LET_GO_MS });
+      } finally {
+        presses.stop();
+      }
+      expect(presses.heard.map((one) => one.type)).toEqual(["pointerdown", "pointerup", "click"]);
+      for (const { type, made, came } of presses.heard) {
+        // Each clock is rounded by itself, to a millisecond at most.
+        expect(made, type).toBeGreaterThanOrEqual(from - 1);
+        expect(made, type).toBeLessThanOrEqual(came + 1);
+      }
+      const release = presses.heard[1];
+      expect(release?.came).toBeGreaterThanOrEqual(presses.page.freed);
+      expect(release?.made).toBeLessThan(presses.page.freed - 100);
     } finally {
       letGo();
       // **This story's picture is taken after its `play`, and of the band at rest**: the engine's

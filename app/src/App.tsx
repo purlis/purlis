@@ -3,6 +3,7 @@
 
 import { forgetDismissed } from "./SetAsideLines";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
+import { doneWithTheAddedPool, goOnSettingUpAPool, showPool, stopAddingAPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
 import {
   useCallback,
@@ -12,7 +13,9 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useSyncExternalStore,
 } from "react";
+import { dequal } from "dequal";
 import { Menued } from "./Menus";
 import { listen } from "./here";
 import { afterDrop } from "./reorder";
@@ -33,6 +36,7 @@ import {
   type ProjectRetried,
   type RelaunchChoice,
   type RelaunchQuestion,
+  type SettingsInHolder,
   type SlowStart,
   type TabWindow,
   type ProtectionWord,
@@ -45,13 +49,22 @@ type RepoTried = { refused?: string; asksForge?: string };
 import { SessionBusNotice } from "./SessionBusNotice";
 import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
+import { PoolDiskNotice } from "./PoolDiskNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
+import { PoolNoRoomNotice } from "./PoolNoRoomNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
-import { HostFailingNotice, NotInTheBackgroundNotice } from "./HostFailingNotice";
+import { PhoneNewKeyNotice } from "./PhoneNewKeyNotice";
+import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
+import {
+  AnotherBuildNotice,
+  HostFailingNotice,
+  NotInTheBackgroundNotice,
+} from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
-import { ReportConsentAsk } from "./ReportConsent";
 import { ReportCrashNotice } from "./ReportCrashNotice";
+import { UsageDataNotice } from "./UsageDataNotice";
+import { AskWhatPurlisMaySend } from "./WhatPurlisMaySend";
 import { ForgeSignInEnded } from "./ForgeSignInEnded";
 import { AddDockerPoolHost } from "./AddDockerPool";
 import { ActionResultNotice, ResultsGroup, SaidAloud } from "./ActionResultNotice";
@@ -81,6 +94,8 @@ import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
   catalogued,
+  CHAT_KEYBOARD,
+  runsUnderSettings,
   OUTSIDE,
   perform,
   projectRows,
@@ -92,6 +107,7 @@ import {
   type Said,
 } from "./actions";
 import { useScreenReaderMode } from "./screenReader";
+import { useSkillStudioSaid } from "./skillStudio";
 import { useLatestSaid } from "./latestSaid";
 import { passing, resultsFor, useKeptResults } from "./keptResults";
 import { useAlerts } from "./alerts";
@@ -103,24 +119,44 @@ import {
   type WindowAlerts,
 } from "./InboxAlerts";
 import { useAlertFix } from "./alertFix";
-import { showOffer, type Elsewhere, type WaitingHere } from "./InboxElsewhere";
+import { showOffer } from "./InboxElsewhere";
 import { fleetStore, type EveryChat, type FleetDoes } from "./AllChats";
 import type { FleetChat } from "./everyChat";
 import { ApprovePlane } from "./ApprovePlane";
-import { drawThemeFor, Extensions } from "./Extensions";
+import { Extensions } from "./Extensions";
 import { WindowLinesAt } from "./DoorPage";
 import { Onboarding } from "./Onboarding";
 import { useGitPresence } from "./gitPresence";
 import { useOnboarding } from "./useOnboarding";
-import { SettingsTab } from "./settings/SettingsTab";
+import { SettingsCover } from "./settings/Cover";
 import {
-  askSettingsLink,
+  groupShownAt,
   levelOf,
   linkToGroup,
   settingsPlace,
   type SettingsLink,
 } from "./settings/links";
-import { enterSettings } from "./settings/entering";
+import { appliesAtStart } from "./settings/catalogue";
+import { offerRetry } from "./settings/retry";
+import { hearWritten } from "./settings/written";
+import { onSandboxCommand } from "./sandboxAsked";
+import { enterSettings, PATIENCE } from "./settings/entering";
+import { closeTheDialog, dialogPressedIn, openOverSettings } from "./settings/entryGate";
+import { OpensOnceClosed } from "./settings/OpensOnceClosed";
+import {
+  hearLeaving,
+  LEAVING_PATIENCE,
+  leaveSettingsFor,
+  type LeavingAsk,
+} from "./settings/leaving";
+import {
+  hearSettingsShown,
+  SETTINGS_ASKED_HERE,
+  showSettings,
+  showSettingsLink,
+  type SettingsAt,
+  type SettingsOrigin,
+} from "./settings/show";
 import { machineChanged, whenRecentSettled } from "./settings/thisMachine";
 import { useExtensionsOn, useExtensionsOnUnread } from "./extensionsOn";
 import { useProjectTheme } from "./projectTheme";
@@ -133,7 +169,13 @@ import { placeOf, scopeLadder } from "./fileFind";
 import { useJumpAsks, type Pending } from "./fileJump";
 import type { Place } from "./pieceViews";
 import { ClosingProject } from "./ClosingProject";
-import { discardUnsavedIn, unsavedIn } from "./unsavedWork";
+import {
+  discardGoingWithSettings,
+  discardUnsavedIn,
+  keepEditing,
+  unsavedIn,
+  unsavedNow,
+} from "./unsavedWork";
 import { carriedBack, carryOut, useUnsavedAcrossWindows } from "./unsavedWindows";
 import { UnsavedWorkQuestion, type UnsavedAsk } from "./UnsavedWorkQuestion";
 import { QuitWarning, type Ending } from "./QuitWarning";
@@ -141,26 +183,35 @@ import { RelaunchAsk } from "./RelaunchAsk";
 import { useNoBrowserMenu } from "./Menus";
 import { NewProject } from "./NewProject";
 import { PlaneView } from "./PlaneView";
-import { keptOf } from "./projectShown";
+import { drawnOverTheWindow, keptOf } from "./projectShown";
+import { useWindowTheme } from "./windowTheme";
 import { switched } from "./switchClock";
 import { withSessionRows } from "./sessionOffers";
 import type { FirstChat, PlaneReport, WindowDoing } from "./planeReport";
 import { TitleBar, useTitleBarRoom } from "./TitleBar";
-import { TitleBarSwitch, type SwitchDoes, type SwitchProject } from "./TitleBarSwitch";
+import { closeTheSwitch, type SwitchDoes, type SwitchProject } from "./TitleBarSwitch";
 import { slideTowards } from "./workspaceSlide";
 import { pinsChanged } from "./workspacePins";
 import type { Needing, Quiet } from "./NeedsYou";
-import { asksMoved, notSnoozed, useAsks } from "./asks";
-import { askedIn, handOf } from "./askedIn";
-import { useDockBadge } from "./dockBadge";
+import { asksMoved, useAskStore } from "./asks";
+import { removalsOf, useAsksSelect } from "./asksHeld";
+import {
+  AskedRead,
+  AskedSaid,
+  EveryFleet,
+  SwitchAsked,
+  type AskedFrom,
+  type ElsewhereFrom,
+  type Fleets,
+} from "./askedAcross";
+import { nowStore } from "./nowStore";
 import { giveKeyboardTo } from "./paneKeyboard";
 import { landsOn, useNotificationLanding, type Landing } from "./askNotices";
 import { aQuestionIsUp, useCloseHanded } from "./closeHanded";
 import { useAwayRefusals } from "./dispatchAway";
 import { UpdatesHere, useUpdates } from "./Updates";
-import { noTabs, SETTINGS_TAB_TITLE } from "./tabs";
+import { noTabs } from "./tabs";
 import { MAIN, runElsewhere, thisWindow, useOtherWindows, useRunHere } from "./windows";
-import { Button } from "./ui/button/Button";
 import { IconButton } from "./ui/button/Button";
 import { SidebarIcon } from "./ui/rail/Rail";
 import { ProjectRail } from "./ProjectRail";
@@ -179,9 +230,15 @@ import {
 } from "./projectLoads";
 import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
+import { unsavedMark } from "./unsavedMark";
+import { draftsFollow, renameIn, useUnsavedDrafts } from "./settings/drafts";
 import { useRailMode } from "./railMode";
 import { Measured } from "./slowLog";
+import { DialogEdge, DialogEdges } from "./DialogEdges";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { mergeFocusOf, useMergeFocus } from "./mergeFocus";
+import { inADialog, SETTINGS_COVER } from "./keys/contexts";
+import { isKey } from "./keys/registry";
 
 /**
  * Puts the app's own `charter` on a terminal's `PATH`, and answers what the core said — the
@@ -196,10 +253,6 @@ async function installCli(): Promise<Ran> {
     ? { ok: true, said: answer.data }
     : { ok: false, refused: answer.error };
 }
-
-/** None of a project's extensions, for a theme asked while what it has on could not be read
- *  (#4822): one set, so the draw is not asked again on every render. */
-const NONE_ON: ReadonlySet<string> = new Set();
 
 /** What the window says while an open waits for its own close of the same project (#1949). */
 const STILL_CLOSING =
@@ -240,13 +293,6 @@ function layoutUpdates(name: string, behind: readonly string[]): string {
 
 /** The window root's attribute in a tab window (#4768): its number in its project. */
 export const TAB_WINDOW = "data-tab-window";
-
-/** What a tab window tells the other windows: nothing (#4768). One value each, so a render
- *  says nothing new. */
-const NOTHING_NEEDING: Needing[] = [];
-const NOTHING_QUIET: Quiet[] = [];
-const NOTHING_ENDING: Ending[] = [];
-const NOTHING_IN_THE_FLEET: FleetChat[] = [];
 
 /** The status item's "new" pip, alone: what the status bar's own list is handed (#6004). */
 const ONLY_STATUS: ReadonlySet<string> = new Set([AT_STATUS]);
@@ -328,6 +374,9 @@ function App() {
   const madeAsking = useRef<{ asking: string; cwd: string; workspace: string }>(undefined);
   /** What each project has open and whether it has found out yet. Reported by the project. */
   const [reports, setReports] = useState<Record<string, PlaneReport>>({});
+  /** **Each project's chats, as All chats lists them** (#6013), held apart from its report: they
+   *  say what each chat asks, and the window is not drawn again for that (#11108). */
+  const [fleets] = useState(() => nowStore<Fleets>({}));
   /** Whether the operator is being asked about quitting. */
   const [asking, setAsking] = useState(false);
   /** The trust asks waiting to be answered, oldest first. A restore can raise several at
@@ -380,22 +429,57 @@ function App() {
   const focusMode = useFocusMode();
   const toggleFocusMode = focusMode.toggle;
   /**
-   * The last ask for a project's Settings tab at the Project level (SE-19, #1213; the retired
-   * Project settings page before it, charter-app#252): which project, and a count so
-   * that asking twice opens it twice — the second ask brings forward a tab the operator may
-   * have left behind. The project's own `PlaneView` opens it, because its tabs are its own.
+   * **The window's one Settings state** (#9997, spec #9987 § Window state): whether Settings
+   * shows, and what the last way into it asked for (`settings/show.ts`): the level, the project
+   * it was asked in, the workspace, the deep link and the origin. While it shows it covers the
+   * window (#10011): every project view is told it is not in front, and Settings is drawn over
+   * everything but the title bar and the project rail, its target the window's front project.
+   * With no project open it is the Welcome's Settings, at You.
    */
-  const [settingsAsk, setSettingsAsk] = useState<{ plane: PlaneId; at: number }>();
+  const [settings, setSettings] = useState<WindowSettings>({ level: "you", shows: false });
+  /** The same, as the last draw left it: read by what is heard between draws. */
+  const settingsNow = useRef(settings);
+  /** Where the group Settings shows is remembered (`links.ts`), as the last draw left it. */
+  const settingsPlaceNow = useRef<string>(undefined);
+  /** **The workspace Settings last showed in each project** (spec #9987 § Targeting): what its
+   *  Workspace select starts on where no way in names one. Held for this launch, and written
+   *  only where a workspace is named (a way in, the select, a chip or a switcher's row), never
+   *  with one the select fell back on. */
+  const [lastShownWorkspace, setLastShownWorkspace] = useState<ReadonlyMap<PlaneId, string>>(
+    () => new Map(),
+  );
+  /** **Why Settings shows another target than the one it showed** (#10004, spec #9987 story 73):
+   *  the workspace it showed in `plane` was removed. Said in its head until it is dismissed,
+   *  another level is picked, another project comes to the front or Settings is left. */
+  const [settingsNote, setSettingsNote] = useState<{
+    plane: PlaneId;
+    cause: string;
+    words: string;
+  }>();
+  /** The cause of the note Settings' head said last that was dismissed: kept away until the
+   *  note is forgotten. */
+  const [noteDismissed, setNoteDismissed] = useState<string>();
+  /** Forgets the note and its dismissal: Settings shown or left, another level picked, or
+   *  another project in front. */
+  const forgetSettingsNote = useCallback(() => {
+    setSettingsNote(undefined);
+    setNoteDismissed(undefined);
+  }, []);
+  const rememberShownWorkspace = useCallback((plane: PlaneId, workspace: string) => {
+    setLastShownWorkspace((was) =>
+      was.get(plane) === workspace ? was : new Map(was).set(plane, workspace),
+    );
+  }, []);
   /**
    * How many times the project switcher has been asked for from outside the palette (FR-27) —
-   * the title bar's button, or the row run from a menu. A count, `settingsAsk`'s shape, so that
-   * asking twice opens it twice; the palette opens on each new value.
+   * the title bar's button, or the row run from a menu. A count, so that asking twice opens it
+   * twice; the palette opens on each new value.
    */
   const [switcherAsk, setSwitcherAsk] = useState(0);
   /**
-   * The last file ⌘P was asked to open (FM-7): its project, its branch, its path and a count,
-   * the shape `settingsAsk` has. The project's own `PlaneView` opens its file tab, because its
-   * tabs are its own; the window brings the project to the front first.
+   * The last file ⌘P was asked to open (FM-7): its project, its branch, its path and a count.
+   * The project's own `PlaneView` opens its file tab, because its tabs are its own; the window
+   * brings the project to the front first.
    */
   const [fileAsk, setFileAsk] = useState<{
     plane: PlaneId;
@@ -429,22 +513,11 @@ function App() {
     }));
   }, []);
   useJumpAsks(jumped);
-  /** The last ask for a project's Saving tab (charter-app#294), the same shape as `settingsAsk`. */
+  /** The last ask for a project's Saving tab (charter-app#294): which project, and a count. */
   const [savingAsk, setSavingAsk] = useState<{ plane: PlaneId; at: number }>();
-  const [poolSetupAsk, setPoolSetupAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The last ask for the Licences tab from About (#1719): the project in front when it was
    *  asked, which opens it, as Saving's ask is. */
   const [licencesAsk, setLicencesAsk] = useState<{ plane: PlaneId; at: number }>();
-  /**
-   * The last ask for the Settings tab (SE-16), the same shape as `settingsAsk`: the project in
-   * front when it was asked, whose strip the tab opens on. It opens at that project's focused
-   * level (SE-23) — its focused workspace's, else the project's — which only that project knows,
-   * so the project answers the ask (`PlaneView`). With no project open it is You, at the opener.
-   */
-  const [settingsTabAsk, setSettingsTabAsk] = useState<{ plane: PlaneId; at: number }>();
-  /** The same, for the Settings tab at the You level (SE-23's Your settings…): on the project in
-   *  front's strip, since You is the machine's and any strip will do. */
-  const [yourSettingsAsk, setYourSettingsAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The Inbox the title bar's ✋ asked for (#1692, I-2): the project it opens on, and a count;
    *  and the chat whose group it opens at, for a clicked notification (#1694). */
   const [inboxAsk, setInboxAsk] = useState<{
@@ -455,18 +528,8 @@ function App() {
     update?: string;
   }>();
   /**
-   * The last link into a Settings group the window followed (SE-22): the project in front, the
-   * link, and a count. Its own ask and not `settingsTabAsk`, because a link names its level and
-   * Settings… opens at whatever level ⌘, decides.
-   */
-  const [settingsLinkAsk, setSettingsLinkAsk] = useState<{
-    plane: PlaneId;
-    link: SettingsLink;
-    at: number;
-  }>();
-  /**
    * The first chat a repo opened into the local project asks for (FR-4): the workspace named
-   * after the repo, the clone the chat starts in, and a count, the shape `settingsAsk` has.
+   * after the repo, the clone the chat starts in, and a count.
    * `plane` is the project once it is open; until the trust question about it is answered it
    * is `null` and `asking` names the path that question is about. The project's own
    * `PlaneView` starts the chat, because the picker and the tabs are its own.
@@ -492,9 +555,6 @@ function App() {
   const [repoForgeAsk, setRepoForgeAsk] = useState<ForgeAsk>();
   /** The New project dialog's, for either of its forms. */
   const [createForgeAsk, setCreateForgeAsk] = useState<ForgeAsk>();
-  /** Settings asked for with no project in front: drawn where the opener is, because there is
-   *  no strip to open a tab on and a text size is still worth changing. */
-  const [settingsAlone, setSettingsAlone] = useState(false);
   /** Where the window's own lines are listed while no project is in front: the top of the
    *  opener's page (D-LB-1). Unset, they stand under the title bar. */
   const [windowLinesAt, setWindowLinesAt] = useState<HTMLDivElement | null>(null);
@@ -906,36 +966,44 @@ function App() {
    *  first when there is anything to end. */
   /** Takes one project's tab out of this window, and nothing else: closing it and moving it to
    *  another window both end here. */
-  const takeOut = useCallback((plane: string) => {
-    setPlanes((was) => {
-      const at = was.indexOf(plane);
-      // Twice is once: the window that asked the close takes the tab out, and then hears the
-      // core say `plane-closed` about the same project (#1242).
-      if (at < 0) return was;
-      const left = was.filter((held) => held !== plane);
-      // The tab beside it comes to the front, which is `closeTab`'s rule one scope up. With
-      // nothing left, the opener — the window has to stay useful with no project (#111).
-      setShowing((on) =>
-        on.at === "plane" && on.plane === plane
-          ? left.length === 0
-            ? { at: "opener" }
-            : { at: "plane", plane: left[Math.max(at - 1, 0)] }
-          : on,
-      );
-      return left;
-    });
-    // And the window forgets what that project had open: its report is about chats that have
-    // just been ended, or that another window now draws, and a quit warning listing them here
-    // would list them twice or list nothing.
-    setReports((was) => {
-      const { [plane]: gone, ...rest } = was;
-      void gone;
-      return rest;
-    });
-    // And the unsaved work its views held (#3929): asked about first where the close was this
-    // window's, and never drawn here again.
-    discardUnsavedIn(plane);
-  }, []);
+  const takeOut = useCallback(
+    (plane: string) => {
+      setPlanes((was) => {
+        const at = was.indexOf(plane);
+        // Twice is once: the window that asked the close takes the tab out, and then hears the
+        // core say `plane-closed` about the same project (#1242).
+        if (at < 0) return was;
+        const left = was.filter((held) => held !== plane);
+        // The tab beside it comes to the front, which is `closeTab`'s rule one scope up. With
+        // nothing left, the opener — the window has to stay useful with no project (#111).
+        setShowing((on) =>
+          on.at === "plane" && on.plane === plane
+            ? left.length === 0
+              ? { at: "opener" }
+              : { at: "plane", plane: left[Math.max(at - 1, 0)] }
+            : on,
+        );
+        return left;
+      });
+      // And the window forgets what that project had open: its report is about chats that have
+      // just been ended, or that another window now draws, and a quit warning listing them here
+      // would list them twice or list nothing.
+      setReports((was) => {
+        const { [plane]: gone, ...rest } = was;
+        void gone;
+        return rest;
+      });
+      fleets.change((was) => {
+        const { [plane]: gone, ...rest } = was;
+        void gone;
+        return rest;
+      });
+      // And the unsaved work its views held (#3929): asked about first where the close was this
+      // window's, and never drawn here again.
+      discardUnsavedIn(plane);
+    },
+    [fleets],
+  );
 
   const letGoOf = useCallback(
     async (plane: string): Promise<Ran> => {
@@ -1044,7 +1112,9 @@ function App() {
         return { ok: true };
       }
       const said = reportsNow.current[plane];
-      if (said?.settled && said.ending.length === 0) return letGoOf(plane);
+      // A task that waits on its request ends with the project, and most have no tab (#10654).
+      if (said?.settled && said.ending.length === 0 && (said.waitingOnRequests ?? 0) === 0)
+        return letGoOf(plane);
       setClosing(plane);
       return { ok: true };
     },
@@ -1324,6 +1394,11 @@ function App() {
   const onReport = useCallback((plane: PlaneId, mine: PlaneReport) => {
     setReports((was) => (was[plane] === mine ? was : { ...was, [plane]: mine }));
   }, []);
+  const onFleet = useCallback(
+    (plane: PlaneId, chats: readonly FleetChat[]) =>
+      fleets.change((was) => ({ ...was, [plane]: chats })),
+    [fleets],
+  );
   /** Each project's session rows, which travel apart from its report (#1160): a record written
    *  hands up its two rows without the project view being drawn to build its catalogue. */
   const [sessionRows, setSessionRows] = useState<Record<string, readonly Offer[]>>({});
@@ -1334,9 +1409,263 @@ function App() {
     });
   }, []);
 
+  /**
+   * **Where every way into Settings lands** (#9997, `settings/show.ts`): the window resolves the
+   * target project (the one asked for, else the one in front), brings it to the front, and shows
+   * Settings over the window at the level asked for, the link's group at its place with the
+   * keyboard sent there (`settings/entering.ts`). With no project open, only You can be shown. A
+   * chat origin is given the tab window the press was in.
+   *
+   * **The entry gate** (spec #9987 § The kept-view rule at entry): a project that leaves the front
+   * while something is drawn over the window loses its kept view, so Settings shows only once
+   * nothing is. The title bar's popover is closed in the same press; a dialog the press was made
+   * in is closed (a way in from inside a dialog leaves it); anything else over the window is
+   * waited for, up to {@link PATIENCE}, and a way in that waited longer is dropped. What a tab
+   * window asked (`ask_settings_in_holder`) waits until nothing is (spec #9987 story 68): the
+   * person was not in this window when they asked. One way in waits at a time: a later one takes
+   * its place, and leaving Settings lets it go.
+   */
+  const tabWindowNumber = tabWindow?.number;
+  const settingsWaiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Whether a tab window's ask waits for what is open over this window, which is said while it
+   *  does (`OpensOnceClosed`). A way in made here waits only for its own press's surface to go. */
+  const [waitSaid, setWaitSaid] = useState(false);
+  /** Lets go of a way in that waits, and of the line that says so. */
+  const stopWaiting = useCallback(() => {
+    clearTimeout(settingsWaiting.current);
+    settingsWaiting.current = undefined;
+    setWaitSaid(false);
+  }, []);
+  useEffect(() => {
+    /** Shows Settings here at `at`, in `plane`: at once, or once nothing is drawn over the
+     *  window, if that is within `patience` milliseconds. */
+    const showHere = (at: SettingsAt, plane: PlaneId | undefined, patience: number) => {
+      const show = () => {
+        // A project closed while the way in waited is no target any more.
+        if (plane !== undefined && !planesNow.current.includes(plane)) return;
+        const workspace = at.level === "workspace" ? at.workspace : undefined;
+        const level = at.level === "workspace" && workspace === undefined ? "project" : at.level;
+        const place = settingsPlace(level, plane, workspace);
+        const link = at.link;
+        if (link !== undefined) linkToGroup(place, link.group, link.setting, link.control);
+        if (plane !== undefined && plane !== inFrontNow.current) setShowing({ at: "plane", plane });
+        setSettings({ level, plane, workspace, link, origin: at.origin, shows: true });
+        forgetSettingsNote();
+        if (plane !== undefined && workspace !== undefined)
+          rememberShownWorkspace(plane, workspace);
+        enterSettings(place);
+      };
+      stopWaiting();
+      closeTheSwitch();
+      const slot = projectSlotNow.current;
+      if (slot === null || !drawnOverTheWindow(slot)) return show();
+      const asked = Date.now();
+      const tryNow = () => {
+        settingsWaiting.current = undefined;
+        // The project it asked for was closed meanwhile: nothing opens, so nothing waits.
+        if (plane !== undefined && !planesNow.current.includes(plane)) return stopWaiting();
+        // The slot is drawn unconditionally for as long as the window is, and this wait is
+        // cleared as the window goes, so it is never out of the document here with a dialog up.
+        if (!drawnOverTheWindow(slot)) {
+          stopWaiting();
+          return show();
+        }
+        setWaitSaid(patience === Number.POSITIVE_INFINITY);
+        const waited = Date.now() - asked;
+        // Looked at often while a press's own surface closes, then seldom while a dialog is
+        // answered: a tab window's ask may wait for as long as the person takes.
+        if (waited < patience)
+          settingsWaiting.current = setTimeout(tryNow, waited < PATIENCE ? 30 : 250);
+      };
+      settingsWaiting.current = setTimeout(tryNow, 0);
+    };
+    const stopHearing = hearSettingsShown((at: SettingsAt) => {
+      const front = inFrontNow.current;
+      const plane = at.plane ?? front;
+      if (plane === undefined && at.level !== "you") return;
+      // A project this window does not hold is no target: its Settings is another window's.
+      if (plane !== undefined && !planesNow.current.includes(plane)) return;
+      const origin: SettingsOrigin | undefined =
+        at.origin === undefined
+          ? undefined
+          : {
+              ...at.origin,
+              ...(tabWindowNumber === undefined ? {} : { window: tabWindowNumber }),
+            };
+      // **A tab window shows no Settings of its own** (#10012, spec #9987 story 67): the window
+      // holding its project comes to the front and shows it there.
+      if (tabWindowNumber !== undefined && plane !== undefined) {
+        void commands
+          .askSettingsInHolder(inTheHolder({ ...at, origin }, plane))
+          .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+          .then((asked) => {
+            // Nothing shows here, so a refusal is said, never dropped (docs/ui-copy.md).
+            if (asked.status === "error")
+              setReport({ from: "settings.holder", refused: true, words: asked.error });
+          });
+        return;
+      }
+      closeTheSwitch();
+      const pressedIn = dialogPressedIn();
+      if (pressedIn !== undefined) closeTheDialog(pressedIn);
+      showHere({ ...at, origin }, plane, PATIENCE);
+    });
+    // What a tab window of a project this window holds asked (`ask_settings_in_holder`): shown
+    // once nothing is open over this window, however long the person takes to close it (spec
+    // #9987 story 68). A window that cannot listen (a unit test whose core refuses everything)
+    // hears nothing: caught where it is made, so the refusal is never an unhandled rejection.
+    const listening = listen<SettingsInHolder>(SETTINGS_ASKED_HERE, ({ payload }) => {
+      if (!planesNow.current.includes(payload.plane)) return;
+      // **⌘, there while Settings shows that project here raises it, never changes it** (story
+      // 69): the window has come forward, and what shows, Back included, stays. A link still
+      // lands, and so does another project's ⌘,. The project shown is the one in front, which a
+      // rail press moves without a new way in (`settings.plane` stays the one asked for).
+      if (
+        settingsNow.current.shows &&
+        payload.plane === inFrontNow.current &&
+        payload.link === null &&
+        payload.origin === null
+      )
+        return;
+      showHere(fromTheTabWindow(payload), payload.plane, Number.POSITIVE_INFINITY);
+    }).catch(() => undefined);
+    return () => {
+      stopHearing();
+      void listening.then((stop) => stop?.());
+    };
+  }, [tabWindowNumber, rememberShownWorkspace, forgetSettingsNote, stopWaiting]);
+  useEffect(() => () => clearTimeout(settingsWaiting.current), []);
+  /** **Closes Settings**: the work comes back as it was, the keyboard where it was in it. A way
+   *  in still waiting at the entry gate is let go with it, or it would show Settings again. */
+  const closeSettings = useCallback(() => {
+    stopWaiting();
+    setSettings((was) => (was.shows ? { ...was, shows: false } : was));
+    forgetSettingsNote();
+  }, [forgetSettingsNote, stopWaiting]);
+  /**
+   * **Leaves Settings**, then does `then`: closed at once, unless work that goes with Settings is
+   * registered (a pool's sign-in that runs, #10005, spec #9987 story 65), which is asked about
+   * first. Every way out comes here: Done, Esc, ⌘,, the hand, Back and each ask that leaves.
+   * Keep editing leaves nothing, does nothing of `then`, and is told to `kept`. Discard and leave
+   * lets that work go before Settings closes, so a sign-in the person chose to end is cancelled,
+   * not handed to the core to finish as one whose strip only went is (#10170).
+   */
+  const leaveSettings = useCallback(
+    (then?: () => void, kept?: () => void) => {
+      const leave = () => {
+        closeSettings();
+        then?.();
+      };
+      const goes = unsavedNow().filter((one) => one.goesWithSettings === true);
+      if (!settingsNow.current.shows || goes.length === 0) return leave();
+      askUnsaved({
+        work: goes,
+        then: () => {
+          discardGoingWithSettings();
+          leave();
+        },
+        kept,
+      });
+    },
+    [askUnsaved, closeSettings],
+  );
+  /**
+   * **A change written while Settings shows for a chat** (#10002): where the group on screen
+   * applies only at a chat's start, Back's chat offers to restart before it types Try again.
+   * Heard from the levels' writes (`written.ts`) and from the window's sandbox commands
+   * (`sandboxAsked.ts`), which the Network, Allowed and Your level pages send themselves. That
+   * signal says a command returned, not that it wrote: a failed one counts too, which at worst
+   * offers a restart the chat did not need, never a plain Try again that misses a change.
+   */
+  useEffect(() => {
+    const changed = () => {
+      const now = settingsNow.current;
+      const place = settingsPlaceNow.current;
+      if (!now.shows || now.origin === undefined || place === undefined) return;
+      const group = groupShownAt(place);
+      if (group === undefined || !appliesAtStart(group)) return;
+      setSettings((was) =>
+        was.shows && !was.startsOnlyChanged ? { ...was, startsOnlyChanged: true } : was,
+      );
+    };
+    const stopWritten = hearWritten(changed);
+    const stopSandbox = onSandboxCommand(changed);
+    return () => {
+      stopWritten();
+      stopSandbox();
+    };
+  }, []);
+  /**
+   * **Back to the chat** (#10002, spec #9987 § Back to the chat): Settings closes, the chat's
+   * project comes to the front with the chat shown and the keyboard in it, and the chat offers
+   * Try again, or Restart chat and try again after a change only its next start takes. A chat in
+   * a tab window is shown there: the project's `showChat` asks `press_elsewhere`, which raises
+   * the tab window holding it (spec #9987 story 54).
+   */
+  const backToTheChat = useCallback(() => {
+    const { origin, startsOnlyChanged } = settingsNow.current;
+    if (origin === undefined) return;
+    const { plane, chat } = origin;
+    // An ask that leaves Settings: closed first, the chat shown once its project has settled in
+    // front, so the keyboard lands in it after the work has put back its own focus.
+    leaveSettingsFor({
+      plane,
+      go: () => {
+        // Offered only once Settings is left: Keep editing on its question offers nothing.
+        offerRetry(plane, chat, startsOnlyChanged === true);
+        void reportsNow.current[plane]?.run({
+          id: `settings.back:${chat}`,
+          title: "Back to the chat",
+          available: true,
+          reason: "",
+          does: { verb: "showChat", session: chat },
+        });
+        giveKeyboardTo(plane, chat);
+      },
+    });
+  }, []);
+  /**
+   * **The ask that leaves Settings, waiting** (#10012, `settings/leaving.ts`): Settings is closed
+   * first, and the ask runs once its project is in front, settled, and offers its row. One per
+   * window: a later ask takes its place, and a retarget before it runs drops it.
+   */
+  const [leaving, setLeaving] = useState<LeavingAsk>();
+  /** Under Settings, closes it first; then brings `plane` to the front and runs `open` there. */
+  const leaveSettingsToOpen = useCallback(
+    (plane: string, open: () => void) =>
+      leaveSettingsFor({
+        plane,
+        go: () => {
+          setShowing({ at: "plane", plane });
+          open();
+        },
+      }),
+    [],
+  );
+  useEffect(
+    () =>
+      hearLeaving((ask) => {
+        if (!settingsNow.current.shows) return ask.go();
+        if (!planesNow.current.includes(ask.plane)) return;
+        leaveSettings(() => {
+          // An ask about another of this window's projects brings it forward as Settings closes.
+          if (ask.plane !== inFrontNow.current) setShowing({ at: "plane", plane: ask.plane });
+          setLeaving(ask);
+        });
+      }),
+    [leaveSettings],
+  );
+
+  /** Shows `plane`'s Saving tab, once its project is in front. */
+  const showSaving = useCallback(
+    (plane: PlaneId) => setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
+    [],
+  );
+
   const windowDoes = useMemo<WindowDoing>(
     () => ({
-      openProject: () => setShowing({ at: "opener" }),
+      // Not a retarget: under Settings, it closes Settings first (spec #9987 T1's stopgap).
+      openProject: () => leaveSettings(() => setShowing({ at: "opener" })),
       retryProject,
       createProject: () => {
         setCreateTrouble(undefined);
@@ -1349,75 +1678,68 @@ function App() {
       switchProject: () => setSwitcherAsk((was) => was + 1),
       closeProject,
       moveProject,
-      pinProject,
-      openSettings: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setSettingsAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
-      openSaving: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
-      openPoolSetup: (plane: string) => {
-        setShowing({ at: "plane", plane });
-        setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
-      openSettingsTab: () => {
+      // Pinned once Settings is left: Keep editing on its question pins nothing.
+      pinProject: (plane: string, pinned: boolean) =>
+        new Promise<Ran>((done) =>
+          leaveSettings(
+            () => done(pinProject(plane, pinned)),
+            () => done({ ok: true }),
+          ),
+        ),
+      openSettings: (plane: string) => showSettings({ level: "project", plane }),
+      // Saving is a tab: under Settings, it closes it first (`leaving.ts`).
+      openSaving: (plane: string) => leaveSettingsToOpen(plane, () => showSaving(plane)),
+      // A pool's setup runs in Settings › Pools (#10265).
+      openPoolSetup: (plane: string) => void goOnSettingUpAPool(plane),
+      // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
+      // else the project's (the plane root is not a workspace), else You with no project.
+      showSettingsAtFocus: () => {
         const plane = inFrontNow.current;
-        if (plane === undefined) showSettingsAlone(setSettingsAlone);
-        else setSettingsTabAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
+        if (plane === undefined) return showSettings({ level: "you" });
+        const focused = reportsNow.current[plane]?.workspaces?.focused;
+        const workspace = focused === undefined || focused === OUTSIDE ? undefined : focused;
+        showSettings(
+          workspace === undefined
+            ? { level: "project", plane }
+            : { level: "workspace", plane, workspace },
+        );
       },
-      openYourSettings: () => {
-        const plane = inFrontNow.current;
-        if (plane === undefined) showSettingsAlone(setSettingsAlone);
-        else setYourSettingsAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-      },
+      openYourSettings: () => showSettings({ level: "you" }),
       quit: () => void commands.askToQuit().catch(() => undefined),
     }),
-    [closeProject, moveProject, pinProject, retryProject, toggleFocusMode],
+    [
+      closeProject,
+      leaveSettings,
+      leaveSettingsToOpen,
+      showSaving,
+      moveProject,
+      pinProject,
+      retryProject,
+      toggleFocusMode,
+    ],
   );
 
   /**
-   * **Follows a link into a You group, or into a project's** (SE-22, `settings/links.ts`). A You
-   * group opens on the strip of the project in front (`PlaneView`'s `settingsLinkAsked`); with
-   * none, the group is shown at You's place and Settings is drawn where the opener is. A
-   * project's group — what an alert about that project names in its Inbox (NO-6) — brings that
-   * project to the front and opens its Settings there. Never through Settings… (⌘,), which
-   * opens at the level that is focused rather than the one the link names.
+   * **Follows a link into a You group, or into a project's** (SE-22, `settings/links.ts`): a
+   * You group opens in the project in front, or over the Welcome with none. A project's
+   * group — what an alert about that project names in its Inbox (NO-6) — brings that project to
+   * the front and opens its Settings there; one about no project opens nothing. Never through
+   * Settings… (⌘,), which opens at the level that is focused rather than the one the link names.
    */
   const openSettingsAt = useCallback((group: string, about?: PlaneId, setting?: string) => {
     const level = levelOf(group);
     // The setting itself, where the row names one: the link focuses its control (#1289).
     const link: SettingsLink = setting === undefined ? { group } : { group, setting };
-    if (level === "project" && about !== undefined) {
-      setShowing({ at: "plane", plane: about });
-      setSettingsLinkAsk((was) => ({ plane: about, link, at: (was?.at ?? 0) + 1 }));
-      return;
-    }
-    if (level !== "you") return;
-    const plane = inFrontNow.current;
-    if (plane === undefined) {
-      linkToGroup(settingsPlace("you"), group, setting);
-      showSettingsAlone(setSettingsAlone);
-    } else setSettingsLinkAsk((was) => ({ plane, link, at: (was?.at ?? 0) + 1 }));
+    if (level === "project" && about !== undefined) showSettingsLink(link, about);
+    else if (level === "you") showSettingsLink(link);
   }, []);
 
   /**
    * **Follows a refusal's way to its setting** (#1201): the link beside the last action's words,
-   * on the line under the title bar or in the palette. Into the project in front's window, which
-   * opens that level's Settings tab at the group; with none, a You group is shown where the
-   * opener is.
+   * on the line under the title bar or in the palette, in the project in front, at the link's
+   * level and group. A refusal of the person's own action has no origin (spec #9987).
    */
-  const followSaid = useCallback((link: SettingsLink) => {
-    const plane = inFrontNow.current;
-    if (plane !== undefined) {
-      askSettingsLink(plane, link);
-      return;
-    }
-    if (levelOf(link.group) !== "you") return;
-    linkToGroup(settingsPlace("you"), link.group, link.setting, link.control);
-    showSettingsAlone(setSettingsAlone);
-  }, []);
+  const followSaid = useCallback((link: SettingsLink) => showSettingsLink(link), []);
 
   /** What the alerts' ways out do in the window (NO-6), from whichever project's Inbox. */
   const alertsDo = useMemo<InboxAlertsDo>(
@@ -1682,8 +2004,8 @@ function App() {
    *  Only once the core has said what the launch resolved and the restore has finished
    *  opening what it remembered: both are about to decide whether there is a project here. */
   const openerUp = inFront === undefined && launch !== undefined && !restoring;
-  /** Run chats on another machine was pressed on the welcome (#4484): Pool setup opens in the
-   *  next project that comes to the front, since the tab lives in a project. A project another
+  /** Run chats on another machine was pressed on the welcome (#4484): Pool setup opens over the
+   *  next project that comes to the front, since it reads a project's personas and workspaces. A project another
    *  launch or another window hands this one takes it back, so only the person's own open from
    *  the welcome opens Pool setup. */
   const [runElsewhereNext, setRunElsewhereNext] = useState(false);
@@ -1701,12 +2023,213 @@ function App() {
     setRunElsewhereNext(false);
     windowDoes.openPoolSetup(inFront);
   }, [runElsewhereNext, inFront, windowDoes]);
+  // A project arriving while the Welcome's Settings shows keeps it, at You, now over that
+  // project (spec #9987 story 80): leaving lands on it.
   useLayoutEffect(() => {
     inFrontNow.current = inFront;
-    // A project arriving ends the stand-in: from here Settings is a tab, and the opener a later
-    // close brings back must be the opener rather than a Settings left behind.
-    if (inFront !== undefined) setSettingsAlone(false);
   }, [inFront]);
+  useLayoutEffect(() => {
+    settingsNow.current = settings;
+  }, [settings]);
+  /** **Settings covers the window** (#10011): it shows, and there is a project under it. */
+  const covered = settings.shows && inFront !== undefined;
+  // The ask that left Settings runs once its project is in front again, settled, and offers its
+  // row; another project in front first drops it, and so does Settings shown again
+  // (`leaving` above).
+  //
+  // **An ask with no row runs in the commit that closes Settings** (accepted in #10012's review,
+  // a deviation from spec #9987's "when the target's report has settled"): a sign-in or sign-out
+  // shell, the theme chat, the Inbox and Saving name no catalogue row, and their project's report
+  // was settled before Settings showed, since the project stayed in front under it, so nothing is
+  // waited for. Only a project brought forward by the ask waits for its report to settle again.
+  const leavingReport = leaving === undefined ? undefined : reports[leaving.plane];
+  useEffect(() => {
+    if (leaving === undefined) return;
+    if (settings.shows || inFront !== leaving.plane) return setLeaving(undefined);
+    if (leavingReport?.settled !== true) return;
+    const row = leaving.row;
+    if (row !== undefined && !leavingReport.offers.some((one) => one.id === row && one.available))
+      return;
+    setLeaving(undefined);
+    leaving.go();
+  }, [leaving, leavingReport, settings.shows, inFront]);
+  // A row its project never offers (a chat with no row here) is not waited for for ever.
+  useEffect(() => {
+    if (leaving === undefined) return;
+    const drop = setTimeout(
+      () => setLeaving((was) => (was === leaving ? undefined : was)),
+      LEAVING_PATIENCE,
+    );
+    return () => clearTimeout(drop);
+  }, [leaving]);
+  /**
+   * **The workspace Settings' Workspace select holds, and the level it shows** (spec #9987 §
+   * Targeting): the workspace an explicit entry, a pick or a chip named in the project in front,
+   * else the last one shown in that project, which the window remembers per project, else its
+   * focused workspace, else its first. A name the project does not have (an entry naming a
+   * workspace it never had, or one removed while Settings was at another level or hidden) is
+   * passed over; until the project's names are read, a name an entry or a pick gave is taken
+   * as given. The select offers every workspace of the project, pinned or not; the Workspace
+   * level falls back to Project where it has none.
+   */
+  const workspacesInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces;
+  const focusedInFront = workspacesInFront?.focused;
+  const shownBefore = inFront === undefined ? undefined : lastShownWorkspace.get(inFront);
+  const named = settings.plane === inFront ? settings.workspace : undefined;
+  const settingsWorkspace =
+    (named !== undefined &&
+    (workspacesInFront === undefined || workspacesInFront.names.includes(named))
+      ? named
+      : undefined) ??
+    (shownBefore !== undefined && workspacesInFront?.names.includes(shownBefore) === true
+      ? shownBefore
+      : undefined) ??
+    (focusedInFront === undefined || focusedInFront === OUTSIDE ? undefined : focusedInFront) ??
+    workspacesInFront?.names[0];
+  const settingsLevel =
+    inFront === undefined
+      ? "you"
+      : settings.level === "workspace" && settingsWorkspace === undefined
+        ? "project"
+        : settings.level;
+  /**
+   * **The last project closed under Settings** (spec #9987 story 78): Settings stays, at You, as
+   * the no-project Settings, and stays at You when a project opens again (story 80).
+   */
+  useEffect(() => {
+    if (inFront === undefined && settings.level !== "you")
+      setSettings((was) => ({ ...was, level: "you", plane: undefined, workspace: undefined }));
+  }, [inFront, settings.level]);
+  /** The workspaces whose unsaved draft went with them in the last reading, until one of the two
+   *  effects after the next says so. */
+  const draftsLost = useRef<readonly { plane: PlaneId; workspace: string }[]>([]);
+  /** Each project's workspaces as last read. */
+  const draftedNames = useRef<ReadonlyMap<PlaneId, readonly string[]>>(new Map());
+  /**
+   * **A workspace's draft follows it** (#10005): through a rename, in any of the window's
+   * projects and whether or not Settings shows, and away with a workspace removed outside the
+   * window. It runs before the effect that moves Settings itself, whose note says what went.
+   */
+  useEffect(() => {
+    const seen = new Map<PlaneId, readonly string[]>();
+    for (const plane of planes) {
+      const before = draftedNames.current.get(plane);
+      const names = reports[plane]?.workspaces?.names ?? before;
+      if (names === undefined) continue;
+      seen.set(plane, names);
+      if (before === undefined || before === names) continue;
+      const lost = draftsFollow(plane, before, names);
+      draftsLost.current = [
+        ...draftsLost.current,
+        ...lost.map((workspace) => ({ plane, workspace })),
+      ];
+    }
+    draftedNames.current = seen;
+  }, [planes, reports]);
+  /**
+   * **The workspace Settings shows, gone from its project** (#10004, spec #9987 stories 73 and
+   * 74), seen as the project's workspaces are read again. The window is told of no rename, and a
+   * workspace carries nothing that outlives its name (its folder moves with it), so a rename is
+   * told from a removal by the names alone: the shown one went, exactly one other came in the
+   * same reading, and no other went. Settings follows that one. Anything else is a removal:
+   * Settings moves to the Project level and says so.
+   */
+  const workspacesSeen = useRef<{ plane?: PlaneId; names?: readonly string[]; shown?: string }>({});
+  const namesInFront = workspacesInFront?.names;
+  useEffect(() => {
+    const was = workspacesSeen.current;
+    workspacesSeen.current = { plane: inFront, names: namesInFront, shown: settingsWorkspace };
+    if (was.plane !== inFront) return forgetSettingsNote();
+    const before = was.names;
+    if (before === undefined || namesInFront === undefined || before === namesInFront) return;
+    if (!settings.shows || settings.level !== "workspace" || inFront === undefined) return;
+    const gone = was.shown;
+    if (gone === undefined || namesInFront.includes(gone)) return;
+    const renamed = renameIn(before, namesInFront);
+    if (renamed !== undefined) {
+      const { to } = renamed;
+      setSettings((now) => ({ ...now, plane: inFront, workspace: to, link: undefined }));
+      setLastShownWorkspace((now) =>
+        now.get(inFront) === gone ? new Map(now).set(inFront, to) : now,
+      );
+      return;
+    }
+    setSettings((now) => ({ ...now, level: "project", workspace: undefined, link: undefined }));
+    setNoteDismissed(undefined);
+    const others = draftsLost.current.filter(
+      (one) => one.plane !== inFront || one.workspace !== gone,
+    );
+    const went = others.length < draftsLost.current.length;
+    draftsLost.current = others;
+    setSettingsNote({
+      plane: inFront,
+      cause: `settings-workspace-gone:${gone}`,
+      words: `${gone} was removed${went ? ", and its settings draft went with it" : ""}. Showing the project's settings.`,
+    });
+  }, [
+    inFront,
+    namesInFront,
+    settingsWorkspace,
+    settings.shows,
+    settings.level,
+    forgetSettingsNote,
+  ]);
+  // A draft gone with a workspace Settings was not showing is said on the window's own line.
+  useEffect(() => {
+    const lost = draftsLost.current;
+    if (lost.length === 0) return;
+    draftsLost.current = [];
+    setReport({
+      from: "settings.draft-gone",
+      refused: true,
+      words: lost
+        .map(({ workspace }) => `${workspace} was removed, and its settings draft went with it.`)
+        .join(" "),
+    });
+  }, [planes, reports]);
+  /** **The note Settings' head says**, if any: the shown workspace removed, or the Workspace
+   *  level asked of a project with no workspace (spec #9987 story 75), until it is dismissed. */
+  const noteSaid = !settings.shows
+    ? undefined
+    : settings.level === "workspace" && inFront !== undefined && namesInFront?.length === 0
+      ? {
+          cause: `settings-no-workspace:${inFront}`,
+          words: `${calledOn(inFront)} has no workspace. Showing the project's settings.`,
+        }
+      : settingsNote !== undefined && settingsNote.plane === inFront && settingsLevel === "project"
+        ? settingsNote
+        : undefined;
+  const settingsNoteShown = noteSaid?.cause === noteDismissed ? undefined : noteSaid;
+  /** **Back to the chat this way in came from** (#10002): offered while that chat is open, named
+   *  with its project where Settings shows another. */
+  const backFrom = settings.origin;
+  const nameOfBack = () =>
+    backFrom && fleets.held()[backFrom.plane]?.find((one) => one.session === backFrom.chat)?.name;
+  const backName = useSyncExternalStore(fleets.subscribe, nameOfBack);
+  const backChat =
+    backFrom === undefined ? undefined : backName === undefined ? undefined : { name: backName };
+  const backOffered =
+    backFrom === undefined || backChat === undefined
+      ? undefined
+      : {
+          label:
+            backFrom.plane === inFront
+              ? `Back to ${backChat.name}`
+              : `Back to ${backChat.name} in ${calledOn(backFrom.plane)}`,
+          onBack: backToTheChat,
+        };
+  useLayoutEffect(() => {
+    settingsPlaceNow.current = settingsPlace(settingsLevel, inFront, settingsWorkspace);
+  }, [settingsLevel, inFront, settingsWorkspace]);
+  /** **The Workspace select, a chip or a switcher's row picked `workspace` of `plane`**: Settings
+   *  shows it, at the level it is at (the level changes only when the person picks another). */
+  const pickSettingsWorkspace = useCallback(
+    (plane: PlaneId, workspace: string) => {
+      setSettings((was) => ({ ...was, plane, workspace, link: undefined }));
+      rememberShownWorkspace(plane, workspace);
+    },
+    [rememberShownWorkspace],
+  );
   // The profiles of the project the palette is over are read as it opens, and again when another
   // project comes to front under it (#1201); never as it closes (#4351).
   useEffect(() => {
@@ -1755,33 +2278,23 @@ function App() {
   /** The theme the project in front picked there (charter-app#273, #281): `null` when nothing
    *  picked one. */
   const pickInFront = useProjectTheme(settledInFront, workspaceInFront);
-  // The theme the project and workspace in front have, drawn once they have said what they have
-  // on and what they picked — and every approved extension's with no project in front, which is
-  // what the window drew before projects had a say (ADR 0048). After the first frame, like every
-  // extension theme (`Extensions.tsx`). A project or workspace switch redraws it, and
-  // `theme.onDrawn` hands it to every terminal on screen (#216). **Not while the launch is still
-  // putting its projects back**: the first frame drew the levels of the project it opens on
-  // (#2602), and drawing the window with no project in front meanwhile would repaint it twice.
-  useEffect(() => {
-    if (inFront === undefined) {
-      if (!restoring) void drawThemeFor("every");
-    } else if (onInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(onInFront, pickInFront, {
-        plane: inFront,
-        workspace: workspaceInFront,
-      });
-    else if (unreadInFront !== undefined && pickInFront !== undefined)
-      void drawThemeFor(
-        NONE_ON,
-        pickInFront,
-        { plane: inFront, workspace: workspaceInFront },
-        unreadInFront,
-      );
-  }, [inFront, onInFront, unreadInFront, pickInFront, workspaceInFront, restoring]);
+  // The theme the window draws: the project and workspace in front's, or yours while Settings
+  // shows (`windowTheme.ts`).
+  useWindowTheme({
+    inFront,
+    workspace: workspaceInFront,
+    on: onInFront,
+    unread: unreadInFront,
+    pick: pickInFront,
+    restoring,
+    settingsShows: settings.shows,
+  });
   // And the workspace in front's colour on the window's accent and focus ring (charter-app#281),
   // live on every switch. The terminal is not told: nothing it draws is tinted.
-  const colourInFront = saying?.colour ?? null;
-  useEffect(() => {
+  // Not while Settings shows, which is drawn in your own theme (`windowTheme.ts`).
+  const colourInFront = settings.shows ? null : (saying?.colour ?? null);
+  // Before the paint, as your theme is drawn (#10250): Settings is never painted in its colour.
+  useLayoutEffect(() => {
     drawTint(colourInFront);
   }, [colourInFront]);
   /** What the last action answered: the newer of the project in front's answer and this
@@ -1789,6 +2302,24 @@ function App() {
   const said = useLatestSaid(inFront, saying?.said, report);
   /** The result whose notice was closed: it stays closed until the next result (#3344). */
   const [closedSaid, setClosedSaid] = useState<Said>();
+  /**
+   * **What Settings' head says** (#10012, spec #9987 story 51): a result said since Settings
+   * last showed, until it is closed. The project's status bar, where a result pops otherwise, is
+   * under Settings. Kept as React keeps a value from the last draw: set again as Settings comes
+   * and goes, so a result from before it showed is not said in it.
+   */
+  const [saidAtEntry, setSaidAtEntry] = useState<{
+    shows: boolean;
+    front: string | undefined;
+    said?: Said;
+  }>({ shows: false, front: undefined });
+  // Taken again when the rail changes the project: its last answer is from before, too.
+  if (saidAtEntry.shows !== settings.shows || saidAtEntry.front !== inFront)
+    setSaidAtEntry({ shows: settings.shows, front: inFront, said });
+  const saidInSettings =
+    settings.shows && said !== undefined && said !== saidAtEntry.said && said !== closedSaid
+      ? said
+      : undefined;
   /** Every result said, kept for the Inbox's Notices under Results (#3344). */
   const { kept: keptResults, drop: dropResult } = useKeptResults(said, inFront);
   const resultsInFront = useMemo(() => resultsFor(keptResults, inFront), [keptResults, inFront]);
@@ -1800,7 +2331,6 @@ function App() {
       : undefined;
   /** The title bar's chips of the project in front, which a notice about a workspace hangs from
    *  (#3648, `noticePlace.ts`). */
-  const workspacesInFront = inFront === undefined ? undefined : reports[inFront]?.workspaces;
   const chipsInFront = useMemo(
     () =>
       workspacesInFront === undefined
@@ -1891,8 +2421,11 @@ function App() {
     ],
   );
   /** **Every ask the registry derives, in every project** (#1690): what the hand's number
-   *  counts, and where it opens the Inbox. */
-  const registry = useAsks(planes);
+   *  counts, and where it opens the Inbox. Held outside React, so an ask that comes draws what
+   *  shows it and not the window (#11108, `askedAcross.tsx`). */
+  const { store: asks } = useAskStore(planes);
+  /** The asks to remove a workspace, which its chip in the title bar shows (#3652). */
+  const removalAsks = useAsksSelect({ store: asks, plane: inFront ?? "" }, removalsOf, dequal);
   /** **Brings chat `session` of the project in front forward** (#3652): a ✋ dot's press, whose
    *  chat answers its question on its own band. The same `showChat` a Go of the Inbox runs. */
   const bringChat = useCallback((session: number) => {
@@ -1914,7 +2447,7 @@ function App() {
    *  place is one (#3648); and the ✋ of a chat asking to remove a chip's workspace (#3652). */
   const seenInFront = seenAt !== undefined && seenAt.plane === inFront ? seenAt.rows : undefined;
   const chipNotices = useChipNotices({
-    asks: inFront === undefined ? undefined : registry.held[inFront],
+    asks: removalAsks,
     bring: bringChat,
     said,
     kept: keptResults,
@@ -2111,13 +2644,25 @@ function App() {
   }, [askAtQuit]);
 
   // The app menu's Settings… (`⌘,`), which is the core's (`lifecycle.rs`) and says so with an
-  // event, as its Quit does. The same verb the palette row runs.
+  // event, as its Quit does. The same verb the palette row runs, but it **toggles**: a second
+  // ⌘, leaves Settings (#10011). **Ignored under a dialog** (spec #9987 § The kept-view rule at
+  // entry): the person is answering it. The title bar's popover is no such dialog, and the way
+  // in closes it.
   useEffect(() => {
-    const listening = listen("settings-asked", () => windowDoes.openSettingsTab()).catch(
-      () => undefined,
-    );
+    const listening = listen("settings-asked", () => {
+      if (settingsNow.current.shows) {
+        // A dialog over Settings keeps it, as a dialog over the work keeps Settings out (spec
+        // #9987: ⌘, is ignored while a dialog is up); the title bar's popover is closed with it.
+        const switched = closeTheSwitch();
+        if (!switched && openOverSettings(document.querySelector(`[${SETTINGS_COVER}]`))) return;
+        return leaveSettings();
+      }
+      const slot = projectSlotNow.current;
+      if (!closeTheSwitch() && slot !== null && drawnOverTheWindow(slot)) return;
+      windowDoes.showSettingsAtFocus();
+    }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, [windowDoes]);
+  }, [windowDoes, leaveSettings]);
 
   const quit = useCallback(() => {
     setAsking(false);
@@ -2166,7 +2711,7 @@ function App() {
       restartWithoutSandbox: () => undefined,
       restartInSandbox: () => undefined,
       moveChat: () => undefined,
-      endChat: () => undefined,
+      endChat: async () => nowhere(),
       askPersona: () => undefined,
       useSkill: () => undefined,
       listLinks: () => undefined,
@@ -2269,11 +2814,14 @@ function App() {
       openSettings: windowDoes.openSettings,
       openSaving: windowDoes.openSaving,
       openPoolSetup: windowDoes.openPoolSetup,
-      // A workspace is a project's, and there is no project here to have one.
-      openWorkspaceSettings: () => undefined,
+      // A workspace is a project's: the one Settings covers, from the palette under it.
+      openWorkspaceSettings: (workspace: string) => {
+        const plane = inFrontNow.current;
+        if (plane !== undefined) showSettings({ level: "workspace", plane, workspace });
+      },
       switchLive: () => undefined,
       renameWorkspace: () => undefined,
-      openSettingsTab: windowDoes.openSettingsTab,
+      showSettingsAtFocus: windowDoes.showSettingsAtFocus,
       openYourSettings: windowDoes.openYourSettings,
       // No workspace is focused with no project, so there is nothing to read again.
       readAgain: () => undefined,
@@ -2318,10 +2866,13 @@ function App() {
    * is what this sitting did, and a cold launch starts it again from the project in front.
    */
   const [recent, setRecent] = useState<PlaneId[]>([]);
+  // **Held still while Settings covers the window** (spec #9987 § Shape): the rail changes what
+  // Settings shows there, and a visit through Settings is no visit, so it neither reorders the
+  // switcher nor pushes a kept view out. Leaving Settings is the visit.
   useEffect(() => {
-    if (inFront === undefined) return;
+    if (inFront === undefined || covered) return;
     setRecent((was) => (was[0] === inFront ? was : [inFront, ...was.filter((p) => p !== inFront)]));
-  }, [inFront]);
+  }, [inFront, covered]);
   /**
    * **The projects that stay drawn while another is in front** (`projectShown.ts`): the ones the
    * person was in last, so going back to one puts its view in the window as it was left and
@@ -2331,6 +2882,51 @@ function App() {
   /** Where the project in front's view is put: an element of the window's, between its notices
    *  and whatever is drawn after the projects. */
   const [projectSlot, setProjectSlot] = useState<HTMLElement | null>(null);
+  const projectSlotNow = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    projectSlotNow.current = projectSlot;
+  }, [projectSlot]);
+  /**
+   * **Where the keyboard was in the work**, the last element in the project slot that had it:
+   * where it goes back to as Settings is left (story 20), the work's element being out of the
+   * document while Settings covers it.
+   */
+  const lastInTheWork = useRef<Element | null>(null);
+  useEffect(() => {
+    const heard = (event: FocusEvent) => {
+      if (event.target instanceof Element && projectSlot?.contains(event.target))
+        lastInTheWork.current = event.target;
+    };
+    window.addEventListener("focusin", heard);
+    return () => window.removeEventListener("focusin", heard);
+  }, [projectSlot]);
+  /**
+   * **Where the keyboard goes as Settings is left** (#10000, spec #9987 § Keys and focus, story
+   * 45): back to the control that opened it, the last in the work to have the keyboard, if it is
+   * still in the project in front; else to that project's usual focus, its focused pane's chat or
+   * first control; else to a chat's input.
+   */
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    const before = wasCovered.current;
+    wasCovered.current = covered;
+    if (!before || covered) return;
+    const back = lastInTheWork.current;
+    const slot = projectSlotNow.current;
+    if (back instanceof HTMLElement && slot?.contains(back) === true) {
+      if (document.activeElement !== back) back.focus({ preventScroll: true });
+      if (document.activeElement === back) return;
+    }
+    const pane = slot?.querySelector(".pane-frame[data-focused], .pane.focused");
+    const usual =
+      pane?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`) ??
+      pane?.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="root"]') ??
+      // Only what Tab reaches: an element of tabindex -1 is for a script to focus, never a
+      // place the keyboard is left on.
+      pane?.querySelector<HTMLElement>('button, [tabindex]:not([tabindex="-1"])') ??
+      slot?.querySelector<HTMLElement>(`[${CHAT_KEYBOARD}] textarea`);
+    usual?.focus({ preventScroll: true });
+  }, [covered]);
 
   /** The rows the project strip draws. The same rows `catalogue` splices into the palette —
    *  one place the words and the availability are written down (`actions.projectRows`). */
@@ -2496,11 +3092,6 @@ function App() {
     },
     [drawn, pinProject, pinnedProjects],
   );
-  /** How many chats in `project` need you: its tab's count, and its share of the count on the
-   *  show-more button when the strip is not drawing it (ADR 0054). Its own report's queue for
-   *  both, so the button goes down exactly when the tab would. */
-  const askingIn = (project: Project) => reports[project.plane]?.asking.length ?? 0;
-
   /** The rail always shown or hiding itself (#2915, R82, R83), as the window was left. */
   const [railMode, setRailMode] = useRailMode();
   /** Below the title bar: the rail and the work, whose left edge peeks a hidden rail (R86). */
@@ -2519,20 +3110,22 @@ function App() {
   /** Every action a window with no project in front can do. The project's own catalogue is
    *  `PlaneView`'s; this is the one for the opener, and its refusals are #111's. */
   const screenReader = useScreenReaderMode();
-  const openerOffers = useMemo(
-    () =>
-      catalogue({
-        tabs: noTabs(),
-        workspaces: [],
-        projects: drawn,
-        needsYou: [],
-        pinned: { workspaces: [], projects: pinnedProjects },
-        nameOf: String,
-        split,
-        screenReader,
-      }),
+  /** What the window knows with no project's view to ask: the opener's catalogue, and the
+   *  palette's under Settings. */
+  const windowNow = useMemo(
+    () => ({
+      tabs: noTabs(),
+      workspaces: [],
+      projects: drawn,
+      needsYou: [],
+      pinned: { workspaces: [], projects: pinnedProjects },
+      nameOf: String,
+      split,
+      screenReader,
+    }),
     [drawn, pinnedProjects, split, screenReader],
   );
+  const openerOffers = useMemo(() => catalogue(windowNow), [windowNow]);
 
   const run = useCallback(
     async (offer: Offer): Promise<Ran> => {
@@ -2546,6 +3139,55 @@ function App() {
   const press = useCallback(
     (offer: Offer) => {
       void run(offer);
+    },
+    [run],
+  );
+
+  /**
+   * **The palette under Settings** (#10001, spec #9987 § What stays live): the covered project
+   * builds no catalogue, so the window lists its own rows and the settings rows of what Settings
+   * shows (the target's groups, its workspace's, each setting once typed, each profile's page),
+   * with the covered project's queue rows, which it still reports.
+   */
+  const studioOn = useSkillStudioSaid() === true;
+  const profilesInFront = inFront === undefined ? undefined : profileNames.of[inFront];
+  const coverOffers = useMemo(
+    () =>
+      !covered
+        ? undefined
+        : [
+            ...catalogue({
+              ...windowNow,
+              focused: settingsWorkspace,
+              plane: inFront,
+              profiles: profilesInFront,
+              skillStudio: studioOn,
+            }),
+            ...(paletteOffers ?? []),
+          ],
+    [covered, windowNow, settingsWorkspace, inFront, profilesInFront, studioOn, paletteOffers],
+  );
+  /**
+   * **A row run from the palette under Settings**: a settings row or a project's row changes
+   * what Settings shows, which stays, and project close and move act in place
+   * (`runsUnderSettings`); any other closes Settings first, then runs as the covered project
+   * offers it once it is back in front (`settings/leaving.ts`). That row's own answer is the
+   * project's to say; one it no longer offers is let go, as every leaving ask is.
+   */
+  const runUnderSettings = useCallback(
+    (offer: Offer): Ran | Promise<Ran> => {
+      const plane = inFrontNow.current;
+      if (plane === undefined || runsUnderSettings(offer.does)) return run(offer);
+      leaveSettingsFor({
+        plane,
+        row: offer.id,
+        go: () => {
+          const report = reportsNow.current[plane];
+          const now = report?.offers.find((one) => one.id === offer.id);
+          if (report !== undefined && now?.available === true) void report.run(now);
+        },
+      });
+      return { ok: true };
     },
     [run],
   );
@@ -2568,20 +3210,16 @@ function App() {
    * Out of the reports the window already holds, so the list costs no command of its own —
    * and a project behind the one on screen, which draws nothing, still reports its queue.
    */
-  // A chat whose every ask is snoozed is left out (#5999): the other windows' ✋ counts these.
-  const needing = useMemo<Needing[]>(
+  const queued = useMemo<Needing[]>(
     () =>
-      notSnoozed(
-        planes.flatMap((plane) =>
-          (reports[plane]?.asking ?? []).map((one) => ({
-            ...one,
-            plane,
-            project: calledOn(plane),
-          })),
-        ),
-        registry.questions,
+      planes.flatMap((plane) =>
+        (reports[plane]?.asking ?? []).map((one) => ({
+          ...one,
+          plane,
+          project: calledOn(plane),
+        })),
       ),
-    [planes, reports, registry.questions],
+    [planes, reports],
   );
 
   /**
@@ -2594,9 +3232,23 @@ function App() {
   const openInbox = useCallback(() => {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
-    setShowing({ at: "plane", plane });
-    setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 }));
-  }, []);
+    // Under Settings, it closes Settings first (spec #9987 story 43; `settings/leaving.ts`).
+    leaveSettingsToOpen(plane, () => setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })));
+  }, [leaveSettingsToOpen]);
+  // **⇧⌘I under Settings** (spec #9987 story 43): the project view that hears it is covered, so
+  // the window hears it, and it closes Settings and opens the Asks as the hand does.
+  const coversAProject = settings.shows && inFront !== undefined;
+  useEffect(() => {
+    if (!coversAProject) return;
+    const key = (e: KeyboardEvent) => {
+      if (!isKey(e, "view.asks") || inADialog()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) openInbox();
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [coversAProject, openInbox]);
   /**
    * **A clicked notification lands on the Inbox at its chat's group** (#1694, I-7): its project
    * brought to the front, at the first chat it counted that still has something waiting there
@@ -2609,17 +3261,21 @@ function App() {
       // One about a task that ended opens its line in Updates (#6005), whatever waits.
       if (to.update !== undefined) {
         const { update } = to;
-        setShowing({ at: "plane", plane });
-        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update }));
+        // Under Settings, it closes Settings first (#10012, `settings/leaving.ts`).
+        leaveSettingsToOpen(plane, () =>
+          setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, update })),
+        );
         return;
       }
-      const asks = registry.held[plane] ?? [];
-      const session = landsOn(to, (chat) => asks.some((ask) => ask.session === chat));
+      // Read as the notification is clicked: what waits now, whatever was last drawn.
+      const waits = asks.held()[plane]?.asks ?? [];
+      const session = landsOn(to, (chat) => waits.some((ask) => ask.session === chat));
       if (session === undefined) return;
-      setShowing({ at: "plane", plane });
-      setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session }));
+      leaveSettingsToOpen(plane, () =>
+        setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session })),
+      );
     },
-    [registry.held],
+    [asks, leaveSettingsToOpen],
   );
   useNotificationLanding(landOnNotified);
   /** The projects whose view has a close or a "Who draws it?" question up (#2761). */
@@ -2676,84 +3332,31 @@ function App() {
    * and draws theirs beside its own. A row a window has not caught up on — a project that has
    * just moved in here — is drawn once, from this window's own report.
    */
-  // **A tab window says nothing of its own** (#4768): its project's asks and what a quit would
-  // end are its project window's to say, once.
-  /** **Every chat of this window's projects, as All chats lists them** (#6013), out of the
-   *  reports the window already holds: no command of its own. */
-  const fleet = useMemo(
-    () => planes.flatMap((plane) => [...(reports[plane]?.fleet ?? [])]),
-    [planes, reports],
-  );
-  /**
-   * **Each of this window's projects, ask by ask** (#1921): what its registry derived, and where
-   * each of its chats is filed, for every project's Asks to list and answer in place.
-   */
-  const askedHere = useMemo<WaitingHere[]>(
-    () =>
-      planes.map((plane) => {
-        const asks = registry.held[plane];
-        return {
-          plane,
-          project: calledOn(plane),
-          count: asks?.length ?? 0,
-          ...(asks === undefined ? {} : { asks: [...asks] }),
-          where: Object.fromEntries(
-            needing
-              .filter((one) => one.plane === plane)
-              .map((one) => [
-                String(one.session),
-                [one.workspace, one.persona ?? ""].filter((part) => part !== "").join(" · "),
-              ]),
-          ),
-        };
-      }),
-    [planes, registry.held, needing],
-  );
-  const others = useOtherWindows(
-    tabWindow === null
-      ? { needing, quiet, ending, fleet, asks: askedHere, settled }
-      : {
-          needing: NOTHING_NEEDING,
-          quiet: NOTHING_QUIET,
-          ending: NOTHING_ENDING,
-          fleet: NOTHING_IN_THE_FLEET,
-          asks: [],
-          settled: true,
-        },
-  );
+  const others = useOtherWindows();
+  /** What this window tells the others beside its asks. **A tab window says nothing of its own**
+   *  (#4768): its project's asks and what a quit would end are its project window's to say, once. */
+  const share = useMemo(() => ({ quiet, ending, settled }), [quiet, ending, settled]);
   /** The other windows' projects whose asks they told, ask by ask (#1921). */
   const askedThere = useMemo(
     () => others.asks.filter((one) => !planes.includes(one.plane) && one.asks !== undefined),
     [others.asks, planes],
   );
-  const everyNeeding = useMemo(
-    () => [...needing, ...others.needing.filter((one) => !planes.includes(one.plane))],
-    [needing, others.needing, planes],
+  /** The chats waiting in other windows' projects. */
+  const askingThere = useMemo(
+    () => others.needing.filter((one) => !planes.includes(one.plane)),
+    [others.needing, planes],
   );
   const everyQuiet = useMemo(() => [...quiet, ...others.quiet], [quiet, others.quiet]);
   /**
-   * **How many asks wait in each open project of every window** (#1690, #6341): one per thing
-   * that waits, as its registry or its window says them (`askedIn`). Undefined until this
-   * window's registry has said any project's asks.
+   * **What the counts of the asks are read with** (#1690, #6341): how many wait in each open
+   * project of every window, one per thing that waits, as its registry or its window says them
+   * (`askedIn`). The hand's number is the project in front's alone (ADR 0121 amended 2026-11-12,
+   * decision 1); each project tab counts its own, and the Dock badge every one.
    */
-  const asked = useMemo(
-    () =>
-      planes.some((plane) => plane in registry.held)
-        ? askedIn({
-            planes,
-            held: registry.held,
-            needing,
-            there: askedThere,
-            asking: others.needing.filter((one) => !planes.includes(one.plane)),
-          })
-        : undefined,
-    [planes, registry.held, needing, others.needing, askedThere],
+  const askedFrom = useMemo<AskedFrom>(
+    () => ({ planes, inFront, queued, there: askedThere, asking: askingThere }),
+    [planes, inFront, queued, askedThere, askingThere],
   );
-  /** **The hand's number: the project in front's asks alone** (ADR 0121 amended 2026-11-12,
-   *  decision 1). Each project tab counts its own, and the Dock badge every one. */
-  const askedCount = asked === undefined ? undefined : handOf(asked, inFront);
-  // The Dock badge is the total (#5999). A tab window says nothing of its own (#4768).
-  useDockBadge(tabWindow === null ? asked : undefined);
   /** What a quit would end in every window: the main window is the one asked (`lifecycle.rs`),
    *  and a warning that left out a split window's chats would end them unannounced. */
   const everyEnding = useMemo(() => [...ending, ...others.ending], [ending, others.ending]);
@@ -2787,6 +3390,8 @@ function App() {
   const repos = useRepoSaving(inFront, repoWorkspace);
   /** The project a save from the bar is running in: busy is that project's, not the window's. */
   const [savingIn, setSavingIn] = useState<PlaneId>();
+  /** The project an update from the bar is running in, until the update answers. */
+  const [updatingIn, setUpdatingIn] = useState<PlaneId>();
   const saveInFront = useCallback(() => {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
@@ -2801,6 +3406,20 @@ function App() {
         tellSaved();
       });
   }, [windowDoes]);
+
+  /** Asked as Saving opens and not before, so an Update that never left Settings (Keep editing,
+   *  another ask in its place) is not waiting there for the next time Saving opens. */
+  const updateFromBar = useCallback(
+    (plane: PlaneId) =>
+      leaveSettingsToOpen(plane, () => {
+        askUpdate(plane, (update) => {
+          setUpdatingIn(plane);
+          void update.finally(() => setUpdatingIn((now) => (now === plane ? undefined : now)));
+        });
+        showSaving(plane);
+      }),
+    [leaveSettingsToOpen, showSaving],
+  );
 
   const pressHere = useCallback((plane: string, offer: Offer) => {
     if (offer.does.verb === "showChat" || offer.does.verb === "focusChat")
@@ -2829,28 +3448,18 @@ function App() {
    */
   // **By value** (#1034's reason): every project's view is handed it, and a fresh object for
   // each report the window hears would draw every view again for a chat that only moved.
-  // This window's projects too, each with how many asks wait there (#1700 item 5): each Inbox
-  // names the others that wait, since the ✋ opens only one of them.
+  // This window's projects too (#1700 item 5): each Inbox names the others that wait, since the ✋
+  // opens only one of them. How many wait in each, and what, it reads off the asks' store as it is
+  // drawn (`useElsewhere`), so an ask that comes hands no view anything new (#11108).
   const elsewhereSaid = JSON.stringify({
-    asking: everyNeeding.filter((one) => !planes.includes(one.plane)),
+    asking: askingThere,
     quiet: everyQuiet,
-    // Ask by ask (qw359, #1921): the Inbox's All projects lists and answers them in place. Not
-    // where each chat is filed: that moves with every chat's queue, and every view is handed this
-    // (#1034); the other windows are told it (`askedHere`), whose queues this window does not hold.
-    waitingHere: askedHere.map(({ plane, project, count, asks }) => ({
-      plane,
-      project,
-      count,
-      ...(asks === undefined ? {} : { asks }),
-    })),
+    here: planes.map((plane) => ({ plane, project: calledOn(plane) })),
     there: askedThere,
   });
-  const elsewhere = useMemo<Elsewhere>(
+  const elsewhere = useMemo<ElsewhereFrom>(
     () => ({
-      ...(JSON.parse(elsewhereSaid) as Pick<
-        Elsewhere,
-        "asking" | "quiet" | "waitingHere" | "there"
-      >),
+      ...(JSON.parse(elsewhereSaid) as Omit<ElsewhereFrom, "onPress">),
       onPress: pressNeeding,
     }),
     [elsewhereSaid, pressNeeding],
@@ -2861,11 +3470,6 @@ function App() {
    * what a row of it does, for each project's Chats sidebar. A row for a chat in another window
    * is carried out there (`pressNeeding`), as the ✋'s rows are.
    */
-  // **By value**, as `elsewhereSaid` is: a chat that only moved tells nothing new.
-  const everyFleetSaid = JSON.stringify([
-    ...fleet,
-    ...others.fleet.filter((one) => !planes.includes(one.plane)),
-  ]);
   const fleetDoes = useMemo<FleetDoes>(() => {
     return {
       go: (chat) => pressNeeding(chat.plane, showOffer(chat.session, chat.name)),
@@ -2915,10 +3519,6 @@ function App() {
     };
   }, [pressNeeding]);
   const [fleetHeld] = useState(fleetStore);
-  // In the same flush as the reports it is read from, so All chats is never a frame behind.
-  useLayoutEffect(() => {
-    fleetHeld.set(JSON.parse(everyFleetSaid) as FleetChat[]);
-  }, [everyFleetSaid, fleetHeld]);
   const everyChat = useMemo<EveryChat>(
     () => ({
       store: fleetHeld,
@@ -2928,17 +3528,19 @@ function App() {
     [fleetHeld, fleetDoes],
   );
 
-  /** Every project as the title bar's switchers list it (#2916): its name, what waits in it
-   *  and its workspaces, as its view reports them. */
-  const switchProjects = useMemo<SwitchProject[]>(
+  /** The projects with a Settings draft not saved (#10005): marked on the rail and the
+   *  switcher, as uncommitted files are. */
+  const draftsNow = useUnsavedDrafts();
+  const drafted = useMemo(() => new Set(draftsNow.map((one) => one.plane)), [draftsNow]);
+  /** Every project as the title bar's switchers list it (#2916): its name and its workspaces, as
+   *  its view reports them. What waits in it is read where it is drawn (`SwitchAsked`). */
+  const switchProjects = useMemo<Omit<SwitchProject, "waiting">[]>(
     () =>
       drawn.map((project) => ({
         plane: project.plane,
         name: calledOn(project.plane),
-        // One count per project, the rail's (#6341): `asked`, then the registry, then its view.
-        waiting:
-          asked?.get(project.plane) ?? registry.held[project.plane]?.length ?? askingIn(project),
         workspaces: reports[project.plane]?.workspaces,
+        unsaved: unsavedMark(unsavedOf(reports[project.plane]?.saving), drafted.has(project.plane)),
         cannotCreate: (() => {
           const create = reports[project.plane]?.offers.find(
             (one) => one.id === "workspace.create",
@@ -2946,9 +3548,7 @@ function App() {
           return create === undefined || create.available ? undefined : create.reason;
         })(),
       })),
-    // `calledOn` and `askingIn` read `drawn`, `reports` and the registry, named here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [asked, drawn, registry.held, reports],
+    [drawn, reports, drafted],
   );
   /** What the title bar's switchers do (#2916): each is a row of the project's own catalogue,
    *  run by the project, so the words, the refusals and the pins are the catalogue's. */
@@ -2959,7 +3559,8 @@ function App() {
       fits?: (offer: Offer) => boolean,
       first?: () => void,
     ) => {
-      const report = reports[plane];
+      // Read when it runs: under Settings, a row runs once Settings has closed (`leaving`).
+      const report = reportsNow.current[plane];
       const offer = report?.offers.find((one) => one.id === id);
       if (report === undefined || offer === undefined || !offer.available) return;
       if (fits !== undefined && !fits(offer)) return;
@@ -2980,30 +3581,82 @@ function App() {
       },
       choose: (plane) => windowDoes.selectProject(plane),
       pin: (plane, workspace, pinned) => {
+        // Under Settings, a pin closes it first (spec #9987 T1's stopgap), then pins.
         if (plane === inFront)
-          return runOf(
+          return leaveSettingsFor({
             plane,
-            `workspace.pin:${workspace}`,
-            (offer) => offer.does.verb === "pinWorkspace" && offer.does.pinned === pinned,
-          );
-        // A project behind the one in front builds no catalogue: its pin is written to the
-        // store, and its view reads its pins again (`workspacePins.ts`).
-        void commands
-          .pinWorkspace(plane, workspace, pinned)
-          .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
-          .then((said) => {
-            if (said.status === "error")
-              setReport({ from: "workspace.pin", refused: true, words: said.error });
-            pinsChanged(plane);
-            machineChanged();
+            row: `workspace.pin:${workspace}`,
+            go: () =>
+              runOf(
+                plane,
+                `workspace.pin:${workspace}`,
+                (offer) => offer.does.verb === "pinWorkspace" && offer.does.pinned === pinned,
+              ),
           });
+        // A project behind the one in front builds no catalogue: its pin is written to the
+        // store, and its view reads its pins again (`workspacePins.ts`). Once Settings is left:
+        // Keep editing on its question pins nothing.
+        leaveSettings(
+          () =>
+            void commands
+              .pinWorkspace(plane, workspace, pinned)
+              .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
+              .then((said) => {
+                if (said.status === "error")
+                  setReport({ from: "workspace.pin", refused: true, words: said.error });
+                pinsChanged(plane);
+                machineChanged();
+              }),
+        );
       },
-      create: (plane) => {
-        if (plane !== inFront) windowDoes.selectProject(plane);
-        runOf(plane, "workspace.create");
-      },
+      // Under Settings, New workspace… closes it first, and asks once the project offers it.
+      create: (plane) =>
+        leaveSettingsFor({
+          plane,
+          row: "workspace.create",
+          go: () => {
+            if (plane !== inFrontNow.current) windowDoes.selectProject(plane);
+            runOf(plane, "workspace.create");
+          },
+        }),
     };
-  }, [inFront, reports, windowDoes]);
+  }, [inFront, leaveSettings, windowDoes]);
+  /**
+   * **The workspace switch's Settings variant** (spec #9987 § Targeting): the same title bar with
+   * other actions while Settings shows. A chip, a popover row or a switcher's workspace row sets
+   * the Workspace select (bringing its project to the front first, as the rail does), and never
+   * the level; the plane root, which is no workspace, sets nothing. The work under Settings stays
+   * on its own workspace. A project's row retargets like the rail, and pins and New workspace…
+   * close Settings first, as before.
+   */
+  const settingsSwitchDoes = useMemo<SwitchDoes>(
+    () => ({
+      ...switchDoes,
+      go: (plane, workspace) => {
+        if (workspace === OUTSIDE) return;
+        if (plane !== inFrontNow.current) windowDoes.selectProject(plane);
+        pickSettingsWorkspace(plane, workspace);
+      },
+    }),
+    [switchDoes, windowDoes, pickSettingsWorkspace],
+  );
+  /** **The projects as the title bar draws them**: while Settings shows at the Workspace level,
+   *  the lit chip of the project in front follows the Workspace select, so the title bar never
+   *  contradicts the header. So at Workspace the lit chip's context menu acts on the select's
+   *  workspace, not on the work under Settings: on purpose, as the chips name the target there.
+   *  At You and Project the chips are dimmed and name the work under Settings, as they do
+   *  outside it. */
+  const switchProjectsShown = useMemo<Omit<SwitchProject, "waiting">[]>(
+    () =>
+      !settings.shows || settingsLevel !== "workspace" || settingsWorkspace === undefined
+        ? switchProjects
+        : switchProjects.map((one) =>
+            one.plane !== inFront || one.workspaces === undefined
+              ? one
+              : { ...one, workspaces: { ...one.workspaces, focused: settingsWorkspace } },
+          ),
+    [switchProjects, settings.shows, settingsLevel, settingsWorkspace, inFront],
+  );
   /** A workspace of another project the switcher went to, focused once that project is in
    *  front and settled (`switchDoes.go`). */
   const [goingTo, setGoingTo] = useState<{
@@ -3051,7 +3704,8 @@ function App() {
       className="window"
       {...{
         // A tab window is the work alone, as focus mode draws it, for good (#4768).
-        [FOCUS_MODE]: focusMode.on || tabWindow !== null ? "" : undefined,
+        // Suspended while Settings covers the window (spec #9987 story 71): its rail is live.
+        [FOCUS_MODE]: (focusMode.on && !covered) || tabWindow !== null ? "" : undefined,
         [FOCUS_BACK]: focusMode.back ? "" : undefined,
         [TAB_WINDOW]: tabWindow === null ? undefined : String(tabWindow.number),
       }}
@@ -3066,101 +3720,115 @@ function App() {
           row under the system's own bar. `TitleBar.tsx` argues the shape and the drag region.
           The projects are the rail at the window's left now (#2915); while the rail hides
           itself, the bar's first control shows it again (R91). */}
-          <TitleBar
-            leading={
-              planes.length > 0 && tabWindow === null ? (
-                <>
-                  {railMode === "auto" && (
-                    <IconButton
-                      variant="ghost"
-                      size="md"
-                      aria-label="Show the projects sidebar"
-                      icon={<SidebarIcon />}
-                      data-rail-show=""
-                      onPress={showRail}
-                    />
-                  )}
-                  {/* The project in front and its workspaces (#2916): its name, a slash and its pins
+          <AskedRead store={asks} from={askedFrom}>
+            {({ hand }) => (
+              <TitleBar
+                leading={
+                  planes.length > 0 && tabWindow === null ? (
+                    <>
+                      {railMode === "auto" && (
+                        <IconButton
+                          variant="ghost"
+                          size="md"
+                          aria-label="Show the projects sidebar"
+                          icon={<SidebarIcon />}
+                          data-rail-show=""
+                          onPress={showRail}
+                        />
+                      )}
+                      {/* The project in front and its workspaces (#2916): its name, a slash and its pins
                   as chips; with the rail hidden, the name is the switcher of every project. */}
-                  {inFront !== undefined && (
-                    <TitleBarSwitch
-                      projects={switchProjects}
-                      inFront={inFront}
-                      railShown={railMode !== "auto"}
-                      held={paletteOpen}
-                      does={switchDoes}
-                      menuOf={workspaceMenu}
-                      notices={chipNoticesNow}
-                    />
-                  )}
-                </>
-              ) : undefined
-            }
-            updates={updates}
-            room={titleBarRoom}
-            // The level of the chat in front of the project in front (#2071).
-            sandbox={inFront !== undefined ? reports[inFront]?.sandbox : undefined}
-            chats={ending}
-            needing={{
-              count: askedCount ?? needing.filter((one) => one.plane === inFront).length,
-              chats: askedCount === undefined,
-              quiet: everyQuiet,
-              onInbox: pressHand,
-            }}
-            saveReading={
-              inFront !== undefined && saving === undefined && reports[inFront]?.savingRead !== true
-                ? { onOpen: () => windowDoes.openSaving(inFront) }
-                : undefined
-            }
-            save={
-              inFront !== undefined && saving !== undefined
-                ? {
-                    saving,
-                    repos,
-                    busy: savingIn === inFront,
-                    onOpen: () => windowDoes.openSaving(inFront),
-                    onSave: saveInFront,
-                    // The incoming count's press: the Saving tab opens and runs it (qw348).
-                    onUpdate: () => {
-                      askUpdate(inFront);
-                      windowDoes.openSaving(inFront);
-                    },
-                    // A read-only project's save is refused by the core: off, with why (#826).
-                    off: reports[inFront]?.readOnly,
-                  }
-                : undefined
-            }
-          />
+                      {inFront !== undefined && (
+                        <SwitchAsked
+                          store={asks}
+                          from={askedFrom}
+                          projects={switchProjectsShown}
+                          inFront={inFront}
+                          railShown={railMode !== "auto"}
+                          held={paletteOpen}
+                          does={settings.shows ? settingsSwitchDoes : switchDoes}
+                          menuOf={workspaceMenu}
+                          notices={chipNoticesNow}
+                          // Dimmed while Settings shows at You or Project, whose settings no chip
+                          // names (spec #9987 § Targeting).
+                          dimmed={settings.shows && settingsLevel !== "workspace"}
+                        />
+                      )}
+                    </>
+                  ) : undefined
+                }
+                updates={updates}
+                room={titleBarRoom}
+                // The level of the chat in front of the project in front (#2071).
+                sandbox={inFront !== undefined ? reports[inFront]?.sandbox : undefined}
+                chats={ending}
+                needing={{
+                  ...hand,
+                  quiet: everyQuiet,
+                  onInbox: pressHand,
+                }}
+                saveReading={
+                  inFront !== undefined &&
+                  saving === undefined &&
+                  reports[inFront]?.savingRead !== true
+                    ? { onOpen: () => windowDoes.openSaving(inFront) }
+                    : undefined
+                }
+                save={
+                  inFront !== undefined && saving !== undefined
+                    ? {
+                        saving,
+                        repos,
+                        busy: savingIn === inFront,
+                        updating: updatingIn === inFront,
+                        onOpen: () => windowDoes.openSaving(inFront),
+                        // Under Settings it stays, and opens Saving (spec #9987 story 25).
+                        onSave: settings.shows ? () => windowDoes.openSaving(inFront) : saveInFront,
+                        // The incoming count's press: the Saving tab opens and runs it (qw348).
+                        onUpdate: () => updateFromBar(inFront),
+                        // A read-only project's save is refused by the core: off, with why (#826).
+                        off: reports[inFront]?.readOnly,
+                      }
+                    : undefined
+                }
+              />
+            )}
+          </AskedRead>
           {/* **Below the title bar**: the project rail at the far left (#2915, R76), and the work
           beside it, which glides as the rail hides and shows (R84). Its left edge is where the
           pointer peeks a hidden rail (R86). */}
           <div className="window-below" ref={below}>
             {/* A tab window has no project rail: its one project is its project window's (#4768). */}
             {(planes.length > 0 || coming.length > 0) && tabWindow === null && (
-              <ProjectRail
-                projects={railProjects}
-                coming={coming}
-                loadOf={loadOfRow}
-                onChoose={chooseComing}
-                onRetry={retryProject}
-                onDismiss={putAwayFailed}
-                inFront={inFront}
-                rows={strip}
-                offers={stripFound}
-                onPress={press}
-                waitingIn={(project) =>
-                  asked?.get(project.plane) ??
-                  registry.held[project.plane]?.length ??
-                  askingIn(project)
-                }
-                unsavedIn={(project) => unsavedOf(reports[project.plane]?.saving)}
-                onDrop={dragProject}
-                lettingGo={lettingGo}
-                mode={railMode}
-                onMode={setRailMode}
-                edge={below}
-                nameOf={calledOn}
-              />
+              <AskedRead store={asks} from={askedFrom}>
+                {({ waitingIn }) => (
+                  <ProjectRail
+                    projects={railProjects}
+                    coming={coming}
+                    loadOf={loadOfRow}
+                    onChoose={chooseComing}
+                    onRetry={retryProject}
+                    onDismiss={putAwayFailed}
+                    inFront={inFront}
+                    rows={strip}
+                    offers={stripFound}
+                    onPress={press}
+                    waitingIn={(project) => waitingIn(project.plane)}
+                    unsavedIn={(project) =>
+                      unsavedMark(
+                        unsavedOf(reports[project.plane]?.saving),
+                        drafted.has(project.plane),
+                      )
+                    }
+                    onDrop={dragProject}
+                    lettingGo={lettingGo}
+                    mode={railMode}
+                    onMode={setRailMode}
+                    edge={below}
+                    nameOf={calledOn}
+                  />
+                )}
+              </AskedRead>
             )}
             <main className="window-work">
               {/* **No result is in the page's flow while a project is in front** (#3648, #3653): one
@@ -3218,7 +3886,7 @@ function App() {
           dismissal or the session bus's answer is never lost when a project comes or goes. */}
               <NoticeList
                 into={
-                  openerUp && !settingsAlone
+                  openerUp && !settings.shows
                     ? windowLinesAt
                     : inFront !== undefined
                       ? (inboxLinesAt ?? undefined)
@@ -3226,7 +3894,7 @@ function App() {
                 }
                 onCount={onWindowLines}
                 at={
-                  openerUp && !settingsAlone
+                  openerUp && !settings.shows
                     ? "page"
                     : inFront !== undefined && inboxLinesAt != null
                       ? "lines"
@@ -3259,19 +3927,19 @@ function App() {
                 <EngineSandboxNotice />
                 {/* A cluster pool that began minting without asking: told once, blocking nothing (#4442). */}
                 <PoolMintingNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
-                {/* A pool on another machine whose pin no longer holds: Check and trust again opens
-            Pool setup on it, in the project in front or the next to come to it (#6270). */}
-                <PoolPinChangedNotice
-                  onCheckAndTrust={(pool) =>
-                    void commands
-                      .poolSetupPool(pool)
-                      .catch(() => undefined)
-                      .then(() => {
-                        if (inFront !== undefined) windowDoes.openPoolSetup(inFront);
-                        else setRunElsewhereNext(true);
-                      })
-                  }
-                />
+                {/* A runner made in another's place, and the profiles to sign in again there (#10174). */}
+                <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
+                {/* A phone's new key that waits for a press in the list of phones (ADR 0136). */}
+                <PhoneNewKeyNotice onOpenPhones={() => openSettingsAt("you.machine.phones")} />
+                {/* A pool on another machine whose pin no longer holds: Check and trust again is in
+            the pool's own Settings (#6270, #10265). */}
+                <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />
+
+                {/* A pool whose runner had no room for a send of code or a chat's start (#10752). */}
+                <PoolNoRoomNotice onOpenPool={(pool) => showPool(pool)} />
+
+                {/* A pool's disk that is low, before a send or a start fails there (#10756). */}
+                <PoolDiskNotice onOpenPool={(pool, tab) => showPool(pool, tab)} />
 
                 {/* The session host stopped unexpectedly three times in five minutes, and the window's
             supervisor stopped starting it again: Try again (#2007). */}
@@ -3280,6 +3948,9 @@ function App() {
                 {/* Something keeps purlis running, but the system would not start it at login, so
             the window runs its session host as before (FD-17). */}
                 <NotInTheBackgroundNotice />
+
+                {/* The session host is of another build, and chats still run in it (#10478). */}
+                <AnotherBuildNotice />
 
                 {/* Vaults the launch left under the old name because macOS would have asked (#1306). */}
                 <VaultsWaitingNotice />
@@ -3293,7 +3964,7 @@ function App() {
                   .filter((gone) => !goneDismissed.has(gone.path))
                   .filter(
                     (gone) =>
-                      !(openerUp && !settingsAlone) ||
+                      !(openerUp && !settings.shows) ||
                       (openerGone !== "unread" && !openerGone.includes(gone.path)),
                   )
                   .map((gone) => (
@@ -3321,18 +3992,30 @@ function App() {
                   ))}
                 {/* A browser sign-in a forge ended, with Sign in again (#729). */}
                 <ForgeSignInEnded />
-                {/* Whether purlis may send reports, asked once on this machine (#5688), once the
-                launch has settled and while no other question has the window. */}
-                {launch !== undefined && !restoring && !settingsAlone && (
-                  <ReportConsentAsk quiet={approving.length > 0 || asking} />
-                )}
+                {/* What purlis may send, asked once on this machine (#5688, #10707), once the
+                launch has settled and while no other question has the window. Where it cannot be
+                drawn, Close answers nothing for the person (#11035). */}
+                <DialogEdges>
+                  {launch !== undefined && !restoring && !settings.shows && (
+                    <AskWhatPurlisMaySend quiet={approving.length > 0 || asking} />
+                  )}
+                </DialogEdges>
+                {/* Usage data, asked once of someone who already answered about reports (#10707). */}
+                <UsageDataNotice />
                 {/* Asked again once, after the next crash, for someone who chose Not now (#5700). */}
                 <ReportCrashNotice
                   onOpenSettingsAt={(group, setting) => openSettingsAt(group, undefined, setting)}
                 />
-                {/* Add a pool… (#2679): Pool setup for a Docker pool in the project in front (#4484),
-                else a dialog, opened from the palette or the Pools group. */}
-                <AddDockerPoolHost plane={inFront} onPoolSetup={windowDoes.openPoolSetup} />
+                {/* Add a pool… (#2679): its setup in Settings › Pools, for the project in front
+                (#10265), else a dialog, opened from the palette or the Pools group. */}
+                <DialogEdge
+                  onClose={() => {
+                    stopAddingAPool();
+                    doneWithTheAddedPool();
+                  }}
+                >
+                  <AddDockerPoolHost plane={inFront} />
+                </DialogEdge>
                 {/* An entry the store itself would not take back, said the same way. */}
                 {notRestored.map((line) => (
                   <Notice
@@ -3352,7 +4035,7 @@ function App() {
             flashed up in between would be purlis telling a newcomer there is nothing here half
             a second before eight projects arrive.
             Inside the window's list, so the welcome's own lines are listed with the window's. */}
-                {openerUp && !settingsAlone && (
+                {openerUp && !settings.shows && (
                   <div className="body">
                     <div className="panes">
                       <WindowLinesAt.Provider value={setWindowLinesAt}>
@@ -3399,113 +4082,178 @@ function App() {
                 // What each project costs to draw, for a stall to name (`slowLog.ts`, H9): the
                 // one in front apart from the ones behind it.
                 <Measured key={plane} id={plane === inFront ? "PlaneView" : "PlaneView (behind)"}>
-                  <PlaneView
-                    plane={plane}
-                    inFront={plane === inFront}
-                    kept={keptDrawn.has(plane)}
-                    slot={projectSlot}
-                    projects={drawn}
-                    pinnedProjects={pinnedProjects}
-                    window={windowDoes}
-                    onReport={onReport}
-                    onSessionRows={onSessionRows}
-                    alerts={alertsOfEach.get(plane) ?? alerts}
-                    statusNotices={plane === inFront ? statusNotices : undefined}
-                    contributed={contributedPanels}
-                    views={extensionViews}
-                    commands={extensionCommands}
-                    settingsAsked={settingsAsk?.plane === plane ? settingsAsk.at : undefined}
-                    savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
-                    poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
-                    licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
-                    focusMode={focusMode.on}
-                    tabWindow={tabWindow?.number}
-                    settingsTabAsked={
-                      settingsTabAsk?.plane === plane ? settingsTabAsk.at : undefined
+                  {/* **A project has a boundary of its own** (#10944): the title bar, the rail and
+                      every other project stay. One behind the front says nothing until it is. */}
+                  <DrawingBoundary
+                    of={plane}
+                    instead={(again, at) =>
+                      plane === inFront && !covered ? (
+                        <div className="body">
+                          <div className="panes">
+                            <DrawingBroke what="project" onAgain={again} at={at} />
+                          </div>
+                        </div>
+                      ) : null
                     }
-                    settingsLinkAsked={
-                      settingsLinkAsk?.plane === plane ? settingsLinkAsk : undefined
-                    }
-                    yourSettingsAsked={
-                      yourSettingsAsk?.plane === plane ? yourSettingsAsk.at : undefined
-                    }
-                    firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
-                    shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
-                    fileAsked={fileAsk?.plane === plane ? fileAsk : undefined}
-                    artifactAsked={artifactAsk?.plane === plane ? artifactAsk : undefined}
-                    closeAsked={closeAsk?.plane === plane ? closeAsk : undefined}
-                    onAsking={onAsking}
-                    awayRefused={awayRefusals.held[plane]}
-                    onAway={answerAway}
-                    waiting={registry.held[plane]}
-                    questions={registry.questions[plane]}
-                    inboxAsked={inboxAsk?.plane === plane ? inboxAsk.at : undefined}
-                    inboxGroup={inboxAsk?.plane === plane ? inboxAsk.session : undefined}
-                    inboxUpdate={inboxAsk?.plane === plane ? inboxAsk.update : undefined}
-                    elsewhere={elsewhere}
-                    everyChat={everyChat}
-                    windowLines={plane === inFront ? windowLines : undefined}
-                    profileNames={profileNames.of[plane]}
-                    onSeen={plane === inFront ? onSeen : undefined}
-                  />
+                  >
+                    <PlaneView
+                      plane={plane}
+                      // Covered by Settings, no view is in front (the kept-behind path).
+                      inFront={plane === inFront && !covered}
+                      kept={keptDrawn.has(plane)}
+                      slot={projectSlot}
+                      projects={drawn}
+                      pinnedProjects={pinnedProjects}
+                      window={windowDoes}
+                      onReport={onReport}
+                      onSessionRows={onSessionRows}
+                      alerts={alertsOfEach.get(plane) ?? alerts}
+                      statusNotices={plane === inFront ? statusNotices : undefined}
+                      contributed={contributedPanels}
+                      views={extensionViews}
+                      commands={extensionCommands}
+                      savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
+                      licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
+                      focusMode={focusMode.on && !covered}
+                      tabWindow={tabWindow?.number}
+                      firstChatAsked={firstChat?.plane === plane ? firstChat : undefined}
+                      shellAsked={shellAsk?.plane === plane ? shellAsk : undefined}
+                      fileAsked={fileAsk?.plane === plane ? fileAsk : undefined}
+                      artifactAsked={artifactAsk?.plane === plane ? artifactAsk : undefined}
+                      closeAsked={closeAsk?.plane === plane ? closeAsk : undefined}
+                      onAsking={onAsking}
+                      awayRefused={awayRefusals.held[plane]}
+                      onAway={answerAway}
+                      asks={asks}
+                      onFleet={onFleet}
+                      inboxAsked={inboxAsk?.plane === plane ? inboxAsk.at : undefined}
+                      inboxGroup={inboxAsk?.plane === plane ? inboxAsk.session : undefined}
+                      inboxUpdate={inboxAsk?.plane === plane ? inboxAsk.update : undefined}
+                      elsewhere={elsewhere}
+                      everyChat={everyChat}
+                      windowLines={plane === inFront ? windowLines : undefined}
+                      profileNames={profileNames.of[plane]}
+                      onSeen={plane === inFront ? onSeen : undefined}
+                    />
+                  </DrawingBoundary>
                 </Measured>
               ))}
 
-              {/* Settings drawn where the opener is, with no project open (#1206). */}
-              {openerUp && settingsAlone && (
-                <div className="body">
-                  <div className="panes">
-                    <section className="view-pane" aria-label={SETTINGS_TAB_TITLE}>
-                      <header className="view-head">
-                        <h2>{SETTINGS_TAB_TITLE}</h2>
-                        <Button onPress={() => setSettingsAlone(false)}>Done</Button>
-                      </header>
-                      <div className="view-body">
-                        <SettingsTab />
-                      </div>
-                    </section>
-                  </div>
-                </div>
+              {/* Settings over the window (#10011), or the Welcome's with no project open. */}
+              {settings.shows && (inFront !== undefined || openerUp) && (
+                <AskedRead store={asks} from={askedFrom}>
+                  {({ hand }) => (
+                    <SettingsCover
+                      plane={inFront}
+                      projectName={inFront === undefined ? undefined : calledOn(inFront)}
+                      workspace={settingsWorkspace}
+                      workspaces={workspacesInFront?.names}
+                      onWorkspaceChange={(to) => {
+                        if (inFront !== undefined) pickSettingsWorkspace(inFront, to);
+                      }}
+                      level={settingsLevel}
+                      onLevelChange={(level) => {
+                        forgetSettingsNote();
+                        setSettings((was) => ({
+                          ...was,
+                          level,
+                          plane: inFront,
+                          workspace: level === "workspace" ? settingsWorkspace : was.workspace,
+                          link: undefined,
+                        }));
+                        // Another level asked from elsewhere is a way in: the keyboard goes to the
+                        // heading (#10000). Picked on the switcher, by click or key, the switcher
+                        // takes it back as it is drawn, and the ask is satisfied there (R3).
+                        enterSettings(
+                          settingsPlace(
+                            level,
+                            inFront,
+                            level === "workspace" ? settingsWorkspace : undefined,
+                          ),
+                        );
+                      }}
+                      onDone={() => leaveSettings()}
+                      back={backOffered}
+                      hand={inFront === undefined ? undefined : hand}
+                      note={
+                        settingsNoteShown !== undefined && (
+                          <Notice
+                            cause={settingsNoteShown.cause}
+                            onDismiss={() => setNoteDismissed(settingsNoteShown.cause)}
+                          >
+                            {settingsNoteShown.words}
+                          </Notice>
+                        )
+                      }
+                      said={
+                        saidInSettings && (
+                          <ActionResultNotice
+                            cause={`result:${saidInSettings.from}`}
+                            said={saidInSettings}
+                            onClose={() => setClosedSaid(saidInSettings)}
+                            onSettings={followSaid}
+                            // Said aloud already, while a project is under Settings (`SaidAloud`).
+                            quiet={inFront !== undefined}
+                          />
+                        )
+                      }
+                    />
+                  )}
+                </AskedRead>
               )}
             </main>
           </div>
 
+          <OpensOnceClosed waiting={waitSaid} />
+          <AskedSaid
+            store={asks}
+            from={askedFrom}
+            fleets={fleets}
+            share={share}
+            says={tabWindow === null}
+            nameOf={calledOn}
+          />
+          <EveryFleet fleets={fleets} planes={planes} there={others.fleet} into={fleetHeld} />
+
           {/* What opening a project puts in force, and the question about it (ADR 0035).
           Nothing has been attached and nothing has been started while this is up: cancelling
           leaves the window exactly as it was. One at a time, oldest first. */}
-          {approving[0] && (
-            <ApprovePlane
-              ask={approving[0]}
-              onApprove={(ask) => void approveProject(ask)}
-              onCancel={() =>
-                setApproving((queue) => queue.filter((q) => q.path !== approving[0].path))
-              }
-            />
-          )}
+          <DialogEdges>
+            {approving[0] && (
+              <ApprovePlane
+                // Each project's question is a new dialog, with a boundary of its own (#11011).
+                key={approving[0].path}
+                ask={approving[0]}
+                onApprove={(ask) => void approveProject(ask)}
+                onCancel={() =>
+                  setApproving((queue) => queue.filter((q) => q.path !== approving[0].path))
+                }
+              />
+            )}
 
-          {/* Making a project: a plane charter scaffolds, opened through the gate like any other
+            {/* Making a project: a plane charter scaffolds, opened through the gate like any other
           (ADR 0035, spec decision 27). The window's, like the opener — what it ends in
           is a project this window holds — and mounted only while it is up. */}
-          {creating && (
-            <NewProject
-              trouble={createTrouble}
-              forgeAsk={createForgeAsk}
-              onEdit={() => setCreateForgeAsk(undefined)}
-              making={makingProject}
-              onCreate={(path, planeIsThisRepo, adopt, protection) =>
-                void makeProject(path, planeIsThisRepo, adopt, protection)
-              }
-              onOpenRepo={(path, protection) => dialogRepo(path, protection)}
-              opening={openingRepo}
-              onCancel={() => {
-                setCreating(false);
-                setCreateTrouble(undefined);
-                setCreateForgeAsk(undefined);
-              }}
-            />
-          )}
+            {creating && (
+              <NewProject
+                trouble={createTrouble}
+                forgeAsk={createForgeAsk}
+                onEdit={() => setCreateForgeAsk(undefined)}
+                making={makingProject}
+                onCreate={(path, planeIsThisRepo, adopt, protection) =>
+                  void makeProject(path, planeIsThisRepo, adopt, protection)
+                }
+                onOpenRepo={(path, protection) => dialogRepo(path, protection)}
+                opening={openingRepo}
+                onCancel={() => {
+                  setCreating(false);
+                  setCreateTrouble(undefined);
+                  setCreateForgeAsk(undefined);
+                }}
+              />
+            )}
 
-          {/* The primary input (spec decision 1), and there is exactly one of it.
+            {/* The primary input (spec decision 1), and there is exactly one of it.
           **Always mounted**, because what opens it is a keystroke it listens for itself, on
           the window, capture-phase — a palette the window had to decide to render would be
           one the operator could not reach from inside a pane's terminal, and one that waited
@@ -3514,59 +4262,77 @@ function App() {
           mounted behind a project tab would open two on one keypress.
           What it lists is the project in front's own catalogue, which travels up with the
           rest of that project's report, and the window's own when there is none — whose
-          refusals are #111's. */}
-          <Palette
-            offers={paletteOffers ?? openerOffers}
-            projects={{ rows: switcherRows, asked: switcherAsk }}
-            files={files}
-            artifacts={paletteArtifacts}
-            chats={paletteChats}
-            said={said}
-            onSettings={followSaid}
-            onRun={saying?.run ?? run}
-            onOpened={setPaletteOpen}
-          />
+          refusals are #111's. Under Settings it is the window's rows with Settings' own, and
+          a row that is not Settings' closes Settings first (`runUnderSettings`). */}
+            <Palette
+              offers={coverOffers ?? paletteOffers ?? openerOffers}
+              projects={{ rows: switcherRows, asked: switcherAsk }}
+              files={files}
+              artifacts={paletteArtifacts}
+              chats={paletteChats}
+              said={said}
+              onSettings={followSaid}
+              onRun={covered ? runUnderSettings : (saying?.run ?? run)}
+              onOpened={setPaletteOpen}
+            />
 
-          {/* What has contributed what to this window (ADR 0041 item 5). Mounted only
+            {/* What has contributed what to this window (ADR 0041 item 5). Mounted only
           while it is asked for: it reads every installed extension's files to re-take its
           fingerprint, and a launch does not pay for that unless somebody looked. */}
-          {extensions && <Extensions onClose={() => setExtensions(false)} plane={inFront} />}
+            {extensions && <Extensions onClose={() => setExtensions(false)} plane={inFront} />}
 
-          {asking && <QuitWarning chats={everyEnding} onQuit={quit} onCancel={dontQuit} />}
+            {asking && <QuitWarning chats={everyEnding} onQuit={quit} onCancel={dontQuit} />}
 
-          {/* The one question a close asks about a view's unsaved work (#3929): a project's, a
+            {/* The one question a close asks about a view's unsaved work (#3929): a project's, a
           quit's. */}
-          {unsavedAsk && <UnsavedWorkQuestion asked={unsavedAsk} onAnswered={unsavedAnswered} />}
+            {unsavedAsk && (
+              <DialogEdge
+                onClose={() => {
+                  unsavedAnswered();
+                  keepEditing(unsavedAsk.work, unsavedAsk.kept);
+                }}
+              >
+                <UnsavedWorkQuestion asked={unsavedAsk} onAnswered={unsavedAnswered} />
+              </DialogEdge>
+            )}
 
-          {closing !== undefined && (
-            <ClosingProject
-              name={calledOn(closing)}
-              chats={reports[closing]?.ending ?? []}
-              heard={reports[closing]?.settled ?? false}
-              onClose={() => {
-                const plane = closing;
-                setClosing(undefined);
-                void letGoOf(plane).then((answer) =>
-                  setReport(
-                    answer.ok
-                      ? answer.said
-                        ? { from: `project.close:${plane}`, refused: false, words: answer.said }
-                        : undefined
-                      : { from: `project.close:${plane}`, refused: true, words: answer.refused },
-                  ),
-                );
-              }}
-              onCancel={() => setClosing(undefined)}
-            />
-          )}
+            {closing !== undefined && (
+              <ClosingProject
+                name={calledOn(closing)}
+                chats={reports[closing]?.ending ?? []}
+                waiting={reports[closing]?.waitingOnRequests}
+                heard={reports[closing]?.settled ?? false}
+                onClose={() => {
+                  const plane = closing;
+                  setClosing(undefined);
+                  void letGoOf(plane).then((answer) =>
+                    setReport(
+                      answer.ok
+                        ? answer.said
+                          ? { from: `project.close:${plane}`, refused: false, words: answer.said }
+                          : undefined
+                        : { from: `project.close:${plane}`, refused: true, words: answer.refused },
+                    ),
+                  );
+                }}
+                onCancel={() => setClosing(undefined)}
+              />
+            )}
 
-          {relaunchAsking && (
-            <RelaunchAsk
-              question={relaunchAsking.question}
-              nameOf={calledOn}
-              onAnswer={relaunchAsking.answer}
-            />
-          )}
+            {relaunchAsking && (
+              // The safe answer, as Escape is.
+              <DialogEdge
+                closeSays="Close reopens all sessions."
+                onClose={() => relaunchAsking.answer("ReopenAll")}
+              >
+                <RelaunchAsk
+                  question={relaunchAsking.question}
+                  nameOf={calledOn}
+                  onAnswer={relaunchAsking.answer}
+                />
+              </DialogEdge>
+            )}
+          </DialogEdges>
         </UpdatesHere.Provider>
       </SeenRowsOf.Provider>
     </div>
@@ -3585,13 +4351,76 @@ function calledOn(plane: string): string {
   return parts[parts.length - 1] ?? plane;
 }
 
-/**
- * Settings drawn where the opener is, with no project open: a way into it, so the keyboard
- * goes there too (#1206, `settings/entering.ts`).
- */
-function showSettingsAlone(show: (alone: boolean) => void): void {
-  show(true);
-  enterSettings(settingsPlace("you"));
+/** **What a tab window asks the holder** (`ask_settings_in_holder`): a way in, in `plane`. */
+function inTheHolder(at: SettingsAt, plane: PlaneId): SettingsInHolder {
+  const link = at.link;
+  return {
+    level: at.level,
+    plane,
+    workspace: at.workspace ?? null,
+    link:
+      link === undefined
+        ? null
+        : {
+            group: link.group,
+            workspace: link.workspace ?? null,
+            setting: link.setting ?? null,
+            control:
+              link.control === undefined
+                ? null
+                : { words: link.control.words, about: link.control.about ?? null },
+          },
+    origin:
+      at.origin === undefined
+        ? null
+        : { plane: at.origin.plane, chat: at.origin.chat, window: at.origin.window ?? null },
+  };
 }
+
+/** **What the holder hears a tab window ask**, as a way into Settings here. */
+function fromTheTabWindow(asked: SettingsInHolder): SettingsAt {
+  const link = asked.link;
+  const control = link?.control ?? null;
+  return {
+    level: asked.level,
+    plane: asked.plane,
+    ...(asked.workspace === null ? {} : { workspace: asked.workspace }),
+    ...(link === null
+      ? {}
+      : {
+          link: {
+            group: link.group,
+            ...(link.workspace === null ? {} : { workspace: link.workspace }),
+            ...(link.setting === null ? {} : { setting: link.setting }),
+            ...(control === null
+              ? {}
+              : {
+                  control: {
+                    words: control.words,
+                    ...(control.about === null ? {} : { about: control.about }),
+                  },
+                }),
+          },
+        }),
+    ...(asked.origin === null
+      ? {}
+      : {
+          origin: {
+            plane: asked.origin.plane,
+            chat: asked.origin.chat,
+            ...(asked.origin.window === null ? {} : { window: asked.origin.window }),
+          },
+        }),
+  };
+}
+
+/** The window's one Settings state (#9997): `settings` in `App` says what each part is for. */
+type WindowSettings = SettingsAt & {
+  /** Whether Settings is drawn over the window (#10011). */
+  shows: boolean;
+  /** **A change only a chat's next start takes was written** since this way in (#10002): Back's
+   *  chat offers Restart chat and try again. */
+  startsOnlyChanged?: boolean;
+};
 
 export default App;

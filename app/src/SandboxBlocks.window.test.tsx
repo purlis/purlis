@@ -25,6 +25,7 @@ import { HOLD_RAN_OUT, RETRY_LINE } from "./SandboxBlockNotice";
 import { forgetInboxOpen, inboxAwayAtLaunch } from "./test-inbox";
 import { forgetInbox } from "./inboxRules";
 import { onTheWire } from "./chatEvents.testkit";
+import { aFramePassed } from "./frame.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 
 /**
@@ -400,6 +401,9 @@ describe("a block of the chat's own work is never a dead end (#1342)", () => {
     expect(
       await screen.findByRole("button", { name: "Allow only for this chat" }),
     ).toBeInTheDocument();
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    await settled();
     await userEvent.click(
       screen.getByRole("button", { name: "Allow for everyone in this project" }),
     );
@@ -963,6 +967,9 @@ describe("the blocks a window holds", () => {
     const second = blocked(first, on("b.example.com"), 2000);
     expect(second[4][0].joined).toBe(2000);
     expect(blocked(second, on("B.example.com."), 3000)[4][0].joined).toBe(2000);
+    // Said again with nothing new, the blocks are the ones held, so nothing is drawn for it.
+    expect(blocked(second, on("B.example.com."), 3000)).toBe(second);
+    expect(blocked(first, on("a.example.com"), 3000)).toBe(first);
     // Answered, it loses only the hosts the answer named.
     const shown = blocked({}, on("a.example.com"));
     const more = blocked(shown, on("b.example.com"));

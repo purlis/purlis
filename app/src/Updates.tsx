@@ -17,6 +17,7 @@ import { Choice, SettingActions, SettingRow } from "./settings/components";
 import { channelMoved, useUpdateChannel } from "./updateChannel";
 import { Button } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
+import { ScrollBox } from "./ui/dialog/ScrollBox";
 import { StatusItem } from "./ui/status/StatusItem";
 
 /**
@@ -374,9 +375,12 @@ export function UpdateItem({
                 </p>
                 {/* A stable release's notes are its CHANGELOG.md section, in Markdown. */}
                 {state.offer.notes && (
-                  <div className="update-notes">
+                  <ScrollBox
+                    className="update-notes"
+                    aria-label={`What ${state.offer.version} brings`}
+                  >
                     <ReleaseNotes markdown={state.offer.notes} />
-                  </div>
+                  </ScrollBox>
                 )}
                 <p className="honest mid-turn" role="alert" data-testid="update-ends-sessions">
                   {INSTALL_ENDS_SESSIONS}
@@ -443,7 +447,7 @@ export function UpdateItem({
           {picked !== undefined && picked !== channel && (
             <SettingActions>
               <Button
-                isDisabled={writing !== undefined}
+                pending={writing !== undefined}
                 onPress={() => {
                   if (writing !== undefined) return;
                   setWriting({ to: picked, from: state });

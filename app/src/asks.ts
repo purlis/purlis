@@ -19,13 +19,15 @@
  * **What an ask says is data**: its chain of names, its line, a host. The window draws each as
  * text; none of it is ever markup or a control.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { dequal } from "dequal";
 import {
   commands,
   type Asking,
   type CloneToVouch,
   type EntriesOf,
   type GrantLevel,
+  type Keep,
   type PlaneChanged,
   type Press,
   type RunGrantPress,
@@ -34,6 +36,8 @@ import {
   type RunValue,
   type Shown,
 } from "./bindings";
+import type { AsksByProject, AskStore } from "./asksHeld";
+import { nowStore } from "./nowStore";
 import type { QuestionsHeld } from "./taskQuestions";
 import { listen } from "./here";
 import { ASKS_CHANGED, answerAsk } from "./permissionAsks";
@@ -46,8 +50,8 @@ import { askReviewPin } from "./proposedPinOpen";
 import { proposeOldKeysRemoval } from "./oldHarnessPlugins";
 import { askOpenPoolSetup, POOL_SETUP_READY } from "./poolSetupAsked";
 import { askOpenRunnerWrite } from "./runnerWriteOpen";
-import { askOpenRunnerDispatch } from "./runnerDispatchOpen";
-import { askProfileSignIn, askSettingsLink } from "./settings/links";
+import { askProfileSignIn } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import {
   askSigningSetUp,
   setUpForgeOf,
@@ -175,21 +179,38 @@ export async function trustEach(
   return refused.length === 0 ? undefined : refused.join(" ");
 }
 
-/** Each project's asks, by its id: the last whole list the core derived for it. */
+/**
+ * **Each project's asks, by its id**: the last whole list the core derived for it, as state of
+ * the component that asks. What draws a whole window reads {@link useAskStore} instead.
+ */
 export function useAsks(planes: readonly string[]): {
   held: Record<string, readonly Shown[]>;
   /** **Each project's asks with its task questions still with their asking chat** (#4564):
    *  what a task question's one state is derived from (`taskQuestions.standingOf`). */
-  questions: Record<string, QuestionsHeld>;
+  questions: AsksByProject;
   /** Reads `plane`'s list again: after an answer, whatever it answered. */
   reread: (plane: string) => void;
 } {
-  const [questions, setHeld] = useState<Record<string, QuestionsHeld>>({});
+  const { store, reread } = useAskStore(planes);
+  const questions = useSyncExternalStore(store.subscribe, store.held);
   const held = useMemo(
     () => Object.fromEntries(Object.entries(questions).map(([plane, one]) => [plane, one.asks])),
     [questions],
   );
-  const [reader] = useState(() => listReader(setHeld));
+  return { held, questions, reread };
+}
+
+/**
+ * **Each project's asks, held outside React** (#11108): the same lists, read at the same moments,
+ * in a store. The component that calls this is never drawn again for an ask; only what reads a
+ * share of the store is (`asksHeld.ts`).
+ */
+export function useAskStore(planes: readonly string[]): {
+  store: AskStore;
+  reread: (plane: string) => void;
+} {
+  const [store] = useState(() => nowStore<AsksByProject>({}));
+  const [reader] = useState(() => listReader(store.change));
   const key = planes.join("\n");
   useEffect(() => {
     const wanted = new Set(key === "" ? [] : key.split("\n"));
@@ -249,13 +270,29 @@ export function useAsks(planes: readonly string[]): {
       for (const stop of stops) void stop.then((off) => off?.()).catch(() => undefined);
     };
   }, [reader]);
-  return { held, questions, reread: reader.read };
+  return { store, reread: reader.read };
+}
+
+/** `next`, with each of its lists that says what `was` said kept as `was` had it; `was` itself
+ *  where nothing in it moved. */
+function keptWhereSame(was: QuestionsHeld | undefined, next: QuestionsHeld): QuestionsHeld {
+  if (was === undefined) return next;
+  if (dequal(was, next)) return was;
+  const kept = <Name extends keyof QuestionsHeld>(name: Name): QuestionsHeld[Name] =>
+    dequal(was[name], next[name]) ? was[name] : next[name];
+  return {
+    asks: kept("asks"),
+    with_asking_chat: kept("with_asking_chat"),
+    snoozed: kept("snoozed"),
+    snoozed_until: next.snoozed_until,
+    cooling: kept("cooling"),
+    cooling_until: next.cooling_until,
+    on_finish_rows: kept("on_finish_rows"),
+  };
 }
 
 /** Reads each watched project's list, at once or once a burst has settled. */
-function listReader(
-  setHeld: (change: (was: Record<string, QuestionsHeld>) => Record<string, QuestionsHeld>) => void,
-) {
+function listReader(setHeld: (change: (was: AsksByProject) => AsksByProject) => void) {
   let watched = new Set<string>();
   let live = true;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -296,13 +333,12 @@ function listReader(
         };
         // **An answer that says what the last one said changes nothing** (#4727): every burst of
         // a busy chat's moves reads the list again, and a fresh list each time drew the whole
-        // window again for asks that had not moved. The core's answer is plain data, written
-        // the same way each time, so its text is the comparison.
-        setHeld((was) =>
-          was[plane] !== undefined && JSON.stringify(was[plane]) === JSON.stringify(next)
-            ? was
-            : { ...was, [plane]: next },
-        );
+        // window again for asks that had not moved. A list in it that did not move is kept as it
+        // was, so what reads that list alone is not drawn for another's (#11108).
+        setHeld((was) => {
+          const kept = keptWhereSame(was[plane], next);
+          return kept === was[plane] ? was : { ...was, [plane]: kept };
+        });
         lookAtHoldsEnd(plane, asks);
         // A cool-off ends with no event of its own either (#6010): read again at the first end.
         lookAtSnoozesEnd(plane, firstOf(next.snoozed_until, next.cooling_until));
@@ -397,7 +433,11 @@ function listReader(
     soon,
     watch(planes: Set<string>) {
       watched = planes;
-      setHeld((was) => Object.fromEntries(Object.entries(was).filter(([one]) => planes.has(one))));
+      setHeld((was) =>
+        Object.keys(was).every((one) => planes.has(one))
+          ? was
+          : Object.fromEntries(Object.entries(was).filter(([one]) => planes.has(one))),
+      );
     },
     stop() {
       live = false;
@@ -475,6 +515,13 @@ export type RunGiven = {
   remember: RunNeedLine[];
 };
 
+/** How long a held dispatch's Approve is kept (#9677), by the option's id. */
+const KEEP_OF: Readonly<Record<string, Keep | undefined>> = {
+  approve: "once",
+  "approve-chat": "chat",
+  "approve-persona": "persona",
+};
+
 /** The press a login notice's option sends (#4595), by the option's id. */
 const PRESS_OF: Readonly<Record<string, Press | undefined>> = {
   once: "once",
@@ -511,7 +558,6 @@ export function opensItsWindow(ask: Shown, option: string): boolean {
   switch (ask.answer.via) {
     case "proposed-change":
     case "runner-write":
-    case "runner-dispatch":
       return option === "open";
     case "sign-in":
       return option === "sign-in" || option.startsWith("sign-in:");
@@ -555,6 +601,9 @@ export async function answerTaken(
   run?: RunGiven,
   /** Where a Secret ask's value is stored, where the person changed it (#5072, Change). */
   named?: { vault?: string; key?: string },
+  /** The Start the window named for a held dispatch's Approve (#9606): its steps name it, and
+   *  its card reads the step under way by it. */
+  start?: string,
 ): Promise<{
   refused: string | undefined;
   live: boolean;
@@ -640,25 +689,23 @@ export async function answerTaken(
         }
         if (option === "dismiss") return commands.dismissRunnerWrite(plane, path.id);
         break;
-      case "runner-dispatch":
-        // A chat on a pool's runner asked to start a chat on this machine. A row cuts its brief,
-        // so Open shows it whole in its own tab, where Approve is pressed; Refuse starts
-        // nothing. The chat is told which.
-        if (option === "open") {
-          askOpenRunnerDispatch(plane, path.id);
-          opened = true;
-          return { status: "ok" };
-        }
+      case "runner-dispatch": {
+        // A held open or dispatch is answered in its card (#9922), its brief whole in the
+        // card's fold: Approve once, or kept for the chat or its persona in its workspace where
+        // it names a pool (#9677); Refuse starts nothing. The chat is told which, and what
+        // Approve started, or why not, is said to the person.
         if (option === "refuse") return commands.refuseRunnerDispatch(plane, path.id);
-        // A dispatch of a chat here that names a pool is approved in its ask (#9677), once or
-        // kept for the chat or its persona in its workspace.
-        if (option === "approve")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "once");
-        if (option === "approve-chat")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "chat");
-        if (option === "approve-persona")
-          return commands.approveRunnerDispatchKeeping(plane, path.id, "persona");
-        break;
+        const keep = KEEP_OF[option];
+        if (keep === undefined) break;
+        const approved = await commands.approveRunnerDispatchKeeping(
+          plane,
+          path.id,
+          keep,
+          start ?? null,
+        );
+        if (approved.status === "ok") said = approved.data;
+        return approved.status === "ok" ? { status: "ok" } : approved;
+      }
       case "sign-in":
         // Sign in sends nothing (#2035): the project's window opens a shell tab where the core
         // types the harness's own sign-in, to the plan the option names where it names one. The
@@ -700,8 +747,8 @@ export async function answerTaken(
         break;
       }
       case "pool-setup": {
-        // Pool setup's cluster is ready (#4496): Open Pool setup forgets the wait and opens the
-        // project's tab, where the setup goes on; Dismiss forgets it alone. Either is said once.
+        // Pool setup's cluster is ready (#4496): Open Pool setup forgets the wait and opens
+        // Settings › Pools, where the setup goes on; Dismiss forgets it alone. Either is said once.
         const forgot = await commands.poolSetupStopWaiting();
         if (forgot.status === "error") return forgot;
         if (option === "open") {
@@ -939,12 +986,12 @@ export async function answerTaken(
       }
       case "persona-allow": {
         // A persona's hosts and tools waiting for an Allow here (ADR 0121, amended 2026-11-12):
-        // its Notice's own Allow, sent the digest the row showed, so a list changed since is
-        // refused and asks anew; Not now puts it away while the project is open. Either way its
-        // Notice, drawn from this same ask, goes with it.
+        // its Notice's own Allow, sent the digest the row showed and what of it waited then, so a
+        // list changed since is refused and asks anew; Not now puts it away while the project is
+        // open. Either way its Notice, drawn from this same ask, goes with it.
         const answered =
           option === "allow"
-            ? commands.allowPersonaHosts(plane, path.persona, path.digest)
+            ? commands.allowPersonaHosts(plane, path.persona, path.digest, path.waits)
             : option === "not-now"
               ? commands.personaAllowNotNow(plane, path.persona, path.digest)
               : undefined;
@@ -958,7 +1005,11 @@ export async function answerTaken(
         // the limit is and answers the ask, and the chat goes on once a look finds it within the
         // new limit (Q261). Continue and It's fine let it go on, Stop stops it.
         if (option === RAISE_THE_BUDGET) {
-          askSettingsLink(plane, { group: "project.dispatch", setting: "project.dispatch.limits" });
+          showSettingsLink(
+            { group: "project.dispatch", setting: "project.dispatch.limits" },
+            plane,
+            { plane, chat: ask.session },
+          );
           opened = true;
         }
         return commands.answerPause(plane, ask.session, option);

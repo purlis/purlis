@@ -5,7 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { commands, type GitlabRow, type GitlabShown, type PlaneId } from "./bindings";
 import { answer, whyOf } from "./commandAnswer";
 import { Notice } from "./Notice";
-import { askSettingsLink, type SettingsLink } from "./settings/links";
+import { type SettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { KeyRound } from "lucide-react";
 import { Badge } from "./ui/badge/Badge";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -23,7 +24,18 @@ const ACCOUNTS: SettingsLink = { group: "you.accounts" };
  * after each removal.
  */
 
-function Row({ row, busy, onRemove }: { row: GitlabRow; busy: boolean; onRemove: () => void }) {
+function Row({
+  row,
+  removing,
+  busy,
+  onRemove,
+}: {
+  row: GitlabRow;
+  /** Whether this one is being removed, and whether any is. */
+  removing: boolean;
+  busy: boolean;
+  onRemove: () => void;
+}) {
   const setUp = row.personas.length > 0;
   return (
     <section className="agent-identity-row" aria-label={row.host}>
@@ -43,7 +55,7 @@ function Row({ row, busy, onRemove }: { row: GitlabRow; busy: boolean; onRemove:
       )}
       {setUp && (
         <ButtonRow>
-          <Button variant="danger" isDisabled={busy} onPress={onRemove}>
+          <Button variant="danger" pending={removing} unavailable={busy} onPress={onRemove}>
             Remove
           </Button>
         </ButtonRow>
@@ -84,7 +96,8 @@ export function RemoveGitlabAccess({
 export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
   const [read, setRead] = useState<Read>({ state: "reading" });
   const [removing, setRemoving] = useState<GitlabRow | null>(null);
-  const [busy, setBusy] = useState(false);
+  /** The host whose access is being removed. */
+  const [atWork, setAtWork] = useState<string>();
   const [gone, setGone] = useState<string | null>(null);
   const [trouble, setTrouble] = useState<string | null>(null);
   const again = useCallback(() => {
@@ -98,14 +111,14 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
   const remove = (row: GitlabRow) => {
     setRemoving(null);
     setTrouble(null);
-    setBusy(true);
+    setAtWork(row.host);
     void answer(commands.gitlabAccessRemove(plane, row.host))
       .then(
         () => setGone(row.host),
         (why: unknown) => setTrouble(whyOf(why)),
       )
       .finally(() => {
-        setBusy(false);
+        setAtWork(undefined);
         again();
       });
   };
@@ -116,7 +129,12 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
       <Notice
         cause="gitlab-access-one-login"
         title="Your sign-in replaces this"
-        fixes={[{ label: "Open accounts", onPress: () => askSettingsLink(plane, ACCOUNTS) }]}
+        fixes={[
+          {
+            label: "Open accounts",
+            onPress: () => showSettingsLink(ACCOUNTS, plane),
+          },
+        ]}
       >
         A chat on this machine works as you, through the GitLab sign-in you make once for each host
         in Settings › You › Accounts. A chat on a pool uses your sign-in too. purlis sets up no new
@@ -157,7 +175,13 @@ export function GitLabAccessTab({ plane }: { plane: PlaneId }) {
         />
       )}
       {shown?.rows.map((row) => (
-        <Row key={row.host} row={row} busy={busy} onRemove={() => setRemoving(row)} />
+        <Row
+          key={row.host}
+          row={row}
+          removing={atWork === row.host}
+          busy={atWork !== undefined}
+          onRemove={() => setRemoving(row)}
+        />
       ))}
       {removing && (
         <RemoveGitlabAccess

@@ -65,6 +65,8 @@ beforeEach(() => {
   sayAboutThisMachine("layout", undefined);
   sent = [];
   mockIPC((cmd, args) => {
+    // The "layout changed" told to every window (#9988) is no command of the core's.
+    if (cmd.startsWith("plugin:event|")) return null;
     sent.push({ cmd, args });
     return null;
   });

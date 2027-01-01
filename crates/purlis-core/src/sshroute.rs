@@ -44,11 +44,22 @@ pub const SOCKET_PATH_MOST: usize = 103;
 /// How long ssh waits for the machine to answer before it gives up.
 pub const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 
-/// How long a contact, a probe or a sign-in may take as a whole.
+/// How long a run of ssh that signs in nowhere may take as a whole: a first contact, or its settings
+/// read.
 pub const RUN_WITHIN: Duration = Duration::from_secs(30);
 
-/// How long a forward is waited for to make its socket.
-pub const FORWARD_WITHIN: Duration = Duration::from_secs(30);
+/// **How long a run that signs in may take as a whole**: an SSH agent may ask the person to approve
+/// each sign-in, and a security key to be touched. As long as an SSH server waits for a sign-in
+/// unless it is set otherwise (`LoginGraceTime`). A machine that doesn't answer is given up on
+/// long before, within [`CONNECT_WITHIN`].
+pub const SIGN_IN_WITHIN: Duration = Duration::from_secs(120);
+
+/// How long a forward, which signs in too, is waited for to make its socket.
+pub const FORWARD_WITHIN: Duration = SIGN_IN_WITHIN;
+
+/// What a sign-in that took too long may have waited on.
+pub(crate) const APPROVE_IT: &str = "If your SSH agent or security key asked you to approve the \
+                                     sign-in, try again and approve it";
 
 /// The keep-alive: one ask every this many seconds, and the connection given up after
 /// [`ALIVE_COUNT`] unanswered, so a lost connection is noticed within a minute.
@@ -383,6 +394,16 @@ impl HostKey {
         &self.algorithm
     }
 
+    /// **The file an SSH server keeps it in**, on the machine itself: one for each type of key.
+    #[must_use]
+    pub fn file_there(&self) -> &'static str {
+        match self.algorithm.as_str() {
+            "ssh-rsa" => "/etc/ssh/ssh_host_rsa_key.pub",
+            ecdsa if ecdsa.starts_with("ecdsa-") => "/etc/ssh/ssh_host_ecdsa_key.pub",
+            _ => ED25519_KEY_THERE,
+        }
+    }
+
     /// **Its fingerprint as `ssh-keygen -lf` prints it**: `SHA256:` and the base64 of the
     /// SHA-256 of the key, without padding.
     #[must_use]
@@ -476,6 +497,20 @@ impl EnginePin {
             EnginePin::Docker(id) => id.clone(),
             EnginePin::Podman { socket, graph_root } => {
                 format!("Podman, its store at {graph_root}, at {socket}")
+            }
+        }
+    }
+
+    /// **The engine in one line, to compare** ([`crate::pulledimages`]): a Docker's id; a Podman's
+    /// socket and store, with the host key `at` of the machine it is on where that is another one,
+    /// since two machines' Podmans often have the same two paths.
+    #[must_use]
+    pub fn keyed(&self, at: Option<&HostKey>) -> String {
+        match self {
+            EnginePin::Docker(id) => id.clone(),
+            EnginePin::Podman { socket, graph_root } => {
+                let at = at.map_or(String::new(), |key| format!(" {}", key.spelled()));
+                format!("podman {socket} {graph_root}{at}")
             }
         }
     }
@@ -713,16 +748,39 @@ pub fn sign_in_args(route: &Route, pool: &str, known_hosts: &Path) -> Result<Vec
     Ok(args)
 }
 
-/// **What finds the engine's socket on the other machine** (ADR 0123 §2), run there by the
-/// person's login shell, which must take POSIX `sh`: the system's Docker, rootless Docker's,
-/// then Podman's rootful and rootless sockets. It prints the first that is there and this user
-/// may use, and exits [`PROBE_NONE`] where none is there or [`PROBE_NOT_ALLOWED`] where one is
-/// and this user may not use it, printing that one.
+/// **What comes before what a command of purlis's prints on the other machine**: a login shell's
+/// start file may print lines of its own first, so the answer is looked for behind this
+/// ([`answered`]).
+pub const ANSWERS: &str = "purlis-answers:";
+
+/// **What a command printed behind [`ANSWERS`]**: the rest of the last line that holds it.
+#[must_use]
+pub fn answered(printed: &str) -> Option<&str> {
+    printed
+        .lines()
+        .rev()
+        .find_map(|line| Some(line.split_once(ANSWERS)?.1.trim()))
+}
+
+/// **What finds the engine's socket on the other machine** (ADR 0123 §2), run there by POSIX
+/// `sh` whatever the person's login shell is ([`crate::runnerinstall::for_login_shell`]): the
+/// system's Docker, rootless Docker's, then Podman's rootful and rootless sockets, then where the
+/// Docker apps a person runs as themselves keep theirs in their home folder: Docker Desktop,
+/// OrbStack, Rancher Desktop, Colima and Lima. It prints the
+/// first that is there and this user may use, behind [`ANSWERS`], and exits [`PROBE_NONE`] where
+/// none is there or [`PROBE_NOT_ALLOWED`] where one is and this user may not use it, printing that
+/// one.
 pub const PROBE: &str = "r=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; f=; \
-for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/podman/podman.sock\"; do \
-if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"$s\"; exit 0; fi; \
+for s in /var/run/docker.sock \"$r/docker.sock\" /run/podman/podman.sock \"$r/podman/podman.sock\" \
+\"$HOME/.docker/run/docker.sock\" \"$HOME/.orbstack/run/docker.sock\" \"$HOME/.rd/docker.sock\" \
+\"$HOME/.colima/default/docker.sock\" \"$HOME\"/.colima/*/docker.sock \
+\"$HOME\"/.lima/*/sock/docker.sock; do \
+if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \"purlis-answers:$s\"; exit 0; fi; \
 [ -z \"$f\" ] && f=\"$s\"; fi; done; \
-if [ -n \"$f\" ]; then echo \"$f\"; exit 4; fi; exit 3";
+if [ -n \"$f\" ]; then echo \"purlis-answers:$f\"; exit 4; fi; exit 3";
+
+/// The file an SSH server keeps its ed25519 key in, the one a machine shows first.
+pub const ED25519_KEY_THERE: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 
 /// The probe's exit where no engine's socket is there.
 pub const PROBE_NONE: i32 = 3;
@@ -735,14 +793,15 @@ pub const PROBE_NOT_ALLOWED: i32 = 4;
 pub fn probe_args(route: &Route, pool: &str, known_hosts: &Path) -> Result<Vec<String>, String> {
     let mut args = sign_in_args(route, pool, known_hosts)?;
     args.pop();
-    args.push(match route.socket() {
+    let script = match route.socket() {
         // Checked only: the path is one [`a_socket_path`] lets through, so it is a plain word.
         Some(socket) => format!(
-            "s={socket}; if [ -S \"$s\" ]; then if [ -r \"$s\" ] && [ -w \"$s\" ]; then echo \
-             \"$s\"; exit 0; fi; echo \"$s\"; exit {PROBE_NOT_ALLOWED}; fi; exit {PROBE_NONE}"
+            "s={socket}; if [ -S \"$s\" ]; then echo \"{ANSWERS}$s\"; if [ -r \"$s\" ] && \
+             [ -w \"$s\" ]; then exit 0; fi; exit {PROBE_NOT_ALLOWED}; fi; exit {PROBE_NONE}"
         ),
         None => PROBE.to_owned(),
-    });
+    };
+    args.push(crate::runnerinstall::for_login_shell(&script));
     Ok(args)
 }
 
@@ -850,10 +909,10 @@ pub fn keep_args(
     let mut args = sign_in_args(route, pool, known_hosts)?;
     args.pop();
     // Checked only: both are plain words, as checked above.
-    args.push(format!(
+    args.push(crate::runnerinstall::for_login_shell(&format!(
         "umask 077 && d=$(mktemp -d -p {beside} {KEPT}XXXXXXXX) && cat > \"$d/{name}\" && \
-         printf '%s\\n' \"$d/{name}\""
-    ));
+         echo \"{ANSWERS}$d/{name}\""
+    )));
     Ok(args)
 }
 
@@ -923,12 +982,21 @@ pub struct Ran {
     pub said: String,
 }
 
-/// **Runs `ssh` with `args`**, bounded in time and in what is read, and answers how it ended.
+/// **Runs `ssh` with `args`, which sign in nowhere**, bounded in time and in what is read, and
+/// answers how it ended.
 pub fn run(ssh: &Path, args: &[String]) -> Result<Ran, String> {
+    ran(ssh, args, None, MOST_SAID, RUN_WITHIN)
+        .map_err(|why| why.unwrap_or_else(|| not_finished(RUN_WITHIN)))
+}
+
+/// **[`run`] with `args` that sign in**: given the time a person needs to approve it
+/// ([`SIGN_IN_WITHIN`]).
+pub fn run_signing_in(ssh: &Path, args: &[String]) -> Result<Ran, String> {
     run_reading(ssh, args, MOST_SAID)
 }
 
-/// [`run`], reading up to `most` bytes of what it prints: a file read there ([`read_args`]).
+/// [`run_signing_in`], reading up to `most` bytes of what it prints: a file read there
+/// ([`read_args`]).
 pub fn run_reading(ssh: &Path, args: &[String], most: u64) -> Result<Ran, String> {
     run_giving(ssh, args, None, most)
 }
@@ -940,11 +1008,11 @@ pub fn run_giving(
     input: Option<&str>,
     most: u64,
 ) -> Result<Ran, String> {
-    run_giving_bytes(ssh, args, input.map(str::as_bytes), most, RUN_WITHIN)
+    run_giving_bytes(ssh, args, input.map(str::as_bytes), most, SIGN_IN_WITHIN)
 }
 
 /// [`run_giving`], with `input` as bytes and the whole run bounded by `within`: a binary sent to
-/// the other machine (`runnerinstall`, #723), which may take longer than a contact.
+/// the other machine (`runnerinstall`, #723), which may take longer than a sign-in.
 pub fn run_giving_bytes(
     ssh: &Path,
     args: &[String],
@@ -952,25 +1020,51 @@ pub fn run_giving_bytes(
     most: u64,
     within: Duration,
 ) -> Result<Ran, String> {
+    ran(ssh, args, input, most, within)
+        .map_err(|why| why.unwrap_or_else(|| format!("{}. {APPROVE_IT}", not_finished(within))))
+}
+
+fn not_finished(within: Duration) -> String {
+    format!("ssh did not finish within {} seconds", within.as_secs())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The arguments of each run of ssh this thread made, and the time it was given.
+    pub(crate) static RAN: std::cell::RefCell<Vec<(Vec<String>, Duration)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One run of ssh. Refused with why, or with nothing where it did not finish `within` its time.
+fn ran(
+    ssh: &Path,
+    args: &[String],
+    input: Option<&[u8]>,
+    most: u64,
+    within: Duration,
+) -> Result<Ran, Option<String>> {
+    #[cfg(test)]
+    RAN.with_borrow_mut(|ran| ran.push((args.to_vec(), within)));
     let mut command = std::process::Command::new(ssh);
     command.args(args);
     let ran =
         crate::boundedrun::run_within_giving(&mut command, input, most, MOST_SAID, Some(within))
             .map_err(|why| match why {
                 crate::boundedrun::Unanswered::NotStarted(why) => {
-                    format!("{} could not be run: {why}", ssh.display())
+                    Some(format!("{} could not be run: {why}", ssh.display()))
                 }
                 crate::boundedrun::Unanswered::PrintedTooMuch => {
-                    "ssh printed more than purlis reads of it".to_owned()
+                    Some("ssh printed more than purlis reads of it".to_owned())
                 }
-                crate::boundedrun::Unanswered::NotFinished(_) => {
-                    format!("ssh did not finish within {} seconds", within.as_secs())
-                }
+                crate::boundedrun::Unanswered::NotFinished(_) => None,
             })?;
     Ok(Ran {
         code: ran.status.code(),
         printed: String::from_utf8_lossy(&ran.printed).into_owned(),
-        said: crate::shown::short(String::from_utf8_lossy(&ran.said).trim()),
+        // Before the cut: an address cut short no longer shows where its password ends.
+        said: crate::shown::short(&crate::shown::without_userinfo(
+            String::from_utf8_lossy(&ran.said).trim(),
+        )),
     })
 }
 
@@ -1104,7 +1198,8 @@ impl Reach {
             Some(contents),
             MOST_SAID,
         )?;
-        let kept = PathBuf::from(ran.printed.trim_end_matches('\n'));
+        let printed = answered(&ran.printed).unwrap_or_default();
+        let kept = PathBuf::from(printed);
         let in_its_folder = kept.parent().is_some_and(|folder| {
             folder.parent() == Some(Path::new(&beside))
                 && folder
@@ -1113,7 +1208,7 @@ impl Reach {
                     .is_some_and(|it| it.starts_with(KEPT))
         });
         if ran.code != Some(0)
-            || !a_socket_path(ran.printed.trim_end_matches('\n'))
+            || !a_socket_path(printed)
             || !in_its_folder
             || kept.file_name().and_then(std::ffi::OsStr::to_str) != Some(name)
         {
@@ -1133,7 +1228,7 @@ impl Reach {
             .and_then(Path::to_str)
             .ok_or_else(|| "no folder kept there".to_owned())?;
         let (_folder, known_hosts) = self.known_hosts()?;
-        let ran = run(
+        let ran = run_signing_in(
             &self.ssh,
             &let_go_args(&self.route, &self.pool, &known_hosts, folder)?,
         )?;

@@ -91,12 +91,45 @@ fn every_kind() -> Vec<(About, &'static str)> {
             },
             "your permission request `Run a command: npm test`",
         ),
+        (
+            About::BranchPush {
+                repo: "acme/app".to_owned(),
+                branch: "ci-speed".to_owned(),
+            },
+            "pushing to branch `ci-speed` in `acme/app`",
+        ),
+        (
+            About::TaskBranchPush {
+                task: "check prod".to_owned(),
+                repo: "acme/app".to_owned(),
+                branch: "ci-speed".to_owned(),
+            },
+            "task `check prod` pushing to branch `ci-speed` in `acme/app`",
+        ),
+        (
+            About::PushAsks {
+                path: "/data/push-asks/ab.json".to_owned(),
+            },
+            "the asks to let chats push, kept in `/data/push-asks/ab.json`",
+        ),
     ]
 }
 
 /// Every answer a person gives an Ask, with the words its line ends in.
 fn every_answer() -> Vec<(Answer, &'static str)> {
     vec![
+        (
+            Answer::LostWithItsChat,
+            "Lost: the chat that raised the ask ended, or did not come back when purlis \
+             restarted, before anyone answered it. Nothing was allowed and nobody is asked now — \
+             a chat that pushes the branch again asks the person again.",
+        ),
+        (
+            Answer::NotRead,
+            "Not read when purlis started, so every ask that waited there is lost and nobody is \
+             asked now — if a push of yours waited on the person, push the branch again and they \
+             are asked again.",
+        ),
         (
             Answer::LostInRestart,
             "Lost when purlis restarted before anyone answered it, so nothing was done and nobody \
@@ -492,10 +525,20 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
         (
             Answer::Queued {
                 base: "main".to_owned(),
+                position: None,
             },
             "Put in `main`'s merge queue by the person's press, so it merges in its turn — don't \
              merge it or push to its branch meanwhile; purlis tells you if it sees it merge or leave \
-             the queue while it runs.",
+             the queue while this chat is open.",
+        ),
+        (
+            Answer::Queued {
+                base: "main".to_owned(),
+                position: Some(3),
+            },
+            "Put in `main`'s merge queue by the person's press, at place 3, so it merges in its \
+             turn — don't merge it or push to its branch meanwhile; purlis tells you if it sees it \
+             merge or leave the queue while this chat is open.",
         ),
         (
             Answer::LeftQueue {
@@ -520,6 +563,15 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
             "Pressed by the person, but the forge did not merge it; its words, quoted as data: \
              \"Pull Request is not mergeable\" — the ask still waits for the person; don't merge \
              it another way.",
+        ),
+        (
+            Answer::Unconfirmed {
+                why: "GitHub answered with no merge queue entry".to_owned(),
+            },
+            "Pressed by the person, but the forge did not say whether it merged or queued it; its \
+             words, quoted as data: \"GitHub answered with no merge queue entry\" — the ask still \
+             waits for the person, who checks the request on the forge; don't merge it another \
+             way.",
         ),
         (
             Answer::AskedAgain {
@@ -547,7 +599,7 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
                 by: PutAwayBy::AlreadyQueued,
             },
             "Put away: the forge has it in a merge queue already, so nothing was done — purlis \
-             tells you if it sees it merge or leave the queue while it runs.",
+             tells you if it sees it merge or leave the queue while this chat is open.",
         ),
         (
             Answer::PutAway {
@@ -586,4 +638,53 @@ fn every_outcome_of_a_held_merge_is_told_as_one_line_in_fixed_words() {
             format!("⬢ purlis: your held merge of request 12 of `o/r` — {ends}")
         );
     }
+}
+
+/// #10664: a merge nobody was asked about is one sentence of its own.
+#[test]
+fn a_merge_the_queue_let_go_is_told_in_one_sentence() {
+    let told = |vouched, again| {
+        Outcome {
+            about: About::CarriedMerge {
+                repo: "acme/app".to_owned(),
+                number: 7,
+            },
+            answer: Answer::LetGoByTheQueue {
+                head: "1234567890abcdef".to_owned(),
+                vouched,
+                again,
+            },
+        }
+        .line()
+    };
+    let left = "\u{2b22} purlis: Request 7 of `acme/app` left the merge queue at `1234567890ab` without \
+                merging.";
+    assert_eq!(
+        told(true, true),
+        format!("{left} Its ready vouch still stands; enqueue it again, pinned.")
+    );
+    assert_eq!(
+        told(false, true),
+        format!("{left} Enqueue it again, pinned.")
+    );
+    assert_eq!(told(true, false), left);
+}
+
+/// R-056: the chat that queued a request is told it was said not ready since.
+#[test]
+fn a_queued_merge_said_not_ready_is_told_in_one_line() {
+    let told = Outcome {
+        about: About::CarriedMerge {
+            repo: "acme/app".to_owned(),
+            number: 7,
+        },
+        answer: Answer::SaidNotReady {
+            head: "1234567890abcdef".to_owned(),
+        },
+    };
+    assert_eq!(
+        told.line(),
+        "\u{2b22} purlis: Request 7 of `acme/app` was said not ready at `1234567890ab` after it was \
+         queued, and it can still merge. Take it out of the merge queue, or tell the person."
+    );
 }

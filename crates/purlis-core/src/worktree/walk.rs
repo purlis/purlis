@@ -31,24 +31,43 @@ pub(crate) fn run(
     args: &[&str],
     timeout: Duration,
 ) -> Result<git::Run, git::GitUnavailable> {
-    let mut ran = git::run(clone, args, timeout)?;
+    again_while_lost(|| git::run(clone, args, timeout))
+}
+
+/// [`run`] with no time limit, for a `remove` that deletes a whole checkout: stopped part-way it
+/// leaves a folder whose missing files read as uncommitted changes, which every later removal
+/// refuses over (#10245).
+pub(crate) fn run_untimed(clone: &Path, args: &[&str]) -> Result<git::Run, git::GitUnavailable> {
+    again_while_lost(|| git::run_untimed(clone, args))
+}
+
+/// What `walk` answers, asked again while it says it died on a registration going under it.
+fn again_while_lost(
+    walk: impl Fn() -> Result<git::Run, git::GitUnavailable>,
+) -> Result<git::Run, git::GitUnavailable> {
+    let mut ran = walk()?;
     for wait in WAITS {
         if ran.ok() || !lost_a_record(&ran.err) {
             break;
         }
         between(wait);
-        ran = git::run(clone, args, timeout)?;
+        ran = walk()?;
     }
     Ok(ran)
 }
 
-/// Whether git `said` it died reading a file of a registration's record that is not there
-/// (`fatal: failed to read '<git dir>/worktrees/<id>/locked': No such file or directory`, and
-/// the same of `commondir`, which git names without quotes): what its walk says where a removal
-/// deletes that record under it.
+/// Whether git `said` it died on a registration's record, or a file of it, that is not there:
+/// what its walk says where a removal deletes that record under it. It says so in two ways:
+///
+/// - `fatal: failed to read '<git dir>/worktrees/<id>/locked': No such file or directory`, and
+///   the same of `commondir`, which git names without quotes;
+/// - `fatal: Invalid path '<git dir>/worktrees/<id>': No such file or directory`, where the
+///   record itself has gone (#9861).
 fn lost_a_record(said: &str) -> bool {
     said.lines().any(|line| {
-        line.strip_prefix("fatal: failed to read ")
+        ["fatal: failed to read ", "fatal: Invalid path "]
+            .iter()
+            .find_map(|died| line.strip_prefix(died))
             .and_then(|rest| rest.rsplit_once(": "))
             .map(|(path, why)| (path.trim_matches('\''), why))
             .is_some_and(|(path, why)| {
@@ -177,9 +196,17 @@ mod tests {
             "git worktree remove failed:\nfatal: failed to read \
              /p/api/.git/worktrees/done-2/commondir: No such file or directory\n"
         ));
+        // The whole record gone while git resolved a path through it (#9861), as CI's git said it.
+        assert!(lost_a_record(
+            "fatal: Invalid path '/tmp/.tmp6aC3ca/workspaces/alpha/api/.git/worktrees/done-7': \
+             No such file or directory\n"
+        ));
         for not in [
             "fatal: failed to read '.git/worktrees/b/locked': Is a directory",
             "fatal: failed to read '/p/api/.git/HEAD': No such file or directory",
+            "fatal: Invalid path '/p/api/.git/worktrees/done-7': Permission denied",
+            "fatal: Invalid path '/p/api/.git/modules/done-7': No such file or directory",
+            "fatal: Invalid path '/p/api/.worktrees/done-7': No such file or directory",
             "fatal: cannot remove a locked working tree",
             "",
         ] {

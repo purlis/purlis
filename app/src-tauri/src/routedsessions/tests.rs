@@ -111,6 +111,7 @@ impl KeptPlaces for TheStore {
                 pool: pool.to_owned(),
                 workspace: workspace.to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     }
@@ -534,7 +535,7 @@ fn a_chat_that_ends_comes_back_from_its_own_pool_alone_and_only_a_clean_fetch_se
 
     // The next one, as the window's focus asks for it, finds it owed and settles it.
     machine.builds.fetch_fails_with(None);
-    let failed = fetch_back_all(
+    let (failed, _) = fetch_back_all(
         &window.shared,
         &window.on_pools,
         &window.fetch_from,
@@ -1056,7 +1057,7 @@ fn a_window_with_a_draining_runner_at(
 
 /// The window's fetch for `workspace` of `builds`, as a chat's end or its focus runs it.
 fn fetches_what_is_owed(window: &RoutedSessions) -> Vec<String> {
-    fetch_back_owed(
+    let (failed, folders) = fetch_back_owed(
         &window.shared,
         &window.to_a_pool,
         &window.draining_of,
@@ -1064,7 +1065,9 @@ fn fetches_what_is_owed(window: &RoutedSessions) -> Vec<String> {
         &window.chats_kept,
         "builds",
         &BTreeSet::from(["app".to_owned()]),
-    )
+    );
+    folders.iter().for_each(MayGo::ask);
+    failed
 }
 
 /// **What a draining runner holds is fetched before what is owed from its pool is settled**
@@ -1157,7 +1160,7 @@ fn a_chat_that_ends_during_a_fetch_is_still_owed_after_it() {
         kept.leave(7);
         Vec::new()
     });
-    let failed = fetch_back_owed(
+    let (failed, _) = fetch_back_owed(
         &window.shared,
         &window.to_a_pool,
         &leaves_meanwhile,
@@ -1497,7 +1500,7 @@ fn a_fetch_from_a_draining_runner_is_clean_while_its_chat_runs_and_settles_nothi
 
     assert!(!said.is_empty(), "more may come, which is said");
     assert!(window.fetched_since(7, "app", committed));
-    let back = fetch_back_pool(
+    let (back, _) = fetch_back_pool(
         &window.shared,
         &window.to_a_pool,
         &window.draining_of,
@@ -1709,6 +1712,8 @@ fn the_routing_says_every_method_of_a_chats_host() {
         "conversation_there",
         "keeps_conversation",
         "uncommitted_there",
+        // What a fetch that settled asks of each host it asked (#10328).
+        "let_fetched_folders_go",
     ];
     let unsaid: Vec<&String> = every
         .iter()
@@ -2124,10 +2129,64 @@ fn an_owed_move_is_spent_only_by_a_fetch_that_every_runner_answered() {
     machine.builds.fetch_fails_with(Some("the link went"));
     assert!(!window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+    // Nor is a folder there asked for (#10328): what it holds may not all be here.
+    assert_eq!(machine.builds.folders_asked(), []);
 
     machine.builds.fetch_fails_with(None);
     assert!(window.fetches_back_from("builds", "app").is_empty());
     assert_eq!(marks(), "");
+    assert_eq!(
+        machine.builds.folders_asked(),
+        [("app".to_owned(), "builds".to_owned())]
+    );
+}
+
+/// **A runner that takes its time over a folder holds up neither what a task reports nor another
+/// pool's fetch** (#10328): what was fetched is noted first, and the folders are asked for after.
+#[test]
+fn a_fetch_is_noted_before_any_folder_is_asked_for() {
+    let machine = AMachine::new();
+    let (window, _) = a_window_with_a_draining_runner(&machine);
+    lock(&window.shared.chats).insert(7, "builds".to_owned());
+    let committed = Instant::now();
+
+    let (failed, folders) = fetch_back_owed(
+        &window.shared,
+        &window.to_a_pool,
+        &window.draining_of,
+        &window.on_pools,
+        &window.chats_kept,
+        "builds",
+        &BTreeSet::from(["app".to_owned()]),
+    );
+
+    assert_eq!(failed, Vec::<String>::new());
+    assert!(window.fetched_since(7, "app", committed));
+    assert_eq!(machine.builds.folders_asked(), []);
+    folders.iter().for_each(MayGo::ask);
+    assert_eq!(
+        machine.builds.folders_asked(),
+        [("app".to_owned(), "builds".to_owned())]
+    );
+}
+
+/// **A chat's own runner is asked for no folder** (#10328): it goes whole once its work is home,
+/// and a chat started again on it is sent no branch (#4569), so it needs the folder it left.
+#[test]
+fn a_chats_own_runner_is_asked_for_no_folder() {
+    let (world, fresh) = a_world_with_a_fresh_runner();
+
+    assert_eq!(world.sessions.fetches_back_from(FRESH, "app"), [""; 0]);
+
+    assert_eq!(fresh.fetched(), [("app".to_owned(), FRESH.to_owned())]);
+    assert_eq!(fresh.folders_asked(), []);
+
+    // The pool's own runner is asked, by the same fetch.
+    assert_eq!(world.sessions.fetches_back_from("builds", "app"), [""; 0]);
+    assert_eq!(
+        world.builds.folders_asked(),
+        [("app".to_owned(), "builds".to_owned())]
+    );
 }
 
 /// A chat of `app` about to start again on `builds`, having last run as chat 7 (#9798).

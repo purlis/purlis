@@ -101,11 +101,12 @@ pub(crate) fn alone() -> bool {
         .name()
         .filter(|name| *name != "main")
         .expect("libtest names the thread a test runs on after the test");
-    let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-        .args(["--exact", name, "--nocapture", "--test-threads=1"])
-        .env(ALONE, "1")
-        .output()
-        .expect("this test binary runs again");
+    let out = purlis_terminal::forklock::output(
+        std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", name, "--nocapture", "--test-threads=1"])
+            .env(ALONE, "1"),
+    )
+    .expect("this test binary runs again");
     let said = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),

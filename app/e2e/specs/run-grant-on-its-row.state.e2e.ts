@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { $, browser, expect } from "@wdio/globals";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pressGrant } from "../acting.js";
 import { endEveryChat, pressAndStart } from "../opening.js";
@@ -12,6 +12,7 @@ import {
   SECRET_RAN,
   SECRET_VAULT,
   WAITING_ON_THE_PERSON,
+  removeSecretVaultFile,
 } from "../harness.js";
 
 /**
@@ -111,10 +112,7 @@ describe("a run grant answered on its row (#5998)", function () {
     const local = join(plane, ".charter", "vaults.json");
     if (registry === null) rmSync(local, { force: true });
     else writeFileSync(local, registry, { mode: 0o600 });
-    const kept = join(plane, ".charter", "vaults");
-    if (existsSync(kept))
-      for (const name of readdirSync(kept))
-        if (name.startsWith(`${SECRET_VAULT}-e2e.json`)) rmSync(join(kept, name), { force: true });
+    removeSecretVaultFile(plane);
     rmSync(join(plane, "e2e-pages"), { recursive: true, force: true });
   });
 

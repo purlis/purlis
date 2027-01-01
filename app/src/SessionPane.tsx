@@ -15,6 +15,7 @@ import { PaneTerminalAt } from "./paneTerminal";
 import { FitAddon } from "@xterm/addon-fit";
 import { type OwnCells, TERMINAL_HOLDER, terminalInPane } from "./paneHeld";
 import { afterTheSlide } from "./railSlide";
+import { fitsOnceTheEdgeRests } from "./edgeDrag";
 import { SearchAddon } from "@xterm/addon-search";
 import { Terminal } from "@xterm/xterm";
 import { CHAT_KEYBOARD } from "./actions";
@@ -78,12 +79,14 @@ import { watchWrites } from "./stuckWrites";
 import { keepAltScreenToRows } from "./altScreenRows";
 import { useProjectShown } from "./projectShown";
 import { eventHandled, timedTerminalWrites, useMarkedOnMount, viewOpening } from "./slowLog";
+import { timeKeys } from "./typingTimes";
 import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
 
 /** A full reset (RIS): what a pane is written before the screen of a view opened again. */
 const RESET = new TextEncoder().encode("\x1bc");
 
 import {
+  chatLeft,
   chatShown,
   keepTerminal,
   keptKey,
@@ -99,10 +102,11 @@ import {
  * has and then its output, so a pane can come and go without the session noticing — the core
  * has held its terminal all along.
  *
- * **The last three chats shown keep their terminal when the pane leaves them**
- * (`keptTerminals.ts`, #4735): off the window, with their view open, taking what the program
- * writes. Switching back to one puts that terminal in the pane as it is, so nothing is started
- * and nothing is sent again. A chat further back is let go of, and showing it starts a terminal.
+ * **The last chats shown keep their terminal when the pane leaves them** (`keptTerminals.ts`,
+ * #4735): every pane of the tab just left, and older chats while they come to three at most, off the
+ * window, with their view open, taking what the program writes. Switching back to one puts that
+ * terminal in the pane as it is, so nothing is started and nothing is sent again. A chat further
+ * back is let go of, and showing it starts a terminal.
  *
  * **A pane of a project that is not in front stays drawn** (`projectShown.tsx`): its terminal
  * and its view stay open and go on taking what the program writes, so the project comes back
@@ -310,9 +314,13 @@ export function SessionPane({
   }, [focused, shown]);
 
   // **A chat on screen is one of the last shown** (`keptTerminals.ts`), and is marked so before
-  // its pane takes its terminal below: a chat drawn in a project off the window is not shown.
+  // its pane takes its terminal below, and marked as having left before its pane offers it: a
+  // chat drawn in a project off the window is not shown.
   useEffect(() => {
-    if (shown) chatShown(keptKey(plane, session));
+    if (!shown) return;
+    const key = keptKey(plane, session);
+    chatShown(key);
+    return () => chatLeft(key);
   }, [plane, session, shown]);
 
   useEffect(() => {
@@ -374,14 +382,16 @@ export function SessionPane({
     const undrawn = paneDrawn(plane, session, () => pane.focus());
     // Once the project rail's slide is over, not on each of its frames (`railSlide.ts`): the
     // program is told one new size per hide or show. Heard as the pane is first watched too, so
-    // a kept terminal is fitted to the pane it is put back in.
+    // a kept terminal is fitted to the pane it is put back in. And once a dragged edge rests, not
+    // at each of its steps (`edgeDrag.ts`, #11106).
     const refit = () => live.fit();
     // What a drag reckons the size this terminal would take from (`panePreview.gridIn`).
     const unmeasured = terminalInPane(where, () => ownCells(pane));
     let unqueue = () => {};
-    const watching = new ResizeObserver(() => {
+    const edges = fitsOnceTheEdgeRests(where.ownerDocument, () => {
       unqueue = afterTheSlide(refit);
     });
+    const watching = new ResizeObserver(edges.resized);
     watching.observe(where);
 
     return () => {
@@ -390,7 +400,8 @@ export function SessionPane({
       wheeling.dispose();
       undrawn();
       watching.disconnect();
-      // A pane gone before the slide's end fits nothing at it.
+      // A pane gone before the slide's end, or before a dragged edge rests, fits nothing then.
+      edges.forget();
       unqueue();
       live.owner = undefined;
       terminal.current = undefined;
@@ -702,10 +713,14 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
     () => pane.element?.isConnected === true,
     () => live.owner?.startAgain(),
   );
+  // Each key timed to the screen, while the person has turned that on (`typingTimes.ts`).
+  const times = timeKeys();
   const typed = pane.onData((text) => {
+    times.typed(text);
     echo.typed(text);
     // The person typing in a chat is Quiet for a while (#6017): no notification breaks in.
     typedInPane(text);
+    writes.typed();
     sayIfRefused(commands.sendInput(plane, session, text));
   });
   // **And what is not text, as the bytes it is** (charter#493): xterm hands a mouse report in
@@ -787,7 +802,9 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
         echo.output();
       }
       const benched = bench.paneSent(pane, bytes);
+      const timed = mine === drawing ? times.output() : undefined;
       const written = () => {
+        timed?.();
         keep();
         benched?.();
         drawn.piece();

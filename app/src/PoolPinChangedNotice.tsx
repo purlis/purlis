@@ -3,6 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { commands, POOL_PIN_CHANGED, type PoolPinChanged } from "./bindings";
+import { DialogEdges } from "./DialogEdges";
 import { listen } from "./here";
 import { Notice } from "./Notice";
 import { removePool } from "./pools";
@@ -16,8 +17,8 @@ import { RemovePool } from "./settings/pools";
  * the same as `purlis pool doctor`'s: the pool, what changed, both fingerprints and the usual
  * reason.
  *
- * Its two ways out are ADR 0123's: **Check and trust again**, which opens Pool setup on the pool
- * at Connect, where the machine is met again and only what the person confirms is pinned; and
+ * Its two ways out are ADR 0123's: **Check and trust again**, which opens the pool's Settings
+ * at Connection, where the machine is met again and only what the person confirms is pinned; and
  * **Remove pool**, asked first, which forgets the pool here and sends nothing to the machine, so
  * its runner stays there, and then says what stays and how to remove it on that machine. A Remove
  * that is refused removes nothing: the card stays and says why, in purlis's words.
@@ -106,14 +107,16 @@ export function PoolPinChangedNotice({
           {`Pool ${forgotten.pool} is forgotten here. ${forgotten.left}`.trimEnd()}
         </Notice>
       )}
-      {asking && (
-        <RemovePool
-          name={asking.pool}
-          untrusted={asking.host}
-          onRemove={() => remove(asking)}
-          onCancel={() => setAsking(undefined)}
-        />
-      )}
+      <DialogEdges>
+        {asking && (
+          <RemovePool
+            name={asking.pool}
+            untrusted={asking.host}
+            onRemove={() => remove(asking)}
+            onCancel={() => setAsking(undefined)}
+          />
+        )}
+      </DialogEdges>
     </>
   );
 }

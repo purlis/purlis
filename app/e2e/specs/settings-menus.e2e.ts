@@ -8,32 +8,31 @@ import { pressMenuPath, ROW } from "../menus.js";
 import { ALL_WORKSPACES, CURRENT_CHIP, goToAWorkspace } from "../titleBarWorkspaces.js";
 import { anEmptyRecord, copyFixturePlane } from "../harness.js";
 import { closeProject, openThroughTheTrustQuestion } from "../opening.js";
+import { SETTINGS, leaveSettings, untilSettingsShows, untilLevel } from "../settings.js";
 
 /**
- * **A tab's menu opens Settings at that tab's level**, in the built app (#1213): the menu key on
- * the project's tab, then Project settings…, opens Settings at the Project level; on a
- * workspace's tab, then Workspace settings…, at that workspace's level. Both from the keyboard,
- * which SE-23 fixed on both strips.
+ * **A tab's menu shows Settings at that tab's level**, in the built app (#1213): the menu key on
+ * the project's tab, then Project settings…, shows Settings over the window at the Project
+ * level; on a workspace's chip, then Workspace settings…, at that workspace's level (#10011).
+ * Both from the keyboard, which SE-23 fixed on both strips.
  *
  * `src/settings/TabMenus.test.tsx` holds the rest of the ticket — the project right-clicked is
- * the one brought forward, and the palette's rows and the gears land on the tab the menu opened —
- * and `SettingsGears.test.tsx` that the menu key opens each tab's menu at all. What only a
+ * the one brought forward, and the palette's rows land where the menu's do — and
+ * `SettingsAtFocus.test.tsx` that the menu key opens each tab's menu at all. What only a
  * scenario can say is that the path holds in the real window with the real core behind it.
  *
  * **The menu key is sent as the keydown the page would get.** WebDriver's key table has no
  * context-menu key, and a WebDriver keystroke is synthesised inside the page anyway (see
- * `settings-gears.e2e.ts`), so the spec dispatches the `keydown` on the tab that has the focus —
+ * `settings-at-focus.e2e.ts`), so the spec dispatches the `keydown` on the tab that has the focus —
  * exactly what the family's context menu (`ui/menu/ContextMenu.tsx`) listens for (D-1213-b).
  *
  * **Its own project, copied into the run's tree**, opened through the opener and closed by its
- * tab's own × — one app process serves the whole run, so a project or a Settings tab left on a
- * strip here is what every later spec reads. Each Settings tab it opens is closed by its own ×
- * first.
+ * tab's own × — one app process serves the whole run, so a project left on the rail, or
+ * Settings left covering the window, is what every later spec reads. Each time it shows
+ * Settings, it leaves with Done.
  */
 
 const PROJECTS = '[data-strip="Projects"]';
-const TABS = '[data-strip="Tabs"]';
-const LEVEL = '[role="radiogroup"][aria-label="Level"]';
 
 const mine = (() => {
   const copied = copyFixturePlane();
@@ -65,25 +64,6 @@ async function ask<T>(command: string, args: Record<string, unknown> = {}): Prom
   return answer.ok as T;
 }
 
-/** The level the Settings tab on screen is at, by its switcher. */
-async function levelBecomes(want: string): Promise<void> {
-  let saw = "";
-  await browser.waitUntil(
-    async () => {
-      saw = await browser.execute(
-        (selector: string) =>
-          document
-            .querySelector(`${selector} input[type="radio"]:checked`)
-            ?.closest("label")
-            ?.textContent?.trim() ?? "",
-        LEVEL,
-      );
-      return saw === want;
-    },
-    { timeout: 30_000, timeoutMsg: `Settings stayed at ${JSON.stringify(saw)}, not ${want}` },
-  );
-}
-
 /**
  * Gives `tab` the keyboard and presses the menu key on it, then presses the row called `row` in
  * the menu that opened.
@@ -103,10 +83,7 @@ async function fromItsMenu(tab: string, row: string): Promise<void> {
   await expect($('[role="menu"]')).not.toBeExisting();
 }
 
-/** The tab in front of the project in front. */
-const inFront = () => $(`${TABS} [role="tab"][aria-selected="true"]`);
-
-describe("a tab's menu opens Settings at that tab's level", function () {
+describe("a tab's menu shows Settings at that tab's level", function () {
   this.timeout(180_000);
 
   /** The project the launch opened, which this spec never touches. */
@@ -131,8 +108,10 @@ describe("a tab's menu opens Settings at that tab's level", function () {
   });
 
   after(async () => {
-    // The window as it was found: this spec's project closed from its own tab, which takes
-    // anything left on its strips with it and brings the launch's project back to the front.
+    // The window as it was found: Settings left, then this spec's project closed from its own
+    // tab, which takes anything left on its strips with it and brings the launch's project back
+    // to the front.
+    await leaveSettings();
     const closer = `${PROJECTS} [role="tab"][aria-label="${basename(mine)}"]`;
     if (await $(closer).isExisting()) {
       await closeProject(closer);
@@ -146,7 +125,7 @@ describe("a tab's menu opens Settings at that tab's level", function () {
     }
   });
 
-  it("opens the Project level from the project's menu, and the workspace's from the workspace's", async () => {
+  it("shows the Project level from the project's menu, and the workspace's from the workspace's", async () => {
     // A workspace focused, so the project's menu is held to the Project level and not to the
     // narrower one ⌘, would pick.
     const focused = await goToAWorkspace();
@@ -154,26 +133,19 @@ describe("a tab's menu opens Settings at that tab's level", function () {
 
     await fromItsMenu(`${PROJECTS} [role="tab"][aria-selected="true"]`, ROW.settings);
 
-    await levelBecomes("Project");
-    await expect(inFront()).toHaveText("Settings", { containing: true });
+    await untilSettingsShows("the project's Project settings… did not cover the window");
+    await untilLevel("project");
+    await leaveSettings();
 
     // The workspace's own menu, on its chip in the title bar (#2916).
     await fromItsMenu(CURRENT_CHIP, ROW.settings);
 
-    await levelBecomes("Workspace");
-    const title = `Settings · ${focused}`;
-    await expect(inFront()).toHaveText(title, { containing: true });
-
-    // Both tabs are on the focused workspace's strip; each is closed by its own ×.
-    for (const name of [title, "Settings"]) {
-      const closer = `${TABS} button[aria-label="Close ${name}"]`;
-      await browser.execute((selector: string) => {
-        document.querySelector<HTMLElement>(selector)?.click();
-      }, closer);
-      await browser.waitUntil(async () => !(await $(closer).isExisting()), {
-        timeout: 20_000,
-        timeoutMsg: `the ${name} tab stayed open`,
-      });
-    }
+    await untilSettingsShows("the workspace's Workspace settings… did not cover the window");
+    await untilLevel("workspace");
+    // What it edits is said beside the level: that workspace, and no other.
+    await expect($(`${SETTINGS} .ui-settings-about`)).toHaveText(
+      expect.stringContaining(`The workspace ${focused},`),
+    );
+    await leaveSettings();
   });
 });

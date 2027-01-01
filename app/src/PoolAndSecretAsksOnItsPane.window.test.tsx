@@ -15,6 +15,8 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import type { Shown } from "./bindings";
+import { questionSettles } from "./approvePlane.testkit";
+import { aFramePassed } from "./frame.testkit";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetInboxOpen, inboxAwayAtLaunch } from "./test-inbox";
 import { forgetInbox } from "./inboxRules";
@@ -112,7 +114,8 @@ const SENT = new Set([
   "answer_run_grant",
 ]);
 
-function core(asks: Shown[]) {
+/** The window's core; `refuse` refuses each answer in its words, the ask left open. */
+function core(asks: Shown[], refuse?: string) {
   const sent: { cmd: string; args: unknown }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -133,7 +136,10 @@ function core(asks: Shown[]) {
       if (cmd === "owed_restarts") return [];
       if (cmd === "asks_waiting") return { plane: PLANE, asks };
       if (cmd === "mcp_failures") return [];
-      if (SENT.has(cmd)) sent.push({ cmd, args });
+      if (SENT.has(cmd)) {
+        sent.push({ cmd, args });
+        if (refuse !== undefined) throw refuse;
+      }
       return null;
     },
     { shouldMockEvents: true },
@@ -141,8 +147,8 @@ function core(asks: Shown[]) {
   return { sent };
 }
 
-async function aPane(asks: Shown[]) {
-  const said = core(asks);
+async function aPane(asks: Shown[], refuse?: string) {
+  const said = core(asks, refuse);
   render(<App />);
   await screen.findByTestId("pane");
   await act(async () => {
@@ -205,6 +211,9 @@ describe("a chat's pool and secret asks on its own pane", () => {
     expect(within(row).queryByRole("button", { name: /^Always allow/ })).toBeNull();
 
     await userEvent.click(within(frame()).getByRole("button", { name: "Other scopes…" }));
+    // What it opened is drawn just now, and is read before it is answered (#11192).
+    await aFramePassed();
+    await questionSettles();
     await userEvent.click(within(frame()).getByRole("button", { name: /^Always allow/ }));
 
     const again = await within(frame()).findByRole("group", { name: covers });
@@ -214,6 +223,9 @@ describe("a chat's pool and secret asks on its own pane", () => {
       within(again).getByRole("button", { name: /^Always allow/ }),
     );
 
+    // Asked again in its place: that is read too.
+    await aFramePassed();
+    await questionSettles();
     await userEvent.click(within(again).getByRole("button", { name: /^Always allow/ }));
 
     await waitFor(() =>
@@ -253,6 +265,38 @@ describe("a chat's pool and secret asks on its own pane", () => {
             remember: null,
           },
         },
+      ]),
+    );
+  });
+
+  it("keeps a key's ask where its vault refuses the Fill, says why, and sends the next Fill from it", async () => {
+    const { sent } = await aPane(
+      [SECRET],
+      "updating 1Password item 'charter-devops' failed (op exit 1).\n  op said: no write access",
+    );
+
+    const row = await within(frame()).findByRole("status", { name: "Secret" });
+    await userEvent.click(within(row).getByRole("button", { name: "Answer" }));
+    const box = () => within(frame()).findByLabelText("Value of STRIPE_API_KEY");
+    const fill = async (value: string) => {
+      const into = await box();
+      act(() => into.focus());
+      await userEvent.keyboard(value);
+      await userEvent.click(within(frame()).getByTestId("sa-primary"));
+    };
+    await fill("sk_test_123");
+
+    // Why, and what to press: its box gave the value up as it was read.
+    await within(frame()).findByText(
+      /op said: no write access\. Type the value again and press Fill\.$/,
+    );
+    expect(await box()).toHaveValue("");
+
+    await fill("sk_test_456");
+    await waitFor(() =>
+      expect(sent.map(({ args }) => (args as { value: string }).value)).toEqual([
+        "sk_test_123",
+        "sk_test_456",
       ]),
     );
   });

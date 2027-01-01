@@ -165,10 +165,10 @@ fn files_and_egress_are_enforced_on_claude_code() {
 
     // A file tool's write where a denial class holds the path is refused by a deny rule: its
     // Edit tool runs in Claude Code's own process, outside the sandbox.
-    for rule in [format!("Edit(/{vaults})"), format!("Edit(/{vaults}/**)")] {
+    for held in [vaults.clone(), format!("{vaults}/ops.json")] {
         assert!(
-            settings.deny.contains(&rule),
-            "{rule} in {:?}",
+            settings.keeps("Edit", &held),
+            "{held} in {:?}",
             settings.deny
         );
     }
@@ -212,6 +212,7 @@ fn files_and_egress_are_enforced_by_the_wrap(harness: Harness) {
             &At {
                 cwd: Some(&project.root),
                 hook_socket: None,
+                read_here: None,
                 confinement: Some(&confinement),
                 no_opt_out: false,
                 purlis: None,
@@ -332,10 +333,10 @@ fn at_basic_sandbox_claude_codes_denial_classes_are_held_and_its_web_tools_allow
     let deny_write = strings(&sandbox["filesystem"]["denyWrite"]);
     let vaults = project.vaults();
     assert!(deny_write.contains(&vaults), "{vaults} in {deny_write:?}");
-    for rule in [format!("Edit(/{vaults})"), format!("Edit(/{vaults}/**)")] {
+    for held in [vaults.clone(), format!("{vaults}/ops.json")] {
         assert!(
-            settings.deny.contains(&rule),
-            "{rule} in {:?}",
+            settings.keeps("Edit", &held),
+            "{held} in {:?}",
             settings.deny
         );
     }

@@ -135,7 +135,7 @@ impl From<Finished> for How {
 }
 
 /// The task's name: the one its dispatch gave it, else its chat's.
-fn name_of(record: &Record) -> String {
+pub(crate) fn name_of(record: &Record) -> String {
     record
         .task
         .clone()
@@ -318,7 +318,8 @@ pub(crate) fn listed(held: &Held) -> Vec<FinishedTask> {
 /// ended, or is no task.
 pub(crate) fn finish_of(record: &Record, session: u32) -> Option<crate::asknotify::Finish> {
     let how = Finished::of(record)?;
-    let failed = record.did_not_start
+    // One cancelled before it started did not fail (#8208).
+    let failed = (record.did_not_start && how != Finished::Cancelled)
         || matches!(
             how,
             Finished::Failed
@@ -386,6 +387,53 @@ fn ended_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
         .then_some(number)
 }
 
+/// **The number chat `asker` still closes the finished task of `record` by** (#10458), where
+/// [`ended_as`] knows none: the one its record was opened under, which [`ended_tasks`] finds it
+/// by. None where that number is another chat's now, or one of another task of `asker`'s, which
+/// a close would mean instead, or the task is the person's.
+fn closes_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
+    let number = record.worker.chat.chat;
+    let its_own = number != purlis_core::dispatched::NO_NUMBER_KNOWN
+        && !record.asker.by_person
+        && held
+            .chats()
+            .logged_id_of(number)
+            .is_none_or(|id| record.worker.chat.id == Some(id))
+        && held.tasks().ledger().gone(asker, number).is_none()
+        && held
+            .chats()
+            .handed_from(number)
+            .is_none_or(|from| from.chat != asker);
+    its_own.then_some(number)
+}
+
+/// **The finished tasks chat `asker` asked for whose chat was `of`, and is not open** (#10458),
+/// newest first, cleared or not: what a close of a task whose chat has closed clears. By that
+/// chat's id alone where the app still knows it: a chat started again in its own place has
+/// another number than its record, and a record of that number under another id is another
+/// chat's (#10560). Else by the number its record was opened under, which is all there is after
+/// a restart. Read through the store's summary, so only these records are read:
+/// a read of the whole store took a close past its asker's wait under a machine's build load.
+pub(crate) fn ended_tasks(held: &Held, asker: u32, of: u32) -> Vec<Record> {
+    if of == purlis_core::dispatched::NO_NUMBER_KNOWN {
+        return Vec::new();
+    }
+    let Some(me) = crate::dispatches::chat_ref(held, asker) else {
+        return Vec::new();
+    };
+    let worker = dispatchrecord::ChatRef {
+        chat: of,
+        id: held.chats().logged_id_of(of),
+        ..Default::default()
+    };
+    let mut found = dispatchrecord::ledger(held.root()).ended_for(held.root(), &me, &worker);
+    let open = crate::dispatches::open_chats(held);
+    found.retain(|record| {
+        Finished::of(record).is_some() && !open.iter().any(|one| is_open(&record.worker.chat, one))
+    });
+    found
+}
+
 /// The finished tasks of chat `asker`, as `purlis dispatch list` lists them after its open
 /// ones: by the number each task's chat had, where that chat ended in this launch and a wait
 /// still reads its report by it; with none (0) for one that finished before this app was
@@ -413,9 +461,9 @@ pub(crate) fn listed_for(
         .filter(|record| !held.tasks().reopening(&record.id))
         .filter_map(|record| {
             let how = Finished::of(record)?;
+            let number = ended_as(held, record, asker);
             Some(purlis_core::dispatched::Row {
-                chat: ended_as(held, record, asker)
-                    .unwrap_or(purlis_core::dispatched::NO_NUMBER_KNOWN),
+                chat: number.unwrap_or(purlis_core::dispatched::NO_NUMBER_KNOWN),
                 name: name_of(record),
                 persona: record.persona.clone(),
                 place: record
@@ -463,6 +511,11 @@ pub(crate) fn listed_for(
                 last_note: None,
                 noted_secs: None,
                 waits_to_start: false,
+                was: match number {
+                    Some(_) => None,
+                    None => closes_as(held, record, asker),
+                },
+                waiting: None,
                 finished: true,
                 liveness: None,
             })
@@ -493,7 +546,7 @@ fn orphaned_for(
     let now = jiff::Timestamp::now();
     let (numbers, _) = held.chats().numbers_held();
     orphaned(held, me, open, |record| purlis_core::dispatched::Row {
-        chat: orphans_number(&numbers, record),
+        chat: dispatchrecord::orphans_number(record, |chat| numbers.contains(&chat)),
         name: name_of(record),
         persona: record.persona.clone(),
         place: record
@@ -524,40 +577,15 @@ fn orphaned_for(
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
-        liveness: Some(orphans_liveness(record)),
+        was: None,
+        waiting: None,
+        liveness: Some(dispatchrecord::orphans_liveness(record)),
     })
 }
 
-/// **The number an orphaned task is listed and cancelled under** (#8371). A task whose chat
-/// never started ([`dispatchrecord::before_its_start`]) has the number its start was dealt,
-/// which no chat here holds now: a cancel takes it, and ends its dispatch. One orphaned by a
-/// restart is under [`purlis_core::dispatched::NO_NUMBER_KNOWN`], since the number its chat
-/// had may be another chat's now (#3932).
-///
-/// `held` is every chat number held now ([`crate::chats::Chats::numbers_held`]).
-fn orphans_number(held: &std::collections::HashSet<u32>, record: &Record) -> u32 {
-    let number = record.worker.chat.chat;
-    if dispatchrecord::before_its_start(record) && !held.contains(&number) {
-        number
-    } else {
-        purlis_core::dispatched::NO_NUMBER_KNOWN
-    }
-}
-
-/// An orphaned task's liveness (#8371): one whose chat never started says so, and is never
-/// said to be a restart's orphan.
-fn orphans_liveness(record: &Record) -> purlis_core::dispatchliveness::Liveness {
-    use purlis_core::dispatchliveness::Liveness;
-    if dispatchrecord::before_its_start(record) {
-        Liveness::not_started()
-    } else {
-        Liveness::orphaned()
-    }
-}
-
 /// **The dispatch of chat `asker`'s task `number` whose chat never started** (#8371), as its
-/// list names it ([`orphans_number`]), for a cancel to end it. `None` where no such task of
-/// its is listed under that number.
+/// list names it ([`dispatchrecord::orphans_number`]), for a cancel to
+/// end it. `None` where no such task of its is listed under that number.
 pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<NeverStarted> {
     if number == purlis_core::dispatched::NO_NUMBER_KNOWN {
         return None;
@@ -566,11 +594,13 @@ pub(crate) fn never_started(held: &Held, asker: u32, number: u32) -> Option<Neve
     let open = crate::dispatches::open_chats(held);
     let (numbers, _) = held.chats().numbers_held();
     orphaned(held, &me, &open, |record| {
-        (orphans_number(&numbers, record) == number).then(|| NeverStarted {
-            id: record.id.clone(),
-            name: name_of(record),
-            by_person: record.asker.by_person,
-        })
+        (dispatchrecord::orphans_number(record, |chat| numbers.contains(&chat)) == number).then(
+            || NeverStarted {
+                id: record.id.clone(),
+                name: name_of(record),
+                by_person: record.asker.by_person,
+            },
+        )
     })
     .into_iter()
     .flatten()
@@ -616,32 +646,6 @@ fn orphaned<T>(
         },
         each,
     )
-}
-
-/// **The tasks of chat `asker` orphaned by a restart that only their dispatch records know**
-/// (#3932), as its turn's roster names them: each by its name, under
-/// [`purlis_core::dispatched::NO_NUMBER_KNOWN`], since the number its chat had may be another
-/// chat's now. The ones a launch could not start again are named by
-/// [`crate::unstarted::orphans_of`], and are not among these.
-///
-/// Each with its liveness, as its list row says it ([`orphans_liveness`]): one whose chat never
-/// started is never said to be a restart's orphan (#8564 round 2).
-pub(crate) fn orphans_of(
-    held: &Held,
-    asker: u32,
-) -> Vec<(u32, String, purlis_core::dispatchliveness::Liveness)> {
-    let Some(me) = crate::dispatches::chat_ref(held, asker) else {
-        return Vec::new();
-    };
-    let open = crate::dispatches::open_chats(held);
-    let (numbers, _) = held.chats().numbers_held();
-    orphaned(held, &me, &open, |record| {
-        (
-            orphans_number(&numbers, record),
-            name_of(record),
-            orphans_liveness(record),
-        )
-    })
 }
 
 /// The state an orphaned task's row says (#3900): its record's word, and nothing more.
@@ -693,6 +697,17 @@ pub(crate) fn taken_over(held: &Held, session: u32) {
     };
     if let Err(why) = dispatchrecord::kept_open(held.root(), &record.id) {
         tracing::warn!("purlis: a task the person took over was not marked ({why})");
+    }
+}
+
+/// **The person resumed chat `session`, which had ended** (#11132): a task that may report once
+/// more is theirs from now on, as one they type in is ([`taken_over`]), so it never starts to wait
+/// on its request at a later report.
+pub(crate) fn resumed_by_the_person(held: &Held, session: u32) {
+    use purlis_core::reopen::{Mode, Owed};
+    let from = held.chats().handed_from(session);
+    if from.is_some_and(|from| from.mode == Mode::Task && from.report == Owed::Again) {
+        taken_over(held, session);
     }
 }
 
@@ -918,8 +933,13 @@ pub(crate) fn reopening(
             resume: Some(resume),
             held: held_grants.clone(),
             // The person's Reopen of a finished task, from the window: an ordinary chat of
-            // theirs from now on (#2071).
-            made: purlis_core::sandbox::Made::Window,
+            // theirs from now on (#2071). One that came from their phone starts as every later
+            // start of it does (#9914).
+            made: if record.from_a_phone {
+                purlis_core::sandbox::Made::Phone
+            } else {
+                purlis_core::sandbox::Made::Window
+            },
             ..Default::default()
         },
         runs_on.as_ref(),
@@ -959,11 +979,22 @@ pub(crate) fn reopening(
             by_person: record.asker.by_person,
         }),
         identity: purlis_core::reopen::Identity {
-            resumed_from: record.worker.chat.id.clone(),
+            resumed_from: record
+                .worker
+                .chat
+                .id
+                .clone()
+                .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned())),
+            // And it is in the lineage that chat was in, or in none purlis can name (#10640).
+            root: Some(crate::restored::root_carried_from(
+                held,
+                record.worker.chat.id.as_deref(),
+            )),
             ..Default::default()
         },
         // Where it ran, whatever its workspace says now: the person's Reopen is all it needs.
         runs_on,
+        from_a_phone: record.from_a_phone,
         // A chat the person opened has a tab from its start.
         ..Default::default()
     };

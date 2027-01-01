@@ -24,6 +24,7 @@ fn refused_the_rights() -> doctor::Report {
             "asked context kind-team, API server https://127.0.0.1:6443/".into(),
             "Kubernetes v1.36.4".into(),
         ],
+        notes: Vec::new(),
         findings: vec![doctor::Finding::new(
             "you may not apply the install's cluster-scoped definitions",
             "ask your cluster's admin to install purlis, or for the rights",
@@ -34,6 +35,8 @@ fn refused_the_rights() -> doctor::Report {
 fn on_the_cluster(report: doctor::Report) -> Facts {
     Facts {
         engine: Engine::Missing,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: None,
         pool: None,
@@ -50,6 +53,7 @@ fn on_the_cluster(report: doctor::Report) -> Facts {
                 operator: cluster::Operator::Absent,
                 claims: Some((0, 0)),
                 claims_in_force_in: None,
+                found: None,
             })),
             ..cluster::ClusterFacts::default()
         },
@@ -93,6 +97,7 @@ fn where_doctor_shows_the_person_cant_install_check_offers_the_words_for_their_a
 fn a_cluster_the_install_can_set_up_has_nothing_to_send() {
     let ready = doctor::Report {
         holds: vec!["Kubernetes v1.36.4".into()],
+        notes: Vec::new(),
         findings: vec![doctor::Finding {
             install: true,
             ..doctor::Finding::new("upstream agent-sandbox v1.0.6: not installed", "apply it")
@@ -139,6 +144,8 @@ fn waiting_for_the_admin_is_its_own_state_and_says_so_with_a_way_to_stop() {
         since: 1_800_000_000,
         project: None,
         ready: None,
+        kubeconfig: None,
+        plugin_dir: None,
     });
     let setup = of(
         Kind::Cluster,
@@ -185,6 +192,8 @@ fn asking_the_admin_is_kept_across_a_close_and_forgotten_only_on_purpose() {
             since: 1_800_000_000,
             project: Some(project.to_path_buf()),
             ready: None,
+            kubeconfig: None,
+            plugin_dir: None,
         })
     );
     assert!(waiting_on(&back, Some("kind-team")));
@@ -207,7 +216,7 @@ fn a_cluster_answering(dir: &std::path::Path, may: &str) -> crate::clusterpool::
         format!(
             r#"#!/bin/sh
 case "$*" in
-  *"config view --minify --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
+  *"config view --minify --output json" | *"config view --minify --raw --output json") printf '%s' '{{"clusters":[{{"cluster":{{"server":"https://127.0.0.1:6443/"}}}}]}}' ;;
   *"config view --output json") printf '%s' '{{"contexts":[{{"name":"kind-team"}}],"current-context":"kind-team"}}' ;;
   *"version --output json") printf '%s' '{{"serverVersion":{{"major":"1","minor":"36","gitVersion":"v1.36.4"}}}}' ;;
   *"auth can-i"*) echo {may}; exit {exit} ;;

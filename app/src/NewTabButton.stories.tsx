@@ -48,7 +48,7 @@ const SHORT: NewTabRow[] = [
     }),
     "view",
   ),
-  row(offer("settings.show", "Settings…", { verb: "openSettingsTab" }), "view"),
+  row(offer("settings.show", "Settings…", { verb: "showSettingsAtFocus" }), "view"),
   row(
     offer("agent-identity.show", "Agent identity", {
       verb: "openView",

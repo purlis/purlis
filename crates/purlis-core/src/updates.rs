@@ -192,9 +192,9 @@ impl Channel {
 ///   AppImage bytes to `install_deb`. Publishing only the qualified key makes that install
 ///   answer *no update for this target*, which is the truth.
 ///
-/// **An Intel Mac and an arm64 Linux are not here**, because the release matrix has no runner
-/// for either. That is a gap and it is named rather than papered over: an operator on one gets
-/// *no update available*, for ever, until a runner is added and a key with it.
+/// **An Intel Mac and an arm64 Linux are not here**, because no desktop build is published for
+/// either. That is a decision (ADR 0042, amended 2026-12-26): a build made from source on one gets
+/// *no update available*.
 pub const TARGETS: [&str; 2] = ["darwin-aarch64", "linux-x86_64-appimage"];
 
 /// Why a public key is not one charter will offer an update against.
@@ -435,15 +435,49 @@ pub fn weekly_due(counted: Option<IsoWeek>, now: IsoWeek, opted_out: bool) -> bo
     !opted_out && counted != Some(now)
 }
 
-/// The environment variable that opts a machine out of the weekly count: the cross-tool
-/// `DO_NOT_TRACK` convention. charter has no telemetry switch of its own yet (OB-12), so this
-/// is the opt-out that already exists, and charter honours it.
+/// Whether the person left the weekly count on at this machine (#10709): on until they turn it off
+/// in Settings. Apart from [`DO_NOT_TRACK`], which stops the count whatever this says.
+///
+/// A store that cannot be read is an error, not a yes: the count is not taken then either, since
+/// the week cannot be claimed.
+pub fn weekly_count_on(config_root: &std::path::Path) -> Result<bool, String> {
+    let loaded = crate::machine::read(config_root);
+    match loaded.unreadable {
+        Some(why) => Err(format!(
+            "purlis could not read whether the weekly count is on: {why}"
+        )),
+        None => Ok(!loaded.store.weekly_off),
+    }
+}
+
+/// Turns the weekly count on or off at this machine, from the next update check. The week last
+/// counted stays noted, so turning it off and on again counts no week twice.
+pub fn set_weekly_count(config_root: &std::path::Path, on: bool) -> Result<(), String> {
+    crate::machine::update(config_root, |store| store.weekly_off = !on)
+        .map(|_| ())
+        .map_err(|why| {
+            format!(
+                "purlis could not turn the weekly count {}: {why}",
+                if on { "on" } else { "off" }
+            )
+        })
+}
+
+/// The environment variable that opts a machine out of the weekly count and of Usage data: the
+/// cross-tool `DO_NOT_TRACK` convention. It wins over a yes to Usage data
+/// ([`crate::usagedata`]).
 pub const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
 
 /// Whether [`DO_NOT_TRACK`]'s value opts out: anything but unset, empty or `0`. Lenient in
 /// the direction that sends less.
 pub fn do_not_track(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|value| !value.is_empty() && value != "0")
+}
+
+/// Whether this process was started with [`DO_NOT_TRACK`] set: the one switch for both the weekly
+/// count and Usage data ([`crate::usagedata`]), each of which also has its own in Settings.
+pub fn opted_out_here() -> bool {
+    do_not_track(std::env::var_os(DO_NOT_TRACK).as_deref())
 }
 
 #[cfg(test)]

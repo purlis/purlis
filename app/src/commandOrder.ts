@@ -59,6 +59,7 @@ export const LANES = {
       "declineProjectExpects",
       "answerTeamSandboxOff",
       "allowPersonaHosts",
+      "pressPersonaLine",
       "allowPersonaGrants",
       // A proposed change applied to the project's manifest (#1975).
       "applyProposedChange",

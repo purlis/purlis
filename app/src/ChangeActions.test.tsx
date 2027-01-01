@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { LandAsk } from "./ChangeActions";
@@ -78,5 +78,32 @@ describe("Land's squash box (DS-3e follow-up, #1210)", () => {
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "Squash it into one commit" })).toBeDisabled(),
     );
+  });
+});
+
+describe("a running Land", () => {
+  it("says what it waits for, as the core tells it (#11020)", async () => {
+    let finish: (lines: string[]) => void = () => undefined;
+    const asked = core(
+      new Promise<string[]>((done) => {
+        finish = done;
+      }),
+    );
+    land();
+    await userEvent.click(await screen.findByRole("button", { name: "Land" }));
+
+    // A live region that is there before its words, so a screen reader says each as it comes.
+    const said = await screen.findByRole("status");
+    expect(said).toBeEmptyDOMElement();
+    const waiting = asked[0].waiting as { onmessage: (now: { on: string }) => void };
+    act(() => waiting.onmessage({ on: "git" }));
+    expect(await within(said).findByText("Waiting for git…")).toBeInTheDocument();
+    act(() => waiting.onmessage({ on: "GitHub" }));
+    expect(await within(said).findByText("Waiting for GitHub…")).toBeInTheDocument();
+    expect(screen.queryByText("Waiting for git…")).toBeNull();
+
+    finish(["✓ widget #7 merged"]);
+    expect(await screen.findByText("✓ widget #7 merged")).toBeInTheDocument();
+    expect(screen.queryByText(/^Waiting for/)).toBeNull();
   });
 });

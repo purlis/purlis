@@ -9,6 +9,7 @@ made. [CONTRIBUTING.md](../CONTRIBUTING.md) says how a change gets in.
 | --- | --- |
 | `crates/purlis-core` | The core: projects, workspaces, personas, memory, vaults, the forges, the harnesses and the sandbox chats run in. No UI, no Tauri |
 | `crates/terminal` | A program in its own pseudo-terminal, the headless engine that keeps its screen, and the fork lock every program is started under, with nothing of git, HTTP or the keyring: what a session host owns terminals with. The core re-exports it |
+| `crates/usage-data` | Usage data: the person's answer, this device's ID, the closed list of facts, what waits, when a send is due and its exact bytes. It reaches no network and links none of purlis's crates, so the iPhone app can use it too |
 | `crates/purlis-cli` | The `purlis` binary, with `charter` as an alias, called by hooks, scripts and agents |
 | `crates/stand-in` | Test-only: the one way a test writes a program it is about to run |
 | `crates/same-user` | Whether a socket's peer, a directory or a file is this user's alone: the one copy of the checks `charterd.sock`, the hook sockets and the client scopes' credentials rest on |
@@ -66,7 +67,7 @@ running after it, so on a machine doing other work it names that work too. CI ru
 cache home, not from rustc again. It needs an sccache on your `PATH` that serves on a unix socket
 (`SCCACHE_SERVER_UDS`) and that nobody can write: `brew install sccache` gives one, and a
 `cargo install`ed one needs `chmod a-w`. `[sandbox].compile-cache` in [`plane-format.md`](plane-format.md) says
-what a chat may then reach. `sccache --show-stats`, run in such a chat, shows its hits.
+what a chat may then reach. `sccache --show-stats`, run in such a chat, shows its hits and its size limit.
 
 purlis's website and docs, with the link check and the check that every page in `docs/` is in the
 sidebar, which CI runs on every pull request:
@@ -324,7 +325,7 @@ It picks the first of:
 
 To get an identity, either:
 
-- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the Purlis, Inc
+- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the EasyDMARC, Inc.
   team → Manage Certificates → **+** → Apple Development.
 - **A self-signed one.** Keychain Access → Certificate Assistant → Create a Certificate, named
   `purlis dev`, identity type Self Signed Root, certificate type Code Signing.
@@ -359,7 +360,7 @@ What `main` keeps, measured on 2026-11-08 (#5858):
 | --- | --- | --- |
 | rust-cache `rust` (Linux) | 1.45 GB | `rust`, `rust-doctests`, `git-lfs`, `recorded`, `stress` |
 | rust-cache `scenario-linux` | 1.05 GB | the Linux scenario legs, Pool setup's run, `stress` |
-| rust-cache `app` (Linux, macOS) | 0.90 + 0.67 GB | `app` |
+| rust-cache `app` (Linux, macOS) | 0.90 + 0.67 GB | `app`, and on macOS `forgeroute-macos`, `lint-macos`, `studio-confinement-macos` |
 | rust-cache `lint` | 0.73 GB | `lint` |
 | rust-cache `scenario` (macOS) | 0.49 GB | the macOS scenario legs, `stress` |
 | rust-cache `dev-release` (outcome bars) | 0.76 GB a platform | `outcome-bars.yml`'s `outcome-bars`, `outcome-bars-linux` |

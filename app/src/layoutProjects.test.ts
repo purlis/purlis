@@ -17,6 +17,7 @@ import {
 } from "./regions";
 import { keepFacet } from "./projectViews";
 import { closedSections } from "./explorerSections";
+import { heldAfter } from "./layoutFile.fixtures";
 import { aboutThisMachine, GLOBAL, sayAboutThisMachine } from "./windowprefs";
 
 /**
@@ -38,6 +39,18 @@ const lastWritten = () => {
   const all = writes();
   return JSON.parse((all[all.length - 1].args as { text: string }).text);
 };
+/** The file as the core holds it after every write this window made (#9988): each write is only
+ *  the keys it changed, and the core keeps the rest as the file had them. */
+const held = () => {
+  const handed = (globalThis as Record<string, unknown>)[GLOBAL] as
+    { layout: { found: boolean; document: Record<string, unknown> | null } } | undefined;
+  return heldAfter(
+    handed?.layout.found ? (handed.layout.document ?? undefined) : undefined,
+    sent
+      .filter((one) => one.cmd === "write_layout")
+      .map((one) => JSON.parse((one.args as { text: string }).text)),
+  );
+};
 
 beforeEach(() => {
   globalThis.localStorage.clear();
@@ -46,6 +59,8 @@ beforeEach(() => {
   sayAboutThisMachine("layout", undefined);
   sent = [];
   mockIPC((cmd, args) => {
+    // The "layout changed" told to every window (#9988) is no command of the core's.
+    if (cmd.startsWith("plugin:event|")) return null;
     sent.push({ cmd, args });
     return null;
   });
@@ -113,13 +128,11 @@ describe("a version 2 file written before the views kept anything per project", 
     await vi.waitFor(() => expect(writes()).toHaveLength(1));
     const written = lastWritten();
     expect(written.version).toBe(2);
-    expect(written.regions).toEqual([
-      WRITTEN_BEFORE.regions[0],
-      // Every other thing it held: Todos is the Panel's right half's since #1738.
-      { id: "aside", side: "right", order: 0, collapsed: false },
-      ...DEFAULT_ARRANGEMENT.slice(2),
-    ]);
-    expect(written.explorer).toEqual({ closed: ["repos"] });
+    // Only the projects changed (#9988): the machine's arrangement and Explorer's sections are
+    // the file's, kept by the core, and read field by field whatever version the file says.
+    expect(written.regions).toBeUndefined();
+    expect(held().regions).toEqual(WRITTEN_BEFORE.regions);
+    expect(held().explorer).toEqual({ closed: ["repos"] });
     // Only the project this window changed is sent; the core keeps `/home/me/one` from the file.
     expect(written.projects).toEqual({
       "/home/me/two": {
@@ -145,7 +158,8 @@ describe("a version 1 file", () => {
     await vi.waitFor(() => expect(writes()).toHaveLength(1));
     const written = lastWritten();
     expect(written.version).toBe(2);
-    expect(written.regions).toContainEqual(
+    expect(written.regions).toBeUndefined();
+    expect(remembered()).toContainEqual(
       expect.objectContaining({ id: "navigation", side: "right", collapsed: true }),
     );
     expect(written.projects).toEqual({ "/p": { explorer: { closed: ["files"] } } });

@@ -2110,6 +2110,7 @@ fn a_chat_another_chat_asked_for_starts_without_its_profiles_prompts_off_words()
     let asked = Start {
         made: purlis_core::sandbox::Made::Asked {
             how: purlis_core::sandbox::Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![None]),
         },
         ..plane.start("work")
@@ -2137,6 +2138,120 @@ fn a_chat_another_chat_asked_for_starts_without_its_profiles_prompts_off_words()
     );
 }
 
+/// A plane whose `work` profile switches its harness's prompts off.
+fn a_plane_whose_profile_asks_nobody() -> Plane {
+    let plane = Plane::new();
+    plane.declares(&format!(
+        "[harness.work]\nkind = \"claude\"\ncommand = [{:?}, \"--dangerously-skip-permissions\", \
+         \"--verbose\"]\n",
+        plane.harness().display().to_string()
+    ));
+    plane.approve("work");
+    plane
+}
+
+/// #9914: as a chat another chat asked for, at its first start and at every later one, which is
+/// made the same way.
+#[test]
+fn a_chat_started_from_a_phone_starts_with_its_harnesss_prompts_on() {
+    purlis_core::unsteered!();
+    let plane = a_plane_whose_profile_asks_nobody();
+    let ready = |made| {
+        start::ready_on(
+            &Start {
+                made,
+                ..plane.start("work")
+            },
+            plane.root(),
+            &purlis_core::harness_declaration::read(plane.root()),
+            &a_mac(),
+            &|_| true,
+        )
+        .expect("it starts")
+    };
+
+    let phones = ready(purlis_core::sandbox::Made::Phone);
+
+    assert!(phones.sandbox.is_some(), "it runs in the sandbox");
+    assert_eq!(phones.command, ["--verbose"], "{:?}", phones.command);
+    assert!(
+        phones.notices.iter().any(|n| {
+            n.contains("a chat that came from your phone never runs that way")
+                && n.contains("started without it")
+        }),
+        "{:?}",
+        phones.notices
+    );
+    // The person's own start in the window runs the profile as they declared it.
+    let theirs = ready(purlis_core::sandbox::Made::Window);
+    assert_eq!(
+        theirs.command,
+        ["--dangerously-skip-permissions", "--verbose"]
+    );
+}
+
+/// On a pool's runner a chat that came from a phone starts on a profile that keeps the prompts on
+/// (#9914).
+#[test]
+fn a_chat_from_a_phone_starts_on_a_runner_only_on_a_profile_that_keeps_the_prompts_on() {
+    purlis_core::unsteered!();
+    let plane = a_plane_whose_profile_asks_nobody();
+
+    let why = start::ready_for_a_runner_on(
+        &Start {
+            made: purlis_core::sandbox::Made::Phone,
+            ..plane.start("work")
+        },
+        plane.root(),
+        &purlis_core::harness_declaration::read(plane.root()),
+        &a_mac(),
+        &|_| true,
+    )
+    .expect_err("refused");
+
+    assert!(why.contains("--dangerously-skip-permissions"), "{why}");
+    assert!(why.contains("a profile that keeps them on"), "{why}");
+}
+
+/// A machine with no sandbox of its own refuses no phone's chat a pool's runner sandboxes
+/// (#9914), nor one such a chat asked for, and still refuses each where it would run itself.
+#[test]
+fn a_machine_with_no_sandbox_readies_a_phones_chat_for_its_runner_alone() {
+    purlis_core::unsteered!();
+    for plane in [Plane::new(), a_sandboxed_plane()] {
+        plane.profile("claude", &plane.harness(), "");
+        let none_here = purlis_core::sandbox::Machine {
+            os: purlis_core::sandbox::Os::Windows,
+            ..a_mac()
+        };
+        let declared = purlis_core::harness_declaration::read(plane.root());
+        for made in [
+            purlis_core::sandbox::Made::Phone,
+            purlis_core::sandbox::Made::Asked {
+                how: purlis_core::sandbox::Asking::Dispatch,
+                from_a_phone: true,
+                above: Some(vec![None]),
+            },
+        ] {
+            let start = Start {
+                made,
+                ..plane.start("work")
+            };
+            let there =
+                start::ready_for_a_runner_on(&start, plane.root(), &declared, &none_here, &|_| {
+                    true
+                })
+                .expect("it starts in its runner's sandbox");
+            assert!(there.for_a_runner);
+            assert_eq!(there.floorless, None);
+
+            let why = start::ready_on(&start, plane.root(), &declared, &none_here, &|_| true)
+                .expect_err("nothing sandboxes it here");
+            assert!(why.contains("only in the sandbox"), "{why}");
+        }
+    }
+}
+
 #[test]
 fn the_notice_of_a_chat_another_chat_asked_for_names_every_word_it_took_out_and_what_they_do() {
     purlis_core::unsteered!();
@@ -2154,6 +2269,7 @@ fn the_notice_of_a_chat_another_chat_asked_for_names_every_word_it_took_out_and_
     let asked = Start {
         made: purlis_core::sandbox::Made::Asked {
             how: purlis_core::sandbox::Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![None]),
         },
         ..plane.start("work")

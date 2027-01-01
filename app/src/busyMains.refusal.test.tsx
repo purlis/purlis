@@ -98,6 +98,8 @@ const asked = (busy: boolean, trouble: string | undefined): TaskEndAsked => ({
   below: [],
   stopping: false,
   reported: false,
+  can_merge: null,
+  any_can_merge: null,
   belowToo: false,
   busy,
   trouble,
@@ -249,6 +251,72 @@ describe("a busy main action given by its parent, through a refusal (#9850)", ()
     );
     await pressedAndRefused("Delete workspace", "Deleting…");
   });
+});
+
+/**
+ * **Of two answers, only the one pressed says it is busy** (#9906, after #9835): both are
+ * unavailable while it works, but `aria-busy`, and the words it is at work, go on the pressed
+ * one alone. Pressed again after a refusal, the other one says it instead.
+ */
+async function onlyThePressedIsBusy(first: string, other: string) {
+  const one = await screen.findByRole("button", { name: first });
+  const two = screen.getByRole("button", { name: other });
+  await userEvent.click(one);
+  await waitFor(() => expect(one).toHaveAttribute("aria-busy", "true"));
+  expect(one).toHaveAttribute("aria-disabled", "true");
+  expect(two).toHaveAttribute("aria-disabled", "true");
+  expect(two).not.toHaveAttribute("aria-busy", "true");
+
+  act(() => refuse());
+  expect(await screen.findByRole("alert")).toHaveTextContent(REFUSED);
+  await userEvent.click(two);
+  await waitFor(() => expect(two).toHaveAttribute("aria-busy", "true"));
+  expect(one).toHaveAttribute("aria-disabled", "true");
+  expect(one).not.toHaveAttribute("aria-busy", "true");
+}
+
+describe("a question with two answers says only the pressed one is busy (#9906)", () => {
+  for (const [first, other] of [
+    ["Stop and get its report", "Close now"],
+    ["Close now", "Stop and get its report"],
+  ])
+    it(`TaskEndAsk: ${first} pressed`, async () => {
+      render(
+        <Parent
+          draw={({ busy, trouble, press }) => (
+            <TaskEndAsk
+              asked={asked(busy, trouble)}
+              onBelow={none}
+              onAnswer={press}
+              onCancel={none}
+            />
+          )}
+        />,
+      );
+      await onlyThePressedIsBusy(first, other);
+    });
+
+  for (const [first, other] of [
+    ["Save and leave", "Discard and leave"],
+    ["Discard and leave", "Save and leave"],
+  ])
+    it(`the unsaved work question: ${first} pressed`, async () => {
+      render(
+        <Parent
+          draw={({ busy, trouble, press }) => (
+            <LeaveQuestion
+              names={["notes.md"]}
+              busy={busy}
+              refused={trouble}
+              onKeep={none}
+              onDiscard={press}
+              onSave={press}
+            />
+          )}
+        />,
+      );
+      await onlyThePressedIsBusy(first, other);
+    });
 });
 
 /**

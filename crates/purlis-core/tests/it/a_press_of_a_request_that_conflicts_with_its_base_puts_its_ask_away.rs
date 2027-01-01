@@ -37,12 +37,16 @@ fn facts(read_at: u64) -> Facts {
             ci: Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: Ruleset::None,
         gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     }
 }
 
@@ -91,7 +95,7 @@ impl Forge {
         self.asked.lock().unwrap().push(act);
         match self.refusal {
             Some(words) => Err(words.to_owned()),
-            None if act == LandAs::Enqueue => Ok(Merged::Queued),
+            None if act == LandAs::Enqueue => Ok(Merged::Queued { position: None }),
             None => Ok(Merged::Now),
         }
     }

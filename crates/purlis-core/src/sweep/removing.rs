@@ -107,6 +107,14 @@ pub(super) fn settle(
         }
         for at in ready.into_iter().rev() {
             let one = candidates.remove(at);
+            // Finished, but not the folder the person agreed to: kept (R-191).
+            if !asked.is_as_agreed(&one.folder, one.branch.as_deref()) {
+                settled.kept.push((
+                    one.folder,
+                    PruneKept::NotFinished(finished::NotFinished::Unread(NOT_AS_AGREED.to_owned())),
+                ));
+                continue;
+            }
             let went = remove_one(plane, asked, now, &one, say, broker);
             crate::hookwire::alive::beat();
             match went {
@@ -133,6 +141,9 @@ pub(super) fn settle(
     }
     settled
 }
+
+/// Why a finished folder that is not as the person's list showed it is kept.
+const NOT_AS_AGREED: &str = "it is on another branch than the list showed";
 
 /// The failure an I/O error of the records is.
 fn failed_on(why: &io::Error) -> FailWhy {
@@ -188,6 +199,9 @@ fn not_recorded_at(
     Went::Refused(Because::StateUnwritable(why))
 }
 
+/// How a mark names a removal made as [`Mode::Fetched`].
+const BY_FETCHED: &str = "fetched";
+
 /// Who a mark names as removing its folder.
 fn by(mode: &Mode) -> &'static str {
     match mode {
@@ -195,6 +209,7 @@ fn by(mode: &Mode) -> &'static str {
         Mode::You { .. } => "you",
         Mode::Prune { .. } => "prune",
         Mode::Propose => "propose",
+        Mode::Fetched { .. } => BY_FETCHED,
     }
 }
 
@@ -641,17 +656,15 @@ fn in_place(
         }
     }
     let ask = |repo: &str, branch: &str| asked.forge.ask(ws, repo, branch);
-    finished::own_read(
-        plane,
-        ws,
-        repo,
-        piece,
-        listed.as_deref().map_err(String::as_str),
-        finished::Forge::asking(&ask),
-    )
-    .folded()
-    .err()
-    .map(PruneKept::NotFinished)
+    let forge = finished::Forge::asking(&ask);
+    let listed = listed.as_deref().map_err(String::as_str);
+    let judged = match &asked.mode {
+        Mode::Fetched { commit } => {
+            super::fetched::read(plane, folder, listed, commit, forge).judged
+        }
+        _ => finished::own_read(plane, ws, repo, piece, listed, forge).folded(),
+    };
+    judged.err().map(PruneKept::NotFinished)
 }
 
 /// **Why steps 7 to 9 stopped a removal** before anything moved: the mark ends `released`, its
@@ -1220,7 +1233,7 @@ fn say_kept_branch(asked: &Asked<'_>, one: &Candidate, marked: &Marked, say: &mu
     if branch.is_empty() {
         return;
     }
-    match super::its_branch(one.commits, asked.branches) {
+    match super::its_branch(one.commits, asked.branches_of(&one.folder)) {
         ItsBranch::Kept(BranchKept::InHistory) => say(Say::Warn(
             format!(
                 "Kept branch {branch}: {}. See what only it holds with `git log {branch} \
@@ -1257,6 +1270,21 @@ pub(super) fn settle_owned(
     patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
     say: &mut dyn FnMut(Say),
 ) {
+    settle_owned_where(plane, ws, asked, now, patience, &|_, _, _| true, say);
+}
+
+/// [`settle_owned`], of the marks `only` answers true of, from the mark, its `marked` line and its
+/// steps.
+#[allow(clippy::too_many_arguments)]
+fn settle_owned_where(
+    plane: &Path,
+    ws: &str,
+    asked: &Asked<'_>,
+    now: jiff::Timestamp,
+    patience: &dyn Fn() -> Box<dyn FnMut() -> bool>,
+    only: &dyn Fn(&Mark, &Marked, &[Step]) -> bool,
+    say: &mut dyn FnMut(Say),
+) {
     let records = asked.records;
     let Ok(marks) = records.open_marks(ws) else {
         return;
@@ -1278,6 +1306,9 @@ pub(super) fn settle_owned(
         let Some(Step::Marked(marked)) = steps.first() else {
             continue;
         };
+        if !only(&mark, marked, &steps) {
+            continue;
+        }
         // A mark that went through the trash rolls forward there (A3b.2), counted, and only
         // where this run has the trash path; a set-aside one is never touched.
         #[cfg(unix)]
@@ -1401,7 +1432,7 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
 /// been followed, so a move's marks are read where they now are.
 ///
 /// It runs at every recovery, not only a copy's first: it also takes off the lock of a mark
-/// whose record has gone (R1.2's expiry, once it deletes) or that a move's carry left behind.
+/// whose record has gone ([`super::expiry`]) or that a move's carry left behind.
 /// Each is a registration whose folder purlis no longer removes, so only the lock goes.
 pub(crate) fn unlock_not_held(plane: &Path, ws: &str, records: &dyn Records) {
     unlock_where(plane, ws, records, &|steps| steps.is_none());
@@ -1447,7 +1478,8 @@ fn unlock_where(
             if !unlocks(steps.as_deref()) {
                 continue;
             }
-            match worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
+            match worktree::unlock_registration_at(plane, ws, &repo, &piece.path, &piece.piece, id)
+            {
                 Ok(worktree::Unlocked::TakenOff | worktree::Unlocked::NotLocked) => {}
                 Ok(worktree::Unlocked::ByAnother(_)) => tracing::warn!(
                     "purlis: a leftover lock on {repo} · {} stays: git's record of it is \
@@ -1502,6 +1534,8 @@ fn branch_a_mark_holds(
             match steps.first() {
                 Some(Step::Marked(marked)) => Ok((!marked.branch.is_empty())
                     .then(|| (marked.repo.clone(), marked.branch.clone()))),
+                // A clearing keeps its folder, and owes its branch nothing.
+                Some(Step::Clearing { .. }) => Ok(None),
                 _ => Err(format!(
                     "the record of removal {} does not begin with its mark",
                     mark.id
@@ -1567,7 +1601,10 @@ fn marked_of(
             .and_then(|clone| worktree::recorded_base(&clone, &branch))
             .unwrap_or_default()
     };
-    let fate = match (unrecorded, super::its_branch(one.commits, asked.branches)) {
+    let fate = match (
+        unrecorded,
+        super::its_branch(one.commits, asked.branches_of(&one.folder)),
+    ) {
         (false, ItsBranch::Deleted(_)) => BranchFate::Deleted,
         _ => BranchFate::Kept,
     };
@@ -1615,6 +1652,7 @@ fn why_of(commits: finished::Commits) -> RemovedWhy {
             into: String::new(),
         },
         Commits::InClosedRequestOnOrigin(number) => RemovedWhy::ClosedPushed { number },
+        Commits::Fetched => RemovedWhy::Fetched,
     }
 }
 

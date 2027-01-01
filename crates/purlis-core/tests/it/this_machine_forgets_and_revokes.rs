@@ -36,6 +36,7 @@ fn approved_and_pinned(config: &Path, plane: &Path) {
         store.windows = vec![machine::Window {
             planes: vec![plane.to_path_buf()],
             active: 0,
+            rest: Default::default(),
         }];
     })
     .unwrap();

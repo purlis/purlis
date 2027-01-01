@@ -196,9 +196,10 @@ pub fn slug(name: &str) -> Option<String> {
         return None;
     }
     // And a chat called "NUL" must not slug to `nul`, which `add` refuses because Windows
-    // reads it as the null device (charter-app#96). Only a device stem can reach here — the
-    // loop above emits `[a-z0-9._-]` and the trim takes the strippable endings off — and
-    // every device name is four characters or fewer, so the suffix never crowds `MAX_SLUG`.
+    // reads it as the null device (charter-app#96), nor "node_modules" to itself (#10344). Only
+    // that name and a device stem can reach here — the loop above emits `[a-z0-9._-]` and the
+    // trim takes the strippable endings off — and both are short, so the suffix never crowds
+    // `MAX_SLUG`.
     if contain::mintable(&out).is_err() {
         // `-chat`, not `-piece`: the window shows this name as a branch (ADR 0072 §3).
         return Some(format!("{out}-chat"));
@@ -385,7 +386,17 @@ mod tests {
         // means another directory on the next machine, so the convenience must never hand
         // the operator one — a chat called "NUL" would otherwise slug to `nul`, be shown to
         // them as the piece name, and be refused after the fact.
-        for raw in ["NUL", "nul", "Con", "aux", "COM1", "lpt9", "prn", "alpha."] {
+        for raw in [
+            "NUL",
+            "nul",
+            "Con",
+            "aux",
+            "COM1",
+            "lpt9",
+            "prn",
+            "alpha.",
+            "node_modules",
+        ] {
             let Some(s) = slug(raw) else { continue };
             assert!(
                 contain::mintable(&s).is_ok(),

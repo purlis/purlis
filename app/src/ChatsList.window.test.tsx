@@ -16,6 +16,7 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
 import type { FinishedTask, Moved, OpenChat } from "./bindings";
+import { drawnWith } from "./cascade.testkit";
 import { setChatsListPrefs } from "./chatsListPrefs";
 import { cardOf, theCard } from "./chatCard.testkit";
 import type { State } from "./chatState";
@@ -193,6 +194,8 @@ function core(open: Filed[], ended: FinishedTask[] = []) {
         below: [],
         stopping: false,
         reported: false,
+        can_merge: null,
+        any_can_merge: null,
       };
     if (cmd === "finished_tasks") return ended;
     if (cmd === "plane_sidebar")
@@ -908,6 +911,19 @@ describe("the filter over the Chats list (V100-49)", () => {
     await waitFor(() => expect(shownInFront()).toBe("session 2"));
   });
 
+  it("keeps Go whole, in no box that cuts it or its ring (#10926)", async () => {
+    const { move } = await up();
+    move(2, "running");
+    await userEvent.click(screen.getByRole("checkbox", { name: "working" }));
+    move(2, "waiting", [2]);
+
+    const go = screen.getByRole("button", { name: /^Go to live check talk/ });
+    expect(drawnWith(go, "flex")).toBe("none");
+    const view = go.closest(".chats-section") as Element;
+    for (let box = go.parentElement; box !== null && box !== view; box = box.parentElement)
+      expect(drawnWith(box, "overflow") ?? "visible", box.className).toBe("visible");
+  });
+
   it("finds a finished task by how it ended, under the chat that asked for it", async () => {
     core(four(), [
       finished("a", 3, { name: "check staging", outcome: "failed", folds: false }),
@@ -1507,6 +1523,86 @@ describe("a chat moving, with fifty sessions and their tasks listed (SC-3)", () 
     // No row is drawn again (#3198): the two it leaves are as they were, and the ninety-eight
     // that left draw nothing.
     expect(drawn.rows).toEqual([]);
+  });
+});
+
+describe("a row is drawn for what it says, never for another chat's (#5615)", () => {
+  /** Fifty chats, each held at a sandbox level as every chat the app starts is. */
+  const fifty = () =>
+    Array.from({ length: 50 }, (_, at) => chat(at + 1, "alpha", { sandbox: "floor" }));
+  const settled = async () => {
+    for (let turn = 0; turn < 10; turn += 1) await act(async () => {});
+  };
+
+  it("draws the row whose sandbox level changed, and says the new level", async () => {
+    const open = fifty();
+    const { arrive } = core(open);
+    renderBare(<App />);
+    await section();
+    await waitFor(() => expect(shape()).toHaveLength(50));
+    await settled();
+    const level = (name: string) => within(row(name)).getByLabelText(/sandbox/).ariaLabel;
+    expect(level("steward 7")).toBe("basic sandbox");
+    drawn.rows.length = 0;
+
+    // The list is read again as a chat arrives, and says another level for chat 7.
+    open[6].sandbox = "full";
+    arrive(chat(51, "alpha", { in_front: false, sandbox: "floor" }));
+    await waitFor(() => expect(level("steward 7")).toBe("full sandbox"));
+    await settled();
+
+    expect(level("steward 8")).toBe("basic sandbox");
+    expect([...new Set(drawn.rows)].sort((one, other) => one - other)).toEqual([7, 51]);
+  });
+
+  it("draws no chat again for one that opens, though finished tasks stand under it", async () => {
+    const { arrive } = core(fifty(), [
+      finished("f-1", 3),
+      finished("f-2", 4, { outcome: "failed", how: "failed", folds: false }),
+    ]);
+    renderBare(<App />);
+    await section();
+    await waitFor(() => expect(shape().length).toBeGreaterThan(50));
+    await settled();
+    drawn.rows.length = 0;
+
+    arrive(chat(51, "alpha", { in_front: false, sandbox: "floor" }));
+    await waitFor(() => expect(row("steward 51")).toBeTruthy());
+    await settled();
+
+    expect([...new Set(drawn.rows)]).toEqual([51]);
+  });
+
+  it("keeps a row's open menu current: a chat it hands work to is in it as it arrives", async () => {
+    const { arrive } = core(fifty());
+    renderBare(<App />);
+    await section();
+    await waitFor(() => expect(shape()).toHaveLength(50));
+    await settled();
+
+    fireEvent.contextMenu(row("steward 3"));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: /Go to .*51/ })).toBeNull();
+
+    arrive(
+      chat(51, "alpha", { in_front: false, sandbox: "floor", from: { ...taskOf(3), task: false } }),
+    );
+    expect(await within(menu).findByRole("menuitem", { name: /Go to .*51/ })).toBeTruthy();
+  });
+
+  it("draws no row but its own for a chat that opens", async () => {
+    const { arrive } = core(fifty());
+    renderBare(<App />);
+    await section();
+    await waitFor(() => expect(shape()).toHaveLength(50));
+    await settled();
+    drawn.rows.length = 0;
+
+    arrive(chat(51, "alpha", { in_front: false, sandbox: "floor" }));
+    await waitFor(() => expect(shape()).toHaveLength(51));
+    await settled();
+
+    expect([...new Set(drawn.rows)]).toEqual([51]);
   });
 });
 

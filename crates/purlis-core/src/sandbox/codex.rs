@@ -109,6 +109,9 @@ pub struct Wrap {
     /// makes, moves or removes (#2046), set as the sandbox is compiled for a chat
     /// ([`super::Form::hold_workspace_folders`]).
     pub planes: Vec<PathBuf>,
+    /// The projects whose own later-code names are held where they lie below a `node_modules`
+    /// the chat writes ([`super::Form::hold_projects`], #10344).
+    pub projects: Vec<PathBuf>,
 }
 
 /// The folders in the project's Codex home a turn writes into, each everything under it and
@@ -179,6 +182,7 @@ pub fn wrap(compiled: &Compiled) -> Result<Wrap, Uncompilable> {
         former: compiled.homes.codex_project.clone(),
         profiles: compiled.homes.profiles.clone(),
         planes: Vec::new(),
+        projects: Vec::new(),
     })
 }
 
@@ -620,11 +624,12 @@ pub fn profile(
     proxy_ports: &[u16],
     hook_socket: Option<&Path>,
 ) -> Result<String, &'static str> {
-    profile_serving(wrap, cwd, tmp, proxy_ports, hook_socket, None)
+    profile_serving(wrap, cwd, tmp, proxy_ports, hook_socket, None, None)
 }
 
 /// [`profile`], serving on each port of `served` on its socket in that folder (#2019,
-/// [`seatbelt::served`]): the doors its confinement opened.
+/// [`seatbelt::served`]): the doors its confinement opened; and writing its own read-here
+/// folder `read_here` alone of the read-here spool (#9961, [`seatbelt::spooling_reads_here`]).
 pub fn profile_serving(
     wrap: &Wrap,
     cwd: &Path,
@@ -632,10 +637,15 @@ pub fn profile_serving(
     proxy_ports: &[u16],
     hook_socket: Option<&Path>,
     served: Option<(&Path, &[u16])>,
+    read_here: Option<&Path>,
 ) -> Result<String, &'static str> {
     let mut own = own(wrap)?;
     if let Some((folder, ports)) = served {
         seatbelt::served(&mut own, folder, ports)?;
+    }
+    // The chat's own read-here folder (#9961), given back after every denial.
+    if let Some(folder) = read_here {
+        seatbelt::spooling_reads_here(&mut own, folder)?;
     }
     // At the floor too: its denials hold the folder the sockets are in, and every port of this
     // machine, so its own socket and its door are given back after them.
@@ -679,6 +689,8 @@ pub fn floor_profile(
 fn own(wrap: &Wrap) -> Result<Own, &'static str> {
     let mut own = Own {
         overlap: OVERLAP,
+        packages: seatbelt::packages_on(wrap.os),
+        projects: wrap.projects.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;

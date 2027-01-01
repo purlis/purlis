@@ -101,6 +101,11 @@ fn a_job_that_holds_nothing_writes_the_manifest_and_hands_it_on() {
                 "purlis-runner-image-${{ needs.plan.outputs.version }}",
                 "runner"
             ),
+            // The dev-lane image's line and its signature (#9610).
+            pair(
+                "purlis-runner-dev-lane-image-${{ needs.plan.outputs.version }}",
+                "runner"
+            ),
         ]
     );
     assert!(runs_the_manifest_tool(manifest), "it runs release-manifest");
@@ -249,7 +254,8 @@ fn no_job_that_can_write_the_release_or_holds_a_secret_can_sign() {
     for job in jobs.iter().filter(|j| j.can_mint_an_oidc_token()) {
         // The runner image's call signs the image keyless, and so writes its package (#2749):
         // the registry, never the release.
-        let image = job.name == "runner-image";
+        // The dev-lane image's call the same (#9610).
+        let image = job.name == "runner-image" || job.name == "runner-image-dev-lane";
         let writes = job.permissions().unwrap_or_default().iter().any(|(k, v)| {
             v == "write" && k != "id-token" && k != "attestations" && !(image && k == "packages")
         });

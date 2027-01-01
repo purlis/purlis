@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { $, browser } from "@wdio/globals";
-import { TABS } from "./reach.js";
+import { closeTheViewTabsOpenedSince, TABS, tabNames } from "./reach.js";
+import { leaveSettings } from "./settings.js";
 
 /**
  * **What Pool setup's walks in the window share** (#4985, #6266): reading the step on show and
@@ -53,6 +54,20 @@ export async function press(name: string, timeout = 30_000): Promise<void> {
   await control.click();
 }
 
+/**
+ * Presses the line of Settings › Pools' list named `name`. Asked for as the button it is: found by
+ * its words alone, WebDriver takes the title inside it, which the button covers.
+ */
+export async function pickInTheList(name: string, timeout = 30_000): Promise<void> {
+  const line = await $(`//nav[@aria-label="Your pools"]//button[normalize-space()="${name}"]`);
+  await line.waitForClickable({ timeout }).catch(async () => {
+    const list = await $('nav[aria-label="Your pools"]');
+    const says = (await list.isExisting()) ? await list.getText() : "no list";
+    throw new Error(`no ${name} to pick in Settings › Pools, which lists: ${says}`);
+  });
+  await line.click();
+}
+
 /** Presses whichever control named one of `names` can be pressed first, at most `timeout`. */
 export async function pressTheOneOf(names: readonly string[], timeout = 30_000): Promise<void> {
   const look = async () => {
@@ -98,37 +113,81 @@ export async function watchTheTabs(): Promise<void> {
 }
 
 /**
- * **Picks the machine called `name` on Connect** (#6269), where Connect lists the machines the
- * person's SSH settings and Podman connections name: the radio of that name in the group the words
- * "Which machine?" name, chosen unless it is chosen already. A React Aria radio's input is drawn
- * hidden, so its row is pressed. Where Connect lists no machine, there is nothing to pick.
+ * Presses the machine called `name` in the group the words "Which machine?" name, unless it is
+ * chosen already, and answers whether it is chosen: `false` while Connect lists no such machine. A
+ * React Aria radio's input is drawn hidden, so its row is pressed.
+ */
+async function chooseTheMachine(name: string): Promise<boolean> {
+  return browser.execute((wanted: string) => {
+    const group = Array.from(document.querySelectorAll('[role="radiogroup"]')).find(
+      (one) =>
+        (one.getAttribute("aria-labelledby") ?? "")
+          .split(" ")
+          .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+          .join(" ") === "Which machine?",
+    );
+    const row = Array.from(group?.querySelectorAll("label") ?? []).find((one) =>
+      (one.textContent ?? "").startsWith(wanted),
+    );
+    const radio = row?.querySelector<HTMLInputElement>('input[type="radio"]');
+    if (!row || !radio) return false;
+    if (!radio.checked) row.click();
+    return radio.checked;
+  }, name);
+}
+
+/**
+ * **Picks the machine called `name` on Connect** (#6269), one of those the person's SSH settings
+ * and Podman connections name, once Connect lists it: the list comes after the page is drawn.
  */
 export async function pickTheMachine(name: string, timeout = 30_000): Promise<void> {
   await browser
-    .waitUntil(
-      async () =>
-        browser.execute((wanted: string) => {
-          const group = Array.from(document.querySelectorAll('[role="radiogroup"]')).find(
-            (one) =>
-              (one.getAttribute("aria-labelledby") ?? "")
-                .split(" ")
-                .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
-                .join(" ") === "Which machine?",
-          );
-          if (!group) return true;
-          const row = Array.from(group.querySelectorAll("label")).find((one) =>
-            (one.textContent ?? "").startsWith(wanted),
-          );
-          const radio = row?.querySelector<HTMLInputElement>('input[type="radio"]');
-          if (!row || !radio) return false;
-          if (!radio.checked) row.click();
-          return radio.checked;
-        }, name),
-      { timeout, interval: 500 },
-    )
+    .waitUntil(() => chooseTheMachine(name), { timeout, interval: 500 })
     .catch(async () => {
       throw new Error(`no machine ${name} to pick: ${await theStepSays()}`);
     });
+}
+
+/**
+ * **Types the address of a machine Connect doesn't list**, until the page offers Connect to `host`,
+ * which it does once the address is kept. Where the person's SSH settings, Podman connections or
+ * Docker contexts name any machine, the box is there only while Another machine is chosen, and
+ * those lists come after the page is drawn: a box on show can go again as they come. So each look
+ * chooses Another machine where there is a list, and types what the box does not hold yet.
+ */
+export async function typeTheMachinesAddress(
+  address: string,
+  host: string,
+  timeout = 30_000,
+): Promise<void> {
+  const look = async () => {
+    await chooseTheMachine("Another machine");
+    const box = await $("aria/Its address");
+    // A list that comes between two of these takes the box with it: the next look finds it again.
+    if (await box.isDisplayed().catch(() => false)) {
+      if ((await box.getValue().catch(() => address)) !== address)
+        await box.setValue(address).catch(() => undefined);
+    }
+    return $(`aria/Connect to ${host}`).isExisting();
+  };
+  await browser.waitUntil(look, { timeout, interval: 500 }).catch(async () => {
+    throw new Error(`Connect never took the address ${address}: ${await theStepSays()}`);
+  });
+}
+
+/**
+ * **Begins a walk on a strip with nothing of an earlier walk on it**, and answers the tabs it
+ * holds, for the spec to close what is opened since. A walk that failed leaves Settings covering
+ * the window, under which no strip is drawn: it is left first, or the strip's own "Empty tab",
+ * drawn as this walk leaves Settings, would count as a tab this walk added. Then the view tabs
+ * opened since `wereOpen`, an earlier walk's answer, are closed.
+ */
+export async function beginAWalk(wereOpen: readonly string[] | null): Promise<string[]> {
+  await leaveSettings();
+  if (wereOpen !== null) await closeTheViewTabsOpenedSince(wereOpen);
+  const open = await tabNames();
+  await watchTheTabs();
+  return open;
 }
 
 /**
@@ -225,12 +284,7 @@ export async function addAndTryARemoteDockerPool(of: {
 
   // Connect: the address typed, the key read, then trusted on the merged page (the pool named there).
   await on("Connect");
-  // Another machine than those this one's SSH settings or Podman connections name, where it
-  // names any.
-  await pickTheMachine("Another machine");
-  const address = await $("aria/Its address");
-  await address.waitForDisplayed();
-  await address.setValue(of.address);
+  await typeTheMachinesAddress(of.address, "127.0.0.1");
   await press("Connect to 127.0.0.1", MAKING);
 
   if (of.trusting === "and create the pool") {

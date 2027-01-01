@@ -114,6 +114,9 @@ mod tests {
             [
                 "vault_secret_reveal",
                 "vault_secret_copy",
+                // One value of a kubeconfig's sign-in program (ADR 0052 amended 2026-12-31): it
+                // may be a credential.
+                "sign_in_program_value",
                 "vault_setup_accounts",
                 "vault_setup_begin",
                 "vault_setup_test",
@@ -123,6 +126,8 @@ mod tests {
                 // A forge token pasted for a sign-in (#1814): it takes a credential from the
                 // window, as the set-up does.
                 "forge_sign_in_with_token",
+                // A token pasted for a native SSH host (#10267): the same rule.
+                "give_native_host_forge_token",
                 // The clipboard's text, for a Paste the person pressed in a terminal's menu
                 // (ADR 0052 amended 2026-10-14): it may be a vault's value.
                 "clipboard_text",

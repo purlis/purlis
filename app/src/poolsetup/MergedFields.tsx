@@ -18,6 +18,8 @@ export type Merged = {
   /** What no pool could be named, said as the box is left. */
   recommended: string;
   onName: (to: string) => void;
+  /** A pool here has this name already: said where it is typed, before the machine is contacted. */
+  taken: boolean;
   owned: boolean;
   onOwned: (to: boolean) => void;
   /**
@@ -37,8 +39,13 @@ export function MergedFields({ merged, host }: { merged: Merged; host: string })
         onChange={merged.onName}
         placeholder={merged.recommended}
         help={`Small letters, digits and dashes. Recommended: ${merged.recommended}. The image and limits are what purlis recommends; the Pool step's Options has them.`}
+        error={
+          merged.taken
+            ? `You already have a pool called ${merged.name.trim() || merged.recommended}.`
+            : undefined
+        }
       />
-      <h2 className="pool-setup-h2" id={id}>{`Who can sign in to ${host}?`}</h2>
+      <h5 className="pool-setup-h2" id={id}>{`Who can sign in to ${host}?`}</h5>
       <RadioGroup
         aria-labelledby={id}
         value={merged.owned ? "mine" : "not"}
@@ -46,7 +53,7 @@ export function MergedFields({ merged, host }: { merged: Merged; host: string })
       >
         <Radio
           value="not"
-          description="Chats there never get your saved logins. You can change this later, in Settings › Pools, on its row."
+          description="Chats there never get your saved logins. You can change this later, in Settings › Pools, under the pool's Settings."
         >
           <span className="pool-setup-choice">
             Others might, or I&apos;m not sure <Recommended />

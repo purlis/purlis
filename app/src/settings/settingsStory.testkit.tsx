@@ -3,15 +3,15 @@
 
 /**
  * **A settings group on its page, for a story** (#6301): the group as Settings › You draws it,
- * in the aligned form (#2919, R37–R54) beside the side column, at the width of a Settings tab in
+ * in the aligned form (#2919, R37–R54) beside the side column, at the width a page of Settings has in
  * the default window, so a story's picture is the page the person sees. Each live setting is
- * drawn as the Settings tab draws it: its row, its label and help, and its control.
+ * drawn as Settings draws it: its row, its label and help, and its control.
  */
 import type { ReactNode } from "react";
 import { SettingGroup, SettingRow, SettingsLayout } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 
-/** A live setting's row, as the Settings tab draws one. */
+/** A live setting's row, as Settings draws one. */
 export function LiveRow({ setting }: { setting: LiveSetting }) {
   const { control, grouped, error, undo } = setting.useControl();
   return (
@@ -30,7 +30,7 @@ export function LiveRow({ setting }: { setting: LiveSetting }) {
 /** `group` on its page at You, its live settings drawn by their rows, then `after`. */
 export function OnItsPage({ group, after }: { group: SettingsGroup; after?: ReactNode }) {
   return (
-    // The view's body, as a Settings tab is drawn in it: the side column takes its height.
+    // The view's body, as Settings is drawn in it: the side column takes its height.
     <div className="view-body" style={{ blockSize: 720, inlineSize: 1040 }}>
       <SettingsLayout
         levels={[{ id: "you", label: "You" }]}

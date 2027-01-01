@@ -11,7 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use purlis_core::dispatchplace::OpenChats;
 use purlis_core::forge::budget::VirtualClock;
 use purlis_core::forklock::counting::{self, Carried};
-use purlis_core::reposmodel::{FolderState, ReadState, ReposModel};
+use purlis_core::reposmodel::{ConfirmAction, ConfirmList, FolderState, ReadState, ReposModel};
 use purlis_core::sweep::sweeper::{Limiter, Steps, WhoIsOpen};
 use purlis_core::sweep::{Because, Heard, Pending, Removal, Swept};
 use tauri::Manager;
@@ -509,6 +509,24 @@ fn a_row_carries_the_size_its_worker_measured_and_a_mid_turn_folder_is_out_of_ca
     };
     let model = super::assembled_with(Some(&seen), &anywhere);
     assert_eq!(model.workspaces[0].totals.can_go_build_outputs, Some(0.0));
+
+    // The person's Clear build outputs names the folder a chat works in, and no other for a chat
+    // that may be anywhere (#10750).
+    let works_in = |at: &str, everywhere: bool| {
+        let row = purlis_core::reposmodel::FolderRow {
+            path: Some("/plane/.worktrees/api/busy".to_owned()),
+            ..model.workspaces[0].repos[0].folders[1].clone()
+        };
+        let folders = vec![std::path::PathBuf::from(at)];
+        super::MidTurn {
+            folders,
+            everywhere,
+        }
+        .works_in(&row)
+    };
+    assert!(works_in("/plane/.worktrees/api/busy", false));
+    assert!(works_in("/plane/.worktrees/api/busy/app", false));
+    assert!(!works_in("/plane/.worktrees/api/busy-too", true));
 }
 
 #[test]
@@ -565,6 +583,7 @@ fn pressure_is_on_when_any_disk_holding_folders_is_under_its_threshold() {
         pressure,
         waiting_for_disk: Vec::new(),
         hysteresis: 5e9,
+        cleared: None,
     };
     let disks = Disks {
         disks: vec![
@@ -716,6 +735,38 @@ fn why_kept_by(
         .iter()
         .map(purlis_core::reposmodel::Reason::sentence)
         .collect()
+}
+
+/// `folders_preview` of Remove over `alpha`'s rows `ids`, driven to its answer on this thread.
+pub(crate) fn folders_preview(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    ids: &[String],
+) -> ConfirmList {
+    preview_of(app, plane, ConfirmAction::Remove, ids)
+}
+
+/// [`folders_preview`], of `action`.
+pub(crate) fn preview_of(
+    app: &tauri::App<MockRuntime>,
+    plane: &PlaneId,
+    action: ConfirmAction,
+    ids: &[String],
+) -> ConfirmList {
+    tauri::async_runtime::block_on(super::folders_preview(
+        app.state(),
+        plane.clone(),
+        "alpha".to_owned(),
+        action,
+        ids.to_vec(),
+    ))
+    .expect("a list")
+}
+
+/// `proposal_preview`, driven to its answer on this thread.
+pub(crate) fn proposal_preview(app: &tauri::App<MockRuntime>, plane: &PlaneId) -> ConfirmList {
+    tauri::async_runtime::block_on(super::proposal_preview(app.state(), plane.clone()))
+        .expect("a list")
 }
 
 /// The id of `alpha`'s row of `repo`'s branch `branch`.

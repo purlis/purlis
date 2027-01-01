@@ -640,6 +640,7 @@ fn an_acceptance_is_added_in_one_write_and_brings_nothing_dropped_back() {
         [Gone {
             said: PAIR.to_owned(),
             why: Gone::REMOVED.to_owned(),
+            rest: Default::default(),
         }]
     );
 }

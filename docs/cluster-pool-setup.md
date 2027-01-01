@@ -56,6 +56,7 @@ see this, with your own context and address:
 ```text
 ok: asked context kind-team, API server https://127.0.0.1:6443/
 ok: Kubernetes v1.36.4
+ok: Linux 6.12 or later on every node (1)
 ok: you may apply the install's cluster-scoped definitions
 missing: upstream agent-sandbox v1.0.6: not installed. Next: apply it, step 1 of the install: kubectl apply --server-side -k operator/vendor/agent-sandbox/v1.0.6.
 1 missing: install the cluster operator once doctor finds nothing missing
@@ -217,11 +218,12 @@ in `a_chat_runs_on_a_cluster_runner_through_kubectl_exec`._
 3. Give it a **Name**, leave **Kubeconfig** empty unless yours is somewhere unusual, choose the
    **Context**, type `team` as the **Pool**, and paste the key step 6 printed as **Key from your
    admin**.
-4. Press **Check its key**. purlis compares the key you pasted with the one the pool names, and
-   shows it only if they are the same. If they aren't, stop: you may be talking to another
-   cluster. Where this machine made the signing key in the same Pool setup, through the same
-   context and in the same cluster, no paste is needed, in Pool setup or here; on any other
-   machine, context or cluster, it is.
+4. Press **Check its key**. If your context signs in with a program, purlis shows that program
+   first: press **Run this program** only if you expected it. purlis then compares the key you
+   pasted with the one the pool names, and shows it only if they are the same. If they aren't,
+   stop: you may be talking to another cluster. Where this machine made the signing key in the same
+   Pool setup, through the same context and in the same cluster, no paste is needed, in Pool setup
+   or here; on any other machine, context or cluster, it is.
 5. Press **Add pool**. Its runner is claimed and paired, which can take a few minutes while the
    node pulls the image.
 6. Sign your profiles in when the dialog offers it. A chat on the runner needs a profile signed in

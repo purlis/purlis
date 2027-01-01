@@ -39,7 +39,7 @@ const ALLOWS: Record<SandboxGrant["what"], (one: SandboxGrant) => string> = {
   host: (one) => `Reach ${one.target}`,
   vault: (one) => `Use vault ${one.target} as ${one.persona ?? "a persona"}`,
   "persona-hosts": (one) =>
-    `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} reach ${one.target}`,
+    `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} reach ${one.target}. Asks again if the hosts change`,
   socket: (one) =>
     `Connect to the local socket ${one.target}${one.expected ? " (this project expects it)" : ""}`,
   service: (one) =>
@@ -58,13 +58,21 @@ const ALLOWS: Record<SandboxGrant["what"], (one: SandboxGrant) => string> = {
     `Chats as ${one.persona ?? "a persona"} may have their browser logins filled on the pool's runner: ${one.target}. Asks again if the pool, its image or its pin changes`,
   "pool-tool": (one) =>
     `Chats as ${one.persona ?? "a persona"} run ${one.target} with their vault's values, with no Ask. Asks again if the pool, its runner or engine, your This is my own mark, or the tool's declaration or vault changes`,
+  // One tool line of a persona's Allow (#10139), as a pool's standing Allow is one per tool.
+  "persona-tool": (one) =>
+    `Chats as ${one.persona ?? "a persona"}${one.for_no_persona ? " and every chat that names no persona" : ""} run ${one.target}. Asks again if the line changes`,
 };
 
-/** One Allow, as a sentence: what it allows, at which scope, who allowed it and when. */
+/** One Allow, as a sentence: what it allows, at which scope, who allowed it and when. A tool line
+ *  you refused, kept while it is not listed, says that instead. */
 export function grantSaid(one: SandboxGrant): string {
-  const allows = ALLOWS[one.what](one);
-  const by =
-    one.level !== "project"
+  const refused = one.refused === true;
+  const allows = refused
+    ? `Chats as ${one.persona ?? "a persona"} never run ${one.target}. Asks again if the line changes`
+    : ALLOWS[one.what](one);
+  const by = refused
+    ? "refused by you"
+    : one.level !== "project"
       ? "allowed by you"
       : one.by === null
         ? "not committed yet"
@@ -90,6 +98,7 @@ function removed(one: SandboxGrant): string {
     return `${one.persona ?? "a persona"}'s browser login ${one.target}`;
   if (one.what === "pool-tool")
     return `${one.persona ?? "a persona"}'s standing Allow of ${one.target}`;
+  if (one.what === "persona-tool") return `${one.persona ?? "a persona"}'s line ${one.target}`;
   return `writing ${one.target}`;
 }
 
@@ -190,7 +199,8 @@ export function AllowedRows({ plane, file, ids }: { plane: PlaneId; file: string
                 one.what === "persona-hosts" ||
                 one.what === "browser" ||
                 one.what === "pool-login" ||
-                one.what === "pool-tool") &&
+                one.what === "pool-tool" ||
+                one.what === "persona-tool") &&
                 one.persona !== null && (
                   <OutLink plane={plane} action={showPersona(one.persona)}>
                     {`Show ${one.persona}`}

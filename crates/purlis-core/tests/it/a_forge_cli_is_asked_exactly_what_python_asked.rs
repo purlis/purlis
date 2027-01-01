@@ -459,7 +459,8 @@ mod child {
             ["r0", "r1"]
         );
 
-        // …or as the API's JSON body on stdout.
+        // …and the API's JSON body alone, with no status line, is a failure (#10421): `gh`
+        // always says one. Python took it for a 404.
         let body = Scene::new("user-body.test");
         body.gh_api(
             "orgs/solo/repos?per_page=100&page=1",
@@ -467,19 +468,16 @@ mod child {
             r#"{"message":"Not Found","status":"404"}"#,
             "",
         );
-        body.gh_api(
-            "users/solo/repos?per_page=100&page=1",
-            0,
-            &page(1, "name"),
-            "",
-        );
         assert_eq!(
             body.forge("github")
                 .backend()
-                .owned(&Caller::command(), &Owner::new("solo"))
-                .unwrap()
-                .len(),
-            1
+                .owned(&Caller::command(), &Owner::new("solo")),
+            Err(ForgeError::new(
+                "listing repos for GitHub owner 'solo' failed \
+                 (orgs/solo/repos?per_page=100&page=1): \
+                 {\"message\":\"Not Found\",\"status\":\"404\"}"
+                    .into()
+            ))
         );
     }
 
@@ -516,15 +514,21 @@ mod child {
 
         // A 404 on the USER listing is a failure too, and never a second probe.
         let user = Scene::new("user-404.test");
-        user.gh_api("orgs/o/repos?per_page=100&page=1", 1, "", "HTTP 404");
-        user.gh_api("users/o/repos?per_page=100&page=1", 1, "", "HTTP 404");
+        for list in ["orgs", "users"] {
+            user.gh_api(
+                &format!("{list}/o/repos?per_page=100&page=1"),
+                1,
+                "",
+                "gh: Not Found (HTTP 404)",
+            );
+        }
         assert_eq!(
             user.forge("github")
                 .backend()
                 .owned(&Caller::command(), &Owner::new("o")),
             Err(ForgeError::new(
                 "listing repos for GitHub owner 'o' failed (users/o/repos?per_page=100&page=1): \
-                 HTTP 404"
+                 gh: Not Found (HTTP 404)"
                     .into()
             ))
         );
@@ -669,7 +673,7 @@ mod child {
             "groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false&with_shared=false",
             1,
             "",
-            "403 Forbidden",
+            "glab: 403 Forbidden (HTTP 403)",
         );
         assert_eq!(
             scene
@@ -679,7 +683,7 @@ mod child {
             Err(ForgeError::new(
                 "listing repos for GitLab group 'g' failed: GitLab API call failed \
                  (groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false\
-                 &with_shared=false): 403 Forbidden"
+                 &with_shared=false): glab: 403 Forbidden (HTTP 403)"
                     .into()
             )),
             "only a group that is not found is asked of the user endpoint"
@@ -691,13 +695,13 @@ mod child {
             "groups/g/projects?per_page=100&page=1&include_subgroups=true&archived=false&with_shared=false",
             1,
             "",
-            "404 Group Not Found",
+            "glab: 404 Group Not Found (HTTP 404)",
         );
         neither.glab_api(
             "users/g/projects?per_page=100&page=1&archived=false",
             1,
             "",
-            "404 User Not Found",
+            "glab: 404 User Not Found (HTTP 404)",
         );
         assert_eq!(
             neither
@@ -707,7 +711,7 @@ mod child {
             Err(ForgeError::new(
                 "listing repos for GitLab user 'g' (no group has that name) failed: GitLab API \
                  call failed (users/g/projects?per_page=100&page=1&archived=false): \
-                 404 User Not Found"
+                 glab: 404 User Not Found (HTTP 404)"
                     .into()
             ))
         );

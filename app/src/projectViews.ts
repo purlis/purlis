@@ -32,7 +32,7 @@ const kept = new Map<string, Map<Facet, unknown>>();
 const touched = new Map<string, true>();
 /** The file was moved aside this launch (Use the default layout): nothing it held is read. */
 let movedAside = false;
-const listeners = new Set<(project: string) => void>();
+const listeners = new Set<(project: string, alongside: readonly string[]) => void>();
 
 /** What the file holds for `project`'s `facet`, read with own properties only, so no project's
  *  name or facet reaches a prototype. */
@@ -59,16 +59,22 @@ export function keptFacet(project: string | undefined, facet: Facet): unknown {
 
 /**
  * Keeps `value` as `project`'s `facet`, and tells every listener (`regions.ts` writes the file).
- * Nothing is told, and nothing written, when it is what was kept already.
+ * Nothing is told, and nothing written, when it is what was kept already. `alongside` names the
+ * other keys of the layout file the same change changed, written with it in one write (#9988).
  */
-export function keepFacet(project: string | undefined, facet: Facet, value: unknown): void {
+export function keepFacet(
+  project: string | undefined,
+  facet: Facet,
+  value: unknown,
+  alongside: readonly string[] = [],
+): void {
   if (project === undefined) return;
   if (JSON.stringify(value) === JSON.stringify(keptFacet(project, facet))) return;
   const ours = kept.get(project) ?? new Map<Facet, unknown>();
   ours.set(facet, value);
   kept.set(project, ours);
   touch(project);
-  for (const listener of listeners) listener(project);
+  for (const listener of listeners) listener(project, alongside);
 }
 
 /** Marks `project` as one this launch changed, last. `regions.ts` calls it for an arrangement
@@ -93,9 +99,11 @@ export function facetsOf(project: string): Partial<Record<Facet, unknown>> {
   return out;
 }
 
-/** Calls `listener` with the project whenever one of its facets changes. Answers the way to
- *  stop. */
-export function onProjectViews(listener: (project: string) => void): () => void {
+/** Calls `listener` with the project, and the file's other keys changed alongside, whenever one
+ *  of its facets changes. Answers the way to stop. */
+export function onProjectViews(
+  listener: (project: string, alongside: readonly string[]) => void,
+): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }

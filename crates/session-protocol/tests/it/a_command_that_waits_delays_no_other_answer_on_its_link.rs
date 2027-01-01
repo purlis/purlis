@@ -108,7 +108,7 @@ impl Host for Waiting {
                     skills_not_there: None,
                 })
             }
-            Command::Write { chat, bytes } => {
+            Command::Write { chat, bytes, .. } => {
                 if bytes == b"wait" {
                     self.wait().await;
                 }

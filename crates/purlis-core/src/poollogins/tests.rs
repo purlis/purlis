@@ -159,6 +159,7 @@ fn kept(device: &str, key: u8, of: Image) -> Kept {
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -303,7 +304,12 @@ fn a_docker_runner_a_chat_ran_on_without_the_sandbox_is_sent_nothing() {
     let reached = Some("first/first-01234567");
     Bound::over_the_link_with(here(), config.path(), "first", reached)
         .expect("nothing has run there unconfined");
-    crate::runnertaint::mark_pool(config.path(), "first").unwrap();
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "first",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
     let refused = Bound::over_the_link_with(here(), config.path(), "first", reached).unwrap_err();
     assert!(refused.contains("without the sandbox"), "{refused}");
 }
@@ -2084,4 +2090,42 @@ fn in_the_app_a_removal_neither_file_nor_keyring_could_take_is_said_to_hold_for_
         Standing::Unasked,
         "it no longer applies in this run"
     );
+}
+
+/// **A native SSH host is sent a value as the person's own Docker pool is** (#10267): to the purlis
+/// paired there, by its key, and never once a chat ran there without the sandbox. This machine's
+/// own Docker plays no part.
+#[test]
+fn a_native_ssh_host_is_sent_a_value_until_a_chat_runs_there_without_the_sandbox() {
+    use crate::runners::sshhost::{self, tests as hosts};
+    let config = tempfile::tempdir().unwrap();
+    let (pool, kept) = (hosts::a_pool("box"), hosts::a_runner("box"));
+    sshhost::keep_host_locked(
+        config.path(),
+        &pool,
+        &kept,
+        &hosts::a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    let sent = |reached: Option<&str>| {
+        Bound::over_the_link_with_kinded(Err("no Docker".into()), config.path(), "box", reached)
+    };
+    let bound = sent(Some(&kept.reached())).unwrap();
+    assert!(!bound.on_a_cluster());
+    assert_eq!(sent(None).unwrap(), bound);
+    let another = hosts::a_runner("box").reached();
+    assert!(matches!(sent(Some(&another)), Err(NotSent::NotYours(_))));
+
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "box",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        sent(Some(&kept.reached())),
+        Err(NotSent::NotYours(_))
+    ));
 }

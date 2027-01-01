@@ -85,7 +85,9 @@
 //! 3. Every record above is rewritten, each step a no-op when it has already happened: a
 //!    worktree already repaired lists under its new path and maps to nothing, a pointer that
 //!    already says `<new>` does not say `<old>`, a block without `<old>` in it is not written.
-//! 4. The journal is removed, and only when every step succeeded.
+//! 4. The journal is removed, and only when every step succeeded. Where all that is left is what a
+//!    sandboxed chat may not look at, the reports kept for the workspace, the journal says so, and the
+//!    app removes it as it opens the project ([`kept_reports_follow`]).
 //! 5. A LIVE workspace's tracked files moved, so the plane is saved once — one save, not a
 //!    commit of its own (ADR 0051).
 //!
@@ -219,8 +221,8 @@ impl Move {
     /// Follows the move in one view tab of the app's record; `true` when it changed.
     ///
     /// A view on the workspace's strip moves with it, and **every view keyed by the workspace's
-    /// name is keyed by the new one** ([`renamed_key`], #1248) — its settings, its changes, a
-    /// piece's files — titled by it too while its title is the one the window gave it under the
+    /// name is keyed by the new one** ([`renamed_key`], #1248) — its changes, a piece's
+    /// files — titled by it too while its title is the one the window gave it under the
     /// old name. The window follows the same rule (`app/src/tabs.ts` `renamedView`), so the two
     /// agree on what comes back at the next launch.
     pub fn view(&self, view: &mut crate::reopen::View) -> bool {
@@ -234,7 +236,7 @@ impl Move {
         {
             view.key = key;
             if let Some(new) = title_of(&view.view, &self.new)
-                && titled_by(&view.view, &self.old, &view.title)
+                && title_of(&view.view, &self.old).is_some_and(|old| old == view.title)
             {
                 view.title = new;
             }
@@ -256,6 +258,9 @@ impl Move {
             changed |= self.focus(focus);
         }
         changed |= self.focuses(&mut record.focuses);
+        for task in &mut record.waiting_for_disk {
+            changed |= self.waiting(task);
+        }
         if let Some(layout) = record.layout.as_mut() {
             changed |= self.layout(layout);
         }
@@ -302,6 +307,17 @@ impl Move {
         true
     }
 
+    /// Follows the move in a task waiting for disk (#8208): the workspace its folder is cut in, and
+    /// the one it was asked from. `true` when it changed.
+    pub fn waiting(&self, task: &mut crate::diskwait::Waiting) -> bool {
+        let mut changed = self.chat(&mut task.chat);
+        if task.repo.workspace == self.old {
+            task.repo.workspace.clone_from(&self.new);
+            changed = true;
+        }
+        changed
+    }
+
     /// Follows the move in the branch the window focused its sidebar on (FM-5); `true` when it
     /// changed.
     pub fn focus(&self, focus: &mut crate::reopen::Focus) -> bool {
@@ -320,12 +336,12 @@ impl Move {
 ///
 /// The window's table (`app/src/tabs.ts` `BY_WORKSPACE`), and tested against the same keys. The
 /// views keyed by a clone's directory (`first-task`, `harness-setup`) are not here: a path is
-/// never a key the record holds (`reopen::ViewOnDisk::held`).
+/// never a key the record holds (`reopen::ViewOnDisk::held`). Nor is `workspace-settings`: Settings
+/// is no tab since #10011 and a launch drops an old record's tab of it (`reopen::settings_gone`),
+/// so a rename leaves its key and title as they were (#10006).
 fn spelling(view: &str, workspace: &str) -> Option<(String, bool)> {
     match view {
-        "workspace-settings" | "changes" | "repo-instructions" | "work" => {
-            Some((workspace.to_owned(), true))
-        }
+        "changes" | "repo-instructions" | "work" => Some((workspace.to_owned(), true)),
         "todo" | "piece-files" | "piece-file" | "piece-diff" => Some((workspace.to_owned(), false)),
         "memory" => Some((format!("workspace/{workspace}"), false)),
         "memory-archive" => Some((format!("workspace/{workspace}"), true)),
@@ -353,8 +369,6 @@ fn renamed_key(view: &str, key: &str, old: &str, new: &str) -> Option<String> {
 /// (`app/src/tabs.ts` `TITLED_BY_WORKSPACE`).
 fn title_of(view: &str, workspace: &str) -> Option<String> {
     let before = match view {
-        // "Settings", as at every other level, with the workspace it is at (D-1192-1).
-        "workspace-settings" => "Settings",
         "changes" => "Changes",
         "work" => "Work",
         "repo-instructions" => "Memory from the repo",
@@ -362,16 +376,6 @@ fn title_of(view: &str, workspace: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{before} · {workspace}"))
-}
-
-/// Whether `title` is what the window titled view `view` under workspace `workspace`'s name, now
-/// or in an earlier version: Settings at a workspace's level was "Workspace settings · <ws>"
-/// until D-1192-1, and a record from a launch before it still holds that title. The window puts
-/// such a tab back under the new title (`app/src/tabs.ts` `viewNamedNow`); a rename between the
-/// two launches still follows it.
-fn titled_by(view: &str, workspace: &str, title: &str) -> bool {
-    title_of(view, workspace).is_some_and(|now| now == title)
-        || (view == "workspace-settings" && title == format!("Workspace settings · {workspace}"))
 }
 
 /// The steps of a rename, in order, named for a test to stop one dead after: the journal, the
@@ -420,6 +424,9 @@ struct Journal {
     to: String,
     #[serde(default)]
     moved: bool,
+    /// Everything followed but the reports kept for the workspace, which the app sees to.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    only_reports_left: bool,
 }
 
 /// `path` as the operator knows it: from the plane root, as `.charter/app/reopen.json`.
@@ -547,6 +554,14 @@ pub fn rename(request: &Request, say: Sink) -> u8 {
             say(Say::Fail(format!("no workspace '{old}'").into()));
             return 1;
         }
+        // The new name is one purlis is about to make, as `ensure` makes a workspace's. Never
+        // asked of a rename that is being finished: its folder has the name already.
+        if let Err(why) = crate::contain::mintable(new) {
+            say(Say::Fail(
+                format!("'{old}' was not renamed to '{new}': {why}.").into(),
+            ));
+            return 1;
+        }
         if let Err(why) = crate::contain::no_link_on_the_way(root, &from) {
             say(Say::Fail(
                 format!(
@@ -571,6 +586,7 @@ pub fn rename(request: &Request, say: Sink) -> u8 {
             from: old.to_string(),
             to: new.to_string(),
             moved: false,
+            only_reports_left: false,
         };
         if let Err(why) = write_journal(root, &journal) {
             say(Say::Fail(
@@ -735,7 +751,8 @@ fn finish(request: &Request, say: Sink) -> u8 {
     if crashed(Step::Pointers) {
         return 1;
     }
-    left.extend(rename_state(root, old, new));
+    let (of_state, reports_left) = rename_state(root, old, new);
+    left.extend(of_state);
     if crashed(Step::State) {
         return 1;
     }
@@ -781,7 +798,17 @@ fn finish(request: &Request, say: Sink) -> u8 {
         return 1;
     }
 
+    let journal = Journal {
+        from: old.to_string(),
+        to: new.to_string(),
+        moved: true,
+        only_reports_left: left.is_empty() && reports_left.is_some(),
+    };
+    left.extend(reports_left);
     if !left.is_empty() {
+        if let Err(why) = write_journal(root, &journal) {
+            left.push(format!("what is left was not recorded ({why})"));
+        }
         say(Say::Fail(
             format!(
                 "Renamed workspaces/{old} to workspaces/{new}, but not everything that names it \
@@ -1140,10 +1167,11 @@ fn follow_in_links(
     crate::work::log::follow_rename(root, old, new, &device, jiff::Timestamp::now())
 }
 
-/// The state charter keeps under the workspace's name in `.charter/`, moved to the new one.
-fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
+/// The state charter keeps under the workspace's name in `.charter/`, moved to the new one: what was not,
+/// and apart from it the kept reports, where this chat's sandbox leaves them to the app.
+fn rename_state(root: &Path, old: &str, new: &str) -> (Vec<String>, Option<String>) {
     let state = crate::names::state(root);
-    let mut left = Vec::new();
+    let (mut left, mut reports_left) = (Vec::new(), None);
     for (from, to) in [
         (
             state.join("workspace-arrivals").join(old),
@@ -1159,13 +1187,14 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
         ),
     ] {
         if let Err(why) = move_over(root, &from, &to) {
-            // Where the chat's sandbox denies it what waits for a chat's next turn (a harness
-            // whose hooks run outside its sandbox, D-T59-19), a rename run inside that chat
-            // leaves the reports kept for the workspace, and says who moves them instead.
+            // A sandboxed chat is denied what waits for a chat's next turn, of whatever harness
+            // (ADR 0067 as amended 2026-12-29), and may not be able to tell whether any does. So a
+            // rename run inside one leaves the reports kept for the workspace, and says who moves
+            // them instead.
             if from.starts_with(crate::handback::dir(root))
                 && why.kind() == std::io::ErrorKind::PermissionDenied
             {
-                left.push(format!(
+                reports_left = Some(format!(
                     "{} was not moved: this chat's sandbox does not let it move kept reports; \
                      the app moves them when the project is next opened",
                     from.display()
@@ -1179,7 +1208,7 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
             ));
         }
     }
-    left
+    (left, reports_left)
 }
 
 /// **The reports kept for a workspace follow a rename a sandboxed chat could not finish**
@@ -1189,10 +1218,12 @@ fn rename_state(root: &Path, old: &str, new: &str) -> Vec<String> {
 /// cannot move `handbacks/workspace-<old>`, so it leaves its journal behind ([`journal_path`]) with the
 /// move made. Where that journal says so, the old workspace is gone and the new one is there,
 /// the kept reports are moved under the new name, where the next chat to start in it reads
-/// them. Nothing else of the rename is finished here: the same command, run again, does that.
+/// them. Nothing else of the rename is finished here: the same command, run again, does that. Where the
+/// journal says that nothing else is left, it is removed, whether or not any were kept.
 ///
 /// The journal is a file a chat can write. All it can do here is move reports kept for a
-/// workspace that no longer exists to one that does, both names held to a workspace's rule.
+/// workspace that no longer exists to one that does, both names held to a workspace's rule, and
+/// have itself removed.
 pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
     let Some(journal) = read_journal(root) else {
         return Ok(false);
@@ -1207,43 +1238,53 @@ pub fn kept_reports_follow(root: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     let from = crate::handback::dir(root).join(format!("workspace-{old}"));
-    if std::fs::symlink_metadata(&from).is_err() {
-        return Ok(false);
+    let any = there(&from)?.is_some();
+    if any {
+        let to = crate::handback::dir(root).join(format!("workspace-{new}"));
+        move_over(root, &from, &to)?;
     }
-    move_over(
-        root,
-        &from,
-        &crate::handback::dir(root).join(format!("workspace-{new}")),
-    )?;
-    Ok(true)
+    if journal.only_reports_left {
+        std::fs::remove_file(journal_path(root))?;
+    }
+    Ok(any)
+}
+
+/// What is at `path`: none only where nothing is. That it cannot be looked at, as in a sandbox that denies
+/// it, is an error.
+fn there(path: &Path) -> std::io::Result<Option<std::fs::Metadata>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found)),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(why) => Err(why),
+    }
 }
 
 /// Moves `from` to `to`. A directory that is already at `to` takes `from`'s entries one by one,
 /// so two reports left for one workspace are both kept; a file already at `to` is newer than
 /// the one it replaces, which is dropped.
 fn move_over(root: &Path, from: &Path, to: &Path) -> std::io::Result<()> {
-    let Ok(found) = std::fs::symlink_metadata(from) else {
+    let Some(found) = there(from)? else {
         return Ok(());
     };
     crate::contain::no_link_on_the_way(root, from)?;
     crate::contain::no_link_on_the_way(root, to)?;
-    match std::fs::symlink_metadata(to) {
-        Err(_) => std::fs::rename(from, to),
+    match there(to)? {
+        None => std::fs::rename(from, to),
         // A case-only rename on a case-insensitive disk: `to` IS `from`, and renaming it is
         // what changes its case. The merge below would delete it as a duplicate of itself.
-        Ok(_) if same_entry(from, to) => std::fs::rename(from, to),
-        Ok(there) if found.is_dir() && there.is_dir() => {
+        Some(_) if same_entry(from, to) => std::fs::rename(from, to),
+        Some(other) if found.is_dir() && other.is_dir() => {
             for entry in std::fs::read_dir(from)? {
                 let entry = entry?;
                 let target = to.join(entry.file_name());
-                if std::fs::symlink_metadata(&target).is_err() {
+                if there(&target)?.is_none() {
                     std::fs::rename(entry.path(), target)?;
                 }
             }
             std::fs::remove_dir_all(from)
         }
-        Ok(_) if found.is_dir() => std::fs::remove_dir_all(from),
-        Ok(_) => std::fs::remove_file(from),
+        Some(_) if found.is_dir() => std::fs::remove_dir_all(from),
+        Some(_) => std::fs::remove_file(from),
     }
 }
 
@@ -1405,24 +1446,34 @@ pub fn fresh_warning(chats: &[String]) -> Option<String> {
 /// terminal is not the app's: neither is seen here.
 pub fn open_in_app(root: &Path, workspaces: &[&str]) -> Vec<String> {
     let plane = crate::workspaces::Plane::open(root);
-    open_in_app_where(root, |chat| {
-        chat.cwd
-            .as_deref()
-            .and_then(|cwd| plane.workspace_of(cwd))
-            .is_some_and(|ws| workspaces.contains(&ws.as_str()))
-    })
+    open_in_app_where(
+        root,
+        |chat| {
+            chat.cwd
+                .as_deref()
+                .and_then(|cwd| plane.workspace_of(cwd))
+                .is_some_and(|ws| workspaces.contains(&ws.as_str()))
+        },
+        |task| workspaces.contains(&task.repo.workspace.as_str()),
+    )
 }
 
 /// The chats an app listening on this plane has open as persona `persona`, by the name each is
 /// shown under: the live runs that have adopted it, which removing it is refused over (V27d,
 /// ADR 0076 §10). Read as [`open_in_app`] reads the record, and only while the app listens.
 pub fn adopting_in_app(root: &Path, persona: &str) -> Vec<String> {
-    open_in_app_where(root, |chat| chat.persona.as_deref() == Some(persona))
+    let adopts = |chat: &crate::reopen::Chat| chat.persona.as_deref() == Some(persona);
+    open_in_app_where(root, adopts, |task| adopts(&task.chat))
 }
 
 /// The chats the app's record holds that `keep` keeps, by the name each is shown under, while
-/// an app listens on this plane; none otherwise.
-fn open_in_app_where(root: &Path, keep: impl Fn(&crate::reopen::Chat) -> bool) -> Vec<String> {
+/// an app listens on this plane; none otherwise. And the tasks waiting for disk that `waits` keeps
+/// (#8208), by name: the app holds each, and is to cut its folder and start it.
+fn open_in_app_where(
+    root: &Path,
+    keep: impl Fn(&crate::reopen::Chat) -> bool,
+    waits: impl Fn(&crate::diskwait::Waiting) -> bool,
+) -> Vec<String> {
     if !app_is_listening(root) {
         return Vec::new();
     }
@@ -1434,6 +1485,13 @@ fn open_in_app_where(root: &Path, keep: impl Fn(&crate::reopen::Chat) -> bool) -
         .iter()
         .filter(|chat| keep(chat))
         .map(|chat| crate::reopen::shown_name(chat, chat.harness().map(|h| h.name())))
+        .chain(
+            record
+                .waiting_for_disk
+                .iter()
+                .filter(|task| waits(task))
+                .map(|task| task.name().to_owned()),
+        )
         .collect()
 }
 

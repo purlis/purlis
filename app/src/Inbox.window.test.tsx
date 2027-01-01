@@ -46,7 +46,7 @@ import {
   updateRows,
 } from "./test-inbox";
 import { VAULTS_OWN, runAsk } from "./secretAsk.testkit";
-import { SETTINGS_LINK, type SettingsLinkAsk } from "./settings/links";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { NETWORK } from "./settings/GrantedList";
 import type { DispatchPending, InboxUpdate, Shown } from "./bindings";
 
@@ -707,16 +707,20 @@ describe("answering in place", () => {
       return found as HTMLElement;
     });
 
-    const followed: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const followed: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => followed.push(at));
     try {
       await userEvent.click(within(notice).getByRole("button", { name: "Open the Allowed list" }));
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
     expect(followed).toEqual([
-      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+      {
+        level: "project",
+        plane: PLANE,
+        link: { group: NETWORK, setting: `${NETWORK}.allowed` },
+        origin: { plane: PLANE, chat: 7 },
+      },
     ]);
     // A link is a way out beside Dismiss, never in its place.
     expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
@@ -764,16 +768,20 @@ describe("answering in place", () => {
     });
     expect(notice).toHaveTextContent(held);
 
-    const followed: SettingsLinkAsk[] = [];
-    const heard = (event: Event) => followed.push((event as CustomEvent<SettingsLinkAsk>).detail);
-    window.addEventListener(SETTINGS_LINK, heard);
+    const followed: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => followed.push(at));
     try {
       await userEvent.click(within(notice).getByRole("button", { name: "Open the Allowed list" }));
     } finally {
-      window.removeEventListener(SETTINGS_LINK, heard);
+      heard();
     }
     expect(followed).toEqual([
-      { plane: PLANE, link: { group: NETWORK, setting: `${NETWORK}.allowed` } },
+      {
+        level: "project",
+        plane: PLANE,
+        link: { group: NETWORK, setting: `${NETWORK}.allowed` },
+        origin: { plane: PLANE, chat: 4 },
+      },
     ]);
     expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
   });
@@ -2406,6 +2414,64 @@ describe("what the hand's list named, listed in the Inbox (#1695)", () => {
     expect(
       within(screen.getByRole("region", { name: NOTICES })).getByText("hooks are not installed"),
     ).toBeTruthy();
+  });
+});
+
+describe("an ask to let a chat push a branch (#10508)", () => {
+  const push = (session: number, branch: string): Shown => ({
+    session,
+    ask: `let-chat-push:${session}:github.com|41|${branch}`,
+    says: `${branch} in acme/app is not a branch this chat made through purlis.`,
+    options: [
+      { id: "press", label: "Allow", allows: true },
+      { id: "keep-blocked", label: "Keep blocked", allows: false },
+    ],
+    source: "let-chat-push",
+    chain: [`steward ${session}`],
+    answer: {
+      via: "let-chat-push",
+      chat: `chat-${session}`,
+      host: "github.com",
+      repo: "acme/app",
+      repo_id: "41",
+      branch,
+    },
+  });
+
+  it("leaves the list once it went unanswered, and the others stay", () => {
+    core();
+    const { again } = draw([push(4, "theirs"), push(5, "other")]);
+    expect(chats()).toEqual(["steward 4", "steward 5"]);
+
+    again([push(5, "other")]);
+
+    expect(chats()).toEqual(["steward 5"]);
+    expect(screen.queryByText(/^theirs in acme\/app/)).toBeNull();
+  });
+
+  it("raised before a restart, is listed at its own age and answered under the chat's number now", async () => {
+    const calls = core({ allow_chat_push: "4".repeat(40) });
+    const threeHoursAgo = Math.floor(Date.now() / 1000) - 3 * 60 * 60;
+    draw([{ ...push(9, "theirs"), since: threeHoursAgo }]);
+    const group = within(chatGroup("steward 9"));
+    expect(group.getByText(/^Waiting 3 h/)).toBeTruthy();
+
+    await userEvent.click(group.getByRole("button", { name: "Allow" }));
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "allow_chat_push",
+        args: {
+          plane: PLANE,
+          session: 9,
+          chat: "chat-9",
+          host: "github.com",
+          repo: "acme/app",
+          repoId: "41",
+          branch: "theirs",
+        },
+      }),
+    );
   });
 });
 

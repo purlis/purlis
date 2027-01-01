@@ -6,12 +6,16 @@ import { commands, type HeldActShown, type PlaneId } from "./bindings";
 import { ASKS_CHANGED } from "./permissionAsks";
 import { asksMoved, onAsksMoved } from "./asks";
 import { listen } from "./here";
-import { Button, ButtonRow } from "./ui/button/Button";
+import { Button, ButtonRow, WORKING } from "./ui/button/Button";
 import { Card, CardTitle } from "./ui/card/Card";
 import { Fact, Facts } from "./ui/card/Facts";
 import { CodeBlock } from "./ui/code/CodeBlock";
 import { Notice } from "./Notice";
 import { ForgeCiPermission } from "./ForgeCiPermission";
+import { CHECKING } from "./mergeHold";
+import { WorkingFor } from "./WorkingFor";
+import { MOVED_JUST_NOW } from "./InboxAsks";
+import { NothingDone, useSettledPlace } from "./inboxRowParts";
 
 /**
  * **Held forge acts in Asks** (one login F2; ADR 0128 D8): a tag, a release, a push that changes
@@ -26,21 +30,33 @@ import { ForgeCiPermission } from "./ForgeCiPermission";
  * - **Two presses.** The first reads the forge again and asks once more, in a sentence of
  *   what will be made; the second, naming the nonce the first returned, makes it.
  * - **Don't** puts the ask away and makes nothing, at either step.
+ * - **No press counts on a row that was drawn or moved just now** (#11015, ADR 0097), Don't as
+ *   much as the act: the question takes the first button's place, and the next card the place of
+ *   one just answered, so a quick second click would answer what nobody read. The row says so.
  * - **Never a rule.** Nothing here is remembered: the next ask is asked afresh.
  * - **A CI-file push that waits on the second sign-in** (`ci_sign_in`, #8265) says why, and
  *   offers **Allow CI files** on its row; its push waits until the sign-in is made.
  */
 
 /** The verb of a kind's press, and what the sentence asked once more says it makes. */
-const VERBS: Record<string, { press: string; making: string }> = {
-  tag: { press: "Make the tag", making: "make this tag" },
-  release: { press: "Make the release", making: "make this release" },
-  "CI-file push": { press: "Push the branch", making: "push this branch with the second sign-in" },
-  fork: { press: "Fork it", making: "make this fork in your own account" },
+const VERBS: Record<string, { press: string; making: string; working: string }> = {
+  tag: { press: "Make the tag", making: "make this tag", working: "Making the tag…" },
+  release: {
+    press: "Make the release",
+    making: "make this release",
+    working: "Making the release…",
+  },
+  "CI-file push": {
+    press: "Push the branch",
+    making: "push this branch with the second sign-in",
+    working: "Pushing…",
+  },
+  fork: { press: "Fork it", making: "make this fork in your own account", working: "Forking…" },
 };
 
 /** The verbs of a kind this window does not know yet: said plainly, never blank. */
-const verbsOf = (kind: string) => VERBS[kind] ?? { press: "Do it", making: `do this ${kind}` };
+const verbsOf = (kind: string) =>
+  VERBS[kind] ?? { press: "Do it", making: `do this ${kind}`, working: WORKING };
 
 /** What an ask's title says: who asked, and for what. */
 export const askedSaid = (act: HeldActShown) =>
@@ -56,6 +72,9 @@ export const signInSaid = (act: HeldActShown) =>
     ? undefined
     : `This push waits on the sign-in that allows CI files for ${act.ci_sign_in.login} on ${act.ci_sign_in.host}: ${act.ci_sign_in.said}.`;
 
+/** The press of a row's that is out (#10789): the act's, or Don't. */
+export type RowPress = "act" | "dont";
+
 /** Where the first press has been made: the nonce the second names. */
 export type FirstPress = { nonce: string; digest: string };
 
@@ -66,8 +85,9 @@ export type FirstPress = { nonce: string; digest: string };
 export function HeldActRow({
   act,
   first,
-  busy = false,
+  pressed,
   refused,
+  above = "",
   onPress,
   onCancel,
   onDont,
@@ -75,8 +95,11 @@ export function HeldActRow({
 }: {
   act: HeldActShown;
   first?: FirstPress;
-  busy?: boolean;
+  /** Its press that is out: that button alone says it works, and the others are off. */
+  pressed?: RowPress;
   refused?: string;
+  /** What is drawn above it: one changing moves it (`useSettledPlace`). */
+  above?: string;
   onPress: () => void;
   onCancel: () => void;
   onDont: () => void;
@@ -86,9 +109,25 @@ export function HeldActRow({
   const verb = verbsOf(act.kind);
   const asking = first !== undefined;
   const needs = act.ci_sign_in;
+  const busy = pressed !== undefined;
   const [allowing, setAllowing] = useState(false);
+  const { drawnAt, tooSoon } = useSettledPlace<HTMLElement>(
+    [above, act.digest, asking ? "asking" : "", signInSaid(act) ?? "", refused ?? ""].join("\n"),
+  );
+  /** What the last press said, where it did nothing. */
+  const [early, setEarly] = useState<string>();
+  /** `press`, once the row has settled: every button here waits, as each may stand where another
+   *  did. They are marked `allows`, by which the guard finds and measures them. */
+  const settled = (press: () => void) => () => {
+    if (tooSoon()) {
+      setEarly(MOVED_JUST_NOW);
+      return;
+    }
+    setEarly(undefined);
+    press();
+  };
   return (
-    <Card as="li" variant="ask" aria-label={askedSaid(act)} data-ask={act.ask}>
+    <Card as="li" variant="ask" ref={drawnAt} aria-label={askedSaid(act)} data-ask={act.ask}>
       <CardTitle>{askedSaid(act)}</CardTitle>
       <Facts aria-label={`What the ${act.kind} is`}>
         {act.rows.map((row) => (
@@ -101,28 +140,47 @@ export function HeldActRow({
       {needs !== null && <p role="status">{signInSaid(act)}</p>}
       {asking && <p role="status">{onceMoreSaid(act)}</p>}
       {refused !== undefined && <p role="status">{refused}</p>}
+      {busy && <WorkingFor line />}
       <ButtonRow size="sm">
         {needs !== null && (
-          <Button variant="primary" isDisabled={busy} onPress={() => setAllowing(true)}>
+          <Button
+            variant="primary"
+            className="allows"
+            unavailable={busy}
+            onPress={settled(() => setAllowing(true))}
+          >
             Allow CI files
           </Button>
         )}
         <Button
           variant={needs === null ? "primary" : "secondary"}
-          isDisabled={busy || needs !== null}
-          onPress={onPress}
+          className="allows"
+          isDisabled={needs !== null}
+          pending={pressed === "act"}
+          // The first press only reads the forge again; the second makes it.
+          pendingSays={asking ? verb.working : CHECKING}
+          unavailable={pressed === "dont"}
+          onPress={settled(onPress)}
         >
           {asking ? `Yes, ${verb.press.toLowerCase()}` : verb.press}
         </Button>
         {asking && (
-          <Button isDisabled={busy} onPress={onCancel}>
+          <Button className="allows" unavailable={busy} onPress={settled(onCancel)}>
             Cancel
           </Button>
         )}
-        <Button variant="danger" isDisabled={busy} onPress={onDont}>
+        <Button
+          variant="danger"
+          className="allows"
+          pending={pressed === "dont"}
+          unavailable={pressed === "act"}
+          onPress={settled(onDont)}
+        >
           Don&apos;t
         </Button>
       </ButtonRow>
+      {/* Under the buttons, so saying it moves none of them. */}
+      <NothingDone said={early} />
       {allowing && needs !== null && (
         <ForgeCiPermission
           accountId={needs.account_id}
@@ -170,7 +228,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
   const [refusals, setRefusals] = useState<Record<number, string>>({});
   /** Refusals that ended their ask with the press (a push the forge refused), until dismissed. */
   const [ended, setEnded] = useState<Record<number, string>>({});
-  const [busy, setBusy] = useState<number>();
+  const [busy, setBusy] = useState<{ ask: number; press: RowPress }>();
   /** What the last act made, said where its row was: the ask is gone once it is made. */
   const [made, setMade] = useState<string>();
 
@@ -204,7 +262,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
 
   const press = (act: HeldActShown) => {
     if (busy !== undefined) return;
-    setBusy(act.ask);
+    setBusy({ ask: act.ask, press: "act" });
     setRefusals((was) => without(was, act.ask));
     // A first press of a row that is gone (the ask now shows other facts) is no first press.
     const first = firsts[act.ask]?.digest === act.digest ? firsts[act.ask] : undefined;
@@ -255,7 +313,7 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
 
   const dont = (act: HeldActShown) => {
     if (busy !== undefined) return;
-    setBusy(act.ask);
+    setBusy({ ask: act.ask, press: "dont" });
     void commands
       .dontHeldAct(plane, act.ask)
       .catch(() => undefined)
@@ -284,13 +342,18 @@ export function HeldActAsks({ plane, listed }: { plane: PlaneId; listed?: readon
         </Notice>
       ))}
       <ul aria-label="Held forge acts" className="held-acts">
-        {drawn.map((act) => (
+        {drawn.map((act, at) => (
           <HeldActRow
             key={act.ask}
             act={act}
             first={firsts[act.ask]?.digest === act.digest ? firsts[act.ask] : undefined}
-            busy={busy === act.ask}
+            pressed={busy?.ask === act.ask ? busy.press : undefined}
             refused={refusals[act.ask]}
+            above={[
+              made ?? "",
+              ...endedSaid.map(([ask]) => ask),
+              ...drawn.slice(0, at).map((one) => one.ask),
+            ].join(" ")}
             onPress={() => press(act)}
             onCancel={() => setFirsts((was) => without(was, act.ask))}
             onDont={() => dont(act)}

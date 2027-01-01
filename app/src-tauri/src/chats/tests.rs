@@ -1361,6 +1361,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         ),
         Made::Asked {
             how: Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![Some("steward".to_owned())]),
         }
     );
@@ -1371,6 +1372,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         ),
         Made::Asked {
             how: Asking::Handoff,
+            from_a_phone: false,
             above: Some(vec![Some("steward".to_owned())]),
         }
     );
@@ -1379,6 +1381,7 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
         made_of(&chat(Some(from(Moved::Task, None, false))), Why::New),
         Made::Asked {
             how: Asking::Dispatch,
+            from_a_phone: false,
             above: None,
         }
     );
@@ -1389,6 +1392,22 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
     );
     assert_eq!(made_of(&chat(None), Why::New), Made::Window);
     assert_eq!(made_of(&chat(None), Why::Relaunch), Made::Relaunch);
+    // From the person's phone, at its first start and at every later one.
+    let phones = Chat {
+        from_a_phone: true,
+        ..Chat::default()
+    };
+    for why in [Why::New, Why::Relaunch, Why::Upgrade, Why::Again, Why::Wake] {
+        assert_eq!(made_of(&phones, why), Made::Phone, "{why:?}");
+    }
+    // Asked for by one that came from there, at every start too.
+    let phones_task = Chat {
+        from_a_phone: true,
+        ..chat(Some(from(Moved::Task, Some(vec![None]), false)))
+    };
+    for why in [Why::New, Why::Relaunch, Why::Again, Why::Wake] {
+        assert!(made_of(&phones_task, why).came_from_a_phone(), "{why:?}");
+    }
 }
 
 const SIZE: Size = Size {
@@ -1818,6 +1837,54 @@ fn a_record_s_view_tabs_are_held_for_the_window_and_not_written_back_while_it_is
     assert!(lock(&wrote).is_empty(), "putting a record back wrote it");
 }
 
+#[test]
+fn a_launch_puts_back_no_settings_tab_and_keeps_the_saving_tab() {
+    // #9996: Settings covers the window and is never a tab, so a record written while it was
+    // one comes back without it, pinned or in a tab window of its own. Saving stays a tab.
+    let settings = purlis_core::reopen::View {
+        view: "settings".into(),
+        key: "you".into(),
+        pinned: true,
+        ..a_view("")
+    };
+    let saving_pane = || {
+        Node::Pane(Pane::View(PaneView {
+            from: None,
+            view: "saving".to_owned(),
+            key: String::new(),
+            title: "Saving".to_owned(),
+            split: None,
+        }))
+    };
+    let settings_pane = Node::Pane(Pane::View(PaneView::of(settings.clone())));
+    let (chats, _) = recorded();
+
+    chats.put_back(
+        &Record {
+            views: vec![a_view("steward"), settings.clone()],
+            layout: Some(on_ops(vec![
+                Tab {
+                    pinned: true,
+                    ..front_tab(settings_pane.clone())
+                },
+                Tab {
+                    front: false,
+                    ..front_tab(saving_pane())
+                },
+                Tab {
+                    window: 1,
+                    ..front_tab(settings_pane)
+                },
+            ])),
+            ..Default::default()
+        },
+        SIZE,
+    );
+
+    assert_eq!(chats.views(), vec![a_view("steward")]);
+    assert_eq!(chats.layout(), Some(on_ops(vec![front_tab(saving_pane())])));
+}
+
 /// The names the record lists its chats under, in the order it lists them.
 fn names_in(record: &Record) -> Vec<String> {
     record.chats.iter().map(|chat| chat.name.clone()).collect()
@@ -2099,6 +2166,75 @@ fn a_sandboxed_chat_starts_on_a_record_of_its_folder_and_what_appears_after_is_t
         panic!("{looked:?}");
     };
     assert!(told.ends_with(".mcp.json"), "{told}");
+}
+
+/// #9961: a sandboxed chat the window starts is given its own read-here folder, as one the session
+/// host composes is: the folder is there, its line names it, and its sandbox lets it write that
+/// folder. It is the app's to read as the chat ends, and goes then.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_grant_for_it() {
+    let plane = a_sandboxed_plane();
+    let (chats, host) = armed_for_opencode(plane.path());
+    let ready = ready_under(
+        Harness::Opencode,
+        a_sandbox_for(Harness::Opencode, plane.path()),
+    );
+    let chat = Chat {
+        cwd: Some(plane.path().to_path_buf()),
+        persona: Some("steward".to_owned()),
+        ..chat("/bin/sh", "c", None)
+    };
+    let session = chats.start_ready(&chat, &ready, SIZE).expect("starts");
+    let id = chats.id_of(session).expect("an id");
+
+    let opening = host.openings().pop().expect("opened");
+    let named: Vec<&String> = opening
+        .env
+        .iter()
+        .filter(|(key, _)| key == purlis_core::hookwire::READ_HERE_ENV)
+        .map(|(_, value)| value)
+        .collect();
+    let [folder] = named.as_slice() else {
+        panic!("{named:?}");
+    };
+    let folder = std::path::PathBuf::from(folder);
+    let spool = crate::vaults::read_here_spool().expect("a spool");
+    assert!(folder.is_dir() && folder.starts_with(&spool), "{folder:?}");
+    let name = folder.file_name().expect("a name").to_string_lossy();
+    let number = u128::from(ulid::Ulid::from_string(&id).expect("an id"));
+    assert!(
+        name.starts_with(&format!("{number:039}.")),
+        "{name} is not chat {id}'s"
+    );
+    assert!(
+        opening.args.iter().any(|word| word.lines().any(|rule| {
+            rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)
+        })),
+        "its profile opens that folder"
+    );
+
+    let socket = plane.path().join(".charter/app/hooks.sock");
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &purlis_core::hookwire::spool::dir_for(&socket),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+    let record = purlis_core::hookwire::spool::dir_for(&socket)
+        .join(purlis_core::secrets::readherespool::STARTED_AS)
+        .join(format!("{name}.json"));
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(record).expect("its record")).expect("JSON");
+    assert_eq!(kept["chat"], session, "and the number it was dealt");
+    crate::vaults::read_here_kept(&no_project(), &socket);
+    assert!(folder.is_dir(), "it lives as long as its chat");
+    let folders = crate::vaults::read_here_folders(&no_project(), &socket, &id);
+    assert_eq!(folders, [name.to_string()]);
+    crate::vaults::read_here_ended(&no_project(), &socket, &folders);
+    assert!(!folder.exists());
 }
 
 #[test]
@@ -3258,6 +3394,83 @@ fn a_chat_the_person_ended_resumes_on_its_conversation_once() {
     assert_eq!(chats.record().chats.len(), 1, "nothing more started");
 }
 
+/// #10640: Resume on an ended chat starts the same chat again, so it stays in its lineage.
+#[test]
+fn an_ended_chat_resumed_keeps_its_id_and_the_lineage_it_was_dispatched_in() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+    let from = from.map(|from| purlis_core::reopen::HandedFrom {
+        root: Some(CHAT_ID.to_owned()),
+        ..from
+    });
+    let session = chats
+        .start(
+            &Chat {
+                from,
+                ..a_resumable_chat_in(plane.path())
+            },
+            SIZE,
+        )
+        .expect("starts");
+    let id = chats.recorded_chat(session).expect("open").identity.id;
+    chats.close(session).expect("End… ends it");
+
+    let started = chats.resume_ended(session, SIZE).expect("resumes");
+
+    assert_eq!(
+        chats.recorded_chat(started).expect("open").identity.id,
+        id,
+        "the same chat"
+    );
+    assert_eq!(root_of(&chats, started).as_deref(), Some(CHAT_ID));
+    chats.close(started).expect("ends");
+}
+
+/// #10640: **Reopen on a closed chat's card** keeps the lineage the chat was dispatched in where
+/// purlis has a record of the chat its root names, and says the root is unknown where it has none.
+#[test]
+fn a_closed_chat_reopens_with_its_root_only_where_purlis_knows_that_chat() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    // In a conversation of its own, as two chats are: one that goes on in it is taken for it.
+    let its_own = "1b1c2d3e-4f5a-6b7c-8d9e-0f1a2b3c4d5e";
+    let top = chats
+        .start(&a_chat_in_with(plane.path(), Some(its_own)), SIZE)
+        .expect("starts");
+    let top_id = chats.recorded_chat(top).expect("open").identity.id;
+    chats.close(top).expect("closes");
+    for (root, reopened_with) in [
+        (top_id.clone(), top_id),
+        (Some("01K6E8ZK6V4Q9T0N3M2B1C5D7Z".to_owned()), None),
+    ] {
+        let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+        let from = from.map(|from| purlis_core::reopen::HandedFrom { root, ..from });
+        let session = chats
+            .start(
+                &Chat {
+                    from,
+                    ..a_resumable_chat_in(plane.path())
+                },
+                SIZE,
+            )
+            .expect("starts");
+        chats.close(session).expect("closes");
+        let record = purlis_core::chatrecords::of_number(
+            &purlis_core::chatrecords::every(plane.path()),
+            session,
+        )
+        .cloned()
+        .expect("its record was kept");
+
+        let started = chats.reopen_closed(&record, SIZE).expect("reopens");
+
+        let chat = chats.recorded_chat(started).expect("open");
+        assert_eq!(chat.lineage_root(), reopened_with.as_deref());
+        chats.close(started).expect("ends");
+    }
+}
+
 /// **Resume and Reopen on a chat that ran on a pool start it there** (#9798), though its start
 /// chose no place and its workspace's may have changed since; where the pool can't have it
 /// resumed, nothing starts.
@@ -3675,6 +3888,61 @@ fn a_port_withdrawn_while_a_chat_runs_is_withdrawn_from_a_browser_it_opens_after
     assert_eq!(*narrowed.lock().unwrap(), [1, 1]);
 }
 
+/// Chat `session` of `chats`, open as a start in `plane` with `grants` records it on
+/// [`a_machine`], with no program started.
+fn open_as_started(
+    chats: &Chats,
+    plane: &std::path::Path,
+    session: u32,
+    grants: purlis_core::sandbox::grant::Grants,
+) {
+    let decided = purlis_core::sandbox::decide_granted(
+        Harness::ClaudeCode,
+        plane,
+        &a_machine(),
+        &|_| true,
+        &purlis_core::sandbox::Person {
+            opt_out: None,
+            level_as: None,
+            made: &purlis_core::sandbox::Made::Relaunch,
+        },
+        None,
+        &grants,
+    )
+    .expect("compiles");
+    let Some(purlis_core::sandbox::Decided::Sandboxed(applied)) = decided else {
+        panic!("not sandboxed: {decided:?}");
+    };
+    lock(&chats.open).insert(
+        session,
+        Running {
+            chat: a_resumable_chat_in(plane),
+            how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
+            harness: Some(Harness::ClaudeCode),
+            declared: None,
+            workspace: None,
+            confinement: None,
+            confines: Some(applied.confines().clone()),
+            started_with: StartedWith { held: None, grants },
+            ran: Some(purlis_session_protocol::session::RunSandbox::By(
+                "seatbelt".to_owned(),
+            )),
+            composed_by_its_host: false,
+            pools_unknown: false,
+            grants_as: None,
+            skills: None,
+            plane_skills: true,
+            skills_read: Default::default(),
+            last_prompt: None,
+            runs_as: None,
+            runners_word: None,
+            reports_verified: false,
+            clones_at_start: None,
+            prompt_key: None,
+        },
+    );
+}
+
 #[test]
 fn chats_started_with_different_grants_are_compiled_apart_and_listed_apart() {
     let plane = a_sandboxed_plane();
@@ -3683,59 +3951,8 @@ fn chats_started_with_different_grants_are_compiled_apart_and_listed_apart() {
         hosts: vec![purlis_core::sandbox::hosts::Host::parse("granted.example").expect("a host")],
         ..Default::default()
     };
-    let compiled_with = |grants: &purlis_core::sandbox::grant::Grants| {
-        let decided = purlis_core::sandbox::decide_granted(
-            Harness::ClaudeCode,
-            plane.path(),
-            &a_machine(),
-            &|_| true,
-            &purlis_core::sandbox::Person {
-                opt_out: None,
-                level_as: None,
-                made: &purlis_core::sandbox::Made::Relaunch,
-            },
-            None,
-            grants,
-        )
-        .expect("compiles");
-        match decided {
-            Some(purlis_core::sandbox::Decided::Sandboxed(applied)) => applied.confines().clone(),
-            other => panic!("not sandboxed: {other:?}"),
-        }
-    };
-    // Each chat as its start recorded it, with the grants it started with.
-    let open_as = |session: u32, grants: purlis_core::sandbox::grant::Grants| {
-        lock(&chats.open).insert(
-            session,
-            Running {
-                chat: a_resumable_chat_in(plane.path()),
-                how: Reopened::Resumed(SessionId::new(ID).expect("an id")),
-                harness: Some(Harness::ClaudeCode),
-                declared: None,
-                workspace: None,
-                confinement: None,
-                confines: Some(compiled_with(&grants)),
-                started_with: StartedWith { held: None, grants },
-                ran: Some(purlis_session_protocol::session::RunSandbox::By(
-                    "seatbelt".to_owned(),
-                )),
-                composed_by_its_host: false,
-                pools_unknown: false,
-                grants_as: None,
-                skills: None,
-                plane_skills: true,
-                skills_read: Default::default(),
-                last_prompt: None,
-                runs_as: None,
-                runners_word: None,
-                reports_verified: false,
-                clones_at_start: None,
-                prompt_key: None,
-            },
-        );
-    };
-    open_as(1, Default::default());
-    open_as(2, granted.clone());
+    open_as_started(&chats, plane.path(), 1, Default::default());
+    open_as_started(&chats, plane.path(), 2, granted.clone());
     assert!(reaches(
         &chats.confines_of(2).expect("sandboxed"),
         "granted.example"
@@ -3796,6 +4013,88 @@ fn asking_about_older_sandboxes_compiles_once_for_chats_that_started_alike() {
         compiles_for(10),
         one,
         "ten chats started alike cost what one does"
+    );
+}
+
+#[test]
+fn a_chat_that_ran_without_the_sandbox_and_moved_to_a_runner_says_so_on_its_tab() {
+    // #9939, driven as a move's switch drives it (`Held::switch`), #9983: a new run where it now
+    // runs, held apart, then put in the old one's place, then the old one ends. A run on a runner
+    // never inherits the opt-out, and the tab of the chat that took its place says it runs
+    // sandboxed again, as a restart's does. Where the new run runs is what its host says, as the
+    // router knows a run as its pool's before it starts: the move passes nothing on to get wrong.
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    let mut chats = restartable_chats_of(plane.path(), host.clone());
+    let _said = saying(&mut chats);
+    let opt_out = purlis_core::sandbox::OptOut { reason: None };
+    let unsandboxed = chats
+        .start_as_opted(
+            &a_resumable_chat_in(plane.path()),
+            SIZE,
+            false,
+            Why::New,
+            Some(&opt_out),
+        )
+        .expect("starts");
+    let sandboxed = chats
+        .start_as_opted(
+            &a_chat_in_with(plane.path(), Some("11111111-2222-4333-8444-666666666666")),
+            SIZE,
+            false,
+            Why::New,
+            None,
+        )
+        .expect("starts");
+    assert!(chats.started_unsandboxed(unsandboxed));
+    assert!(!chats.started_unsandboxed(sandboxed));
+
+    host.on_pool("builds");
+    let mut moved = Vec::new();
+    for was in [unsandboxed, sandboxed] {
+        let new = chats.start_again_held(was, SIZE).expect("it starts there");
+        host.runs_on_pool(new, "builds");
+        let new = chats.took_over(was, new).expect("it takes its place");
+        chats.close(was).expect("the run it left ends");
+        moved.push(new);
+    }
+
+    assert!(!chats.started_unsandboxed(moved[0]));
+    assert_eq!(chats.start_notes(moved[0]), [SANDBOXED_ON_ITS_RUNNER]);
+    assert!(
+        !chats
+            .start_notes(moved[1])
+            .iter()
+            .any(|note| note == SANDBOXED_ON_ITS_RUNNER),
+        "a sandboxed chat is told nothing of it"
+    );
+}
+
+#[test]
+fn a_chat_that_ran_without_the_sandbox_and_moved_to_this_machine_is_not_told_of_a_runner() {
+    let plane = a_sandboxed_plane();
+    let mut chats = restartable_chats_of(plane.path(), Pretend::default());
+    let _said = saying(&mut chats);
+    let opt_out = purlis_core::sandbox::OptOut { reason: None };
+    let was = chats
+        .start_as_opted(
+            &a_resumable_chat_in(plane.path()),
+            SIZE,
+            false,
+            Why::New,
+            Some(&opt_out),
+        )
+        .expect("starts");
+
+    let new = chats.start_again_held(was, SIZE).expect("it starts here");
+    let new = chats.took_over(was, new).expect("it takes its place");
+    chats.close(was).expect("the run it left ends");
+
+    assert!(
+        !chats
+            .start_notes(new)
+            .iter()
+            .any(|note| note == SANDBOXED_ON_ITS_RUNNER)
     );
 }
 
@@ -4716,6 +5015,7 @@ fn putting_a_record_back_writes_it_once_when_every_chat_is_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -4997,6 +5297,7 @@ fn the_chat_that_was_in_front_comes_back_in_front() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5030,6 +5331,7 @@ fn a_record_is_put_back_as_one_session_for_each_chat_it_holds() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5055,6 +5357,7 @@ fn a_chat_put_back_with_a_conversation_is_resumed_by_it() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5094,6 +5397,7 @@ fn the_chat_that_was_in_front_is_the_one_the_window_is_told_to_show() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5121,6 +5425,7 @@ fn a_chat_put_back_with_no_conversation_says_so_and_starts_a_new_one() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5148,6 +5453,7 @@ fn the_record_names_the_process_each_chat_runs_as_now_and_not_the_one_it_was_put
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5214,6 +5520,7 @@ fn a_claude_chat_reopened_after_its_workspace_was_renamed_starts_fresh_and_says_
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     };
     // What `charter workspace rename alpha beta` does to the record.
     assert!(purlis_core::wscmd::rename::Move::in_plane(&root, "alpha", "beta").record(&mut record));
@@ -5258,6 +5565,7 @@ fn a_chat_that_could_not_be_started_stays_in_the_record_for_the_next_launch() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5301,6 +5609,7 @@ fn a_record_cannot_ask_a_launch_to_start_an_unbounded_number_of_programs() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5335,6 +5644,7 @@ fn a_chat_that_could_not_be_started_is_named_with_the_reason() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5362,6 +5672,7 @@ fn a_chat_that_could_not_be_started_is_still_recorded_after_a_later_change() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5384,6 +5695,7 @@ fn one_recorded(program: &str) -> Record {
         layout: None,
         focus: None,
         focuses: Default::default(),
+        waiting_for_disk: Default::default(),
     }
 }
 
@@ -5829,6 +6141,7 @@ fn of_two_waiting_chats_with_one_name_forget_drops_only_the_one_named_by_its_id(
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -5882,6 +6195,7 @@ fn a_record_holding_one_id_twice_puts_back_two_chats_with_their_own_ids_and_keep
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6081,6 +6395,7 @@ fn a_chat_whose_program_has_gone_is_left_out_and_the_others_still_come_back() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6307,6 +6622,7 @@ fn a_record_written_before_chats_kept_their_numbers_is_put_back_as_it_always_was
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -6331,6 +6647,7 @@ fn a_chat_put_back_is_one_the_next_quit_records_again() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -7156,12 +7473,46 @@ fn left_running_in(plane: &std::path::Path, chat: Chat) -> Record {
                 device: Some(DEVICE.to_owned()),
                 run: Some(OLD_RUN.to_owned()),
                 resumed_from: None,
+                root: None,
+                copied_from: Vec::new(),
             },
             cwd: Some(plane.to_path_buf()),
             ..chat
         }],
         ..Default::default()
     }
+}
+
+/// #10376: a chat put back whose record holds no number is never reattached, whatever its host
+/// still runs: it is dealt a new number, which no program left running has, and opens as a run of
+/// its own. So a run already committed to one session is never committed to another
+/// (`RouteGuard::commit`'s assertion).
+#[test]
+fn a_chat_put_back_with_no_number_opens_under_a_new_one_as_a_new_run() {
+    let plane = a_sandboxed_plane();
+    let host = Pretend::default();
+    host.leaves_running(3, None);
+    let chats = restartable_chats_of(plane.path(), host.clone());
+    let mut record = left_running_in(plane.path(), a_resumable_chat_in(plane.path()));
+    record.chats[0].number = None;
+    assert!(!chats.reattaches(&record.chats[0], Why::Relaunch));
+
+    let open = chats.put_back(&record, SIZE);
+
+    assert!(host.reattached().is_empty(), "nothing is reattached");
+    let refused: Vec<String> = lock(&chats.would_not_start)
+        .iter()
+        .map(|one| one.why.clone())
+        .collect();
+    assert_eq!(open.len(), 1, "{refused:?}");
+    assert_eq!(host.openings().len(), 1, "it is started");
+    let run = lock(&chats.open)[&open[0].session]
+        .chat
+        .identity
+        .run
+        .clone();
+    assert!(run.is_some());
+    assert_ne!(run.as_deref(), Some(OLD_RUN), "a run of its own");
 }
 
 /// D-2006-7: a chat put back that the session host still runs is reattached, and nothing a
@@ -7206,6 +7557,201 @@ fn a_chat_the_host_still_runs_is_reattached_and_nothing_a_start_begins_happens()
         "the run it was"
     );
     assert!(chats.start_notes(3).is_empty());
+}
+
+/// Chat 3 of `plane`, put back on `host`, which left it running, with the app's forge routes made
+/// for the test: each process holds one set, and nextest runs each test in its own.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn put_back_with_a_route(
+    plane: &std::path::Path,
+    routes: &std::path::Path,
+    host: &Pretend,
+) -> (Arc<Chats>, &'static crate::forgeroute::ForgeRoutes) {
+    let routes = crate::forgeroute::install_for_a_test(
+        routes.to_path_buf(),
+        std::path::PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams_nothing_is_sent_through(plane),
+    );
+    host.leaves_running(3, None);
+    let chats = Arc::new(restartable_chats_of(plane, host.clone()));
+    (chats, routes)
+}
+
+/// Chat 3 of the project at `plane`, as the forge routes name it.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn chat_3_of(plane: &std::path::Path) -> crate::forgeroute::ChatSession {
+    crate::forgeroute::ChatSession::new(plane, 3)
+}
+
+/// #10400: two open projects each with a chat 3 keep a forge route each, and the end of one
+/// chat's program, or its close, stops its own route alone.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_ending_in_one_project_leaves_the_other_projects_chat_of_that_number_its_route() {
+    let (plane, other, routes) = (
+        a_sandboxed_plane(),
+        a_sandboxed_plane(),
+        tempfile::tempdir().expect("a folder"),
+    );
+    let (host, others_host) = (Pretend::default(), Pretend::default());
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    others_host.leaves_running(3, None);
+    let others = Arc::new(restartable_chats_of(other.path(), others_host.clone()));
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+    let mut the_others = left_running_in(other.path(), a_resumable_chat_in(other.path()));
+    the_others.chats[0].identity.run = Some("01OTHERPROJECTSRUN".to_owned());
+    others.put_back(&the_others, SIZE);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_some());
+    assert!(routes.git_route(&chat_3_of(other.path())).is_some());
+
+    others.its_program_ended(3);
+
+    assert!(routes.git_route(&chat_3_of(other.path())).is_none());
+    assert!(
+        routes.git_route(&chat_3_of(plane.path())).is_some(),
+        "the other project's chat 3 runs on"
+    );
+    chats.its_program_ended(3);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
+}
+
+/// #10400: a chat whose route an exit of its number stopped as it started, while its host says its
+/// program runs, is owed the restart that hands it a route, and is told why. One whose program is
+/// not running is owed none.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_whose_route_another_programs_exit_stopped_is_owed_a_restart_while_its_program_runs() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let routes = crate::forgeroute::install_for_a_test(
+        routes.path().to_path_buf(),
+        std::path::PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams_nothing_is_sent_through(plane.path()),
+    );
+    for runs in [true, false] {
+        let host = Pretend::default();
+        host.says_whether_it_runs(move |_| Some(runs));
+        host.while_opening({
+            let root = plane.path().to_path_buf();
+            move || {
+                for number in 1..=9 {
+                    routes.stop_session(&crate::forgeroute::ChatSession::new(&root, number));
+                }
+            }
+        });
+        let chats = restartable_chats_of(plane.path(), host.clone());
+
+        let session = chats
+            .start(&a_resumable_chat_in(plane.path()), SIZE)
+            .expect("started");
+
+        assert!((1..=9).contains(&session), "one of the numbers ended");
+        assert!(
+            routes
+                .git_route(&crate::forgeroute::ChatSession::new(plane.path(), session))
+                .is_none()
+        );
+        let told = lock(&chats.owed).get(&session).cloned();
+        assert_eq!(
+            told,
+            runs.then(|| vec![ITS_FORGE_ROUTE_AGAIN.to_owned()]),
+            "its program runs: {runs}"
+        );
+    }
+}
+
+/// #10230: a chat put back whose host says its program runs keeps the route made for it, and is
+/// owed the restart that hands its program one (#7962).
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_program_runs_keeps_a_route_and_is_owed_a_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_some());
+    assert_eq!(chats.owed_restarts(), [3]);
+}
+
+/// #10230: a chat put back whose host says its program has ended keeps no route, and is owed no
+/// restart: one would start it again unasked.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_program_is_not_running_keeps_no_route_and_is_owed_no_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs({
+        let asked = Arc::clone(&asked);
+        move |id| {
+            lock(&asked).push((id, routes.is_live(OLD_RUN)));
+            Some(false)
+        }
+    });
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert_eq!(*lock(&asked), [(3, true)], "asked once, of a route it had");
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
+    assert!(!routes.is_live(OLD_RUN));
+    assert!(chats.owed_restarts().is_empty());
+}
+
+/// #10230: a chat put back whose host does not say whether its program runs keeps no route, and
+/// is owed a restart, since its program may run on with none.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_whose_host_does_not_say_keeps_no_route_and_is_owed_a_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs(|_| None);
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert_eq!(host.reattached(), [3]);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
+    assert_eq!(chats.owed_restarts(), [3]);
+}
+
+/// #10230: nor is one whose end is told while its host does not say: it is known to have ended.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_reattached_told_ended_as_its_host_does_not_say_is_owed_no_restart() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let host = Pretend::default();
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    host.says_whether_it_runs({
+        let chats = Arc::downgrade(&chats);
+        move |id| {
+            chats.upgrade().expect("the chats").its_program_ended(id);
+            None
+        }
+    });
+
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
+    assert!(chats.owed_restarts().is_empty());
 }
 
 /// D-2006-11: a chat the host still runs is reattached, never refused, though its start
@@ -7542,6 +8088,8 @@ fn a_chat_put_back_after_a_relaunch_keeps_its_id_and_begins_a_reopen_run() {
         device: Some(ELSEWHERE.to_owned()),
         run: Some(OLD_RUN.to_owned()),
         resumed_from: None,
+        root: None,
+        copied_from: Vec::new(),
     };
 
     let open = chats.put_back_here(
@@ -7735,6 +8283,7 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: Worker {
@@ -7747,12 +8296,14 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 harness: Some("claude".to_owned()),
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: None,
             place: Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: BRIEF.to_owned(),
             report_owed: false,
@@ -8247,6 +8798,350 @@ fn a_shell_or_monitor_its_tool_starts_has_its_host_note_the_chat_s_strays_and_no
     chats.close(session).expect("closed");
 }
 
+/// A chat open on the profile `work` on the runner of pool `builds`, and its number.
+fn a_chat_on_the_pool_builds() -> (Chats, u32) {
+    let host = Pretend::default();
+    host.on_pool("builds");
+    host.runs_on_pool(1, "builds");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    (chats, session)
+}
+
+/// Chat `session`'s own harness says `event`, a turn ended on an error for its sign-in where
+/// `sign_in_refused`: whether the chat is owed a restart by it.
+fn its_harness_says(
+    chats: &Chats,
+    session: u32,
+    event: purlis_core::state::Event,
+    sign_in_refused: bool,
+) -> bool {
+    let report = purlis_core::hookwire::Report {
+        chat: session,
+        event,
+        conversation: purlis_core::hookwire::Conversation::Named(ID.to_owned()),
+        pid: None,
+        agent: None,
+        detail: purlis_core::state::Detail {
+            sign_in_refused,
+            ..Default::default()
+        },
+    };
+    chats.heard_own_work(&report, Some(ID))
+}
+
+/// #10472: a chat may hear that its old sign-in is refused only after the new one was made, as
+/// one idle since before it does at its next prompt. It is started again then, once: a chat
+/// refused on the new sign-in too waits for the next.
+#[test]
+fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_then() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    let said = |event, refused| its_harness_says(&chats, session, event, refused);
+
+    assert!(chats.signed_in_again("builds", "work").owed.is_empty());
+    assert!(!said(Event::UserPromptSubmit, false));
+    assert!(said(Event::StopFailure, true), "its pool is to be asked");
+    assert!(
+        chats.owed_restarts().is_empty(),
+        "nothing by its word alone"
+    );
+    let mut asked = Vec::new();
+    let looked = chats.carry_on_where_signed_in(session, |pool, profile| {
+        asked.push((pool.to_owned(), profile.to_owned()));
+        true
+    });
+    assert_eq!(looked, Looked::Owed);
+    assert_eq!(asked, [("builds".to_owned(), "work".to_owned())]);
+    assert_eq!(chats.owed_restarts(), [session]);
+
+    lock(&chats.owed).clear();
+    assert!(!said(Event::StopFailure, true), "once for that sign-in");
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
+}
+
+/// #10556: that restart is under way, and is what starts it on the newer sign-in as well.
+#[test]
+fn a_sign_in_while_a_refused_chats_restart_is_under_way_owes_it_no_second_one() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+    assert_eq!(
+        chats.carry_on_where_signed_in(session, |_, _| true),
+        Looked::Owed
+    );
+    // As the restart takes what the chat is owed.
+    lock(&chats.owed).clear();
+
+    let carrying_on = chats.signed_in_again("builds", "work");
+
+    assert_eq!(carrying_on.owed, Vec::<u32>::new());
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+}
+
+/// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
+/// later is of that one, and there is no new one to carry on.
+#[test]
+fn a_chat_that_worked_since_a_sign_in_is_owed_nothing_when_that_sign_in_is_refused() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    its_harness_says(&chats, session, Event::Stop, false);
+
+    assert!(!its_harness_says(&chats, session, Event::StopFailure, true));
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(
+        chats.signed_in_again("builds", "work").owed,
+        [session],
+        "the next sign-in starts it again"
+    );
+}
+
+/// #10472: a chat's own word that it was refused starts nothing where its pool says the profile is
+/// not signed in, nor where the chat moved again while the pool was asked.
+#[test]
+fn a_refused_chat_is_owed_a_restart_only_where_its_pool_says_it_is_signed_in() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+
+    assert_eq!(
+        chats.carry_on_where_signed_in(session, |_, _| false),
+        Looked::NotSignedIn
+    );
+    assert!(chats.owed_restarts().is_empty(), "signed out there");
+    let looked = chats.carry_on_where_signed_in(session, |_, _| {
+        its_harness_says(&chats, session, Event::UserPromptSubmit, false);
+        true
+    });
+    assert_eq!(looked, Looked::Moved);
+    assert!(chats.owed_restarts().is_empty(), "it moved meanwhile");
+}
+
+/// #10472: only the chats that stopped at that very sign-in are started again on the new one,
+/// once, and each is told to carry on.
+#[test]
+fn a_chat_stopped_at_a_refused_sign_in_is_owed_a_restart_once_its_pool_is_signed_in_again() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    let said = |event, refused| its_harness_says(&chats, session, event, refused);
+
+    assert!(!said(Event::StopFailure, true));
+    assert!(chats.signed_in_again("elsewhere", "work").owed.is_empty());
+    assert!(chats.signed_in_again("builds", "spare").owed.is_empty());
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
+    assert_eq!(chats.owed_restarts(), [session]);
+    let told = lock(&chats.owed).get(&session).cloned().unwrap_or_default();
+    assert!(told.len() == 1 && told[0].contains("Carry on"), "{told:?}");
+    assert!(
+        chats.signed_in_again("builds", "work").owed.is_empty(),
+        "once for each refusal"
+    );
+}
+
+/// #10472: an error that is no sign-in's, or a turn begun since, leaves nothing to carry on.
+#[test]
+fn a_chat_stopped_by_another_error_or_moving_again_is_owed_no_restart_by_a_sign_in() {
+    use purlis_core::state::Event;
+    for last in [Event::StopFailure, Event::UserPromptSubmit] {
+        let (chats, session) = a_chat_on_the_pool_builds();
+        its_harness_says(&chats, session, Event::StopFailure, true);
+        its_harness_says(&chats, session, last, false);
+
+        assert!(
+            chats.signed_in_again("builds", "work").owed.is_empty(),
+            "{last:?}"
+        );
+        assert!(chats.owed_restarts().is_empty(), "{last:?}");
+    }
+}
+
+/// A chat on the profile `work` whose link reached the older runner of pool `builds`, which drains,
+/// and the machine's config home that keeps both of the pool's runners.
+fn a_chat_on_a_draining_runner() -> (Chats, u32, tempfile::TempDir) {
+    let config = tempfile::tempdir().expect("this machine's config");
+    let (old, _) = crate::signinsended::tests::a_pool_moving_on(config.path(), "builds");
+    let host = Pretend::default();
+    host.on_pool("builds");
+    host.runs_on_pool(1, "builds");
+    host.reached_over(1, &old);
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    chats.pools_in = Some(config.path().to_path_buf());
+    (chats, session, config)
+}
+
+/// #10687: the pool's new runner has the new sign-in and not the chat's conversation, so a chat
+/// that stopped on the older one is left open there, and is owed no restart that would end it.
+#[test]
+fn a_chat_stopped_on_a_draining_runner_is_left_open_when_its_pool_is_signed_in_again() {
+    use purlis_core::state::Event;
+    let (chats, session, _config) = a_chat_on_a_draining_runner();
+    its_harness_says(&chats, session, Event::StopFailure, true);
+
+    let carrying_on = chats.signed_in_again("builds", "work");
+
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert_eq!(
+        (carrying_on.owed, carrying_on.left),
+        (vec![], vec![session])
+    );
+    assert!(chats.restart(session, SIZE).is_err(), "nothing restarts it");
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+}
+
+/// #10687: a restart a sign-in owed waits for the chat's next pause, and its pool may get a new
+/// runner meanwhile. It is not made then, and is owed no more; the chat is looked at again at its
+/// next refusal.
+#[test]
+fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
+    use purlis_core::state::Event;
+    let (mut chats, session, _config) = a_chat_on_a_draining_runner();
+    let moved_on = chats.pools_in.take();
+    its_harness_says(&chats, session, Event::StopFailure, true);
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
+    chats.pools_in = moved_on;
+
+    let refused = chats.restart(session, SIZE).expect_err("it is not made");
+
+    assert!(
+        refused.contains("end this chat and press Resume, which"),
+        "{refused}"
+    );
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+    assert!(
+        its_harness_says(&chats, session, Event::StopFailure, true),
+        "its pool is asked again"
+    );
+}
+
+/// #10687: the same for one still working at the sign-in and refused only after it.
+#[test]
+fn a_chat_refused_on_a_draining_runner_after_its_pool_was_signed_in_is_left_open() {
+    use purlis_core::state::Event;
+    let (chats, session, _config) = a_chat_on_a_draining_runner();
+    its_harness_says(&chats, session, Event::UserPromptSubmit, false);
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+
+    let looked = chats.carry_on_where_signed_in(session, |_, _| true);
+
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert_eq!(looked, Looked::Left);
+    assert!(chats.restart(session, SIZE).is_err(), "nothing restarts it");
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+}
+
+/// #10688: one report of a chat refused on the sign-in from before goes to both that hear it. The
+/// Notice names the profile only where its pool then says it is not signed in.
+#[test]
+fn a_chat_refused_on_the_sign_in_from_before_names_nothing_where_its_pool_is_signed_in() {
+    use purlis_core::state::{Detail, Event};
+    for (pool, signed_in, named) in [
+        ("ended-before-in", true, Vec::<String>::new()),
+        ("ended-before-out", false, vec!["work".to_owned()]),
+    ] {
+        let host = Pretend::default();
+        host.on_pool(pool);
+        host.runs_on_pool(1, pool);
+        let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+        chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+        let session = chats
+            .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+            .expect("it starts on the runner");
+        let names = || {
+            crate::signinsended::on([(pool, None)])
+                .remove(pool)
+                .unwrap_or_default()
+        };
+        chats.signed_in_again(pool, "work");
+        let report = purlis_core::hookwire::Report {
+            chat: session,
+            event: Event::StopFailure,
+            conversation: purlis_core::hookwire::Conversation::Named(ID.to_owned()),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                sign_in_refused: true,
+                ..Detail::default()
+            },
+        };
+
+        let ask = chats.heard_own_work(&report, Some(ID));
+        let refusal = crate::signinsended::heard(&chats, &report, Some(ID), None, ask);
+        assert!(ask, "its pool is to be asked");
+        assert_eq!(names(), Vec::<String>::new(), "{pool}: not before the look");
+        let looked = crate::signinsended::look(&chats, session, refusal.as_ref(), |_, _| signed_in);
+
+        assert_eq!(names(), named, "{pool}");
+        assert_eq!(looked == Looked::Owed, signed_in, "{pool}");
+    }
+}
+
+/// **A runner chat's harness that could not renew its sign-in names its profile on its pool**
+/// (#10438), once however many chats stop; a turn one ends there takes it off again.
+#[test]
+fn a_chat_refused_for_its_sign_in_names_its_profile_on_its_pool_until_a_turn_ends() {
+    use purlis_core::hookwire::{Conversation, Report};
+    use purlis_core::state::{Detail, Event};
+    let host = Pretend::default();
+    host.on_pool("ended-heard");
+    host.runs_on_pool(1, "ended-heard");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    let named = || {
+        crate::signinsended::on([("ended-heard", None)])
+            .remove("ended-heard")
+            .unwrap_or_default()
+    };
+    let said = |event, sign_in_refused, conversation: &str| {
+        let report = Report {
+            chat: session,
+            event,
+            conversation: Conversation::Named(conversation.to_owned()),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                sign_in_refused,
+                ..Detail::default()
+            },
+        };
+        assert_eq!(
+            crate::signinsended::heard(&chats, &report, Some(ID), None, false),
+            None
+        );
+    };
+
+    said(Event::StopFailure, false, ID);
+    assert_eq!(
+        named(),
+        Vec::<String>::new(),
+        "another error is no sign-in's"
+    );
+    said(Event::StopFailure, true, "a-nested-one");
+    assert_eq!(named(), Vec::<String>::new(), "not its own harness's word");
+    said(Event::StopFailure, true, ID);
+    said(Event::StopFailure, true, ID);
+    assert_eq!(named(), ["work"]);
+    said(Event::UserPromptSubmit, false, ID);
+    assert_eq!(named(), ["work"], "a turn begun proves nothing");
+    said(Event::Stop, false, ID);
+    assert_eq!(named(), Vec::<String>::new());
+}
+
 #[test]
 fn a_turn_under_way_is_recorded_from_its_prompt_to_its_end_and_clear_forgets_everything_5750() {
     use purlis_core::hookwire::{Conversation, Output, Report};
@@ -8610,6 +9505,7 @@ fn a_chat_put_back_keeps_the_name_it_was_given() {
             layout: None,
             focus: None,
             focuses: Default::default(),
+            waiting_for_disk: Default::default(),
         },
         SIZE,
     );
@@ -8803,13 +9699,8 @@ fn a_cloud_profiles_chat_is_handed_its_values_at_start_and_purlis_records_them_n
     let opening = host.openings().pop().expect("opened");
     assert_eq!(opening.handed.names(), ["AWS_ACCESS_KEY_ID"]);
     assert_eq!(
-        purlis_core::secrets::handedto::masked_for(
-            &root,
-            session,
-            &chats.id_of(session).expect("an id"),
-            "id the-aws-id-for-this-test"
-        )
-        .as_deref(),
+        purlis_core::secrets::handedto::masked_for(&root, session, "id the-aws-id-for-this-test")
+            .as_deref(),
         Some("id ‹secret: id›"),
         "its kept screen masks it, under its entry's name (#6309)"
     );
@@ -12583,6 +13474,52 @@ fn a_runners_chat_has_the_skills_its_runner_said_it_armed_it_with_4218() {
     let _ = chats.close(3);
 }
 
+/// #10542: whose check is incomplete where a pool's log has a gap: the sandboxed chats open here that
+/// run on that pool, and those still coming back whose record says so.
+#[test]
+fn the_sandboxed_chats_of_a_pool_are_those_open_on_it_and_those_coming_back_to_it() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let config = tempfile::tempdir().expect("this machine's config home");
+    std::fs::write(plane.path().join(purlis_core::plane::MANIFEST), "").expect("charter.toml");
+    let workspace = plane.path().join("workspaces/alpha");
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let host = Pretend::default();
+    host.on_a_runner();
+    let mut chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(host.clone()),
+        plane.path().to_path_buf(),
+    );
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    let ids = |pool: &str| -> Vec<String> {
+        chats
+            .sandboxed_on(Some(pool))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let mut record = left_running_in(
+        plane.path(),
+        Chat {
+            runs_on: Some(purlis_core::machine::StartChoice::Pool("builds".into())),
+            ..a_resumable_chat_in(plane.path())
+        },
+    );
+    record.chats[0].cwd = Some(workspace);
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    assert_eq!(ids("builds"), [CHAT_ID]);
+    assert_eq!(ids("other"), Vec::<String>::new());
+
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    host.runs_on_pool(session, "builds");
+    let open = chats.id_of(session).expect("its id");
+    assert!(ids("builds/fresh-0123456789abcdef").contains(&open));
+    assert!(!ids("other").contains(&open));
+    let _ = chats.close(session);
+}
+
 /// #4219 (SK-20c): a runner's lines come as the link comes up, before a chat the window puts back
 /// is open: a skill run of one still coming back is logged here with the window's word for it
 /// from its record (its persona, harness and workspace). A chat neither open nor coming back is
@@ -14758,10 +15695,14 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
     purlis_core::codelink::sent_to_run(&clone, "builds", "task").unwrap();
     let marks = || git(&["for-each-ref", "--format=%(refname)", "refs/purlis"]);
     let host = Pretend::default();
-    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host), root.clone());
+    let chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), root.clone());
     let one = a_chat_in(&tree, "/bin/sh");
     let first = chats.start(&one, SIZE).expect("starts");
     let second = chats.start(&one, SIZE).expect("starts");
+    for chat in [first, second] {
+        host.runs_on_pool(chat, "builds");
+        host.reached_over(chat, "builds/runner@key");
+    }
 
     chats.close(first).expect("closes");
     assert_eq!(
@@ -14769,6 +15710,161 @@ fn closing_the_last_chat_in_a_branch_folder_ends_its_branchs_run() {
         "refs/purlis/at-runner/builds/task",
         "one still stands there"
     );
+    assert_eq!(host.ended_on(), [] as [&str; 0]);
     chats.close(second).expect("closes");
     assert_eq!(marks(), "refs/purlis/ran-at-runner/builds/task");
+    // Its commits come back now, and its folder may leave the runner with them (#10328).
+    assert_eq!(host.ended_on(), ["builds"]);
+
+    // A runner of its own gives back everything as it goes, and one nothing is linked to is not
+    // started to be asked for a folder.
+    for reached in [Some("builds/fresh-0123456789abcdef@key"), None] {
+        let chat = chats.start(&one, SIZE).expect("starts");
+        host.runs_on_pool(chat, "builds");
+        if let Some(reached) = reached {
+            host.reached_over(chat, reached);
+        }
+        chats.close(chat).expect("closes");
+        assert_eq!(host.ended_on(), ["builds"]);
+    }
+}
+
+/// #9917: **a chat whose start brought back an earlier conversation did not begin it here**, though
+/// this process started it: a phone is told that its earlier messages are on the computer.
+#[test]
+fn a_chat_that_resumed_an_earlier_conversation_or_was_taken_back_did_not_begin_it_here() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let chats = Chats::new();
+    for (session, how) in [
+        (1, Reopened::Resumed(SessionId::new(ID).expect("an id"))),
+        (2, Reopened::Fresh(Fresh::SessionNamedByTheOperator)),
+        (3, Reopened::Fresh(Fresh::NoConversationRecorded)),
+    ] {
+        lock(&chats.open).insert(
+            session,
+            Running {
+                chat: a_resumable_chat_in(plane.path()),
+                how,
+                harness: Some(Harness::ClaudeCode),
+                declared: None,
+                workspace: None,
+                confinement: None,
+                confines: None,
+                started_with: StartedWith::default(),
+                composed_by_its_host: false,
+                pools_unknown: false,
+                ran: None,
+                grants_as: None,
+                skills: None,
+                plane_skills: true,
+                skills_read: Default::default(),
+                last_prompt: None,
+                runs_as: None,
+                runners_word: None,
+                reports_verified: false,
+                clones_at_start: None,
+                prompt_key: None,
+            },
+        );
+        lock(&chats.started_here).insert(session, StartedHere::now());
+    }
+    let began = |session| chats.began_its_conversation_here(session);
+    assert!(!began(1), "a resume");
+    assert!(!began(2), "a session its own arguments name");
+    assert!(began(3), "a new conversation");
+    lock(&chats.started_here).remove(&3);
+    assert!(!began(3), "one taken back from the session host");
+}
+
+/// A repository at `folder` as a search for them finds one: its git folder, with no commit.
+fn a_bare_bones_repository(folder: &std::path::Path) {
+    std::fs::create_dir_all(folder.join(".git/objects")).expect("a git folder");
+    std::fs::create_dir_all(folder.join(".git/refs")).expect("its refs");
+    std::fs::write(folder.join(".git/HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    std::fs::write(folder.join(".git/config"), "").expect("config");
+}
+
+/// #11020: **a look that finds no chat behind searches the project for no repository**. What that
+/// search finds is not compared, and in a project of many branch folders it took most of the look,
+/// half a minute on a busy machine. A chat found behind is still held to the whole start once.
+#[test]
+fn asking_about_older_sandboxes_searches_for_repositories_only_for_a_chat_found_behind() {
+    use purlis_core::forklock::counting::counted;
+    let plane = a_sandboxed_plane();
+    a_bare_bones_repository(&plane.path().join("clone"));
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let ((), start) = counted(|| open_as_started(&chats, plane.path(), 1, Default::default()));
+    assert!(
+        start.repository_searches > 0,
+        "a start searches: the control"
+    );
+
+    let (none, look) = counted(|| older(&chats));
+    assert_eq!(none, None);
+    assert_eq!(look.repository_searches, 0, "nothing is behind");
+
+    the_sandbox_becomes(plane.path(), "hosts = [\"added.example\"]\n");
+    let (behind, look) = counted(|| older(&chats));
+    assert_eq!(behind.expect("one behind").sessions(), [1]);
+    assert_eq!(look.repository_searches, 1, "the whole start, checked once");
+    let (behind, look) = counted(|| older(&chats));
+    assert_eq!(behind.expect("still behind").sessions(), [1]);
+    assert_eq!(look.repository_searches, 0, "and not again for the same");
+}
+
+/// #11020: a chat behind whose restart would be refused by the search for repositories is still
+/// not said to be behind, as one whose sandbox could not be compiled now never was.
+#[test]
+fn a_chat_behind_whose_new_start_the_search_for_repositories_refuses_is_not_counted() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    open_as_started(&chats, plane.path(), 1, Default::default());
+    // Claude Code reads its path as a pattern, so no chat starts beside it.
+    let unheld = plane.path().join("wt[1]");
+    a_bare_bones_repository(&unheld);
+    the_sandbox_becomes(plane.path(), "hosts = [\"added.example\"]\n");
+    assert_eq!(older(&chats), None);
+
+    std::fs::remove_dir_all(&unheld).expect("removed");
+    assert_eq!(older(&chats).expect("one behind").sessions(), [1]);
+}
+
+/// **The measurement behind #11020**, by hand: `cargo test --lib chats::tests::measure_the_older \
+/// -- --ignored --nocapture`. 40 chats in a project of 8,000 folders: the search every look made
+/// before, and the look now.
+#[test]
+#[ignore = "a measurement, printed: run by hand"]
+// The numbers are the measurement's whole point, read with `--nocapture`.
+#[allow(clippy::disallowed_macros)]
+fn measure_the_older_sandbox_look() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    for session in 1..=40 {
+        open_as_started(&chats, plane.path(), session, Default::default());
+    }
+    for branch in 0..40 {
+        let folder = plane.path().join(format!(
+            "workspaces/alpha/.worktrees/api/branch-{branch:02}"
+        ));
+        a_bare_bones_repository(&folder);
+        for at in 0..200 {
+            let below = folder.join(format!("part-{at:03}"));
+            std::fs::create_dir_all(&below).expect("a folder");
+            for file in 0..8 {
+                std::fs::write(below.join(format!("{file}.rs")), "").expect("a file");
+            }
+        }
+    }
+    for _ in 0..3 {
+        let began = std::time::Instant::now();
+        let _ = purlis_core::sandbox::git_folder_pins_whole_of(plane.path());
+        let before = began.elapsed().as_millis();
+        let began = std::time::Instant::now();
+        let look = purlis_core::sandbox::planted::read_once(|| older(&chats));
+        assert_eq!(look, None);
+        println!(
+            "the search each look made before, {before} ms; the whole look now, {} ms",
+            began.elapsed().as_millis()
+        );
+    }
 }

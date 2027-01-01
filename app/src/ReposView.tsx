@@ -6,7 +6,7 @@ import { CircleCheck, FolderGit2, GitBranch, Pause } from "lucide-react";
 import type { FolderRow, FolderState, PlaneId, ReposModel } from "./bindings";
 import { counted } from "./dispatches";
 import { ASKING, followModel, type Following } from "./reposViewFollow";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { Button } from "./ui/button/Button";
 import { EmptyState } from "./ui/empty-state/EmptyState";
 import { List, ListRow, ListRowSection } from "./ui/list/List";
@@ -53,7 +53,7 @@ function ReposOf({ plane, workspace }: { plane: PlaneId; workspace: string }) {
         action={
           <Button
             size="sm"
-            onPress={() => askSettingsLink(plane, { group: "workspace.repos", workspace })}
+            onPress={() => showSettingsLink({ group: "workspace.repos", workspace }, plane)}
           >
             Add a repo…
           </Button>

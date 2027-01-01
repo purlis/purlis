@@ -14,37 +14,51 @@ use landlock::{
 
 use crate::profile::Reach;
 
-const AT: ABI = ABI::V6;
+/// Every version purlis holds a chat at, the newest first, each with what Landlock's crate calls
+/// it.
+const VERSIONS: [(i32, ABI); 6] = [
+    (6, ABI::V6),
+    (5, ABI::V5),
+    (4, ABI::V4),
+    (3, ABI::V3),
+    (2, ABI::V2),
+    (1, ABI::V1),
+];
+
+/// A ruleset of everything Landlock `version` handles, but for TCP ports where not `net`: the
+/// rules of one version, never fewer because the kernel has fewer, nor more because it has more.
+fn ruleset(version: i32, net: bool) -> Result<(ABI, Ruleset), String> {
+    let abi = VERSIONS
+        .into_iter()
+        .find(|(n, _)| *n == version)
+        .map(|(_, abi)| abi)
+        .ok_or_else(|| format!("purlis has no rules for Landlock version {version}"))?;
+    let mut ruleset = Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(abi))
+        .map_err(|why| why.to_string())?;
+    if net && version >= crate::NETWORK_ABI {
+        ruleset = ruleset
+            .handle_access(AccessNet::from_all(abi))
+            .map_err(|why| why.to_string())?;
+    }
+    if version >= crate::MIN_ABI {
+        ruleset = ruleset
+            .scope(Scope::from_all(abi))
+            .map_err(|why| why.to_string())?;
+    }
+    Ok((abi, ruleset))
+}
 
 /// The kernel's Landlock ABI, read by which of the first [`crate::MIN_ABI`] it can create a
 /// ruleset for: `0` with none, and [`crate::MIN_ABI`] for that one or any later.
 pub fn abi() -> i32 {
-    let tries: [(i32, ABI); 6] = [
-        (6, ABI::V6),
-        (5, ABI::V5),
-        (4, ABI::V4),
-        (3, ABI::V3),
-        (2, ABI::V2),
-        (1, ABI::V1),
-    ];
-    tries
+    let creates = |n| ruleset(n, true).is_ok_and(|(_, ruleset)| ruleset.create().is_ok());
+    VERSIONS
         .into_iter()
-        .find(|(n, abi)| creates(*n, *abi).is_ok())
-        .map_or(0, |(n, _)| n)
-}
-
-/// Whether this kernel creates a ruleset of everything ABI `abi` (number `n`) handles.
-fn creates(n: i32, abi: ABI) -> Result<(), landlock::RulesetError> {
-    let mut ruleset = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(abi))?;
-    if n >= 4 {
-        ruleset = ruleset.handle_access(AccessNet::from_all(abi))?;
-    }
-    if n >= 6 {
-        ruleset = ruleset.scope(Scope::from_all(abi))?;
-    }
-    ruleset.create().map(drop)
+        .map(|(n, _)| n)
+        .find(|n| creates(*n))
+        .unwrap_or(0)
 }
 
 fn fully(status: RulesetStatus) -> Result<(), String> {
@@ -59,21 +73,15 @@ fn fully(status: RulesetStatus) -> Result<(), String> {
 /// and connects to the ports picked for the chat's test servers (`picked`, #3396). Landlock names
 /// ports and no address, so this layer allows those on any host; the supervisor's own code binds
 /// and reaches them on 127.0.0.1 alone. The chat's own layer ([`chat`]) allows no port.
-pub(super) fn supervisor(reach: &Reach, picked: &[u16]) -> Result<(), String> {
-    let all = AccessFs::from_all(AT);
-    let read = AccessFs::from_read(AT);
-    let write = AccessFs::from_write(AT) & !(AccessFs::MakeChar | AccessFs::MakeBlock);
-    let mut ruleset = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(all)
-        .map_err(|why| why.to_string())?
-        .scope(Scope::from_all(AT))
-        .map_err(|why| why.to_string())?;
-    if !reach.any_host {
-        ruleset = ruleset
-            .handle_access(AccessNet::from_all(AT))
-            .map_err(|why| why.to_string())?;
-    }
+///
+/// At a `version` before [`crate::NETWORK_ABI`] it holds no port, and the supervisor's own judging
+/// of each connection is all there is.
+pub(super) fn supervisor(reach: &Reach, picked: &[u16], version: i32) -> Result<(), String> {
+    let net = !reach.any_host && version >= crate::NETWORK_ABI;
+    let (abi, ruleset) = ruleset(version, net)?;
+    let all = AccessFs::from_all(abi);
+    let read = AccessFs::from_read(abi);
+    let write = AccessFs::from_write(abi) & !(AccessFs::MakeChar | AccessFs::MakeBlock);
     let mut created = ruleset.create().map_err(|why| why.to_string())?;
     created = created
         .add_rule(PathBeneath::new(open("/")?, read))
@@ -90,7 +98,8 @@ pub(super) fn supervisor(reach: &Reach, picked: &[u16]) -> Result<(), String> {
     ] {
         if let Ok(fd) = open(path) {
             created = created
-                .add_rule(PathBeneath::new(fd, access))
+                // A right this version does not know is not one it could hold back.
+                .add_rule(PathBeneath::new(fd, access & all))
                 .map_err(|why| why.to_string())?;
         }
     }
@@ -104,13 +113,13 @@ pub(super) fn supervisor(reach: &Reach, picked: &[u16]) -> Result<(), String> {
         let access = if at.is_dir() {
             write
         } else {
-            write & AccessFs::from_file(AT)
+            write & AccessFs::from_file(abi)
         };
         created = created
             .add_rule(PathBeneath::new(fd, access))
             .map_err(|why| why.to_string())?;
     }
-    if !reach.any_host {
+    if net {
         for port in &reach.ports {
             created = created
                 .add_rule(NetPort::new(*port, AccessNet::ConnectTcp))
@@ -136,16 +145,11 @@ pub(super) fn supervisor(reach: &Reach, picked: &[u16]) -> Result<(), String> {
 /// The chat's layer: it starts programs from beneath `starts` (those there now) and does nothing
 /// else by itself. Every file it opens and every connection it makes is the supervisor's; it
 /// binds no port, signals no process outside the sandbox and reaches no abstract socket made
-/// outside it.
-pub(super) fn chat(starts: &[PathBuf]) -> Result<(), String> {
-    let mut created = Ruleset::default()
-        .set_compatibility(CompatLevel::HardRequirement)
-        .handle_access(AccessFs::from_all(AT))
-        .map_err(|why| why.to_string())?
-        .handle_access(AccessNet::from_all(AT))
-        .map_err(|why| why.to_string())?
-        .scope(Scope::from_all(AT))
-        .map_err(|why| why.to_string())?
+/// outside it. At an older `version` the supervisor holds the last two and a bind
+/// ([`super::signal`], `Supervisor::bind`).
+pub(super) fn chat(starts: &[PathBuf], version: i32) -> Result<(), String> {
+    let mut created = ruleset(version, true)?
+        .1
         .create()
         .map_err(|why| why.to_string())?
         // The kernel reads a program it starts, an interpreter too, under this layer's rule for

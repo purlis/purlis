@@ -366,7 +366,10 @@ mod fault_suite;
 mod fresh_runner;
 #[path = "behaviour/tests/on_a_cluster_pool.rs"]
 mod on_a_cluster_pool;
+mod pool_ended_folder;
+mod pool_existing_branch;
 mod pool_journey;
+mod pool_makes_room;
 mod pool_setup;
 mod pool_setup_try;
 mod pool_task_branch;
@@ -526,15 +529,21 @@ pub(crate) fn in_a_remote_docker_pool() -> Option<Target> {
 /// starts its window again (#6271): what a test of the pool's own records reads.
 pub(crate) fn a_remote_docker_pool()
 -> Option<(Target, crate::runnerlinks::Machine, String, AWindowAgain)> {
+    a_remote_docker_pool_through(purlis_core::dockerpool::Docker::at(
+        std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
+    ))
+}
+
+/// [`a_remote_docker_pool`], its engine reached through `docker`.
+pub(crate) fn a_remote_docker_pool_through(
+    docker: purlis_core::dockerpool::Docker,
+) -> Option<(Target, crate::runnerlinks::Machine, String, AWindowAgain)> {
     let (Ok(image), Ok(route)) = (
         std::env::var(DOCKER_POOL_IMAGE),
         std::env::var(REMOTE_DOCKER_ROUTE),
     ) else {
         return None;
     };
-    let docker = purlis_core::dockerpool::Docker::at(
-        std::env::var_os("DOCKER_POOL_TEST_DOCKER").unwrap_or("docker".into()),
-    );
     // Its forwards and settings beside this target's own config home, inside the test fence.
     let folder = tempfile::tempdir().expect("a folder for the machine's settings");
     let docker = docker.with_settings_in(folder.path().join("docker-settings"));
@@ -618,10 +627,18 @@ impl AWindowAgain {
 
     /// The project at `root` as the window started again routes it, as the settings say (#4590).
     pub(crate) fn routed_sessions_of(&self, root: &Path) -> crate::routedsessions::RoutedSessions {
-        let connection = (self.connection)();
+        self.routed_sessions_over(&(self.connection)(), root)
+    }
+
+    /// [`Self::routed_sessions_of`] over `connection`, for a window whose browsers use it too.
+    pub(crate) fn routed_sessions_over(
+        &self,
+        connection: &Arc<Connection>,
+        root: &Path,
+    ) -> crate::routedsessions::RoutedSessions {
         crate::routedsessions::RoutedSessions::of_the_project(
-            Box::new(HostedSessions::new(Arc::clone(&connection), root)),
-            &connection,
+            Box::new(HostedSessions::new(Arc::clone(connection), root)),
+            connection,
             &self.config,
             root,
         )
@@ -1627,6 +1644,9 @@ pub(crate) fn a_host(folder: &Path, data: &Path) -> purlis_host::Hosting {
     )
     .recording_with(kept)
     .saving_with(crate::hostsaving::InTheHost)
+    .deciding_with(purlis_core::decider::Decides::as_the_app(
+        crate::hostsaving::as_the_window,
+    ))
 }
 
 /// A link from host A to `host_b`, over the link between hosts on an in-memory stream: what
@@ -2393,6 +2413,7 @@ fn named(first_message: &str, without_sandbox: bool) -> crate::host::Named {
         runs_on: None,
         asked_to_run: crate::host::AskedToRun::default(),
         tools_allowed: None,
+        tools_allowed_lines: None,
         plane_skills: false,
         profile_held: None,
         chat: None,
@@ -4225,6 +4246,7 @@ fn a_chat_ending_with_the_window_gone_still_writes_its_record_and_its_dispatch_r
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".into()),
             worker: dispatchrecord::Worker {
@@ -4237,12 +4259,14 @@ fn a_chat_ending_with_the_window_gone_still_writes_its_record_and_its_dispatch_r
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("look at the queue".into()),
             place: dispatchrecord::Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look at the queue.".into(),
             report_owed: true,

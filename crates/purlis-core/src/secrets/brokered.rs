@@ -144,6 +144,10 @@ pub struct Wanted {
     /// last try ([`super::mcpstart`]): what the app tells the person of when it fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<super::mcpstart::McpStart>,
+    /// **The asker answers [`Frame::StillThere`]** (#11003). An asker of an earlier build says
+    /// nothing here and is never sent that frame, which it would read as no app at all.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acks: bool,
 }
 
 /// **How [`Wanted::environment`] is written on the line** (#1407 review). Each variable whose
@@ -237,6 +241,9 @@ pub enum Frame {
     Started,
     /// A line in purlis's voice, for stderr.
     Note(String),
+    /// Whether the asker still waits, which it answers with [`Input::StillThere`] and says
+    /// nothing of. Sent only to one that does ([`Wanted::acks`]).
+    StillThere,
     /// Redacted bytes of the child's stdout, base64.
     Stdout(String),
     /// Redacted bytes of the child's stderr, base64.
@@ -247,7 +254,8 @@ pub enum Frame {
     Refused { why: String, code: i32 },
 }
 
-/// What the asker writes after its ask, once the child has [`Frame::Started`].
+/// What the asker writes after its ask: its stdin once the child has [`Frame::Started`], and an
+/// answer to [`Frame::StillThere`] before that.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Input {
@@ -255,6 +263,8 @@ pub enum Input {
     Stdin(String),
     /// The asker's stdin has ended.
     StdinClosed,
+    /// The asker still waits, as [`Frame::StillThere`] asked.
+    StillThere,
 }
 
 fn b64(bytes: &[u8]) -> String {
@@ -302,7 +312,8 @@ const UNKNOWN_HARNESS_DEADLINE: Duration = Duration::from_secs(180);
 /// (91 seconds on Claude Code and opencode, 8.5 on Codex), or [`UNKNOWN_HARNESS_DEADLINE`] where
 /// that is not known. The
 /// clock counts again from each frame, and the app sends a note as it raises an ask (which it
-/// holds for [`super::ask::holds_for`] that harness), so an open ask is never cut off; the
+/// holds for [`super::ask::holds_for`] that harness) and another as it is answered
+/// ([`answered_said`]), so an open ask is never cut off, nor the run its answer allows; the
 /// deadline is for an app that has gone quiet.
 #[cfg(unix)]
 pub(crate) fn of_the_app(harness: Option<crate::harness::Harness>) -> Patience {
@@ -326,7 +337,7 @@ pub(crate) fn deadline_past(hold: Duration) -> Duration {
 
 /// The app's number for the chat this runs in, as `purlis session record` reads it: the hook
 /// variable, else the session id the app sets to the same number.
-fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
+pub(super) fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
     [crate::hookwire::CHAT_ENV, crate::active::SESSION_ID_ENV]
         .into_iter()
         .filter_map(env)
@@ -339,11 +350,14 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// log then has a line for it, naming the chat, the vault and `keys`, never a value; the chat's
 /// own process cannot write that log.
 ///
-/// **When it is said.** Only where an app listens on the chat's socket and did not take the
-/// exec: an app that has not yet set up what runs one, or one older than the line, which
-/// refuses it. Where no app listens nothing is said, as nothing can be, and the chat's process
-/// cannot keep it for later either: its sandbox denies the spool a hook line is kept in
-/// (`hookwire::deliver_armed`). So that case still has no line (#9961).
+/// **When it is said.** Where an app listens on the chat's socket and did not take the exec:
+/// an app that has not yet set up what runs one, or one older than the line, which refuses it.
+/// **Where no app hears it, it is kept for later** (#9961): what is answered then
+/// ([`Unheard`]) keeps the line in the chat's own read-here folder, the one folder its sandbox
+/// grants it for this, once the exec says which keys it read, and the app logs it on its next
+/// read of that spool. An app that hears the line and refuses it has it refused: nothing is kept
+/// then. Every other hook line a sandboxed chat's process misses stays lost, as
+/// `hookwire::deliver_armed` says (#7178).
 ///
 /// Only in a sandboxed chat: by its mark, or, where the mark is gone, by where this process
 /// runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. The person's terminal,
@@ -354,11 +368,70 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// typed where a key belongs can pass that rule, so the app names in its line only the names
 /// the vault holds and counts the rest ([`names_the_vault_holds`]). Nothing waits on the
 /// answer but [`A_READ_HERE_TAKES_AT_MOST`], and none changes what the command does.
-pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) {
+pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) -> Unheard {
     if super::keyhold::is_the_app() {
-        return;
+        return Unheard::default();
     }
-    let _ = read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx));
+    match read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx)) {
+        ReadHere::Unheard(unheard) => unheard,
+        ReadHere::Heard | ReadHere::Nobody => Unheard::default(),
+    }
+}
+
+/// What came of telling the app of a read here ([`read_here_where`]).
+pub(crate) enum ReadHere {
+    /// The app took the line.
+    Heard,
+    /// There was nobody to tell, or the app refused the line: nothing is kept.
+    Nobody,
+    /// No app heard it.
+    Unheard(Unheard),
+}
+
+/// **A read-here line no app heard** (#9961), to be kept once what the exec read is known
+/// ([`Self::read`]). One let go of before that, as where the read failed or was stopped, is kept
+/// naming no key, so a name that is no key the exec resolved is never written. The default holds
+/// no line and keeps nothing.
+#[derive(Default)]
+#[must_use = "the line is kept as it goes, so hold it until the keys are read"]
+pub struct Unheard {
+    #[cfg(unix)]
+    line: Option<Line>,
+}
+
+/// The line, the chat's token and prompt key that sign it, and the folder it goes in.
+#[cfg(unix)]
+struct Line {
+    folder: PathBuf,
+    token: crate::hookwire::ChatToken,
+    key: crate::skillspan::PromptSalt,
+    read: crate::hookwire::VaultReadHereAsk,
+}
+
+impl Unheard {
+    /// Keeps the line, naming `keys`: the keys the exec resolved, and no others. The vault's own
+    /// answer for each is what says it is a key, so nothing is asked of its provider again.
+    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))]
+    pub(crate) fn read(mut self, keys: &[String]) {
+        #[cfg(unix)]
+        if let Some(line) = &mut self.line {
+            let mut keys = names_told(keys);
+            keys.sort();
+            keys.dedup();
+            line.read.keys = keys;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unheard {
+    /// A line that cannot be kept is lost, as it was before, and the command goes on: the read
+    /// is the command's, and nothing about it waits on the log.
+    fn drop(&mut self) {
+        if let Some(line) = self.line.take() {
+            let _ = super::readherespool::append(&line.folder, &line.token, &line.key, &line.read);
+        }
+    }
 }
 
 /// How long a `secret exec` read here waits for the app to take its log line
@@ -384,37 +457,58 @@ pub(crate) fn names_told(keys: &[String]) -> Vec<String> {
 }
 
 /// [`read_here`], with where this process runs asked of `located` only when the environment
-/// names the app's socket and a chat but carries no mark. Whether the app took the line.
+/// names the app's socket and a chat but carries no mark.
 #[cfg(unix)]
 pub(crate) fn read_here_where(
     ctx: &Ctx,
     vault: &str,
     keys: &[String],
     located: &dyn Fn() -> super::setup::Sandboxed,
-) -> bool {
-    use crate::hookwire::{Ask, Asking, ChatToken, VaultReadHereAsk};
+) -> ReadHere {
+    use crate::hookwire::relay::NOBODY_HEARS;
+    use crate::hookwire::{Answer, Ask, Asking, ChatToken, NOTHING_ANSWERS, VaultReadHereAsk};
     let env = |name: &str| ctx.env.get(name);
     let Some(socket) = env(crate::hookwire::SOCKET_ENV).filter(|s| !s.is_empty()) else {
-        return false;
+        return ReadHere::Nobody;
     };
     let Some(chat) = chat_number(&env) else {
-        return false;
+        return ReadHere::Nobody;
     };
     if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
-        return false;
+        return ReadHere::Nobody;
     }
-    let Ok(mut asking) = Asking::on(Path::new(&socket), ChatToken::read(&env)) else {
-        return false;
-    };
-    let line = Ask::VaultReadHere(VaultReadHereAsk {
+    let token = ChatToken::read(&env);
+    let mut read = VaultReadHereAsk {
         chat,
         vault: vault.to_owned(),
         keys: names_told(keys),
-    });
-    matches!(
-        asking.ask(&line, A_READ_HERE_TAKES_AT_MOST),
-        Ok(crate::hookwire::Answer::Said { .. })
-    )
+    };
+    let line = Ask::VaultReadHere(read.clone());
+    let asked = Asking::on(Path::new(&socket), token.clone())
+        .and_then(|mut asking| asking.ask(&line, A_READ_HERE_TAKES_AT_MOST));
+    match asked {
+        Ok(Answer::Said { .. }) => ReadHere::Heard,
+        // The session host holds the socket while no window does, and answers that nobody hears.
+        Ok(Answer::No { why }) if why != NOBODY_HEARS && why != NOTHING_ANSWERS => ReadHere::Nobody,
+        Ok(Answer::No { .. }) | Err(_) => {
+            // Named by its start only where its sandbox has the folder.
+            let folder = env(crate::hookwire::READ_HERE_ENV).filter(|folder| !folder.is_empty());
+            // What it typed for a key may be a value: a file names only what was resolved.
+            read.keys.clear();
+            ReadHere::Unheard(Unheard {
+                line: folder
+                    .zip(token)
+                    .zip(crate::skillspan::PromptSalt::read(&env))
+                    .map(|((folder, token), key)| Line {
+                        folder: PathBuf::from(folder),
+                        token,
+                        key,
+                        read,
+                    }),
+            })
+        }
+        Ok(_) => ReadHere::Nobody,
+    }
 }
 
 /// Where there is no unix socket there is no app to tell.
@@ -424,8 +518,8 @@ pub(crate) fn read_here_where(
     _vault: &str,
     _keys: &[String],
     _located: &dyn Fn() -> super::setup::Sandboxed,
-) -> bool {
-    false
+) -> ReadHere {
+    ReadHere::Nobody
 }
 
 /// What would read a vault in a chat, for [`refused_in_this_chat`].
@@ -792,6 +886,7 @@ fn exchange(
                 .collect(),
             stdin: feed.has_stdin(),
             mcp,
+            acks: true,
         },
         ..Ask::default()
     };
@@ -863,6 +958,10 @@ fn exchange(
                 }
             }
             Frame::Note(note) => io.say(Say::Info(note.into())),
+            // One that can't be answered is an app gone, which the next read finds.
+            Frame::StillThere => {
+                let _ = said_to_the_app(&stream, &Input::StillThere);
+            }
             Frame::Stdout(bytes) => {
                 if !spoke {
                     spoke = true;
@@ -891,6 +990,17 @@ fn exchange(
             }
         }
     }
+}
+
+/// Writes `input` to the app as one line.
+#[cfg(unix)]
+fn said_to_the_app(
+    mut stream: &std::os::unix::net::UnixStream,
+    input: &Input,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(input).map_err(std::io::Error::other)?;
+    line.push(b'\n');
+    stream.write_all(&line)
 }
 
 /// **The asker's wait on the app, before the child starts** (R-356, Q232): never silent, never
@@ -1414,6 +1524,69 @@ fn need_of(
     }
 }
 
+/// **What the asker is told once the person's answer lets its run of `program` go on** (#10691).
+/// The asker stops waiting [`super::ask::EXEC_WAITS_PAST_THE_HOLD`] past the hold, counted from
+/// the last frame, and making the run ready can take longer: with no frame of its own, an answer
+/// given at the hold's end started a command whose asker had stopped listening.
+fn answered_said(program: &str) -> String {
+    format!("the person answered; going on with `{program}`")
+}
+
+/// What the asker is told as its run of `program` takes the person's Allow once.
+fn starting_said(program: &str) -> String {
+    format!("starting `{program}`, which the person allowed once")
+}
+
+/// How long the app waits for an asker's answer to [`Frame::StillThere`]: one that still waits
+/// answers at once, and this is well inside the shortest wait of an asker ([`of_the_app`]).
+const ACKNOWLEDGED_WITHIN: Duration = Duration::from_secs(5);
+
+/// What asking an asker whether it still waits came to.
+enum StillWaits {
+    /// It does. Its input, to be read on.
+    Yes(Box<dyn BufRead + Send>),
+    /// Its connection has ended.
+    Gone,
+    /// It is connected and did not say so in time.
+    Silent,
+}
+
+/// **Asks the asker whether it still waits, and hears it say so** (#11003). A frame that was
+/// written says nothing of whether it was read: an asker that stops waiting as it lands is gone
+/// all the same, and through a session host a write never fails.
+fn still_waits(
+    mut reader: Box<dyn BufRead + Send>,
+    writer: &mut dyn Write,
+    within: Duration,
+) -> StillWaits {
+    if send(writer, &Frame::StillThere).is_err() {
+        return StillWaits::Gone;
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    // On a thread of its own, since not every reader has a deadline: one still reading when the
+    // time is up ends with its connection.
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let answer = match (&mut reader).take(A_FRAME_IS_AT_MOST).read_line(&mut line) {
+            Ok(0) | Err(_) => StillWaits::Gone,
+            Ok(_) if matches!(serde_json::from_str(&line), Ok(Input::StillThere)) => {
+                StillWaits::Yes(reader)
+            }
+            Ok(_) => StillWaits::Silent,
+        };
+        let _ = tx.send(answer);
+    });
+    rx.recv_timeout(within).unwrap_or(StillWaits::Silent)
+}
+
+/// What an asker that did not say it still waits is told, in case it reads on.
+fn not_acknowledged_said(program: &str) -> String {
+    format!(
+        "this command did not tell purlis it was still waiting, so `{program}` did not run and \
+         the person's Allow is kept: run it again"
+    )
+}
+
 /// **Holds a run on its one notice** (#5242), telling the app's gate it took the run, so no vault
 /// ask is raised beside it. What it came to, or the chat's refusal.
 fn held_on(
@@ -1426,15 +1599,24 @@ fn held_on(
         gate.took_it
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    match missing
+    let program = need.bound.program_name();
+    let mut asked = false;
+    let held = missing
         .asks
         .allowed_or_held(need, missing.within, &mut |line: &str| {
+            asked = true;
             (missing.moved)();
             say(line);
-        }) {
+        });
+    match held {
         RunHeld::Refused { line } => Err((1, line)),
         RunHeld::StillOpen { line } => Err((WAITING_ON_THE_PERSON, line)),
-        held => Ok(held),
+        held => {
+            if asked {
+                say(&answered_said(&program));
+            }
+            Ok(held)
+        }
     }
 }
 
@@ -2356,7 +2538,8 @@ pub fn keys_for(ctx: &Ctx, persona: Option<&str>, vault: &str) -> Result<Vec<Str
 /// `--env`, `--file` or `--dotenv`, and a value typed where a key belongs can pass the key-name
 /// rule, so the line names only what the vault's own listing holds and counts the rest. A
 /// vault this process cannot list holds none of them. Names only, from the listing, never a
-/// value: the persona is not asked here, as the line records a claim rather than grants one.
+/// value. The persona is not asked here: a caller that knows the chat's asks [`authorise`] first,
+/// since a listing can run the vault's provider.
 pub fn names_the_vault_holds(ctx: &Ctx, vault: &str, named: &[String]) -> (Vec<String>, usize) {
     let held = cmd::provider(ctx, vault)
         .and_then(|v| cmd::keys(ctx, &v))
@@ -2713,6 +2896,22 @@ fn approved_line_is(words: &[String], wanted: &Wanted, command: &[String]) -> bo
 /// or a `PATH` entry naming one, is never one a run takes.
 pub(crate) fn chat_writes(asker: &Asker, confines: &Confines) -> Vec<PathBuf> {
     confined_writes(confines, asker.folder.as_deref())
+}
+
+/// **Every folder a brokered run on `machine` takes no program from**: what the chat may write
+/// ([`chat_writes`]), and the stand-ins for its project's own tools (#10270), which no chat writes
+/// but which run what the project's files say, and a chat writes those.
+fn takes_no_program_from(
+    machine: &crate::sandbox::Machine,
+    asker: &Asker,
+    confines: &Confines,
+) -> Vec<PathBuf> {
+    let mut folders = chat_writes(asker, confines);
+    folders.extend(crate::sandbox::project_tools::folder_of(
+        machine,
+        &asker.root,
+    ));
+    folders
 }
 
 /// [`chat_writes`] for a chat in `folder` held to `confines`: the one list, for a brokered run
@@ -3231,7 +3430,7 @@ pub fn login_by_the_browser_tool(name: &str) -> String {
 
 /// `persona`'s tools as the project at `root` lists them now, under its policy: what a refusal
 /// of an undeclared command names as declared but not armed in the chat.
-fn declared_now(root: &Path, persona: &str) -> Vec<crate::sandbox::tools::Tool> {
+pub(crate) fn declared_now(root: &Path, persona: &str) -> Vec<crate::sandbox::tools::Tool> {
     crate::sandbox::Plane::read(root)
         .in_force(&crate::sandbox::policy::Locks::of(root))
         .and_then(|policy| {
@@ -3346,12 +3545,14 @@ pub fn not_answered(mut writer: Box<dyn Write + Send>) {
 }
 
 /// The variables of the asker's environment a child never starts with: the chat's hook channel,
-/// its token and its prompt key (the child cannot reach the socket, and needs none of them), and
+/// its token, its prompt key and its read-here folder (the child cannot reach the socket, and
+/// needs none of them), and
 /// the ones the wrap sets itself. Each under its old prefix too ([`not_handed_on`]).
 const NOT_HANDED_ON: &[&str] = &[
     crate::hookwire::SOCKET_ENV,
     crate::hookwire::TOKEN_ENV,
     crate::hookwire::PROMPT_KEY_ENV,
+    crate::hookwire::READ_HERE_ENV,
 ];
 
 /// Whether `key` is one of [`NOT_HANDED_ON`], under the purlis prefix or an old one the window
@@ -3476,8 +3677,8 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
         return Err(why);
     }
     // On a runner's host: the Allow is its desktop's, so the refusal names every condition.
-    let ready = crate::sandbox::tools::declared(
-        None,
+    let ready = crate::sandbox::tools::declared_on_a_runner(
+        &asker.root,
         &confines.tools,
         &listed,
         persona,
@@ -3518,6 +3719,45 @@ pub fn armed_as(asker: &Asker, wanted: &Wanted) -> Result<String, String> {
         )?;
     }
     Ok(ready.tool.name.clone())
+}
+
+/// **What a runner's host tells its desktop of a `secret exec` of a program chat `asker`'s persona
+/// declares no tool for** (#9736): the persona, the program's file name, the vault and each value
+/// asked for, by its variable and key. `None` where the chat was not started in its sandbox here,
+/// has no persona, names no program, or the program is one of its tools or its armed ones
+/// ([`crate::sandbox::tools::is_declared`]): those are refused for some other reason, which the
+/// window has no line for. Never a value, and never the command's arguments.
+pub fn undeclared(asker: &Asker, wanted: &Wanted) -> Option<crate::hookwire::UndeclaredProgram> {
+    let confines = asker.confines.as_ref()?;
+    let persona = asker.persona.as_deref().filter(|one| !one.is_empty())?;
+    let program = wanted.command.iter().find(|word| *word != "--")?;
+    let named = Path::new(program).file_name()?.to_str()?.to_owned();
+    let listed = declared_now(&asker.root, persona);
+    if crate::sandbox::tools::is_declared(&confines.tools, &listed, program) {
+        return None;
+    }
+    let handed = |specs: &[String], how: &str| -> Vec<crate::hookwire::HandOver> {
+        specs
+            .iter()
+            .map(|spec| {
+                let (var, key) = spec.split_once('=').unwrap_or((spec, ""));
+                crate::hookwire::HandOver {
+                    var: var.to_owned(),
+                    key: key.to_owned(),
+                    handed: how.to_owned(),
+                }
+            })
+            .collect()
+    };
+    let mut values = handed(&wanted.env, "env");
+    values.extend(handed(&wanted.file, "file"));
+    Some(crate::hookwire::UndeclaredProgram {
+        chat: asker.chat,
+        persona: persona.to_owned(),
+        program: named,
+        vault: wanted.vault.clone(),
+        values,
+    })
 }
 
 /// **The values a runner's desktop sent for one `secret exec`** (#2047): each key of the
@@ -3785,7 +4025,7 @@ pub(crate) fn serve_recorded(
     asker: &Asker,
     wanted: Wanted,
     handed: Option<&Handed>,
-    reader: Box<dyn BufRead + Send>,
+    mut reader: Box<dyn BufRead + Send>,
     mut writer: Box<dyn Write + Send>,
     wrap: Wrap,
     told: Told,
@@ -4227,7 +4467,7 @@ pub(crate) fn serve_recorded(
     }
     // What the tool runs by a bare name is never from a folder the chat may write
     // (D-PE-ruling-2): the project, the chat's folder, its grants and the temporary folders
-    // are taken off the `PATH` it starts from.
+    // are taken off the `PATH` it starts from. Nor through the project's own tools (#10270).
     if let Some(path) = base
         .iter()
         .rev()
@@ -4238,7 +4478,11 @@ pub(crate) fn serve_recorded(
         exec::set_var(
             &mut base,
             "PATH",
-            crate::sandbox::tools::path_outside(&path, &asker.root, &chat_writes(asker, confines)),
+            crate::sandbox::tools::path_outside(
+                &path,
+                &asker.root,
+                &takes_no_program_from(&crate::sandbox::Machine::this(), asker, confines),
+            ),
         );
     }
     // At the floor (#2071) the run's proxy carries every host, as its chat's does.
@@ -4442,6 +4686,8 @@ pub(crate) fn serve_recorded(
                             }
                             return refuse(&mut *writer, 1, why);
                         }
+                        let answered = answered_said(&command_name(&command[0]));
+                        let _ = send(&mut *writer, &Frame::Note(answered));
                         filled.push(key);
                     }
                     // Stored where this run does not read it: said, so the chat runs it again
@@ -4477,20 +4723,51 @@ pub(crate) fn serve_recorded(
         Err(Stopped::Signal(code)) => return refuse(&mut *writer, code, "stopped".to_owned()),
     };
     // The grant it goes under is used now, as it starts: Allow once goes with this run, and a
-    // grant taken back meanwhile stops it (#5242).
-    if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants)
-        && !asks.granted(bound)
-    {
-        return refuse(
-            &mut *writer,
-            1,
-            format!(
-                "the person's Allow for {} with vault {} was used by another run of this command, \
-                 or taken back, so this one did not run",
-                bound.program_name(),
-                bound.vault
-            ),
-        );
+    // grant taken back meanwhile stops it (#5242), with nothing said of a start (#11003).
+    if let (Some(bound), Some(asks)) = (&grant_bound, asks_of_grants) {
+        let program = bound.program_name();
+        // Allow once is spent on no asker that has gone (#10691): its harness stopped it, or it
+        // stopped waiting. It stays for the retry. A grant for the chat is not used up, so its
+        // run asks and says nothing here.
+        let once = asks.covers(bound) && !asks.covers_for_the_chat(bound);
+        let kept_for_its_retry = || {
+            tracing::info!(
+                "purlis: chat {}'s command had ended before its run started, so nothing ran and \
+                 its Allow once is kept",
+                asker.chat
+            );
+        };
+        if once && wanted.acks {
+            match still_waits(reader, &mut *writer, ACKNOWLEDGED_WITHIN) {
+                StillWaits::Yes(input) => reader = input,
+                StillWaits::Gone => return kept_for_its_retry(),
+                StillWaits::Silent => {
+                    return refuse(
+                        &mut *writer,
+                        WAITING_ON_THE_PERSON,
+                        not_acknowledged_said(&program),
+                    );
+                }
+            }
+        } else if once && send(&mut *writer, &Frame::Note(starting_said(&program))).is_err() {
+            // An asker of an earlier build can't be asked: a line that can't be sent is all that
+            // tells it has gone, so it is told before the grant is taken.
+            return kept_for_its_retry();
+        }
+        if !asks.granted(bound) {
+            return refuse(
+                &mut *writer,
+                1,
+                format!(
+                    "the person's Allow for {program} with vault {} was used by another run of \
+                     this command, or taken back, so this one did not run",
+                    bound.vault
+                ),
+            );
+        }
+        if once && wanted.acks {
+            let _ = send(&mut *writer, &Frame::Note(starting_said(&program)));
+        }
     }
     let _ = values.set(prepared.secret_values());
     let mut prepared = prepared;
@@ -4615,7 +4892,7 @@ pub(crate) fn serve_recorded(
                 );
             };
             let mut child = std::process::Command::new(purlis);
-            child.args(purlis_linux_sandbox::line(
+            child.args(crate::sandbox::wrapper::on_linux(
                 &profile,
                 named.to_owned(),
                 Vec::new(),
@@ -5399,7 +5676,7 @@ fn wrap_for(asker: &Asker, confines: &Confines, folder: &Path) -> Result<PathBuf
         ));
     }
     #[cfg(target_os = "linux")]
-    if purlis_linux_sandbox::abi() < purlis_linux_sandbox::MIN_ABI {
+    if crate::sandbox::backend::landlock().is_none() {
         return Err(format!(
             "{}, so purlis runs no command for the chat on this kernel",
             purlis_linux_sandbox::NEEDS_LANDLOCK
@@ -5613,6 +5890,8 @@ fn listen(
                 }
                 // The child's stdin ends; the connection stays, and its end is the asker's.
                 Ok(Input::StdinClosed) => stdin = None,
+                // Asked and answered before the child started ([`still_waits`]).
+                Ok(Input::StillThere) => {}
                 Err(_) => {
                     gone.store(true, Ordering::SeqCst);
                     return;

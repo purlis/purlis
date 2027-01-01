@@ -11,9 +11,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import { ListFilter, Search } from "lucide-react";
+import { ArrowUp, ListFilter, Search } from "lucide-react";
 import { expectFocusInSight, untilFocused } from "../../stories.testkit";
-import { Button } from "../button/Button";
+import { Button, IconButton } from "../button/Button";
 import { Dialog } from "../dialog/Dialog";
 import { FIELD_SIZES, Form, TextArea, TextField, type PlainTextFieldProps } from "./Field";
 
@@ -218,7 +218,8 @@ export const LongRefusalLastInADialog: Story = {
   },
 };
 
-/** Each size, one box to a row: sm 24, md 28, lg 32, the last only for a list's main filter. */
+/** Each size, one box to a row: sm 24, md 28, lg 32, the third only for a list's main filter, and
+ *  touch, at least 44, the phone's (#10100). */
 export const Sizes: Story = {
   args: { "aria-label": "Filter" },
   render: () => (
@@ -275,6 +276,48 @@ export const SmallBesideAButton: Story = {
     }
     await userEvent.tab();
     await expect(field).toHaveFocus();
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **A touch search beside a touch button** (#10100): the phone's search, at least 44 CSS px tall,
+ * as tall as the touch button beside it, so a row of a finger's controls is one height. What is
+ * typed is in it, and Tab moves on to the button.
+ */
+export const TouchBesideAButton: Story = {
+  args: { "aria-label": "Search chats" },
+  render: () => (
+    <div
+      style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", inlineSize: "22rem" }}
+    >
+      {/* The field takes the room the button's words leave. */}
+      <div style={{ flex: "1 1 0", minInlineSize: 0 }}>
+        <Held
+          type="search"
+          size="touch"
+          icon={<Search aria-hidden="true" />}
+          aria-label="Search chats"
+          placeholder="Search chats"
+        />
+      </div>
+      <Button size="touch">Cancel</Button>
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const field = canvas.getByRole("searchbox", { name: "Search chats" });
+    const box = field.parentElement as HTMLElement;
+    const cancel = canvas.getByRole("button", { name: "Cancel" });
+    await expect(box).toHaveAttribute("data-size", "touch");
+    await expect(box.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await expect(box.getBoundingClientRect().height).toBe(cancel.getBoundingClientRect().height);
+    await userEvent.tab();
+    await expect(field).toHaveFocus();
+    expectFocusInSight();
+    await userEvent.keyboard("checkout");
+    await expect(field).toHaveValue("checkout");
+    await userEvent.tab();
+    await expect(cancel).toHaveFocus();
     expectFocusInSight();
   },
 };
@@ -359,6 +402,63 @@ export const TextareaStrip: Story = {
     await waitFor(() => expect(strip()).toHaveAttribute("data-rows", "3"));
     await userEvent.tab({ shift: true });
     await expect(box).toHaveValue("one\ntwo\nthree");
+  },
+};
+
+/** A phone's composer (#10104): one line at rest, as tall as the send button at its end is
+ *  drawn, and as many as its words need up to five, then it scrolls. */
+function Composer() {
+  const [value, setValue] = useState("");
+  return (
+    <div style={{ inlineSize: "24rem" }}>
+      <TextArea
+        composer
+        aria-label="Message"
+        placeholder="Message"
+        value={value}
+        onChange={setValue}
+        end={
+          <IconButton
+            aria-label="Send"
+            size="touch"
+            variant={value.trim() === "" ? "ghost" : "primary"}
+            icon={<ArrowUp />}
+            isDisabled={value.trim() === ""}
+          />
+        }
+      />
+    </div>
+  );
+}
+
+export const TextareaComposer: Story = {
+  args: { "aria-label": "Message" },
+  render: () => <Composer />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const box = canvas.getByRole("textbox", { name: "Message" });
+    const root = () => canvasElement.querySelector<HTMLElement>("[data-composer]");
+    const send = canvas.getByRole("button", { name: "Send" });
+    await expect(root()).toHaveAttribute("data-rows", "1");
+    // Its border apart, the box's one line is as tall as Send is drawn, and each is pressed over
+    // a finger's 44 px (#10128).
+    const drawn = send.getBoundingClientRect();
+    await expect(Math.abs((root()?.clientHeight ?? 0) - drawn.height)).toBeLessThanOrEqual(1);
+    await expect(drawn.height).toBeLessThan(44);
+    const below = drawn.top + 43;
+    await expect(document.elementFromPoint(drawn.left + drawn.width / 2, below)).toBe(send);
+    await expect(document.elementFromPoint(box.getBoundingClientRect().left + 8, below)).toBe(
+      root(),
+    );
+    await userEvent.tab();
+    await expect(box).toHaveFocus();
+    await expect(root()).toHaveAttribute("data-rows", "1");
+    await userEvent.keyboard("one{Enter}two{Enter}three");
+    await waitFor(() => expect(root()).toHaveAttribute("data-rows", "3"));
+    await userEvent.keyboard("{Enter}four{Enter}five{Enter}six");
+    await waitFor(() => expect(root()).toHaveAttribute("data-rows", "5"));
+    await userEvent.tab();
+    await expect(send).toHaveFocus();
+    expectFocusInSight();
   },
 };
 

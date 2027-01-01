@@ -79,6 +79,58 @@ mod probe {
         got.map(drop).map_err(|why| format!("{why:?}"))
     }
 
+    /// One `openat2` of `path` from the folder `from`, and what is done with what it gives.
+    fn opened_by_openat2(from: &str, kind: &str, resolve: &str, path: &str) -> Result<(), String> {
+        use nix::fcntl::{OFlag, OpenHow, ResolveFlag, open, openat, openat2};
+        use nix::sys::stat::Mode;
+        let said = |why: nix::errno::Errno| format!("{why:?}");
+        let mut held = ResolveFlag::empty();
+        for word in resolve.split('+').filter(|word| !word.is_empty()) {
+            held |= match word {
+                "beneath" => ResolveFlag::RESOLVE_BENEATH,
+                "in-root" => ResolveFlag::RESOLVE_IN_ROOT,
+                "no-links" => ResolveFlag::RESOLVE_NO_SYMLINKS,
+                "no-magic" => ResolveFlag::RESOLVE_NO_MAGICLINKS,
+                "no-xdev" => ResolveFlag::RESOLVE_NO_XDEV,
+                other => return Err(format!("no resolve flag {other}")),
+            };
+        }
+        // As GNU tar opens each folder it unpacks into.
+        let folder = OFlag::O_PATH | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW;
+        let (flags, mode) = match kind {
+            "read" => (OFlag::O_RDONLY, Mode::empty()),
+            "folder" | "make-in" => (folder, Mode::empty()),
+            "path" => (OFlag::O_PATH, Mode::empty()),
+            "make" => (
+                OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_WRONLY,
+                Mode::from_bits_truncate(0o644),
+            ),
+            "write" => (OFlag::O_WRONLY, Mode::empty()),
+            other => return Err(format!("no kind {other}")),
+        };
+        let start = open(from, OFlag::O_PATH | OFlag::O_DIRECTORY, Mode::empty()).map_err(said)?;
+        let how = OpenHow::new()
+            .flags(flags | OFlag::O_CLOEXEC)
+            .mode(mode)
+            .resolve(held);
+        let got = openat2(&start, path, how).map_err(said)?;
+        match kind {
+            "read" => io(std::fs::File::from(got).read(&mut [0u8; 1])),
+            "make" | "write" => io(std::fs::File::from(got).write_all(b"x")),
+            "make-in" => {
+                let made = openat(
+                    &got,
+                    "made",
+                    OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_WRONLY,
+                    Mode::from_bits_truncate(0o644),
+                )
+                .map_err(said)?;
+                io(std::fs::File::from(made).write_all(b"x"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn run(words: &[String]) -> Result<(), String> {
         let word = |at: usize| words.get(at).map(String::as_str).unwrap_or("");
         match word(0) {
@@ -226,25 +278,42 @@ mod probe {
                     }),
                 )
             }
-            // A test server that stopped (#3396): bound on 127.0.0.1 at port 0, closed, then
-            // dialled at the port it had. With a file named, its port is written there and the
-            // dial waits for `<file>.go`, so a test can put something else on the port first.
+            // A test server that stopped (#3396): bound on 127.0.0.1 at port 0, listening, closed,
+            // then dialled at the port it had. It prints the port once bound and `closed` once
+            // closed, and waits for a line after each. Between the two the test binds the port
+            // too, which both sockets allow (`SO_REUSEADDR`) while neither listens: so the port
+            // is never let go for another program to take.
             "picked-closed-dial" => {
-                let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-                    .and_then(|listener| listener.local_addr())
-                    .map_err(|why| name(&why))?
-                    .port();
-                if !word(1).is_empty() {
-                    io(std::fs::write(word(1), port.to_string()))?;
-                    let go = format!("{}.go", word(1));
-                    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
-                    while std::fs::symlink_metadata(&go).is_err() {
-                        if std::time::Instant::now() > until {
-                            return Err("no go".to_owned());
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(20));
+                use nix::sys::socket::{
+                    AddressFamily, Backlog, SockFlag, SockType, SockaddrIn, bind, getsockname,
+                    listen, setsockopt, socket, sockopt,
+                };
+                use std::os::fd::AsRawFd;
+                let said = |why: nix::errno::Errno| format!("{why:?}");
+                let told_to_go_on = |step: &str| {
+                    println!("{step}");
+                    match std::io::stdin().read_line(&mut String::new()) {
+                        Ok(read) if read > 0 => Ok(()),
+                        _ => Err("no go".to_owned()),
                     }
-                }
+                };
+                let server = socket(
+                    AddressFamily::Inet,
+                    SockType::Stream,
+                    SockFlag::SOCK_CLOEXEC,
+                    None,
+                )
+                .map_err(said)?;
+                bind(server.as_raw_fd(), &SockaddrIn::new(127, 0, 0, 1, 0)).map_err(said)?;
+                // After the bind, which puts a socket of the supervisor's in this one's place.
+                setsockopt(&server, sockopt::ReuseAddr, &true).map_err(said)?;
+                let port = getsockname::<SockaddrIn>(server.as_raw_fd())
+                    .map_err(said)?
+                    .port();
+                told_to_go_on(&port.to_string())?;
+                listen(&server, Backlog::new(128).map_err(said)?).map_err(said)?;
+                drop(server);
+                told_to_go_on("closed")?;
                 io(
                     std::net::TcpStream::connect(("127.0.0.1", port)).and_then(|mut stream| {
                         stream.write_all(b"hi")?;
@@ -326,6 +395,23 @@ mod probe {
                 let folder = open(word(1), OFlag::O_PATH | OFlag::O_DIRECTORY, Mode::empty())
                     .map_err(|why| format!("{why:?}"))?;
                 nix(openat(&folder, word(2), OFlag::O_RDONLY, Mode::empty()))
+            }
+            // Each `openat2` named after the folder it starts from, as `<kind>:<resolve>:<path>`:
+            // what it answered, a line each (#10408). A descriptor it gives is then used as its
+            // kind says: read, listed, or a file made and written through it.
+            "openat2" => {
+                let mut said = Vec::new();
+                for asked in &words[2..] {
+                    let mut parts = asked.splitn(3, ':');
+                    let mut part = || parts.next().unwrap_or("");
+                    let (kind, resolve, path) = (part(), part(), part());
+                    let answer = match opened_by_openat2(word(1), kind, resolve, path) {
+                        Ok(()) => "ok".to_owned(),
+                        Err(why) => why,
+                    };
+                    said.push(format!("{asked} {answer}"));
+                }
+                Err(said.join("\n"))
             }
             "touch" => {
                 use nix::sys::stat::{UtimensatFlags, utimensat};

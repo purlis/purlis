@@ -170,7 +170,12 @@ export function GetProject({
   }, []);
 
   return (
-    <DoorPage title="Get a project from your forge" className="get-project" onBack={onBack}>
+    <DoorPage
+      title="Get a project from your forge"
+      className="get-project"
+      screen="setup"
+      onBack={onBack}
+    >
       <Form
         className="get-project-form"
         aria-busy={getting}
@@ -204,13 +209,14 @@ export function GetProject({
                 picked. */}
             Goes into <code className="where">{folder?.folder ?? parent ?? "—"}</code>
           </p>
-          <Button variant="ghost" isDisabled={getting} onPress={choose}>
+          <Button variant="ghost" unavailable={getting} onPress={choose}>
             Choose a folder…
           </Button>
           <Button
             variant={url.trim() ? "primary" : "secondary"}
             type="submit"
-            isDisabled={!url.trim() || getting}
+            pending={getting}
+            isDisabled={!url.trim()}
           >
             Get project
           </Button>

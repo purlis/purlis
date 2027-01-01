@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 pub(crate) const PROJECT_ID: u64 = 42;
 pub(crate) const PATH: &str = "group/proj";
+/// The group `group/proj` is in, by id and path.
+pub(crate) const GROUP_ID: u64 = 7;
+pub(crate) const GROUP: &str = "group";
 pub(crate) const WEB: &str = "https://gitlab.com/group/proj";
 
 /// GitLab's role levels.
@@ -451,12 +454,20 @@ pub(crate) struct Project {
     pub(crate) pipelines: BTreeMap<u64, Pipeline>,
     pub(crate) jobs: BTreeMap<u64, Job>,
     pub(crate) protected: Vec<Protected>,
+    /// The protected branch rules `group/proj`'s group sets (`groups/7/protected_branches`,
+    /// Premium), which apply to its branches beside the project's own and which the project's
+    /// own list leaves out (#10084). None by default.
+    pub(crate) group_protected: Vec<Protected>,
     pub(crate) issues: BTreeMap<u64, Issue>,
     pub(crate) labels: Vec<Label>,
     /// By `id`, which GitLab's project milestone endpoints name.
     pub(crate) milestones: BTreeMap<u64, Milestone>,
     /// The user's role in the project.
     pub(crate) access_level: u64,
+    /// The project answer's `merge_trains_enabled`: left out where `None`.
+    pub(crate) merge_trains: Option<bool>,
+    /// Whether the instance says it is the Enterprise Edition.
+    pub(crate) enterprise: bool,
     next_pipeline_iid: u64,
     next_id: u64,
 }
@@ -475,10 +486,13 @@ impl Default for Project {
                 merge: MAINTAINER,
                 allow_force_push: false,
             }],
+            group_protected: Vec::new(),
             issues: BTreeMap::new(),
             labels: Vec::new(),
             milestones: BTreeMap::new(),
             access_level: MAINTAINER,
+            merge_trains: None,
+            enterprise: true,
             next_pipeline_iid: 1,
             next_id: 100,
         }
@@ -633,22 +647,25 @@ impl Project {
         iid
     }
 
-    /// The rule protecting `branch`, where one does.
-    pub(crate) fn protection(&self, branch: &str) -> Option<&Protected> {
+    /// Every rule protecting `branch`, the project's and its group's.
+    pub(crate) fn protections(&self, branch: &str) -> impl Iterator<Item = &Protected> {
         self.protected
             .iter()
-            .find(|p| crate::receive::names(&p.name, branch))
+            .chain(&self.group_protected)
+            .filter(move |p| crate::receive::names(&p.name, branch))
     }
 
-    /// Whether the user may merge into `branch`.
+    /// Whether the user may merge into `branch`: where several rules protect it, GitLab grants
+    /// the most permissive.
     pub(crate) fn can_merge(&self, branch: &str) -> bool {
-        self.protection(branch)
-            .is_none_or(|p| p.merge != NO_ONE && p.merge <= self.access_level)
+        let mut rules = self.protections(branch).peekable();
+        rules.peek().is_none() || rules.any(|p| p.merge != NO_ONE && p.merge <= self.access_level)
     }
 
+    /// Whether the user may push to `branch`, as [`Self::can_merge`] reads it.
     pub(crate) fn can_push(&self, branch: &str) -> bool {
-        self.protection(branch)
-            .is_none_or(|p| p.push != NO_ONE && p.push <= self.access_level)
+        let mut rules = self.protections(branch).peekable();
+        rules.peek().is_none() || rules.any(|p| p.push != NO_ONE && p.push <= self.access_level)
     }
 
     /// The pipeline's jobs not since retried.

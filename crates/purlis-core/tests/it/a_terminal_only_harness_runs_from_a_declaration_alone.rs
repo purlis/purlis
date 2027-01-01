@@ -155,6 +155,8 @@ fn a_declared_harness_is_not_started_until_the_operator_approves_it() {
         refused.contains("harnesses/shelly.toml") && refused.contains("nobody has approved it"),
         "{refused}"
     );
+    // The window asks, so nobody is blocked, and Usage data is told nothing (#10710).
+    assert_eq!(purlis_core::usagedata::blocked_on_this_thread(), []);
 }
 
 #[test]
@@ -884,6 +886,7 @@ fn a_chat_another_chat_asked_for_drops_a_declared_harness_s_own_prompts_off_word
     let asked = Start {
         made: purlis_core::sandbox::Made::Asked {
             how: purlis_core::sandbox::Asking::Dispatch,
+            from_a_phone: false,
             above: Some(vec![None]),
         },
         ..project.start("shelly")

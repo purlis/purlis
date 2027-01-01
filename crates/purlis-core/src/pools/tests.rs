@@ -16,6 +16,9 @@ use crate::runners::Set;
 use crate::runners::tests::pool;
 use purlis_session_protocol::hostlink::LinkKey;
 
+#[cfg(unix)]
+mod clearing;
+
 const OURS: &str = "01JA0DESKT0P00000000000000";
 
 fn desktop() -> Pinned {
@@ -292,6 +295,7 @@ fn work_is_owed_from_a_draining_runner_until_its_fetch_and_a_chat_on_the_next_ru
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     let owed = || -> Vec<std::path::PathBuf> {
         work_owed_from(config.path(), "first", "first-old")
@@ -350,6 +354,7 @@ fn a_chat_recorded_with_no_runner_is_listed_for_its_pool_alone() {
         pool: pool.to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     let listed = || -> Vec<std::path::PathBuf> {
         chats_of_no_recorded_runner(config.path(), "first")
@@ -389,6 +394,7 @@ fn a_chat_kept_again_on_another_runner_of_its_pool_owes_what_it_left_on_the_firs
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     store.keep_chat_on_pool(plane, 1, chat(Some("first-old")));
     assert!(store.recent(plane).unwrap().branches_to_fetch.is_empty());
@@ -540,6 +546,155 @@ fn after_an_update_a_pool_gets_a_runner_of_the_desktops_version_beside_the_old_o
     assert_eq!(fake.file("log"), log);
 }
 
+/// The runner image's inspect, saying `contract` in its runner contract label, or none.
+fn image_saying(contract: Option<&str>) -> String {
+    let mut image = serde_json::json!([{
+        "Config": {"User": "10001:10001", "Env": ["PATH=/usr/bin", "HOME=/home/purlis"]}
+    }]);
+    if let Some(contract) = contract {
+        image[0]["Config"]["Labels"] =
+            serde_json::json!({ "dev.purlis.runner-contract": contract });
+    }
+    image.to_string()
+}
+
+/// **An update keeps a runner that keeps this build's contract** (#10066, ruled 2026-12-20): no
+/// runner is made beside it and no new home, so the sign-ins in its home stay where they are.
+#[test]
+fn after_an_update_a_runner_that_keeps_the_contract_is_kept_with_its_home() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    fake.set(
+        "image",
+        &image_saying(Some(&crate::runnerimage::contract())),
+    );
+    let old = a_pool_added(config.path(), &fake, &ours);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    makes(
+        &fake,
+        &crate::dockerpool::successor_name("first", &new_image),
+        NEW,
+        &successor_answers(),
+    );
+    std::fs::write(fake.file_path("log"), "").unwrap();
+
+    let kept =
+        follow_when_needed(config.path(), &fake.docker(), "first", &new_image, &ours).unwrap();
+
+    assert!(kept.is_none(), "{kept:?}");
+    let log = fake.file("log");
+    assert!(!log.lines().any(|line| line.starts_with("run ")), "{log}");
+    assert!(!log.contains("volume create"), "{log}");
+    assert!(!log.contains("rm "), "{log}");
+    assert_eq!(runners::read(config.path()).unwrap(), vec![old.clone()]);
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().made,
+        old.made
+    );
+    assert!(runners::draining(config.path()).unwrap().is_empty());
+    assert_ne!(
+        runners::pools(config.path()).unwrap()[0].image(),
+        &new_image
+    );
+}
+
+/// **An update past what the runner keeps moves the pool as before** (#10066): a runner whose
+/// image says an older contract, or none as one built before the label, gets a runner of this
+/// version beside it, and drains.
+#[test]
+fn after_an_update_past_the_runners_contract_the_pool_follows_as_before() {
+    for said in [None, Some("session-1.link-1.runner-0")] {
+        let config = tempfile::tempdir().unwrap();
+        let ours = desktop();
+        let fake = a_docker(&runner_answers());
+        fake.set("image", &image_saying(said));
+        let old = a_pool_added(config.path(), &fake, &ours);
+        let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+        let successor = crate::dockerpool::successor_name("first", &new_image);
+        makes(&fake, &successor, NEW, &successor_answers());
+
+        let kept = follow_when_needed(config.path(), &fake.docker(), "first", &new_image, &ours)
+            .unwrap()
+            .unwrap_or_else(|| panic!("a runner saying {said:?} is followed"));
+
+        assert_eq!(kept.name(), successor);
+        let draining = runners::draining(config.path()).unwrap();
+        assert_eq!(draining.len(), 1, "{said:?}");
+        assert_eq!(draining[0].made, old.made);
+        assert_eq!(
+            runners::pools(config.path()).unwrap()[0].image(),
+            &new_image
+        );
+    }
+}
+
+/// **The person's Update runner moves the pool whatever its runner keeps** (#10066): a runner
+/// that keeps this build's contract still gets a runner of the newer image beside it.
+#[test]
+fn update_runner_moves_a_pool_whose_runner_keeps_the_contract() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    fake.set(
+        "image",
+        &image_saying(Some(&crate::runnerimage::contract())),
+    );
+    a_pool_added(config.path(), &fake, &ours);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let successor = crate::dockerpool::successor_name("first", &new_image);
+    makes(&fake, &successor, NEW, &successor_answers());
+
+    let kept = follow(config.path(), &fake.docker(), "first", &new_image, &ours)
+        .unwrap()
+        .expect("the person's press moves it");
+
+    assert_eq!(kept.name(), successor);
+    assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
+}
+
+/// **An Update runner pressed while the pool's kind changed never runs over the change**
+/// (#10241): it read the pool's kind before the change was kept, so the image it holds is of the
+/// kind the pool had. It moves nothing, and new chats start on the image that builds code.
+#[test]
+fn an_update_to_the_kind_a_pool_had_is_refused_once_its_kind_changed() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    let builds = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let on_it = crate::dockerpool::successor_name("first", &builds);
+    makes(&fake, &on_it, NEW, &successor_answers());
+    change_kind(
+        config.path(),
+        &fake.docker(),
+        "first",
+        crate::runnerimage::Kind::DevLane,
+        &builds,
+        &ours,
+    )
+    .unwrap()
+    .expect("a runner of the image that builds code");
+    let log = fake.file("log");
+
+    // The runner image Update runner read before the change ended.
+    let chats = "ghcr.io/purlis/purlis-runner@sha256:\
+                 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    let chats = crate::dockerpool::Image::pinned(chats).unwrap();
+    let refused = follow(config.path(), &fake.docker(), "first", &chats, &ours);
+
+    assert_eq!(fake.file("log"), log, "Docker is asked for nothing");
+    let why = refused.unwrap_err().to_string();
+    assert!(why.contains("builds code"), "{why}");
+    assert_eq!(
+        runners::runner_for(config.path(), "first").unwrap().name(),
+        on_it
+    );
+    let pool = &runners::pools(config.path()).unwrap()[0];
+    assert_eq!(pool.image(), &builds);
+    assert_eq!(pool.image_kind(), crate::runnerimage::Kind::DevLane);
+}
+
 #[test]
 fn a_pool_of_a_teams_own_image_is_never_moved() {
     let config = tempfile::tempdir().unwrap();
@@ -572,6 +727,44 @@ fn a_pool_of_a_teams_own_image_is_never_moved() {
     );
     assert_eq!(fake.file("log"), log, "nothing was made");
     assert!(runners::draining(config.path()).unwrap().is_empty());
+}
+
+/// **The person moves a pool to a team's own image, and back to purlis's** (#10265): each makes a
+/// runner beside the old one, which drains. An update in between still leaves the team's alone.
+#[test]
+fn the_person_moves_a_pool_to_a_teams_own_image_and_back() {
+    const TEAM: &str = "registry.example/team/runner@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    a_pool_added(config.path(), &fake, &ours);
+    // Each runner made has a device id of its own.
+    let moved = |to: &str, device: &str| {
+        let image = crate::dockerpool::Image::pinned(to).unwrap();
+        let successor = crate::dockerpool::successor_name("first", &image);
+        let answers = Pinned {
+            device: device.into(),
+            ..successor_answers()
+        };
+        makes(&fake, &successor, to, &answers);
+        let kind = crate::runnerimage::Kind::Runner;
+        let kept = change_kind(config.path(), &fake.docker(), "first", kind, &image, &ours)
+            .unwrap()
+            .expect("a runner of the image the person chose");
+        assert_eq!(kept.name(), successor);
+        assert_eq!(runners::pools(config.path()).unwrap()[0].image(), &image);
+    };
+
+    moved(TEAM, "01JB0RUNNER0000000000000001");
+    assert_eq!(runners::draining(config.path()).unwrap().len(), 1);
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let refused = follow(config.path(), &fake.docker(), "first", &new_image, &ours).unwrap_err();
+    assert!(
+        refused.to_string().contains("not purlis's own"),
+        "{refused}"
+    );
+
+    moved(NEW, "01JB0RUNNER0000000000000002");
 }
 
 #[test]
@@ -621,6 +814,168 @@ fn a_follow_carries_no_sign_in_to_the_new_runner() {
     assert!(log.contains("--pair"), "{log}");
     assert!(!log.contains("-copy "), "{log}");
     assert!(!log.contains("target=/from"), "{log}");
+}
+
+/// A runner that answers for no profile.
+fn says_nothing(_: &Kept, _: &str) -> Result<Option<Standing>, String> {
+    Err("the runner says nothing".to_owned())
+}
+
+/// The runner `first`, on which `work` is signed in and `spare` is not.
+fn work_is_signed_in(_: &Kept, profile: &str) -> Result<Option<Standing>, String> {
+    Ok(match profile {
+        "work" => Some(Standing::SignedIn),
+        "spare" => Some(Standing::SignedOut),
+        _ => None,
+    })
+}
+
+/// A pool `first` that keeps the profiles `work` and `spare`, moved to a new image as `stands`
+/// says where each stood: the runner new chats start on. The log is emptied.
+fn followed_from(config: &Path, fake: &FakeDocker, stands: &Stands<'_>) -> Kept {
+    let ours = desktop();
+    // As a runner made since the mark, so its drain may carry.
+    fake.set("engine", "engine-a\n");
+    home_prints(fake, HOME_CREATED);
+    a_pool_added(config, fake, &ours);
+    let chosen = vec!["work".to_owned(), "spare".to_owned()];
+    runners::set_pool_profiles(config, "first", Some(chosen)).unwrap();
+    let new_image = crate::dockerpool::Image::pinned(NEW).unwrap();
+    let successor = crate::dockerpool::successor_name("first", &new_image);
+    makes(fake, &successor, NEW, &successor_answers());
+    std::fs::write(fake.file_path("log"), "").unwrap();
+    follow_with(
+        config,
+        &fake.docker(),
+        "first",
+        To::Same(crate::runnerimage::Kind::Runner, &new_image),
+        &ours,
+        &crate::dockerpool::remade_name,
+        stands,
+    )
+    .unwrap()
+    .expect("moved");
+    runners::runner_for(config, "first").unwrap()
+}
+
+/// **A runner remade on update names the profiles to sign in again** (#10174): the ones signed in
+/// on the runner it replaced, by name alone, and no sign-in is copied while that one drains.
+/// Seen red: the new runner named none, and the profile was found signed out.
+#[test]
+fn a_runner_remade_on_update_names_the_profiles_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+
+    assert_eq!(new.sign_in_again, ["work"]);
+    let log = fake.file("log");
+    assert!(!log.contains("-copy "), "{log}");
+}
+
+/// **A replaced runner that cannot say where its profiles stand names each one chosen for the
+/// pool** (#10174): one of them may have been signed in, and none is on the new runner.
+#[test]
+fn a_replaced_runner_that_cannot_say_names_every_profile_chosen_for_the_pool() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &says_nothing);
+
+    assert_eq!(new.sign_in_again, ["work", "spare"]);
+}
+
+/// **Once the drain carries the sign-ins, none is to be signed in again** (#10174).
+#[test]
+fn a_drain_that_carries_the_sign_ins_leaves_none_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+    assert_eq!(new.sign_in_again, ["work"], "noted as it followed");
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    let log = fake.file("log");
+    assert!(log.contains("-copy "), "{log}");
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert!(new.sign_in_again.is_empty(), "{new:?}");
+}
+
+/// **A drain that may carry nothing leaves the profiles named** (#10174): the old runner and its
+/// sign-ins are gone, so the new runner's note is what says it.
+#[test]
+fn a_drain_that_carries_nothing_leaves_the_profiles_to_sign_in_again_named() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    followed_from(config.path(), &fake, &work_is_signed_in);
+    let old = runners::named(config.path(), "first").unwrap().unwrap();
+    crate::runnertaint::mark(config.path(), &old.made.container).unwrap();
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    assert!(runners::named(config.path(), "first").unwrap().is_none());
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert_eq!(new.sign_in_again, ["work"]);
+}
+
+/// **A profile the replaced runner cannot tell of is named** (#10174): a runner too old to be asked
+/// without fetching answers so of each, and those are the ones an update remakes.
+#[test]
+fn a_profile_the_replaced_runner_cannot_tell_of_is_named_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+
+    let new = followed_from(config.path(), &fake, &|_: &Kept, profile: &str| {
+        Ok(Some(if profile == "work" {
+            Standing::CannotTell
+        } else {
+            Standing::SignedOut
+        }))
+    });
+
+    assert_eq!(new.sign_in_again, ["work"]);
+}
+
+/// **A carry takes off only the names it brought** (#10174): `spare` was never signed in on the
+/// runner that drains, which still named it itself, so its carry leaves it named.
+#[test]
+fn a_carry_leaves_a_profile_named_that_was_never_signed_in_on_the_runner_it_came_from() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    let new = followed_from(config.path(), &fake, &work_is_signed_in);
+    {
+        let locked = runners::lock(config.path());
+        let spare = vec!["spare".to_owned()];
+        let both = vec!["work".to_owned(), "spare".to_owned()];
+        runners::note_sign_ins_wanted(config.path(), "first", spare, &locked).unwrap();
+        runners::note_sign_ins_wanted(config.path(), new.name(), both, &locked).unwrap();
+    }
+
+    drain(config.path(), &fake.docker(), "first", None).unwrap();
+
+    let log = fake.file("log");
+    assert!(log.contains("-copy "), "{log}");
+    let new = runners::runner_for(config.path(), "first").unwrap();
+    assert_eq!(new.sign_in_again, ["spare"]);
+}
+
+/// **A runner made again with nothing carried names every profile chosen for its pool** (#10174):
+/// its home went with it, so it cannot be asked.
+#[test]
+fn a_runner_made_again_with_nothing_carried_names_the_profiles_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    removed_outside_purlis(config.path(), &fake, &ours, None);
+    let chosen = vec!["work".to_owned()];
+    runners::set_pool_profiles(config.path(), "first", Some(chosen)).unwrap();
+
+    let again = make_again_here(config.path(), &fake, &ours).unwrap();
+
+    assert!(!again.sign_ins_kept);
+    assert_eq!(again.kept.sign_in_again, ["work"]);
+    let wanted = runners::sign_ins_wanted(config.path()).unwrap();
+    assert_eq!(wanted, [("first".to_owned(), vec!["work".to_owned()])]);
 }
 
 /// **A draining runner's sign-ins go to the pool's runner once it has no chat left** (#4055,
@@ -1520,6 +1875,30 @@ fn a_container_and_volume_a_follow_left_behind_are_removed_by_the_next() {
     );
 }
 
+/// **What an add that was stopped left doesn't hold the pool's name** (D8): the next add makes its
+/// runner under another name, and removes nothing, since a home left there may hold conversations.
+#[test]
+fn an_add_whose_runners_name_is_taken_there_makes_it_under_another() {
+    let config = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let fake = a_docker(&runner_answers());
+    makes(&fake, AGAIN_NAMED, IMAGE_OF_FIRST, &runner_answers());
+    fake.set("volumes", "purlis-runner-first-19f34e7e-home\n");
+
+    let kept = add_with(
+        config.path(),
+        &fake.docker(),
+        &pool("first", Set::default()),
+        &ours,
+        &|_: &str| Ok(AGAIN_NAMED.to_owned()),
+    )
+    .unwrap();
+
+    assert_eq!((kept.name(), kept.pool()), (AGAIN_NAMED, "first"));
+    let log = fake.file("log");
+    assert!(!log.contains(" rm "), "{log}");
+}
+
 /// **Another desktop's runner on the same Docker is never taken for a leftover** (#2869): a
 /// container the same in every way but made by another config home, and its home volume, stay;
 /// the follow is refused as it was before.
@@ -1680,6 +2059,46 @@ mod cluster {
         };
         cluster.write("paired.txt", &crate::runnerlink::to_line(&second));
         second
+    }
+
+    /// **A cluster pool signs in with another context of the same cluster** (#10265), its runner
+    /// and pin as they were; one that shows another operator key changes nothing.
+    #[test]
+    fn a_cluster_pool_is_reached_by_another_context_only_under_the_key_it_pins() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        let by = |cluster: &FakeCluster, context: &str| {
+            let kubeconfig = Path::new("/home/ada/new.yaml");
+            reach_cluster_by(
+                config.path(),
+                &cluster.kubectl(),
+                "team",
+                kubeconfig,
+                context,
+            )
+        };
+        let was = runners::cluster_runner_for(config.path(), "team")
+            .unwrap()
+            .unwrap();
+
+        by(&cluster, "team-renamed").unwrap();
+
+        let (pool, kept) = runners::cluster_runner_for(config.path(), "team")
+            .unwrap()
+            .unwrap();
+        assert_eq!(pool.context(), "team-renamed");
+        assert_eq!(
+            pool.kubeconfig(),
+            runners::kubeconfig_kept_at(config.path(), "team"),
+            "its own copy, never the person's file"
+        );
+        assert_eq!(kept, was.1, "its runner stays");
+        assert_eq!(pool.pin().unwrap(), was.0.pin().unwrap());
+
+        // Another cluster's operator, under another key.
+        let row = file(config.path());
+        assert!(by(&FakeCluster::new(), "elsewhere").is_err());
+        assert_eq!(file(config.path()), row);
     }
 
     /// **A chat's fresh runner is its own** (#3709): nothing that asks for the pool's runner
@@ -2477,6 +2896,45 @@ mod cluster {
         .unwrap();
     }
 
+    /// **A sleeping cluster runner is read as asleep, and woken**: no one vouches for one asleep,
+    /// which read as a runner purlis couldn't confirm as the person's.
+    #[test]
+    fn a_sleeping_cluster_runner_is_read_as_asleep_and_woken_from_pool_setup() {
+        use crate::poolsetup::{Runner, SignIns};
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added(config.path(), &cluster);
+        runners::set_cluster_owned(config.path(), "team", true).unwrap();
+        let since = "2026-12-30T10:00:00Z";
+        cluster.write(
+            "claim.json",
+            &serde_json::json!({"status": {"conditions": [
+                {"type": "Ready", "status": "False", "reason": "Idle"},
+                {"type": "Idle", "status": "True", "reason": "Idle", "lastTransitionTime": since},
+                {"type": "KeyPublished", "status": "False", "reason": "NotVouched"},
+            ]}})
+            .to_string(),
+        );
+        let kubectl = cluster.kubectl();
+        let here = crate::poolsetup::Here {
+            config: config.path(),
+            plane: None,
+            docker: None,
+            engine: Err("this test asks no Docker".into()),
+            kubectl: Ok(&kubectl),
+        };
+        let kept = crate::poolsetup::cluster::pool_kept(&here, "team")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.runner, Runner::Asleep, "{kept:?}");
+        assert_eq!(kept.sign_ins, SignIns::NotAsked, "{kept:?}");
+        assert!(!cluster.calls().contains("patch"), "a look wakes nothing");
+
+        wake_cluster_runner(config.path(), &kubectl, "team").unwrap();
+        let calls = cluster.calls();
+        let woken = calls.lines().find(|call| call.contains("patch claims"));
+        assert!(woken.unwrap().contains(since), "{calls}");
+    }
+
     /// **Only the cluster's word that a fresh runner is gone lets its work be given up** (#4569).
     #[test]
     fn a_fresh_runner_is_lost_only_where_its_claim_is_gone() {
@@ -2540,6 +2998,18 @@ mod cluster {
         assert!(fresh_runners_stay(&pool, &cluster.kubectl(), now).is_err());
     }
 
+    /// A start waits for its runner with no record kept yet, so its claim is never taken for a
+    /// crash's while the longest wait can still be running, with half an hour to spare.
+    #[test]
+    fn a_fresh_claim_is_taken_for_a_crashs_only_well_past_the_longest_vouch_wait() {
+        let longest = crate::poollimits::LimitId::VouchWait.limit();
+        let longest = longest.unit.as_time(longest.most).unwrap().as_secs();
+        assert!(
+            ORPHAN_AFTER >= longest + 30 * 60,
+            "{ORPHAN_AFTER} {longest}"
+        );
+    }
+
     /// **A fresh Claim a crash left with no record goes once it is old, and nothing else does**
     /// (#4569): a record is written before any chat starts there, so it never held work. One an
     /// earlier pool of the name left as it was removed, with its cluster out of reach, stays.
@@ -2575,6 +3045,8 @@ mod cluster {
                 item(&named("0123abcd"), &ours, false, &old),
                 // Made within the hour: a start may still be making it.
                 item(&named("4567abcd"), &ours, false, &at(now - 60)),
+                // Its runner still waits for a node or its image, as long as a start ever waits.
+                item(&named("4567abce"), &ours, false, &at(now - 70 * 60)),
                 // Another desktop's, a kept one, the pool's own, another pool's.
                 item(&named("89abcdef"), "ffffffffffffffff", false, &old),
                 item(&named("fedcba98"), &ours, true, &old),
@@ -2586,10 +3058,68 @@ mod cluster {
             .to_string(),
         );
 
-        let deleted =
-            sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
 
-        assert_eq!(deleted, vec![named("0123abcd")]);
+        assert_eq!(swept(), vec![named("0123abcd")]);
+    }
+
+    /// **A claim a start is making now is never taken for a crash's, however old it is**: the
+    /// machine may have slept while the start waited.
+    #[test]
+    fn a_fresh_claim_a_start_is_making_now_is_left_by_the_sweep() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let second = added_and_a_second_runner(config.path(), &cluster);
+        let now = judged(config.path()).paired + 4 * 3600;
+        let made = jiff::Timestamp::from_second(i64::try_from(now - 3 * 3600).unwrap()).unwrap();
+        // Two claims alike but for the chat: one's start is under way, one's crashed.
+        let item = |chat: &str| {
+            serde_json::json!({
+                "metadata": {
+                    "name": fresh_claim_name(OURS, "team", chat),
+                    "uid": "0b2f1a54-4d7b-4a64-9c0e-000000000001",
+                    "creationTimestamp": made.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+                    "annotations": {
+                        crate::clusterpool::DESKTOP_ANNOTATION:
+                            crate::clusterpool::desktop_label(OURS),
+                    },
+                },
+                "spec": {"pool": "team", "requester": "ada@example.com", "kept": false},
+            })
+        };
+        cluster.write(
+            "claims.json",
+            &serde_json::json!({"items": [item("01CHAT"), item("01GONE")]}).to_string(),
+        );
+        // Not vouched for yet, so the start waits.
+        cluster.write("claim.json", "{}");
+        let made_before = cluster.calls().matches("create --filename").count();
+        let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
+        let starting = std::thread::spawn(move || {
+            claim_fresh(
+                &root,
+                &kubectl,
+                "team",
+                "01CHAT",
+                of_a_project(),
+                &desktop(),
+                Duration::from_secs(120),
+            )
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while cluster.calls().matches("create --filename").count() == made_before {
+            assert!(!starting.is_finished(), "{:?}", starting.join());
+            assert!(std::time::Instant::now() < until, "{}", cluster.calls());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let swept =
+            || sweep_orphan_fresh_claims(config.path(), &cluster.kubectl(), OURS, now).unwrap();
+        assert_eq!(swept(), vec![fresh_claim_name(OURS, "team", "01GONE")]);
+
+        let claim = fresh_claim_name(OURS, "team", "01CHAT");
+        cluster.vouch("ada", &claim, "fresh-pod", second.key);
+        assert_eq!(starting.join().unwrap().unwrap().claimed.name, claim);
     }
 
     /// Where a fresh runner's work goes back to.
@@ -3151,7 +3681,12 @@ mod cluster {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
         runners::set_cluster_owned(config.path(), "team", true).unwrap();
-        crate::runnertaint::mark_pool(config.path(), "team").unwrap();
+        crate::runnertaint::mark_pool(
+            config.path(),
+            "team",
+            &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+        )
+        .unwrap();
         let refused = gate(config.path()).unwrap_err();
         assert!(refused.contains("without the sandbox"), "{refused}");
     }
@@ -3235,7 +3770,12 @@ mod cluster {
             config.path(),
             "team"
         ));
-        crate::runnertaint::mark_pool(config.path(), "team").unwrap();
+        crate::runnertaint::mark_pool(
+            config.path(),
+            "team",
+            &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+        )
+        .unwrap();
         assert!(crate::runnertaint::pool_ran_unsandboxed(
             config.path(),
             "team"
@@ -3405,6 +3945,7 @@ mod cluster {
             .to_string()
         };
         cluster.write("context.yaml", &naming(&plugin));
+        cluster.write("minify.json", &signing_in("ada", &naming(&plugin)));
         let claim = claim_name(OURS, "team");
         cluster.vouch("ada", &claim, &claim, cluster.runner.key);
         let why = add_cluster(
@@ -3417,13 +3958,14 @@ mod cluster {
         )
         .unwrap_err();
         assert!(
-            why.to_string().contains("can be written by others"),
+            why.to_string().contains("can be written by everyone"),
             "{why}"
         );
         assert!(runners::pool_names(config.path()).unwrap().is_empty());
         assert!(!cluster.calls().contains("create --filename"));
 
         std::fs::set_permissions(open.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        say_yes(config.path(), &cluster);
         add_cluster(
             config.path(),
             &cluster.kubectl(),
@@ -3450,13 +3992,13 @@ mod cluster {
         let plugin = cluster.dir.path().join("bin").join("auth-plugin");
         std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        cluster.write(
-            "context.yaml",
-            &serde_json::json!({"apiVersion": "v1", "kind": "Config", "users": [
-                {"name": "ada", "user": {"exec": {"command": "auth-plugin", "args": ["token"]}}}
-            ]})
-            .to_string(),
-        );
+        let context = serde_json::json!({"apiVersion": "v1", "kind": "Config", "users": [
+            {"name": "ada", "user": {"exec": {"command": "auth-plugin", "args": ["token"]}}}
+        ]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        say_yes(config.path(), &cluster);
         let claim = claim_name(OURS, "team");
         cluster.vouch("ada", &claim, &claim, cluster.runner.key);
         add_cluster(
@@ -3483,26 +4025,267 @@ mod cluster {
         );
     }
 
+    /// `context`, as `kubectl config view --minify` shows it, in `namespace`.
+    fn signing_in(namespace: &str, context: &str) -> String {
+        let mut view: serde_json::Value = serde_json::from_str(context).unwrap();
+        view["contexts"] =
+            serde_json::json!([{"name": "team", "context": {"namespace": namespace}}]);
+        view.to_string()
+    }
+
+    /// What the context `team` of the person's own kubeconfig signs in with, as the fake cluster's
+    /// kubectl shows it now.
+    fn signs_in(cluster: &FakeCluster, kubeconfig: &Path) -> crate::poolsetup::signin::SignsIn {
+        let kubectl = cluster.kubectl();
+        let wanted = crate::poolsetup::cluster::wanted_by(&kubectl, "team")
+            .unwrap()
+            .unwrap();
+        crate::poolsetup::signin::SignsIn {
+            kubeconfig: kubeconfig.to_path_buf(),
+            context: "team".into(),
+            program: kubectl.plugin_at(&wanted.command).unwrap(),
+            wanted,
+        }
+    }
+
+    /// The person says yes to it.
+    fn say_yes(config: &Path, cluster: &FakeCluster) {
+        say_yes_in(config, cluster, Path::new("/home/ada/.kube/config"));
+    }
+
+    fn say_yes_in(config: &Path, cluster: &FakeCluster, kubeconfig: &Path) {
+        use crate::poolsetup::signin;
+        let signs_in = signs_in(cluster, kubeconfig);
+        let id = signin::asked(config, &signs_in).unwrap().unwrap().id;
+        signin::confirm(config, &signs_in, signin::Yes::Shown(&id)).unwrap();
+    }
+
+    /// A context whose program the person hasn't said yes to starts nothing on the cluster, whoever
+    /// asks for the add; once they have, the pool's own copy isn't asked about again.
     #[test]
-    fn a_removal_waits_for_an_add_of_the_pool_still_under_way() {
+    fn a_pool_is_added_only_once_the_person_said_yes_to_the_program_its_context_signs_in_with() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let plugin = cluster.dir.path().join("bin").join("auth-plugin");
+        std::fs::write(&plugin, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&plugin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ca = config.path().join("ca.pem");
+        std::fs::write(&ca, "ABC").unwrap();
+        let naming = |arg: &str| {
+            serde_json::json!({"apiVersion": "v1", "kind": "Config",
+                "clusters": [{"name": "c", "cluster": {
+                    "server": "https://10.0.0.1", "certificate-authority": ca.display().to_string(),
+                    "extensions": [{"name": crate::poolsetup::plugin::EXEC_EXTENSION,
+                        "extension": {"audience": "team"}}]
+                }}],
+                "users": [{"name": "ada", "user": {"exec": {
+                    "command": "auth-plugin", "args": [arg], "provideClusterInfo": true
+                }}}]
+            })
+        };
+        // As kubectl flattens it: the certificate itself, in place of its file.
+        let flattened = |arg: &str| {
+            let mut kept = naming(arg);
+            let reached = kept["clusters"][0]["cluster"].as_object_mut().unwrap();
+            reached.remove("certificate-authority");
+            reached.insert("certificate-authority-data".into(), "QUJD".into());
+            kept.to_string()
+        };
+        cluster.write("context.yaml", &flattened("token"));
+        cluster.write(
+            "minify.json",
+            &signing_in("ada", &naming("token").to_string()),
+        );
+        let claim = claim_name(OURS, "team");
+        cluster.vouch("ada", &claim, &claim, cluster.runner.key);
+        let add = || {
+            add_cluster(
+                config.path(),
+                &cluster.kubectl(),
+                &team(&cluster),
+                Some(&cluster.pin().key.spelled()),
+                &desktop(),
+                Duration::ZERO,
+            )
+        };
+
+        let why = add().unwrap_err().to_string();
+        assert!(why.contains("haven't said purlis may run"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls.lines().all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert!(runners::pool_names(config.path()).unwrap().is_empty());
+
+        // A yes to what the file said before it changed is no yes to what would be kept.
+        say_yes(config.path(), &cluster);
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        let refused = |kept: String, what: &str| {
+            cluster.write("context.yaml", &kept);
+            let why = add().unwrap_err().to_string();
+            assert!(why.contains("changed since"), "{what}: {why}");
+            assert!(runners::pool_names(config.path()).unwrap().is_empty());
+            assert!(!copy.exists(), "{what}");
+        };
+        refused(flattened("another"), "an argument");
+        let changed = |at: &str, to: &str| {
+            let mut kept: serde_json::Value = serde_json::from_str(&flattened("token")).unwrap();
+            *kept.pointer_mut(at).unwrap() = to.into();
+            kept.to_string()
+        };
+        // Another program, which is there and nobody else can change.
+        let other = cluster.kubectl().program().display().to_string();
+        refused(changed("/users/0/user/exec/command", &other), "the program");
+        let data = "/clusters/0/cluster/certificate-authority-data";
+        refused(changed(data, "QUJE"), "the certificate");
+        let server = "/clusters/0/cluster/server";
+        refused(changed(server, "https://10.0.0.2"), "the server");
+        let audience = "/clusters/0/cluster/extensions/0/extension/audience";
+        refused(changed(audience, "another"), "what the program is handed");
+
+        cluster.write("context.yaml", &flattened("token"));
+        add().unwrap();
+        // The copy, as kubectl shows it: its program by its whole path, and no certificate file.
+        let kept = std::fs::read_to_string(&copy).unwrap();
+        cluster.write("minify.json", &signing_in("ada", &kept));
+        assert!(crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+    }
+
+    /// Another context of a pool already made is asked about too, before its cluster is reached.
+    #[test]
+    fn a_pool_is_given_a_context_only_once_the_person_said_yes_to_its_program() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        let was = file(config.path());
+        let plugin = cluster.kubectl().program().display().to_string();
+        let context = serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+            "command": plugin
+        }}}]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        let kubeconfig = Path::new("/home/ada/new.yaml");
+        let reach = || {
+            reach_cluster_by(
+                config.path(),
+                &cluster.kubectl(),
+                "team",
+                kubeconfig,
+                "team",
+            )
+        };
+        let before = cluster.calls().lines().count();
+
+        let why = reach().unwrap_err().to_string();
+        assert!(why.contains("haven't said purlis may run"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls
+                .lines()
+                .skip(before)
+                .all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert_eq!(file(config.path()), was);
+
+        say_yes_in(config.path(), &cluster, kubeconfig);
+        reach().unwrap();
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        assert!(crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+    }
+
+    /// The old way to sign in is refused by the add itself, whoever asks for it.
+    #[test]
+    fn a_context_that_signs_in_the_old_way_is_never_added() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        cluster.write(
+            "context.yaml",
+            &serde_json::json!({"users": [{"name": "ada", "user": {"auth-provider": {
+                "name": "gcp", "config": {"cmd-path": "/opt/gcloud"}
+            }}}]})
+            .to_string(),
+        );
+        let why = add_cluster(
+            config.path(),
+            &cluster.kubectl(),
+            &team(&cluster),
+            Some(&cluster.pin().key.spelled()),
+            &desktop(),
+            Duration::ZERO,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(why.contains("old way to sign in"), "{why}");
+        let calls = cluster.calls();
+        assert!(
+            calls.lines().all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        assert!(!runners::kubeconfig_kept_at(config.path(), "team").exists());
+    }
+
+    /// A pool made before the person was asked goes on linking: only its setup and settings ask.
+    #[test]
+    fn a_pool_whose_program_was_never_said_yes_to_still_links() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        added_and_a_second_runner(config.path(), &cluster);
+        cluster.write("paired.txt", &crate::runnerlink::to_line(&cluster.runner));
+        let plugin = cluster.dir.path().join("bin").join("kubectl");
+        cluster.write(
+            "minify.json",
+            &signing_in(
+                "ada",
+                &serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+                    "command": plugin.display().to_string()
+                }}}]})
+                .to_string(),
+            ),
+        );
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        assert!(!crate::poolsetup::signin::confirmed(
+            config.path(),
+            &signs_in(&cluster, &copy)
+        ));
+        before_cluster_link(config.path(), &cluster.kubectl(), "team", runners::now()).unwrap();
+    }
+
+    #[test]
+    fn a_removal_says_at_once_that_an_add_of_the_pool_is_under_way() {
         let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
         added(config.path(), &cluster);
-        // An add of it under way holds this until it ends.
+        // An add of it under way holds this until it ends, up to an hour on.
         let under_way = adding(config.path(), "team");
         let (done, finished) = std::sync::mpsc::channel();
         let (root, kubectl) = (config.path().to_path_buf(), cluster.kubectl());
-        let removing = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             let left = remove_cluster(&root, Some(&kubectl), "team", Some(OURS), None);
-            done.send(()).unwrap();
-            left
+            done.send(left).unwrap();
         });
-        assert!(
-            finished.recv_timeout(Duration::from_millis(300)).is_err(),
-            "the removal did not wait for the add"
-        );
+        let said = finished
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the removal waited for the add")
+            .unwrap_err()
+            .to_string();
+        assert!(said.contains("still being added"), "{said}");
+        assert!(!deleted(&cluster), "{}", cluster.calls());
+        assert_eq!(runners::pool_names(config.path()).unwrap().len(), 1);
+
         drop(under_way);
-        finished.recv_timeout(Duration::from_secs(30)).unwrap();
-        assert_eq!(removing.join().unwrap().unwrap(), None);
+        let left = remove_cluster(
+            config.path(),
+            Some(&cluster.kubectl()),
+            "team",
+            Some(OURS),
+            None,
+        );
+        assert_eq!(left.unwrap(), None);
         assert!(runners::pool_names(config.path()).unwrap().is_empty());
     }
 
@@ -3724,7 +4507,12 @@ fn a_runner_a_chat_ran_on_without_the_sandbox_is_made_again_with_nothing_carried
     let ours = desktop();
     let fake = a_docker(&runner_answers());
     removed_outside_purlis(config.path(), &fake, &ours, Some("2026-01-01T00:00:00Z"));
-    crate::runnertaint::mark_pool(config.path(), "first").unwrap();
+    crate::runnertaint::mark_pool(
+        config.path(),
+        "first",
+        &crate::runnertaint::Marked::now(crate::runnertaint::Cause::Ran, None),
+    )
+    .unwrap();
     std::fs::write(fake.file_path("log"), "").unwrap();
 
     let again = make_again_here(config.path(), &fake, &ours).unwrap();
@@ -4438,6 +5226,62 @@ fn a_stopped_runner_draining(config: &std::path::Path, fake: &FakeDocker, found:
     std::fs::write(fake.file_path("log"), "").unwrap();
 }
 
+/// **A stopped draining runner whose home holds no conversation is noted before a look wakes it**
+/// (#10093, ruled 2026-12-21): its stop counts as one from before its drain, so once it runs a look
+/// asks it, and a stop after that holds it again. Seen red: a stop during its drain held it for
+/// good, woken or not.
+#[test]
+fn a_stopped_runner_noted_before_its_wake_is_asked_once_it_runs() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    let stopped = fake.docker().ran(&kept.made).unwrap();
+    assert_eq!(
+        drain_look(&kept, stopped),
+        DrainLook::Held,
+        "it stopped during its drain"
+    );
+
+    note_before_its_wake(config.path(), &fake.docker(), "first").unwrap();
+
+    let kept = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(!kept.held);
+    let woken = crate::dockerpool::Ran {
+        running: true,
+        ..stopped
+    };
+    assert_eq!(drain_look(&kept, woken), DrainLook::Ask);
+    let stopped_again = ran(false, stopped.finished.map(|at| at + 1));
+    assert_eq!(drain_look(&kept, stopped_again), DrainLook::Held);
+}
+
+/// **Only a stopped runner not held is noted before a wake**: a held one is the person's, and one
+/// that runs is asked as it is.
+#[test]
+fn only_a_stopped_runner_not_held_is_noted_before_its_wake() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_pool_draining(config.path(), &fake);
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
+
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    hold(config.path(), "first").unwrap();
+    let before = runners::named(config.path(), "first").unwrap().unwrap();
+    assert!(note_before_its_wake(config.path(), &fake.docker(), "first").is_err());
+    assert_eq!(
+        runners::named(config.path(), "first").unwrap().unwrap(),
+        before
+    );
+}
+
 /// **A stopped runner whose home holds a chat's conversation is held** (#4633, ruled 2026-11-02):
 /// read by a container of the pool's runner's image, its home mounted read-only, and the runner
 /// itself never started.
@@ -4776,6 +5620,285 @@ fn a_home_made_since_its_container_went_is_not_read_for_conversations() {
     );
 }
 
+/// How a look carries: it holds what it can't, and waits after a try. No chat runs, and the pool's
+/// runner keeps no profile more.
+const AS_A_LOOK: Carrying<'static> = Carrying {
+    hold: true,
+    paced: true,
+    runs_none: &|| Ok(()),
+    keeps: &|_| false,
+};
+
+/// [`a_stopped_runner_draining`], made since the mark: a look carries from no other.
+fn a_stopped_runner_since_the_mark(config: &std::path::Path, fake: &FakeDocker, found: u32) {
+    fake.set("engine", "engine-a\n");
+    home_prints(fake, HOME_CREATED);
+    a_stopped_runner_draining(config, fake, found);
+}
+
+fn first_kept(config: &std::path::Path) -> Kept {
+    runners::named(config, "first").unwrap().unwrap()
+}
+
+/// **A look carries a stopped runner's conversations itself** (#10753, D-DISK-10): copied to the
+/// pool's runner by a container named for the old home, none left, so the runner is not held, and
+/// its stop counts as one from before its drain. Nothing is started or removed by the carry.
+#[test]
+fn a_runner_whose_conversations_are_all_carried_is_not_held() {
+    for held_before in [false, true] {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        a_stopped_runner_since_the_mark(config.path(), &fake, 0);
+        fake.set("conversations", "conversations 2 0 0\n");
+        if held_before {
+            hold(config.path(), "first").unwrap();
+        }
+
+        let carry =
+            carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+        assert_eq!(carry, Carry::All { found: 2 });
+        let kept = first_kept(config.path());
+        assert!(kept.draining && !kept.held, "{kept:?}");
+        assert_eq!(
+            drain_look(&kept, fake.docker().ran(&kept.made).unwrap()),
+            DrainLook::StoppedBefore
+        );
+        let log = fake.file("log");
+        assert!(
+            log.contains("--name purlis-runner-first-19f34e7e-carry "),
+            "{log}"
+        );
+        for never in ["container rm", "volume rm", "container stop", "start "] {
+            assert!(!log.contains(never), "{never} in {log}");
+        }
+
+        std::fs::write(fake.file_path("log"), "").unwrap();
+        let again =
+            carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+        assert_eq!(again, Carry::All { found: 0 });
+        assert!(
+            !fake.file("log").contains("run --rm"),
+            "a home that stands still is not read again"
+        );
+    }
+}
+
+/// **What is left holds the runner, named with why** (#10753), and the next look waits before it
+/// tries again, while a person's press does not.
+#[test]
+fn a_conversation_that_could_not_be_carried_holds_its_runner_and_is_named() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left opencode - ses_1\nconversations 2 1 1\n",
+    );
+
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+    let left = Carry::Kept(NotCarried {
+        rule: None,
+        left: vec![crate::dockerpool::LeftConversation {
+            id: Some("ses_1".to_owned()),
+            profile: None,
+            why: crate::dockerpool::NotCopied::Opencode,
+        }],
+    });
+    assert_eq!(carry, left);
+    assert!(first_kept(config.path()).held);
+    let next = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+    assert!(matches!(next, Carry::Waits(_)), "{next:?}");
+    let pressed = Carrying {
+        paced: false,
+        ..AS_A_LOOK
+    };
+    assert_eq!(
+        carry_conversations(config.path(), &fake.docker(), "first", &pressed).unwrap(),
+        left
+    );
+}
+
+/// **Nothing is copied across a runner a chat ran on without the sandbox** (#10753), as Bring back
+/// copies nothing: the runner is held, and says that rule and whose conversations they are.
+#[test]
+fn a_runner_that_ran_without_the_sandbox_is_held_with_nothing_copied() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left read work 0b5e\nconversations 1 1 0\n",
+    );
+    crate::runnertaint::mark(config.path(), &first_kept(config.path()).made.container).unwrap();
+
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+    let Carry::Kept(kept) = carry else {
+        panic!("{carry:?}")
+    };
+    assert_eq!(kept.rule, Some(NoCarry::WithoutTheSandbox));
+    assert_eq!(kept.left[0].id.as_deref(), Some("0b5e"));
+    assert!(first_kept(config.path()).held);
+    let log = fake.file("log");
+    assert!(!log.contains("target=/to"), "{log}");
+}
+
+/// **A copy cut short changes nothing here, and the next look finishes it** (#10753): the runner
+/// stays whole, neither held nor removed.
+#[test]
+fn a_carry_cut_short_leaves_the_runner_and_the_next_look_finishes_it() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 2);
+    // The read finishes, and the copy after it says nothing.
+    fake.set(
+        "during-run",
+        &format!(
+            "grep -q -e '-carry ' '{}' && : > '{}'\n",
+            fake.file_path("log").display(),
+            fake.file_path("conversations").display()
+        ),
+    );
+    let before = first_kept(config.path());
+
+    carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap_err();
+
+    assert_eq!(first_kept(config.path()), before);
+    let log = fake.file("log");
+    for never in ["container rm", "volume rm"] {
+        assert!(!log.contains(never), "{never} in {log}");
+    }
+
+    std::fs::remove_file(fake.file_path("during-run")).unwrap();
+    fake.set("conversations", "conversations 2 0 0\n");
+    assert_eq!(
+        carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap(),
+        Carry::All { found: 2 }
+    );
+}
+
+/// **A profile the pool's runner does not keep yet is kept there first** (#10753): after an update
+/// it keeps none until a chat starts, so without this no conversation of one could ever come.
+#[test]
+fn a_profile_the_new_runner_does_not_keep_yet_is_kept_there_and_the_copy_tried_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left profile work 0b5e\nleft profile work 1c6f\nconversations 2 2 0\n",
+    );
+    let asked = std::cell::RefCell::new(Vec::new());
+    let keeps = |profiles: &[String]| {
+        asked.borrow_mut().push(profiles.to_vec());
+        fake.set("conversations", "conversations 2 0 0\n");
+        true
+    };
+
+    let carry = carry_conversations(
+        config.path(),
+        &fake.docker(),
+        "first",
+        &Carrying {
+            keeps: &keeps,
+            ..AS_A_LOOK
+        },
+    )
+    .unwrap();
+
+    assert_eq!(carry, Carry::All { found: 2 });
+    assert_eq!(*asked.borrow(), [["work".to_owned()]]);
+}
+
+/// **A runner made before the mark is not copied from by a look** (#10753), as its sign-ins are not:
+/// a chat may have run there without the sandbox, and nothing would say so.
+#[test]
+fn a_runner_made_before_the_mark_has_nothing_carried_by_a_look() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 2);
+    fake.set("version", "purlis 0.4.1 (release profile)\n");
+
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+    assert!(
+        matches!(&carry, Carry::Kept(kept) if kept.rule == Some(NoCarry::WithoutTheSandbox)),
+        "{carry:?}"
+    );
+    assert!(!fake.file("log").contains("target=/to"));
+}
+
+/// **A sign-in on the pool while the conversations are copied changes nothing of the copy**
+/// (#10753): it is noted on the rows, and neither runner is another for it.
+#[test]
+fn a_sign_in_noted_during_a_carry_does_not_undo_it() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left profile work 0b5e\nconversations 1 1 0\n",
+    );
+    let keeps = |_: &[String]| {
+        let locked = runners::lock(config.path());
+        for name in [
+            "first".to_owned(),
+            runners::runner_for(config.path(), "first")
+                .unwrap()
+                .name()
+                .to_owned(),
+        ] {
+            runners::note_locked(
+                config.path(),
+                &name,
+                |kept| kept.sign_in_again = vec!["work".to_owned()],
+                &locked,
+            )
+            .unwrap();
+        }
+        fake.set("conversations", "conversations 1 0 0\n");
+        true
+    };
+
+    let carry = carry_conversations(
+        config.path(),
+        &fake.docker(),
+        "first",
+        &Carrying {
+            keeps: &keeps,
+            ..AS_A_LOOK
+        },
+    )
+    .unwrap();
+
+    assert_eq!(carry, Carry::All { found: 1 });
+}
+
+/// **Nothing is copied from under a chat** (#10753), and a runner held for a stop whose home holds
+/// no conversation stays the person's.
+#[test]
+fn a_carry_stops_at_a_chat_that_runs_and_never_lets_an_empty_hold_go() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_since_the_mark(config.path(), &fake, 1);
+    hold(config.path(), "first").unwrap();
+    let runs_one = Carrying {
+        runs_none: &|| Err("1 chat still runs".to_owned()),
+        ..AS_A_LOOK
+    };
+
+    carry_conversations(config.path(), &fake.docker(), "first", &runs_one).unwrap_err();
+    assert!(!fake.file("log").contains("target=/to"));
+    assert!(first_kept(config.path()).held);
+
+    fake.set("conversations", "conversations 0 0 0\n");
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    assert!(first_kept(config.path()).held);
+}
+
 /// **Bringing back is for a held runner alone**, and only once none of its conversations is left
 /// behind is it removed, with its home; one left keeps it held.
 #[test]
@@ -4796,6 +5919,7 @@ fn a_held_runner_goes_once_its_conversations_are_all_brought_back() {
     let brought = bring_back(config.path(), &fake.docker(), "first", None).unwrap();
     assert_eq!((brought.found, brought.left), (2, 1));
     assert!(brought.removed.is_none());
+    assert_eq!(brought.no_place, Vec::<String>::new());
     assert!(
         runners::named(config.path(), "first")
             .unwrap()
@@ -4816,6 +5940,284 @@ fn a_held_runner_goes_once_its_conversations_are_all_brought_back() {
     let brought = bring_back(config.path(), &fake.docker(), "first", None).unwrap();
     assert!(brought.removed.is_some_and(|removed| removed.forgotten));
     assert!(runners::named(config.path(), "first").unwrap().is_none());
+}
+
+/// A pool `first` with two older runners, both stopped in Docker, and a home for each of its three:
+/// `first`, the newer older one and the pool's runner now. The one chat, [`THE_CHAT`], is in the
+/// first's home with one turn, and in the newer one's with the turns `newer_holds`.
+#[cfg(unix)]
+struct TwoOlder {
+    config: tempfile::TempDir,
+    fake: FakeDocker,
+    newer: String,
+    homes: [tempfile::TempDir; 3],
+}
+
+#[cfg(unix)]
+const THE_CHAT: &str =
+    ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e.jsonl";
+
+/// The id of the newer older runner's container: what was carried is kept by it.
+#[cfg(unix)]
+const NEWER_ID: &str = "2eee0000000000000000000000000000000000000000000000000000000000bb";
+
+#[cfg(unix)]
+impl TwoOlder {
+    fn new(newer_holds: Option<&str>) -> TwoOlder {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        let newer = a_pool_draining_since_the_mark(config.path(), &fake);
+        let newest = NEW.replace("fedcba98", "aaaaaaaa");
+        let image = crate::dockerpool::Image::pinned(&newest).unwrap();
+        let now = crate::dockerpool::successor_name("first", &image);
+        let answers = Pinned {
+            device: "01JB0RUNNER0000000000000002".into(),
+            ..successor_answers()
+        };
+        makes(&fake, &now, &newest, &answers);
+        follow(config.path(), &fake.docker(), "first", &image, &desktop()).unwrap();
+        // Made since the mark: a look carries from no other.
+        runners::note_locked(
+            config.path(),
+            &newer,
+            |kept| {
+                kept.made.container = crate::dockerpool::ContainerId::new(NEWER_ID).unwrap();
+                kept.engine = Some("engine-a".to_owned());
+                kept.home_created = Some(HOME_CREATED.to_owned());
+            },
+            &runners::lock(config.path()),
+        )
+        .unwrap();
+        hold(config.path(), "first").unwrap();
+        let homes = [0, 1, 2].map(|_| tempfile::tempdir().unwrap());
+        // Each runner keeps the chat's profile, so its conversation has a place on each.
+        for home in &homes {
+            let profile = home.path().join(".local/share/purlis/profiles/work/config");
+            std::fs::create_dir_all(profile).unwrap();
+        }
+        for (home, turns) in homes.iter().zip([Some("one\n"), newer_holds]) {
+            let Some(turns) = turns else { continue };
+            let at = home.path().join(THE_CHAT);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, turns).unwrap();
+        }
+        let volumes =
+            ["first", &newer, &now].map(|name| format!("purlis-runner-{name}-19f34e7e-home"));
+        fake.has_homes(&[0, 1, 2].map(|at| (volumes[at].as_str(), homes[at].path())));
+        TwoOlder {
+            config,
+            fake,
+            newer,
+            homes,
+        }
+    }
+
+    /// Docker answers for the older runner `name`, stopped, from now on, and its log is emptied.
+    fn answers_for(&self, name: &str) {
+        let (image, id) = if name == "first" {
+            (IMAGE_OF_FIRST, ID)
+        } else {
+            (NEW, NEWER_ID)
+        };
+        makes(&self.fake, name, image, &successor_answers());
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["Id"] = id.into();
+        inspect[0]["State"]["Running"] = false.into();
+        inspect[0]["State"]["FinishedAt"] = "2026-11-01T00:00:00Z".into();
+        self.fake.set("inspect", &inspect.to_string());
+        self.fake.set("containers", &format!("{id}\n"));
+        self.fake.set("log", "");
+    }
+
+    /// **Bring back conversations** pressed on the older runner `name`.
+    fn pressed(&self, name: &str) -> Result<BroughtBack, Refused> {
+        self.answers_for(name);
+        bring_back(self.config.path(), &self.fake.docker(), name, None)
+    }
+
+    /// What a look carries of the older runner `name`.
+    fn looked(&self, name: &str) -> Carry {
+        self.answers_for(name);
+        carry_conversations(self.config.path(), &self.fake.docker(), name, &AS_A_LOOK).unwrap()
+    }
+
+    /// The newer older runner's state in Docker is `state` from now on.
+    fn newer_is(&self, state: serde_json::Value) {
+        self.answers_for(&self.newer);
+        let mut inspect: serde_json::Value =
+            serde_json::from_str(&self.fake.file("inspect")).unwrap();
+        inspect[0]["State"] = state;
+        self.fake.set("inspect", &inspect.to_string());
+    }
+
+    /// The press on the earlier runner is refused for the newer one, and nothing is copied.
+    fn waits_for_the_newer(&self) {
+        let before = self.turns_now();
+        let refused = self.pressed("first").unwrap_err().to_string();
+        assert!(refused.contains(&self.newer), "{refused}");
+        assert_eq!(self.turns_now(), before);
+    }
+
+    /// The chat's turns on the pool's runner.
+    fn turns_now(&self) -> Option<String> {
+        std::fs::read_to_string(self.homes[2].path().join(THE_CHAT)).ok()
+    }
+}
+
+/// **Bring back on an earlier older runner never puts an old copy of a chat first** (#10831): with
+/// the same chat on two older runners of a pool, the press on the earlier is refused, naming the
+/// newer, by the rule a look waits by, and nothing is stopped or copied. Once the newer one's
+/// conversations are back, the earlier one's come too, and the chat's later turns are still there.
+#[cfg(unix)]
+#[test]
+fn bringing_back_from_an_earlier_runner_waits_for_a_newer_ones_later_turns() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    hold(two.config.path(), &two.newer).unwrap();
+
+    let pressed = two.pressed("first");
+
+    assert_eq!(two.turns_now(), None, "the old copy is not put first");
+    let refused = pressed.unwrap_err().to_string();
+    assert!(refused.contains(&two.newer), "{refused}");
+    let log = two.fake.file("log");
+    for never in ["container stop", "target=/to", "container rm", "volume rm"] {
+        assert!(!log.contains(never), "{never} in {log}");
+    }
+    assert!(first_kept(two.config.path()).held);
+    let look = two.looked("first");
+    assert!(
+        matches!(&look, Carry::Waits(why) if *why == refused),
+        "one rule: {look:?}, {refused}"
+    );
+
+    for name in [two.newer.as_str(), "first"] {
+        let brought = two.pressed(name).unwrap();
+        assert_eq!((brought.found, brought.left), (1, 0), "{name}");
+        assert_eq!(two.turns_now().as_deref(), Some("one\ntwo\n"), "{name}");
+        assert!(
+            runners::named(two.config.path(), name).unwrap().is_none(),
+            "{name}"
+        );
+    }
+}
+
+/// **The refusal says what the person can do with the newer runner** (#10831), as it may be stuck
+/// itself: one held is brought back or discarded, and one not held, which may not answer or may not
+/// be checked, is let go or removed.
+#[cfg(unix)]
+#[test]
+fn a_press_refused_for_a_newer_runner_says_what_to_do_with_that_one() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+
+    let not_held = two.pressed("first").unwrap_err().to_string();
+    hold(two.config.path(), &two.newer).unwrap();
+    let held = two.pressed("first").unwrap_err().to_string();
+
+    assert!(
+        not_held.contains("let it go in Devices") && not_held.contains("Settings › Pools"),
+        "{not_held}"
+    );
+    assert!(
+        held.contains("bring them back or discard them in Devices"),
+        "{held}"
+    );
+}
+
+/// **A newer runner with nothing left to carry keeps no earlier one waiting** (#10831), though it is
+/// still there, as one kept for work no fetch brings or not checked is: a look carried its
+/// conversations, or found none.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_whose_conversations_are_carried_blocks_no_press_and_no_look() {
+    for (newer_holds, found, then) in [(Some("one\ntwo\n"), 1, "one\ntwo\n"), (None, 0, "one\n")] {
+        for press in [true, false] {
+            let two = TwoOlder::new(newer_holds);
+            assert!(two.pressed("first").is_err(), "not looked at yet");
+            assert_eq!(two.looked(&two.newer), Carry::All { found });
+
+            if press {
+                assert_eq!(two.pressed("first").unwrap().left, 0);
+            } else {
+                assert_eq!(two.looked("first"), Carry::All { found: 1 });
+            }
+
+            assert_eq!(two.turns_now().as_deref(), Some(then));
+            assert!(
+                runners::named(two.config.path(), &two.newer)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+    }
+}
+
+/// **A newer older runner of another pool keeps no press waiting** (#10831): a chat's later turns
+/// are only ever on a runner of its own pool.
+#[cfg(unix)]
+#[test]
+fn bringing_back_waits_for_no_runner_of_another_pool() {
+    let two = TwoOlder::new(Some("one\ntwo\n"));
+    runners::note_locked(
+        two.config.path(),
+        &two.newer,
+        |kept| kept.of = Some("other".to_owned()),
+        &runners::lock(two.config.path()),
+    )
+    .unwrap();
+
+    assert_eq!(two.pressed("first").unwrap().left, 0);
+
+    assert_eq!(two.turns_now().as_deref(), Some("one\n"));
+}
+
+/// **A newer runner carried once goes first again when it is held, or when a later carry leaves
+/// something** (#10831): what was noted of it then no longer says that nothing is only there.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_carried_once_goes_first_again_when_held_or_when_some_is_left() {
+    let held = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(held.looked(&held.newer), Carry::All { found: 1 });
+    hold(held.config.path(), &held.newer).unwrap();
+    held.waits_for_the_newer();
+
+    let left = TwoOlder::new(Some("one\ntwo\n"));
+    assert_eq!(left.looked(&left.newer), Carry::All { found: 1 });
+    // It ran again since, and its chat's file went on.
+    std::fs::write(left.homes[1].path().join(THE_CHAT), "one\ntwo\nthree\n").unwrap();
+    left.newer_is(serde_json::json!({ "Running": false, "FinishedAt": "2026-11-02T00:00:00Z" }));
+    let not_held = Carrying {
+        hold: false,
+        ..AS_A_LOOK
+    };
+    let carry = carry_conversations(
+        left.config.path(),
+        &left.fake.docker(),
+        &left.newer,
+        &not_held,
+    )
+    .unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    left.waits_for_the_newer();
+}
+
+/// **An empty home of a newer runner that runs is not taken as carried** (#10831): a chat on it may
+/// not have written its first turn yet.
+#[cfg(unix)]
+#[test]
+fn a_newer_runner_that_runs_with_an_empty_home_is_not_taken_as_carried() {
+    let two = TwoOlder::new(None);
+    two.newer_is(serde_json::json!({ "Running": true }));
+    let carry = carry_conversations(
+        two.config.path(),
+        &two.fake.docker(),
+        &two.newer,
+        &AS_A_LOOK,
+    )
+    .unwrap();
+    assert_eq!(carry, Carry::All { found: 0 });
+
+    two.waits_for_the_newer();
 }
 
 /// **Nothing is brought back from or to a runner a chat ran on without the sandbox**, as no
@@ -4904,6 +6306,7 @@ fn fetch_back_asks_a_workspace_following_the_projects_pool_only_once_it_ran_ther
         pool: "first".to_owned(),
         workspace: workspace.to_owned(),
         runner: None,
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -4979,6 +6382,7 @@ fn a_first_chat_on_a_pool_is_one_nothing_of_the_workspace_has_run_or_come_back_f
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     })
@@ -5838,6 +7242,7 @@ fn a_chat_whose_recorded_runner_is_kept_no_more_has_its_runner_gone() {
         pool: pool.to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -5903,6 +7308,7 @@ fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: Some(runner.to_owned()),
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -5990,9 +7396,10 @@ fn an_update_whose_runners_name_was_left_behind_makes_it_under_another_name() {
         config.path(),
         &fake.docker(),
         "first",
-        &new_image,
+        To::Same(crate::runnerimage::Kind::Runner, &new_image),
         &ours,
         &drawn,
+        &says_nothing,
     )
     .unwrap()
     .expect("a runner made beside the old one");
@@ -6044,6 +7451,7 @@ fn a_list_of_runners_left_behind_that_cannot_be_read_says_nothing_of_a_runner() 
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first-old".to_owned()),
+                rest: Default::default(),
             },
         );
     })
@@ -6276,6 +7684,26 @@ fn a_seed_is_named_the_workspaces_repositories_of_projects_this_desktop_keeps() 
     assert_eq!(
         wanted,
         vec![want("workspaces/app/api"), want("workspaces/app/web")]
+    );
+}
+
+/// **A carry cut short leaves nothing that holds the home** (#10753): its container is one of its
+/// runner's leftovers.
+#[test]
+fn a_left_over_carry_container_is_found_and_removed() {
+    let fake = a_docker(&runner_answers());
+    let listed = format!("{} purlis-runner-gone-carry ours\n", "c".repeat(64));
+    fake.set("containers", &listed);
+    fake.set("containers-full", &listed);
+
+    let removed = fake
+        .docker()
+        .remove_leftovers_of("gone", "ours", None, None)
+        .unwrap();
+
+    assert!(
+        removed.contains(&"container purlis-runner-gone-carry".to_owned()),
+        "{removed:?}"
     );
 }
 

@@ -127,8 +127,8 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
   ruling of 2026-10-12). The command must be one of the chat's persona's tools (below), armed
   as the chat started (allowed on this machine, its program found where no chat writes), asked
   for with that tool's vault and its declared keys and hand-overs, all of them or some. It runs as the tool's own program, by
-  its absolute path, from a `PATH` without the project, the chat's folders and the temporary
-  folders, and without the chat's variables that make a program load code (the dynamic
+  its absolute path, from a `PATH` without the project, the chat's folders, the temporary
+  folders and purlis's stand-ins for the tools the project declares (#10270), and without the chat's variables that make a program load code (the dynamic
   loader's, and `NODE_OPTIONS`, `PYTHONPATH` and their kind). Anything else, a shell or an interpreter among them, is refused with a sentence that
   names the tool to declare, and nothing runs. A credentialed MCP server of the persona that you
   approved on this machine (`purlis persona approve-mcp`) runs as approved: only the exact line
@@ -399,7 +399,15 @@ the keys and the command — never a value.
   and never reads one out of a browser session.
 - **`1password`** — purlis keeps the vault in one 1Password item (`charter-<vault>`, or
   `--op-item`), each secret a concealed field of it, read and written through the `op` CLI; a
-  value reaches `op` on stdin, never in its arguments. When `op` signs in with a
+  value reaches `op` on stdin, never in its arguments. A write sends the item back as `op`
+  gave it with the one field changed, so an item you made by hand keeps its category, its
+  sections, its other fields and your own tags. A secret goes only into a
+  concealed field: where the item already has a field of that name of another type (a text or
+  URL field you added, or a built-in one such as `username`), 1Password would show it in plain
+  text, so purlis refuses the write and changes nothing. Use another key, or make a field you
+  added a password field in 1Password. Where 1Password refuses a write, purlis shows what `op`
+  said, with the new value and all you wrote in the item (its fields, title, URLs, sections,
+  files, notes and tags, as they were before the write) masked. When `op` signs in with a
   service-account token, purlis tells it not to read the 1Password app's own settings, which
   macOS keeps in that app's container: such a token never uses that app, and the read made
   macOS ask whether purlis may "access data from other apps" on every run (#1654). Without a

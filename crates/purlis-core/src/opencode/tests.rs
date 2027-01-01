@@ -41,7 +41,7 @@ fn the_bash_tool_goes_to_the_bash_guard_and_a_read_to_the_vault_read_guard() {
 fn the_session_shim_names_the_binary_by_the_variable_the_app_sets() {
     let text = shim(Arming::Session);
     assert!(text.starts_with(MARK), "{text}");
-    assert!(text.contains("const BINARY = process.env.CHARTER_HOOK_BINARY || \"\"\n"));
+    assert!(text.contains("const BINARY = process.env.PURLIS_HOOK_BINARY || \"\"\n"));
     assert_eq!(
         binary_in(&text),
         None,

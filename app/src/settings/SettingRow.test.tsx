@@ -12,11 +12,16 @@
  * so that a select and its Reset come out the same height on screen is `settings-row.e2e.ts`'s.
  */
 import { afterEach, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { drawnWith } from "../cascade.testkit";
 import { Choice, Field, SettingGroup, SettingRow, SettingsLayout } from "./components";
 import { selectNamed } from "../ui/select/select.testkit";
+import { Button } from "../ui/button/Button";
+import { Dialog } from "../ui/dialog/Dialog";
+import { Menu, MenuItem, MenuTrigger } from "../ui/menu/Menu";
+import { PopoverDialog, PopoverTrigger } from "../ui/popover/Popover";
 
 afterEach(cleanup);
 
@@ -34,7 +39,7 @@ function Group() {
         origin={SAYS}
         badge={{ label: "This machine", says: SAYS }}
         modified
-        reset={{ label: "Reset", disabled: false, onReset: () => {} }}
+        reset={{ label: "Reset", nothing: false, onReset: () => {} }}
         control={(ids) => (
           <Choice
             ids={ids}
@@ -58,8 +63,8 @@ function Group() {
   );
 }
 
-/** The group on a settings page, as the Settings tab draws it. */
-function Page() {
+/** The group on a settings page, as Settings draws it, or what else the page holds. */
+function Page({ children = <Group /> }: { children?: ReactNode }) {
   return (
     <SettingsLayout
       levels={[{ id: "project", label: "Project" }]}
@@ -71,7 +76,7 @@ function Page() {
       filter=""
       onFilterChange={() => {}}
     >
-      <Group />
+      {children}
     </SettingsLayout>
   );
 }
@@ -209,6 +214,29 @@ describe("a form outside a settings page", () => {
   });
 });
 
+describe("a Reset beside its control (#10789)", () => {
+  const drawn = (state: { nothing: boolean; writing?: boolean }) =>
+    render(
+      <SettingRow
+        label="Mode"
+        reset={{ label: "Reset", ...state, onReset: () => {} }}
+        control={(ids) => <Field ids={ids} kind="text" value="" onChange={() => {}} />}
+      />,
+    );
+
+  it("is no stop of the keyboard with nothing to reset", () => {
+    drawn({ nothing: true });
+    expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled();
+  });
+
+  it("is off and still a stop while the value is written", () => {
+    drawn({ nothing: false, writing: true });
+    const reset = screen.getByRole("button", { name: "Reset" });
+    expect(reset).toBeEnabled();
+    expect(reset).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
 describe("the modified mark", () => {
   it("is on a value set at this level, and on no other", () => {
     render(<Page />);
@@ -243,5 +271,65 @@ describe("one line at one height", () => {
     expect(within(act).getByRole("button", { name: "More for Mode" })).toBeInTheDocument();
     expect(drawnWith(row, "display")).toBe("grid");
     expect(drawnWith(row, "grid-template-columns")).toBe("minmax(180px, 38%) minmax(0, 1fr) 64px");
+  });
+});
+
+describe("what a page opens over itself (#10937)", () => {
+  const token = (
+    <SettingRow
+      label="Token"
+      help="A token of your account."
+      control={(ids) => <Field ids={ids} kind="text" value="" onChange={() => {}} />}
+    />
+  );
+  /** The page's row: its label in one column, and a last column for its actions. */
+  const inColumns = (row: Element) => row.querySelector(".ui-setting-act") !== null;
+  const tokenRow = async () =>
+    (await screen.findByLabelText("Token")).closest(".ui-setting-row") as HTMLElement;
+
+  it("draws the page's own row in the page's columns", async () => {
+    render(<Page>{token}</Page>);
+
+    expect(inColumns(await tokenRow())).toBe(true);
+  });
+
+  // Each is drawn elsewhere in the document, where none of the page's styles reach.
+  const opened: [string, ReactNode][] = [
+    [
+      "dialog",
+      <Dialog key="dialog" title="Sign in with a token" onClose={() => {}}>
+        {token}
+      </Dialog>,
+    ],
+    [
+      "popover",
+      <PopoverTrigger key="popover" defaultOpen>
+        <Button>Open</Button>
+        <PopoverDialog aria-label="Sign in">{token}</PopoverDialog>
+      </PopoverTrigger>,
+    ],
+    [
+      "menu",
+      <MenuTrigger key="menu" defaultOpen>
+        <Button>Open</Button>
+        <Menu aria-label="Sign in">
+          <MenuItem id="token" textValue="Token">
+            {token}
+          </MenuItem>
+        </Menu>
+      </MenuTrigger>,
+    ],
+  ];
+
+  it.each(opened)("draws a row in a %s as a form's anywhere, never the page's", async (_, open) => {
+    render(<Page>{open}</Page>);
+    const row = await tokenRow();
+
+    expect(row.closest(".ui-settings-page")).toBeNull();
+    expect(inColumns(row)).toBe(false);
+    // Its help is a line under the label and the control, not beside them under the label.
+    const line = row.querySelector(".ui-setting-line") as HTMLElement;
+    expect(line.querySelector(".ui-setting-help")).toBeNull();
+    expect(row.querySelector(".ui-setting-help")).toHaveTextContent("A token of your account.");
   });
 });

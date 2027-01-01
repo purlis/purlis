@@ -60,7 +60,7 @@ export interface NoEcho {
 
 /** Whether `data` is text typed, which a program writes back, rather than a report or a key it
  *  may answer with nothing. */
-const isTyped = (data: string) => data.length > 0 && !data.includes("\x1b");
+export const isTyped = (data: string) => data.length > 0 && !data.includes("\x1b");
 
 /** When each chat last started again, by its key (`keptTerminals.keptKey`). */
 const started = new Map<string, number>();

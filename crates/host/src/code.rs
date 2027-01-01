@@ -36,6 +36,7 @@ use purlis_session_protocol::code::{self, BundleSha256, Header, SendId};
 use purlis_session_protocol::session::{self, Answer, CodeHeld, CodeRef, Peer, Refusal};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::watch;
 
 use crate::hosting::Hosting;
 
@@ -418,6 +419,12 @@ impl Room {
         }
     }
 
+    /// Refused as the disk filled part way. What was free as the send began is no longer so, and
+    /// is not said.
+    fn filled(self, why: &std::io::Error) -> Refusal {
+        Room { free: None, ..self }.refused(why)
+    }
+
     /// Refused [`session::NO_ROOM`], in `why`, with its numbers as data.
     fn refused(self, why: impl std::fmt::Display) -> Refusal {
         Refusal {
@@ -436,7 +443,7 @@ impl Room {
     /// [`session::NOT_STARTED`] in `what` (#9345): told by the error's kind, never its words.
     fn or_not_started(self, what: &str, why: &std::io::Error) -> Refusal {
         if why.kind() == std::io::ErrorKind::StorageFull {
-            return self.refused(why);
+            return self.filled(why);
         }
         not_started(format!("{what}: {why}"))
     }
@@ -725,7 +732,7 @@ async fn take_rest(
         )),
         Cut::Stopped => return Err(stopped()),
         Cut::Read(why) => return Err(not_started(format!("the code stream broke: {why}"))),
-        Cut::Write(why) if why.kind() == std::io::ErrorKind::StorageFull => room.refused(why),
+        Cut::Write(why) if why.kind() == std::io::ErrorKind::StorageFull => room.filled(&why),
         Cut::Write(why) => {
             return Err(not_started(format!("the bundle could not be kept: {why}")));
         }
@@ -733,6 +740,16 @@ async fn take_rest(
     // What did not match, or does not fit, no resume mends.
     partials.remove(partial);
     Err(refused)
+}
+
+/// Resolves once a send that waits for room is told to end; never where it goes by no id.
+async fn told_to_end(waiting: Option<watch::Receiver<bool>>) {
+    if let Some(mut told) = waiting
+        && told.wait_for(|end| *end).await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 /// Which way a transfer's bundle goes.
@@ -841,6 +858,9 @@ impl Hosting {
         // Declared before the claim, so a send that fails lets its claim go first: whoever
         // waited for this stream to stop then finds its repository free.
         let mut receiving: Option<Receiving> = None;
+        // Declared before the claim for the same: a `code_drop` that ended this send's wait for
+        // room is answered once the repository is free.
+        let mut waiting: Option<watch::Receiver<bool>> = None;
         // Held before a byte is asked for, so a second sender that waits is told at once
         // (#9352).
         let claim = match &way {
@@ -856,17 +876,39 @@ impl Hosting {
             .as_ref()
             .filter(|_| resumable.is_some())
             .map_or(kept_in.as_path(), |partials| partials.folder());
+        if let (Some(named), Some(partials)) = (resumable, &partials)
+            && named.bytes > most
+        {
+            partials.drop_send(named.id).await;
+            return Err(Refusal {
+                code: session::TOO_LARGE.into(),
+                why: code::Unread::TooLarge { most }.to_string(),
+                data: None,
+            });
+        }
+        // Room is made for it first, before anything of it is kept (#10752). A send held to
+        // something that names no bytes brings no bundle, so it needs none.
+        let brings_a_bundle = held.is_none_or(|held| held.bytes.is_some());
+        if matches!(way, Way::In { .. }) && brings_a_bundle {
+            let needs = Room::needed_by(held, None).needs;
+            waiting = held
+                .and_then(|held| held.send_id)
+                .map(|id| self.waiting_for_room().on(id));
+            let made = tokio::select! {
+                biased;
+                () = told_to_end(waiting.clone()) => return Err(stopped()),
+                made = self.makes_room(needs, Some(peer)) => made,
+            };
+            if let Err(refused) = made {
+                if let (Some(named), Some(partials)) = (resumable, &partials) {
+                    partials.drop_send(named.id).await;
+                }
+                return Err(refused);
+            }
+        }
         let room = Room::needed_by(held, self.free_at(free_in));
         match (resumable, &partials) {
             (Some(named), Some(partials)) => {
-                if named.bytes > most {
-                    partials.drop_send(named.id).await;
-                    return Err(Refusal {
-                        code: session::TOO_LARGE.into(),
-                        why: code::Unread::TooLarge { most }.to_string(),
-                        data: None,
-                    });
-                }
                 let began = partials
                     .receiving(named.id, &at.join(&repo), named.from)
                     .await
@@ -891,6 +933,13 @@ impl Hosting {
                     return Err(refused);
                 }
             }
+        }
+        // From here a drop finds what is kept of it.
+        if waiting.take().is_some_and(|told| *told.borrow()) {
+            if let (Some(began), Some(partials)) = (&receiving, &partials) {
+                partials.remove(began.partial());
+            }
+            return Err(stopped());
         }
         let scratch = tempfile::Builder::new()
             .prefix(".code-")
@@ -1217,6 +1266,8 @@ impl Hosting {
                 "purlis: a forge fetch was dropped"
             );
         }
+        // First: once it waits no more, what is kept of it is among the partials (#10752).
+        self.waiting_for_room().end(id).await;
         if let Some(partials) = self.partials() {
             partials.drop_send(id).await;
         }
@@ -1287,6 +1338,16 @@ impl Hosting {
         let code = self.code();
         let (repos, unread) = blocking(move || code.repos_held(&projects)).await?;
         Ok(Answer::ReposHeld { repos, unread })
+    }
+
+    /// **How full the disk of the projects this host keeps is, and what holds it** (1.142, #10756),
+    /// by kind and size alone. A host that keeps none, or measures nothing, knows neither.
+    pub(crate) async fn disk_held(&self, measure: bool) -> Result<Answer, Refusal> {
+        let (Some(clears), Some(projects)) = (self.clears(), self.projects_kept_in()) else {
+            return Ok(Answer::DiskHeld(session::DiskHeld::default()));
+        };
+        let said = blocking(move || Ok(clears.disk_held(&projects, measure))).await?;
+        Ok(Answer::DiskHeld(said))
     }
 
     /// Where a transfer's bundle is kept while it moves: beside the projects the host keeps, so
@@ -1365,7 +1426,7 @@ async fn blocking<T: Send + 'static>(
 
 fn unread(why: code::Unread, room: Room) -> Refusal {
     match why {
-        code::Unread::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => room.refused(io),
+        code::Unread::Io(io) if io.kind() == std::io::ErrorKind::StorageFull => room.filled(&io),
         code::Unread::TooLarge { .. } => Refusal {
             code: session::TOO_LARGE.into(),
             why: why.to_string(),

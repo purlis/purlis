@@ -13,6 +13,8 @@
 //! - **The rows a roll-forward settles** (`git_removing` and every row from `moved` on, in the
 //!   trash, in place or at neither place) go to [`super::settle_owned`], the same roll-forward a
 //!   run makes, counted, so recovery and a run never disagree about one.
+//! - **A clearing's rows** (`clearing`, `clearing_entry`, `cleared`) go to
+//!   [`clearing::settle`], which writes what is missing, and the deleting child finishes them.
 //! - **The restore record's rows** go to R2.1's `restore::recover` through the caller's seam
 //!   (J-11): this module reads no restore record.
 //! - **Nothing it does not own**: a mark whose lock another holds is left (R-151), an unmarked
@@ -25,13 +27,14 @@ use std::path::{Path, PathBuf};
 use crate::repocmd::Say;
 use crate::worktree;
 
+use super::super::clearing;
 use super::super::trash::{self, PutBack};
 use super::super::{
     Asked, Asker, BranchOutcome, BranchPolicy, FailWhy, Mark, Marked, Mode, Place, PlaceRoot,
     Recovered, Recovering, Scope, SetAsideWhy, Step, StepKind, TrashPath, Trigger,
 };
 use super::moving::{self, set_aside_in};
-use super::{finish, last_branch, purlis_s_own, settle_owned};
+use super::{finish, last_branch, purlis_s_own, release, settle_owned_where};
 
 /// What one row of one mark came to, as [`Recovered`] counts it.
 enum Came {
@@ -113,6 +116,33 @@ fn recover_ws(
     if !with.rolls_forward {
         return;
     }
+    roll_forward(plane, ws, with, now, &|_, _, _| true);
+    for (mark, before) in rolled {
+        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+            continue;
+        };
+        let came = if steps.len() == before {
+            Came::Nothing
+        } else if moving::set_aside_now(&steps) {
+            Came::SetAside
+        } else if steps.last().map(Step::kind) == Some(StepKind::ForwardFailed) {
+            Came::Nothing
+        } else {
+            Came::Settled
+        };
+        count(recovered, &mark, came);
+    }
+}
+
+/// **Rolls forward the marks of `ws` that `only` answers true of**, as a run of purlis's own would
+/// (R-119).
+fn roll_forward(
+    plane: &Path,
+    ws: &str,
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+    only: &dyn Fn(&Mark, &Marked, &[Step]) -> bool,
+) {
     let who = crate::pieces::Who::here(None, None, None);
     let open = crate::dispatchplace::OpenChats::nobody;
     let asked = Asked {
@@ -131,35 +161,83 @@ fn recover_ws(
         who: &who,
         isolation: with.isolation,
         forge: crate::finished::Forges::asking(crate::finished::Forges::unasked()),
-        records,
+        records: with.records,
         limits: with.limits,
         trigger: Trigger::ProjectOpened,
         sizes: None,
         mounts: None,
+        agreed: None,
         trash: with.trash,
     };
-    settle_owned(
+    settle_owned_where(
         plane,
         ws,
         &asked,
         now,
         &|| Box::new(worktree::standing::patiently()),
+        only,
         &mut |_| {},
     );
-    for (mark, before) in rolled {
-        let Ok(Some(steps)) = records.steps_of(mark.id) else {
+}
+
+/// **The removals of a runner's own that its host left half done** (#10328), and no other mark's:
+/// each made as [`Mode::Fetched`]. No run follows on a runner, so they are ended here.
+///
+/// - **Its folder is in the trash**, compared there before its `moved` line was written: finished,
+///   its branch deleted only while it is at the commit the mark judged. One whose `removed` is
+///   written has nothing left but its record, and is finished too.
+/// - **Anything else is let go of**: the folder that stands stays as it is, with its branch, and
+///   the next request judges it anew.
+///
+/// One that had begun to delete a folder where it stood is left alone, as is one set aside.
+pub(in crate::sweep) fn settle_fetched(
+    plane: &Path,
+    workspaces: &[String],
+    with: &Recovering<'_>,
+    now: jiff::Timestamp,
+) {
+    let Some(trash) = with.trash else {
+        return;
+    };
+    let ours = |marked: &Marked| marked.by == super::BY_FETCHED;
+    let has = |steps: &[Step], kind: StepKind| steps.iter().any(|step| step.kind() == kind);
+    for ws in workspaces {
+        roll_forward(plane, ws, with, now, &|mark, marked, steps| {
+            ours(marked) && (has(steps, StepKind::Removed) || entry_in_trash(trash, mark).is_some())
+        });
+        let Ok(marks) = with.records.open_marks(ws) else {
             continue;
         };
-        let came = if steps.len() == before {
-            Came::Nothing
-        } else if moving::set_aside_now(&steps) {
-            Came::SetAside
-        } else if steps.last().map(Step::kind) == Some(StepKind::ForwardFailed) {
-            Came::Nothing
-        } else {
-            Came::Settled
-        };
-        count(recovered, &mark, came);
+        for mark in marks {
+            let Ok(Some(_held)) = with.records.lock_mark(&mark) else {
+                continue;
+            };
+            let Ok(Some(steps)) = with.records.steps_of(mark.id) else {
+                continue;
+            };
+            let Some(Step::Marked(marked)) = steps.first() else {
+                continue;
+            };
+            let under_way = [
+                StepKind::Removed,
+                StepKind::Deleting,
+                StepKind::SetAside,
+                StepKind::DeleteAsked,
+            ];
+            if !ours(marked)
+                || entry_in_trash(trash, &mark).is_some()
+                || under_way.into_iter().any(|kind| has(&steps, kind))
+            {
+                continue;
+            }
+            unlock(plane, with, marked, &mark);
+            release(
+                with.records,
+                &mark,
+                now,
+                "purlis stopped before the folder was in its trash".to_owned(),
+            );
+        }
     }
 }
 
@@ -180,15 +258,22 @@ fn one(
     now: jiff::Timestamp,
 ) -> io::Result<Option<Came>> {
     let records = with.records;
-    let Some(_held) = records.lock_mark(mark)? else {
+    let Some(held) = records.lock_mark(mark)? else {
         return Ok(Some(Came::Nothing));
     };
     // Read under the lock: what was listed may have moved before it was had.
     let Some(steps) = records.steps_of(mark.id)? else {
         return Ok(Some(Came::Nothing));
     };
+    if let Some(Step::Clearing { .. }) = steps.first() {
+        // A clearing only rolls forward, and renames nothing (R-150).
+        let settled = clearing::settle(with, mark, &steps, now)?;
+        // The deleting child takes the lock.
+        drop(held);
+        let came = settled.is_some_and(|settled| clearing::finished(with, mark, settled, now));
+        return Ok(Some(if came { Came::Settled } else { Came::Nothing }));
+    }
     let Some(Step::Marked(marked)) = steps.first() else {
-        // A clearing's mark is phase 4's D4.
         return Ok(Some(Came::Nothing));
     };
     let Some(row) = steps
@@ -366,9 +451,10 @@ fn unlock(plane: &Path, with: &Recovering<'_>, marked: &Marked, mark: &Mark) {
     }
 }
 
-/// Whether a `set_aside` or `delete_asked` mark's folder is at neither place: not at the place
-/// its `set_aside` line names, nor at its own place below the plane. Where either cannot be
-/// read, it is not known to be gone, and stays.
+/// Whether a `set_aside` or `delete_asked` mark's folder is at neither place: not at its own place
+/// below the plane, and gone for certain from the one its `set_aside` line names
+/// ([`Place::surely_gone`]), since `deleted` is written for it and what purlis keeps of it then
+/// expires (R-166, R-169). Where either cannot be told, as where a root is not there, it stays.
 fn at_neither_place(
     plane: &Path,
     trash: Option<&TrashPath<'_>>,
@@ -389,12 +475,13 @@ fn at_neither_place(
     match aside {
         None => true,
         Some(place) => {
-            let resolved = match (place.at, trash) {
-                (PlaceRoot::Plane, _) => Some(plane.join(&place.path)),
-                (_, Some(trash)) => place.in_places(&trash.places),
-                (_, None) => place.resolve(plane),
+            let root = match (place.at, trash) {
+                (PlaceRoot::Plane, _) => Some(plane.to_path_buf()),
+                (_, Some(trash)) => Some(place.root_in(&trash.places).to_path_buf()),
+                (PlaceRoot::State, None) => crate::appstate::dir(plane),
+                (PlaceRoot::Project, None) => Some(crate::names::state(plane)),
             };
-            resolved.is_some_and(|path| absent(&path))
+            root.is_some_and(|root| place.surely_gone(&root))
         }
     }
 }

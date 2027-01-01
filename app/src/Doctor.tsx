@@ -418,6 +418,8 @@ const MARK: Record<DoctorRow["status"], LucideIcon> = { ok: Check, warn: Triangl
 export type Fixer = {
   apply: (id: DoctorFix) => void;
   busy: boolean;
+  /** The fix at work. */
+  fixing?: string;
   /** The git identity form's submit; absent where no form can be sent. */
   identity?: (name: string, email: string) => Promise<IdentityRefused | undefined>;
   /** What the identity is now, read when its form opens. */
@@ -515,7 +517,9 @@ function FixButton({ row, fixer }: { row: DoctorRow & { fix: DoctorFix }; fixer:
         aria-expanded={opens?.open}
         aria-controls={opens?.open ? opens.id : undefined}
         tooltip={`purlis doctor --fix ${row.fix}`}
-        isDisabled={fixer.busy}
+        // A fix with a form is at work on its form's answer, not here.
+        pending={fixer.fixing === row.fix && opens === undefined}
+        unavailable={fixer.busy}
         onPress={press}
         className="doctor-fix"
       >
@@ -550,6 +554,8 @@ function FixButton({ row, fixer }: { row: DoctorRow & { fix: DoctorFix }; fixer:
  * - `discover`, `rename-plane`, `rename-local` and `handoff-rule` run only by their name
  *   (`by_name_only` in core doctor/fix.rs): the network, this machine's folders, or committed
  *   files every teammate pulls. One press in the Inbox is not how those are asked.
+ * - `set-vouches-aside` (`vouches`, #10504) runs only by its name too: it drops every recorded
+ *   vouch, a *not ready* included, so it is pressed beside the row that says so.
  * - `plugin-install` is about the chats started outside the app; the app arms its own either
  *   way, and the doctor the window runs at open reports the row as fine.
  * - `reinit` creates a missing baseline folder, which blocks nothing in the meantime.
@@ -662,6 +668,7 @@ export function DoctorNotices({
   const fixer: Fixer = {
     apply: fix,
     busy: doctor.running || doctor.fixing !== undefined,
+    fixing: doctor.fixing,
     identity: doctor.fixIdentity,
     identityNow: doctor.identityNow,
     movePlan: doctor.movePlan,
@@ -845,6 +852,7 @@ export function Health({
   const fixer: Fixer | undefined = doctor.fix && {
     apply: doctor.fix,
     busy: running || fixing !== undefined,
+    fixing,
     identity: doctor.fixIdentity,
     identityNow: doctor.identityNow,
     movePlan: doctor.movePlan,

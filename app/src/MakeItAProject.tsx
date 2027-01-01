@@ -7,6 +7,7 @@ import { DoorPage } from "./DoorPage";
 import { type ForgeAsk, ForgeQuestion } from "./ForgeQuestion";
 import { Choice, SettingActions, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
+import { WAY_OUT } from "./ui/gettingStuck";
 
 /** The radio values that are not a template's id, as the Create page has them. */
 const FITS = ":fits";
@@ -90,7 +91,12 @@ export function MakeItAProject({
         : `${templates?.find((one) => one.id === fits)?.title ?? fits}, by the files at the folder's top level.`;
 
   return (
-    <DoorPage title="Make it a project?" className="make-it-a-project" onBack={onBack}>
+    <DoorPage
+      title="Make it a project?"
+      className="make-it-a-project"
+      screen="setup"
+      onBack={onBack}
+    >
       <p className="welcome-lede">
         This folder isn&apos;t a purlis project yet. Make it one? purlis keeps the project on this
         machine and opens the folder in a workspace of its own. Nothing is written into the folder,
@@ -130,11 +136,11 @@ export function MakeItAProject({
       )}
 
       <SettingActions>
-        <Button isDisabled={making} onPress={onBack}>
+        <Button unavailable={making} onPress={onBack} {...WAY_OUT}>
           Not now
         </Button>
         <Button
-          isDisabled={making}
+          pending={making}
           onPress={() => {
             setTried(true);
             onMake(path, choiceOf(template));

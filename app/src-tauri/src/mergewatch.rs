@@ -11,13 +11,20 @@
 //!   `(account, repo path)`, and one with none, or a project let go of, loses it. Two projects
 //!   with the same repo share the one watch, as two projects on one account share one
 //!   [`MergeWatch`] (R-209).
-//! - **The loop** (R-213) asks `Poller::due(now, interval(focus, n, usage, now))` and waits
-//!   until `next_due` through the shared clock's `wait_until_or`, woken by a change (a focus, a
-//!   prompt, a watch added or forgotten) and never by a sleep (R-606). Each wake whose time came
-//!   is tallied in the scope a test hands it (D25.3); the app hands none.
+//! - **The loop** (R-213) asks `Poller::due_among(now, interval(focus, n, usage, now), …)`,
+//!   which is `Poller::due` while a window is shown, and waits until its `next_due_among`
+//!   through the shared clock's `wait_until_or`, woken by a change (a focus, a prompt, a watch
+//!   added or forgotten, a task that starts or stops waiting) and never by a sleep (R-606). Each
+//!   wake whose time came is tallied in the scope a test hands it (D25.3); the app hands none.
 //! - **Hidden until told otherwise** (R-228, I-6): a watch starts hidden, and reads nothing
-//!   while no window is shown, whatever the last focus said. A focus that shows a window again
-//!   prompts every watched repo, and so does a window coming back into view.
+//!   while no window is shown, whatever the last focus said, but for the repos below. A focus
+//!   that shows a window again prompts every watched repo, and so does a window coming back into
+//!   view.
+//! - **A repo a task waits on a request of is read whatever is shown** (#10650, D4.2;
+//!   [`MergeWatches::waiting`]): its clone is watched though no folder of it is listed, from the
+//!   launch that put the task back, and while hidden it is read at the slowest pace,
+//!   [`poll::BACKGROUND`], by `Poller::due_among`, and no other repo is. The list is the one read
+//!   an interval, however many tasks wait ([`crate::requestends`]).
 //! - **Prompts** (R-214, R-215): a project opening, a Work view opening, the window shown and a
 //!   merge made through purlis each read now; a push does not. Each repo's prompts are honoured
 //!   at most once per [`purlis_core::sweep::Limits::prompt_floor`].
@@ -133,10 +140,35 @@ struct Inner {
     /// Each watched clone's folders, as its project's last listing named them: what a changed
     /// list is matched against (C3.1).
     folders: BTreeMap<CloneAt, Vec<ListedFolder>>,
+    /// Each held project's clones with a task waiting on a request ([`MergeWatches::waiting`]).
+    waiting: BTreeMap<PathBuf, BTreeSet<CloneAt>>,
     /// The token of the sweeper that holds each plane now ([`MergeWatches::holding`]).
     holders: BTreeMap<PathBuf, u64>,
     /// The token the next hold gets.
     tokens: u64,
+}
+
+impl Inner {
+    /// Whether a task waits on a request of clone `at`'s repo.
+    fn waits_on(&self, at: &CloneAt) -> bool {
+        self.waiting
+            .get(&at.plane)
+            .is_some_and(|clones| clones.contains(at))
+    }
+
+    /// Tells each account's watch which of its repos a task waits on a request of.
+    fn tell_waiting(&self) {
+        for (account, watch) in &self.watches {
+            let keys: BTreeSet<WatchKey> = self
+                .waiting
+                .values()
+                .flatten()
+                .filter_map(|at| self.clones.get(at)?.clone())
+                .filter(|key| key.account == *account)
+                .collect();
+            watch.waiting(keys);
+        }
+    }
 }
 
 fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -202,9 +234,34 @@ impl MergeWatches {
                 lock(&self.inner).folders.insert(at.clone(), folders);
                 self.watch_clone(at);
             } else {
-                self.unwatch_clone(&at);
+                lock(&self.inner).folders.remove(&at);
+                self.unwatch_unless(&at, Inner::waits_on);
             }
         }
+    }
+
+    /// **The clones of the project at `plane`, held under `token`, with a task waiting on a
+    /// request** (#10650), in place of the ones it named before: each is watched, with a folder
+    /// listed or none, and read while no window is shown. Nothing for a project let go of, or
+    /// held again since under another token.
+    pub(crate) fn waiting(&self, plane: &Path, token: u64, clones: BTreeSet<CloneAt>) {
+        let before = {
+            let mut inner = lock(&self.inner);
+            if inner.holders.get(plane) != Some(&token) {
+                return;
+            }
+            inner.waiting.insert(plane.to_path_buf(), clones.clone())
+        };
+        for at in &clones {
+            self.watch_clone(at.clone());
+        }
+        // One whose project was let go of meanwhile is watched for nobody.
+        for at in before.iter().flatten().chain(&clones) {
+            self.unwatch_unless(at, |inner, at| {
+                inner.waits_on(at) || inner.folders.contains_key(at)
+            });
+        }
+        lock(&self.inner).tell_waiting();
     }
 
     /// **The folders of clone `repo` of `ws` in the project at `plane` that are on `branch`**,
@@ -270,11 +327,20 @@ impl MergeWatches {
             }
         }
         inner.clones.insert(at, key);
+        inner.tell_waiting();
     }
 
     /// Watch clone `at` no more. Its repo stays watched while another clone reads it.
     pub(crate) fn unwatch_clone(&self, at: &CloneAt) {
+        self.unwatch_unless(at, |_, _| false);
+    }
+
+    /// [`Self::unwatch_clone`], unless `kept` says it is watched still.
+    fn unwatch_unless(&self, at: &CloneAt, kept: impl Fn(&Inner, &CloneAt) -> bool) {
         let mut inner = lock(&self.inner);
+        if kept(&inner, at) {
+            return;
+        }
         inner.folders.remove(at);
         let Some(Some(key)) = inner.clones.remove(at) else {
             return;
@@ -306,6 +372,9 @@ impl MergeWatches {
         inner.tokens = inner.tokens.wrapping_add(1);
         let token = inner.tokens;
         inner.holders.insert(plane.to_path_buf(), token);
+        // What waits in it is this hold's to say.
+        inner.waiting.remove(plane);
+        inner.tell_waiting();
         token
     }
 
@@ -323,6 +392,8 @@ impl MergeWatches {
             return;
         }
         inner.holders.remove(plane);
+        inner.waiting.remove(plane);
+        inner.tell_waiting();
         let clones: Vec<CloneAt> = inner
             .clones
             .keys()
@@ -453,6 +524,8 @@ struct State {
     /// **The further reads each repo's next round may make**, as its consumer last answered
     /// (#8855): paced as reads of the watch's own, so they and the lists stay in the hour.
     also: BTreeMap<WatchKey, u32>,
+    /// The repos a task waits on a request of: the ones read while no window is shown.
+    waiting: BTreeSet<WatchKey>,
 }
 
 impl MergeWatch {
@@ -472,6 +545,7 @@ impl MergeWatch {
                 changes: 0,
                 read: BTreeSet::new(),
                 also: BTreeMap::new(),
+                waiting: BTreeSet::new(),
             }),
             parts,
         });
@@ -501,6 +575,13 @@ impl MergeWatch {
             state.poller.watch(key.clone(), call);
             state.poller.prompt(&key, now);
         });
+    }
+
+    /// A task waits on a request of each of `keys`, and of no other repo.
+    fn waiting(&self, keys: BTreeSet<WatchKey>) {
+        if lock(&self.shared.state).waiting != keys {
+            self.shared.changed(|state, _| state.waiting = keys);
+        }
     }
 
     /// The closed-list read of `key`'s repo, with no time: its ETag key holds still, so a `304`
@@ -581,34 +662,48 @@ fn watching(shared: &Shared) {
         let shown = (parts.shown)();
         // Read before the lock: the meter may read a file, and a focus or prompt must not wait.
         let usage = parts.lists.usage(&shared.account);
-        let (due, next, seen) = {
-            let mut state = lock(&shared.state);
-            if state.stopped {
-                return;
-            }
-            // No window shown is hidden, whatever the window last said (I-6).
-            let focus = if shown { state.focus } else { Focus::Hidden };
-            let wall = parts.time.wall() / 1_000;
-            let now = shared.now();
-            // Each repo's list, and each further read its round may make (#8855).
-            let reads = state.also.values().fold(state.poller.len(), |reads, also| {
-                reads.saturating_add(usize::try_from(*also).unwrap_or(usize::MAX))
-            });
-            let every = poll::interval(focus, reads, &usage, wall);
-            let due = state.poller.due(now, every);
-            let due: Vec<(WatchKey, Asking)> = due
-                .into_iter()
-                .map(|(key, _)| {
-                    let asking = if state.read.contains(&key) {
-                        Asking::IfChanged
-                    } else {
-                        Asking::Whole
-                    };
-                    (key, asking)
-                })
-                .collect();
-            (due, state.poller.next_due(now, every), state.changes)
-        };
+        let (due, next, seen) =
+            {
+                let mut state = lock(&shared.state);
+                if state.stopped {
+                    return;
+                }
+                // No window shown is hidden, whatever the window last said (I-6). Hidden, only a
+                // repo a task waits on a request of is read, at the slowest pace (#10650).
+                let hidden = !shown || state.focus == Focus::Hidden;
+                let waiting = hidden.then(|| state.waiting.clone());
+                let focus = match &waiting {
+                    None => state.focus,
+                    Some(waiting) if waiting.is_empty() => Focus::Hidden,
+                    Some(_) => Focus::Background,
+                };
+                let among = |key: &WatchKey| waiting.as_ref().is_none_or(|keys| keys.contains(key));
+                let wall = parts.time.wall() / 1_000;
+                let now = shared.now();
+                // Each repo's list, and each further read its round may make (#8855).
+                let lists = state.poller.keys().filter(|key| among(key)).count();
+                let reads = state.also.iter().filter(|(key, _)| among(key)).fold(
+                    lists,
+                    |reads, (_, also)| {
+                        reads.saturating_add(usize::try_from(*also).unwrap_or(usize::MAX))
+                    },
+                );
+                let every = poll::interval(focus, reads, &usage, wall);
+                let due = state.poller.due_among(now, every, &among);
+                let due: Vec<(WatchKey, Asking)> = due
+                    .into_iter()
+                    .map(|(key, _)| {
+                        let asking = if state.read.contains(&key) {
+                            Asking::IfChanged
+                        } else {
+                            Asking::Whole
+                        };
+                        (key, asking)
+                    })
+                    .collect();
+                let next = state.poller.next_due_among(now, every, &among);
+                (due, next, state.changes)
+            };
         for (key, asking) in due {
             // Every poll read is background: the meter holds it once the hour is spent (R-229).
             let caller = Caller::window()
@@ -680,7 +775,7 @@ impl Lists for OfTheForge {
 
 /// **Clone `at`'s repo, by its origin**, read as the first account signed in on its forge's
 /// host, as a window call that names none is. None where it has no forge or no sign-in there.
-fn resolved_by_origin(at: &CloneAt) -> Option<WatchKey> {
+pub(crate) fn resolved_by_origin(at: &CloneAt) -> Option<WatchKey> {
     let repo = purlis_core::finished::repo_of(&at.plane, &at.ws, &at.repo)
         .inspect_err(|why| {
             tracing::info!(

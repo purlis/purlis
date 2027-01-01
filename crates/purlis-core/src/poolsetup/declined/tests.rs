@@ -7,6 +7,26 @@ fn config() -> tempfile::TempDir {
     tempfile::tempdir().expect("a folder")
 }
 
+/// A native SSH host's name is taken as any pool's is (#10266).
+#[test]
+fn a_name_a_native_host_has_is_neither_free_nor_a_refused_pool() {
+    use crate::runners::sshhost::{keep_host_locked, tests as hosts};
+    let config = config();
+    keep_host_locked(
+        config.path(),
+        &hosts::a_pool("box"),
+        &hosts::a_runner("box"),
+        &hosts::a_desktop(),
+        &runners::lock(config.path()),
+    )
+    .expect("kept");
+    super::super::choose_name(config.path(), Some("box")).expect("a name");
+    assert!(!read_choices(config.path()).unwrap().name_free);
+    let taken = Refused::Other("box is taken".to_owned());
+    keep_unless_kept(config.path(), "box", "", &taken);
+    assert!(read_choices(config.path()).unwrap().declined.is_none());
+}
+
 #[test]
 fn a_failed_add_keeps_the_pool_refused_with_its_reason() {
     let config = config();

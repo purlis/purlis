@@ -37,17 +37,23 @@ use crate::runners::{self, Refused};
 pub mod admin;
 pub mod asked;
 pub mod cluster;
+pub mod clusterlook;
 pub mod codesize;
 pub mod connecting;
 pub mod declined;
 pub mod doctoring;
 pub mod help;
 pub mod install;
+pub mod native;
 pub mod pinchange;
 pub mod plugin;
+pub mod signin;
 pub mod signins;
 pub mod timing;
 pub mod trying;
+
+/// The question about a context's program and the answers to it, for whoever asks the person.
+pub use signin::{Part, Question, Shown, Yes};
 
 /// The file a person's choices are kept in, in this machine's folder.
 const CHOICES_FILE: &str = "pool-setup.json";
@@ -188,6 +194,8 @@ pub enum ActionId {
     InstallOperator,
     /// The operator's image, by its digest, is named under Options first.
     ChooseOperatorImage,
+    /// Another operator runs than this purlis installs: go to Install, which can update it.
+    OpenInstall,
     /// Makes a Pool in the cluster, of purlis's runner image (#4494).
     CreateClusterPool,
     /// Claims this person's runner of a Pool in the cluster and pairs it here (#4494).
@@ -390,6 +398,10 @@ pub struct Contexts {
     /// The one kubeconfig file the contexts are read from (#7192): the one chosen, else the
     /// home's `.kube/config` where it exists. Its path, nothing of what is in it.
     pub kubeconfig: Option<String>,
+    /// **The program the chosen context signs in with, where the person hasn't said yes to it**
+    /// ([`signin`]): nothing is asked of the cluster until they do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asks: Option<signin::Question>,
 }
 
 impl Setup {
@@ -408,6 +420,16 @@ pub enum Engine {
     /// It answers, and it isn't shown to be on this machine, so its runners are asked nothing.
     Elsewhere,
     Ready,
+}
+
+/// **Why this machine's Docker isn't used**, in its own words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stopped {
+    /// `docker` ran and said this, or did not answer in its time.
+    Said(String),
+    /// purlis ran no `docker`, for this reason: most often, where its socket is isn't one
+    /// purlis uses.
+    NotUsed(String),
 }
 
 /// How a pool's runner stands.
@@ -442,10 +464,17 @@ pub enum Profile {
 pub enum SignIns {
     /// The runner wasn't asked: it isn't running.
     NotAsked,
-    /// A chat ran there without the sandbox, or may have, so it is neither asked nor believed.
-    Tainted,
+    /// A chat ran there without the sandbox, or may have, so it is neither asked nor believed:
+    /// what happened, as [`crate::runnertaint::signs_nothing_in_on`] says it.
+    Tainted(String),
+    /// A chat's start there was not answered, and purlis is still checking what it did (#10845),
+    /// or what this machine keeps of its runners cannot be read: neither asked nor believed until
+    /// that is known, and no new runner helps. What happened, in the same words.
+    Checking(String),
     /// The pool keeps the project's default profile, and no project is open to say which.
     NeedsProject,
+    /// A cluster's runner was asked to wake, and isn't back yet.
+    ComingBack,
     /// The runner couldn't say.
     CannotTell(String),
     /// Each profile chosen for the pool.
@@ -535,6 +564,10 @@ pub struct PoolFacts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub engine: Engine,
+    /// Why this machine's Docker isn't used, where it is [`Engine::NotAnswering`].
+    pub stopped: Option<Stopped>,
+    /// This machine's Docker socket that was passed over, and the one used in its place.
+    pub passed_over: Option<(PathBuf, PathBuf)>,
     /// Connect's facts, for a pool on another machine (#6266): `None` for this machine's.
     pub connect: Option<connecting::Connecting>,
     /// **Where this machine's Docker points elsewhere** (#6268): the SSH or TLS address its
@@ -593,6 +626,18 @@ pub struct Choices {
     /// **The pool whose add was refused, and why** (#7191): kept, as Refused, until an add of it
     /// works or the person starts over.
     pub declined: Option<declined::Declined>,
+}
+
+impl Choices {
+    /// **How the setup under way reaches the cluster chosen on Where** (#11086).
+    #[must_use]
+    pub fn way(&self) -> cluster::Way<'_> {
+        cluster::Way {
+            kubeconfig: self.kubeconfig.as_deref(),
+            context: self.context.as_deref(),
+            plugin_dir: self.plugin_dir.as_deref(),
+        }
+    }
 }
 
 /// **What Connect keeps** (#6266, `connect` in `pool-setup.json`): the machine, as the person
@@ -700,6 +745,28 @@ impl Reading {
             ..Reading::to_do(finding, next)
         }
     }
+
+    /// This, with `line` as a finding of its own after the others.
+    fn ending_with(mut self, line: Option<String>) -> Reading {
+        self.findings.extend(line);
+        self
+    }
+}
+
+/// **What a new pool on this machine's Docker says where the first socket was passed over**: it may
+/// be another engine than the one the person's own `docker` reaches.
+fn passed_over_said(facts: &Facts) -> Option<String> {
+    let (first, used) = facts
+        .passed_over
+        .as_ref()
+        .filter(|_| facts.pool.is_none())?;
+    Some(format!(
+        "purlis uses the Docker at {}. It passed over {}, which purlis doesn't use, so your own \
+         docker command may reach another Docker than this pool does. To use another one, set \
+         DOCKER_HOST to its socket and start purlis again. It then uses that one, or says why not.",
+        used.display(),
+        first.display()
+    ))
 }
 
 fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
@@ -720,17 +787,7 @@ fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
                 url: Some(docker_install_page().to_owned()),
             }),
         ),
-        Engine::NotAnswering => Reading::attention(
-            "Docker needs to be running. purlis found it, and it isn't answering. If it is \
-             running, check that your user may use it and that DOCKER_HOST, if you set it, \
-             names a socket on this machine.",
-            action(
-                ActionId::StartDocker,
-                "Open the Docker app",
-                "Opens Docker where purlis can. Otherwise, start it the way you usually do. \
-                 purlis checks again by itself.",
-            ),
-        ),
+        Engine::NotAnswering => stopped_reading(facts.stopped.as_ref()),
         Engine::Elsewhere => Reading::attention(
             "Docker here points at an engine purlis can't tell is on this machine, so purlis \
              makes no runner there and asks it nothing.",
@@ -751,8 +808,39 @@ fn where_reading(kind: Kind, facts: &Facts, choices: &Choices) -> Reading {
                 "Continue with Docker",
                 "Saves your choice. Nothing on this machine changes yet.",
             ),
-        ),
+        )
+        .ending_with(passed_over_said(facts)),
     }
+}
+
+/// **Where, with a Docker here that isn't used**: why, in its own words, and what mends it.
+fn stopped_reading(stopped: Option<&Stopped>) -> Reading {
+    let said = match stopped {
+        Some(Stopped::NotUsed(why)) => {
+            return Reading::attention(
+                format!("purlis found Docker and didn't use it: {why}."),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Looks for Docker again. It changes nothing.",
+                ),
+            );
+        }
+        Some(Stopped::Said(said)) => connecting::docker_said(said),
+        None => None,
+    };
+    Reading::attention(
+        "Docker needs to be running. purlis found it, and it isn't answering. If it is running, \
+         check that your user may use it and that DOCKER_HOST, if you set it, names a socket on \
+         this machine.",
+        action(
+            ActionId::StartDocker,
+            "Open the Docker app",
+            "Opens Docker where purlis can. Otherwise, start it the way you usually do. \
+             purlis checks again by itself.",
+        ),
+    )
+    .ending_with(said)
 }
 
 /// **Where, for a pool on another machine** (ADR 0123 §6): Docker's own command is all it needs
@@ -836,7 +924,8 @@ fn pool_reading(facts: &Facts) -> Reading {
                     made_on(facts)
                 ),
             ),
-        );
+        )
+        .ending_with(passed_over_said(facts));
     };
     let name = &pool.name;
     let make_again = |finding: String| {
@@ -854,7 +943,8 @@ fn pool_reading(facts: &Facts) -> Reading {
         Runner::None => Reading::attention(
             format!(
                 "Pool {name} has no runner yet. If it is being made, this clears by itself. If \
-                 not, remove the pool in Settings › Pools and add it again."
+                 purlis was closed while it was being made, nothing makes it now: remove the pool \
+                 in Settings › Pools and add it again."
             ),
             action(
                 ActionId::CheckAgain,
@@ -922,6 +1012,33 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
                 ),
             );
         }
+        SignIns::NotAsked if pool.cluster.is_some() => {
+            return Reading::to_do(
+                format!(
+                    "The runner of pool {name} is asleep, so purlis can't read its sign-ins. It \
+                     sleeps when nothing runs on it, and what it keeps is still there."
+                ),
+                action(
+                    ActionId::WakeRunner,
+                    "Wake the runner",
+                    "Asks your cluster to run it again. That can take a few minutes, and it goes \
+                     back to sleep by itself.",
+                ),
+            );
+        }
+        SignIns::ComingBack => {
+            return Reading::to_do(
+                format!(
+                    "The runner of pool {name} is waking up. Its sign-ins can be read once it is \
+                     back, which can take a few minutes."
+                ),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Asks the runner again. It changes nothing.",
+                ),
+            );
+        }
         SignIns::NotAsked => {
             return Reading::to_do(
                 format!(
@@ -934,9 +1051,19 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
                 ),
             );
         }
-        SignIns::Tainted => {
+        SignIns::Checking(why) => {
             return Reading::attention(
-                crate::runnertaint::signs_nothing_in_on(name),
+                why.clone(),
+                action(
+                    ActionId::CheckAgain,
+                    "Check again",
+                    "Reads the pool again. It changes nothing.",
+                ),
+            );
+        }
+        SignIns::Tainted(why) => {
+            return Reading::attention(
+                why.clone(),
                 action(
                     ActionId::RemovePool,
                     "Remove the pool",
@@ -966,13 +1093,14 @@ fn sign_ins_reading(facts: &Facts) -> Reading {
                 format!(
                     "Pool {name} isn't marked as your own, so purlis keeps no profile of yours on \
                      its runner. Your cluster's admins, and whoever holds its nodes, can read \
-                     what a runner holds. Mark it on its row once you accept that."
+                     what a runner holds. Turn on This is my own under the pool's Settings once \
+                     you accept that."
                 ),
                 action(
                     ActionId::MarkAsOwn,
                     "Open Settings › Pools",
-                    "Opens your pools, where This is my own is on the pool's row. Only you can \
-                     turn it on.",
+                    "Opens your pools, where This is my own is under the pool's Settings. Only \
+                     you can turn it on.",
                 ),
             );
         }
@@ -1264,7 +1392,9 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
-            also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
+            also: if id == StepId::Pool && says {
+                cluster::to_the_update(facts, choices)
+            } else if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
                 action(
@@ -1332,6 +1462,7 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             }),
             pools: facts.cluster.pools.clone().unwrap_or_default(),
             kubeconfig: facts.cluster.kubeconfig.clone(),
+            asks: facts.cluster.asks.clone(),
         },
         pool_state: declined::status_of(choices.declined.as_ref(), &place_chosen(choices)),
     }
@@ -1543,6 +1674,8 @@ pub fn read_pressed(
     } else {
         Kind::Docker
     };
+    let mut stopped = None;
+    let mut passed_over = None;
     let (engine, docker, mut connect) = match (
         kind,
         kept.as_ref()
@@ -1615,11 +1748,18 @@ pub fn read_pressed(
             };
             (engine, None, connect)
         }
-        (_, None) => (
-            engine_of(here),
-            here.docker.cloned(),
-            connecting::Connecting::default(),
-        ),
+        (_, None) => {
+            let (engine, why) = engine_of(here);
+            stopped = why;
+            if let (Engine::Ready, Ok(used)) = (engine, &here.engine) {
+                passed_over = Docker::passed_over_for(used).map(|first| (first, used.clone()));
+            }
+            (
+                engine,
+                here.docker.cloned(),
+                connecting::Connecting::default(),
+            )
+        }
     };
     // Doctor's check of the Docker context a pool's route was read from (ADR 0123 §7, #6268):
     // read fresh, and only for such a pool.
@@ -1667,17 +1807,35 @@ pub fn read_pressed(
         .map(crate::forge::agentidentity::servers_of_the_project)
         .unwrap_or_default();
     // Contexts are read from the kubeconfig alone; the cluster itself only on a cluster's setup.
+    // A cluster pool already made is reached by its own record, whatever the setup under way
+    // chose (#11086).
+    let own = match pool.as_ref().filter(|pool| pool.cluster.is_some()) {
+        Some(pool) => runners::cluster_pools(here.config)?
+            .into_iter()
+            .find(|one| one.name() == pool.name),
+        None => None,
+    };
+    let way = match &own {
+        Some(own) => cluster::Way {
+            kubeconfig: Some(own.kubeconfig()),
+            context: Some(own.context()),
+            plugin_dir: choices.plugin_dir.as_deref(),
+        },
+        None => choices.way(),
+    };
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let kubectl_named = here
         .kubectl
-        .map(|kubectl| cluster::pointed(kubectl, &choices));
-    let kubeconfig = cluster::kubeconfig_shown(
-        &choices,
-        crate::envvar::var_os("HOME").map(PathBuf::from).as_deref(),
-    );
+        .map(|kubectl| cluster::pointed(kubectl, way.kubeconfig));
+    let kubeconfig = match &own {
+        Some(own) => Some(own.kubeconfig().to_path_buf()),
+        None => cluster::kubeconfig_shown(&choices, home.as_deref()),
+    };
     let mut contexts = cluster::read(
         kubectl_named.as_ref().map_err(|why| (*why).to_owned()),
-        choices.context.as_deref(),
+        way.context,
         false,
+        cluster::RUN_WITHIN,
     );
     contexts.kubeconfig = kubeconfig.map(|path| path.display().to_string());
     let on_a_cluster = pool.as_ref().map(|pool| pool.cluster.is_some());
@@ -1687,46 +1845,49 @@ pub fn read_pressed(
         kind_of(&choices, engine, on_a_cluster, &contexts)
     };
     let cluster = if kind == Kind::Cluster {
-        let context = pool
-            .as_ref()
-            .and_then(|pool| pool.cluster.as_ref())
-            .map(|kept| kept.context.as_str())
-            .or(choices.context.as_deref());
         // The credential plugin the context signs in with (#7192): found, its folder joins the
         // runs' `PATH`; missing, Check the cluster says so instead of kubectl's own error.
-        let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-        let plugin = match (&kubectl_named, context) {
-            (Ok(kubectl), Some(context)) if contexts.contexts.iter().any(|one| one == context) => {
-                cluster::plugin_facts(
-                    kubectl,
-                    context,
-                    choices.plugin_dir.as_deref(),
-                    home.as_deref(),
-                )
-            }
+        let reaching = here.kubectl.map(|kubectl| {
+            let context = way
+                .context
+                .filter(|context| contexts.contexts.iter().any(|one| one == context));
+            cluster::reaching(
+                here.config,
+                kubectl,
+                cluster::Way { context, ..way },
+                home.as_deref(),
+            )
+        });
+        let plugin = reaching
+            .as_ref()
+            .ok()
+            .and_then(|reaching| reaching.plugin.clone().ok().flatten());
+        // Nothing is asked of a cluster that can't be signed in to, nor through a program someone
+        // else can change (#11088), nor before the person said yes to the program it signs in with.
+        let held_back = match (&reaching, way.context) {
+            (Ok(reaching), Some(context)) => reaching.on(context).err(),
             _ => None,
         };
-        let with_plugin = kubectl_named.as_ref().map(|kubectl| {
-            match plugin.as_ref().and_then(|plugin| plugin.found.as_deref()) {
-                Some(folder) => kubectl.clone().with_plugin_folder(folder),
-                None => kubectl.clone(),
-            }
-        });
-        let mut deep = if plugin.as_ref().is_some_and(|plugin| plugin.found.is_none()) {
-            // Nothing is asked of a cluster that can't be signed in to.
-            cluster::read(
-                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
-                context,
-                false,
-            )
-        } else {
-            cluster::read(
-                with_plugin.as_ref().map_err(|why| (**why).to_owned()),
-                context,
-                true,
-            )
+        let never = reaching.as_ref().ok().and_then(|reaching| reaching.never);
+        let asks = match (&reaching, way.context) {
+            (Ok(reaching), Some(context)) if held_back.is_some() => reaching.asks(context),
+            _ => None,
         };
+        let mut deep = cluster::read(
+            reaching
+                .as_ref()
+                .map(|reaching| &reaching.kubectl)
+                .map_err(|why| (*why).to_owned()),
+            way.context,
+            held_back.is_none(),
+            reaching
+                .as_ref()
+                .map_or(cluster::RUN_WITHIN, cluster::Reaching::within),
+        );
         deep.plugin = plugin;
+        deep.held_back = held_back.map(|why| why.to_string());
+        deep.asks = asks;
+        deep.never = never;
         deep.kubeconfig.clone_from(&contexts.kubeconfig);
         deep
     } else {
@@ -1748,6 +1909,9 @@ pub fn read_pressed(
     };
     let facts = Facts {
         engine,
+        stopped,
+        // Only what a pool in this machine's Docker would be made on.
+        passed_over: passed_over.filter(|_| kind == Kind::Docker),
         elsewhere,
         connect: remote.then_some(connect),
         pool,
@@ -1786,13 +1950,23 @@ fn kind_of(
         })
 }
 
-fn engine_of(here: &Here<'_>) -> Engine {
-    match here.docker {
-        None => Engine::Missing,
-        Some(docker) if docker.answers().is_err() => Engine::NotAnswering,
-        Some(_) if here.engine.is_err() => Engine::Elsewhere,
-        Some(_) => Engine::Ready,
+/// How this machine's Docker answers, and why it isn't used where it doesn't.
+fn engine_of(here: &Here<'_>) -> (Engine, Option<Stopped>) {
+    let Some(docker) = here.docker else {
+        return (Engine::Missing, None);
+    };
+    if let Err(why) = docker.answers_or_why() {
+        use crate::dockerpool::Unanswering;
+        let stopped = match why {
+            Unanswering::NotRun(why) => Stopped::NotUsed(why.0),
+            Unanswering::Ran(why) => Stopped::Said(why.0),
+        };
+        return (Engine::NotAnswering, Some(stopped));
     }
+    if here.engine.is_err() {
+        return (Engine::Elsewhere, None);
+    }
+    (Engine::Ready, None)
 }
 
 /// **How pool `name`'s runner and its sign-ins stand, read now** (#4483): what Try it picks its
@@ -1809,7 +1983,20 @@ pub fn read_pool(here: &Here<'_>, name: &str) -> Result<PoolFacts, Refused> {
             Err(_) => pool_facts(here, name, Engine::NotAnswering, None),
         };
     }
-    pool_facts(here, name, engine_of(here), here.docker)
+    pool_facts(here, name, engine_of(here).0, here.docker)
+}
+
+/// How the sign-ins of pool `name` stand where its runners are not trusted, or `None` where they
+/// are (D-2050-27, #10845).
+fn untrusted(config: &Path, name: &str) -> Option<SignIns> {
+    use crate::runnertaint::{Standing, standing};
+    standing(config, name).map(|standing| {
+        let why = standing.signs_nothing_in_on(name);
+        match standing {
+            Standing::Checking(_) | Standing::NotReadable => SignIns::Checking(why),
+            Standing::Marked(_) => SignIns::Tainted(why),
+        }
+    })
 }
 
 fn pool_facts(
@@ -1833,12 +2020,13 @@ fn pool_facts(
     let runner = runner_of(here.config, docker, name);
     let sign_ins = match (&runner, docker) {
         // Whether it is awake or not: waking it would help nothing.
-        (Runner::Running | Runner::Asleep, Some(_))
-            if crate::runnertaint::pool_ran_unsandboxed(here.config, name) =>
-        {
-            SignIns::Tainted
+        (Runner::Running | Runner::Asleep, Some(docker)) => {
+            match (untrusted(here.config, name), &runner) {
+                (Some(untrusted), _) => untrusted,
+                (None, Runner::Running) => sign_ins_of(here, docker, name),
+                (None, _) => SignIns::NotAsked,
+            }
         }
-        (Runner::Running, Some(docker)) => sign_ins_of(here, docker, name),
         _ => SignIns::NotAsked,
     };
     let others = docker.and_then(|docker| {
@@ -2358,6 +2546,12 @@ pub fn choose_tls_files(
     config: &Path,
     files: Option<crate::tlsroute::Files>,
 ) -> Result<(), Refused> {
+    if let Some(crate::tlsroute::KeyFrom::Vault { vault, key, .. }) =
+        files.as_ref().map(|files| &files.key)
+        && let Some(why) = crate::secrets::pasted(&[vault, key])
+    {
+        return Err(Refused::Other(why));
+    }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
     let Some(chosen) = choices.connect.as_mut() else {
@@ -2661,6 +2855,128 @@ pub fn choose_plugin_folder_typed(
     choose_plugin_folder(config, &plugin_folder_typed(typed, home)?)
 }
 
+/// **A context to reach a cluster by, held whole**: the setup's under way, a pool's own copy, or
+/// one the person named. What [`signs_in_asked`] and the two beside it are asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub kubeconfig: Option<PathBuf>,
+    pub context: String,
+    pub plugin_dir: Option<PathBuf>,
+}
+
+impl Named {
+    /// `context` of `kubeconfig`, with the folder the person named for its program in Pool setup.
+    pub fn of(config: &Path, kubeconfig: Option<PathBuf>, context: &str) -> Result<Named, Refused> {
+        if !crate::clusterpool::is_context(context) {
+            return Err(Refused::Other(format!(
+                "\"{}\" is not a kubeconfig context purlis can name",
+                crate::shown::short(context)
+            )));
+        }
+        Ok(Named {
+            kubeconfig,
+            context: context.to_owned(),
+            plugin_dir: read_choices(config)?.plugin_dir,
+        })
+    }
+
+    /// The one the cluster pool `pool` signs in with, or, with no pool, the setup's under way.
+    pub fn kept(config: &Path, pool: Option<&str>) -> Result<Named, Refused> {
+        let choices = read_choices(config)?;
+        let Some(name) = pool else {
+            let (Some(Kind::Cluster), Some(context)) = (choices.kind, &choices.context) else {
+                return Err(Refused::Other(
+                    "choose your team's cluster on Where first".to_owned(),
+                ));
+            };
+            return Named::of(config, choices.kubeconfig.clone(), context);
+        };
+        let pool = runners::cluster_pools(config)?
+            .into_iter()
+            .find(|one| one.name() == name)
+            .ok_or_else(|| {
+                Refused::Other(format!("no cluster pool named {name} is on this machine"))
+            })?;
+        Named::of(
+            config,
+            Some(pool.kubeconfig().to_path_buf()),
+            pool.context(),
+        )
+    }
+
+    fn reaching(&self, config: &Path, kubectl: &crate::clusterpool::Kubectl) -> cluster::Reaching {
+        let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+        let way = cluster::Way {
+            kubeconfig: self.kubeconfig.as_deref(),
+            context: Some(&self.context),
+            plugin_dir: self.plugin_dir.as_deref(),
+        };
+        cluster::reaching(config, kubectl, way, home.as_deref())
+    }
+}
+
+/// **The question about the program `at` signs in with** ([`signin`]), or none where the person
+/// said yes to it, or it signs in without one. Nothing runs on the cluster.
+#[must_use]
+pub fn signs_in_asked(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+) -> Option<signin::Question> {
+    at.reaching(config, kubectl).asks(&at.context)
+}
+
+/// **Keeps the person's yes to the program `at` signs in with**, as they were shown it or as they
+/// named it. Refused where that isn't what the kubeconfig says now.
+pub fn signs_in_confirmed(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+    yes: signin::Yes<'_>,
+) -> Result<(), Refused> {
+    let reaching = at.reaching(config, kubectl);
+    match reaching.unasked(&at.context) {
+        Some(signs_in) => signin::confirm(config, &signs_in, yes).map_err(|why| not_kept(&why)),
+        // Said yes to already, or refused for another reason, which says what to do.
+        None => reaching.on(&at.context).map(drop),
+    }
+}
+
+/// **One value the question `id` about `at` didn't show** ([`signin::value`]). It is for the
+/// person's eyes alone: the caller never logs or keeps it.
+pub fn signs_in_value(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    at: &Named,
+    id: &str,
+    which: signin::Which,
+) -> Result<signin::Shown, Refused> {
+    let signs_in = at
+        .reaching(config, kubectl)
+        .unasked(&at.context)
+        .ok_or_else(|| not_kept(&signin::Not::Changed))?;
+    signin::value(config, &signs_in, id, which).map_err(|why| not_kept(&why))
+}
+
+/// Why a yes wasn't kept, or a value not shown.
+fn not_kept(why: &signin::Not) -> Refused {
+    Refused::Other(match why {
+        signin::Not::Changed => {
+            "the kubeconfig changed since you were shown this, so nothing ran: look at it again"
+                .to_owned()
+        }
+        signin::Not::AnotherProgram => {
+            "that isn't the whole path of the program this context signs in with, so nothing \
+             was kept"
+                .to_owned()
+        }
+        signin::Not::NoValue => "there is no such value in this kubeconfig".to_owned(),
+        signin::Not::Unkept(why) => {
+            format!("purlis couldn't keep your answer on this machine: {why}")
+        }
+    })
+}
+
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
 /// person's own sign-in through `kubectl`, on Install's own button. Refused where no cluster was
 /// chosen, so nothing is applied to a context the person didn't pick.
@@ -2675,29 +2991,31 @@ pub fn install_part(
             "nothing was applied: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    let made = install::apply(
-        &kubectl.clone().with_context(context),
-        part,
-        choices.operator_image.as_deref(),
-    )?;
-    // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
-    // asked for as on every other path.
-    let Some(key) = made else {
-        return Ok(());
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
+    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
+    // in this cluster only. Kept before the key is made, and left there where making it fails: the
+    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
+    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
+    // its write after it.
+    let keep = |key: &crate::clusterpool::OperatorKey| {
+        let cluster = on.cluster_uid().map_err(|why| {
+            Refused::Other(format!(
+                "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+            ))
+        })?;
+        let _locked = runners::lock(config);
+        let mut choices = read_choices(config)?;
+        choices.made = Some(MadeKey {
+            context: context.to_owned(),
+            cluster,
+            key: key.spelled(),
+        });
+        write_choices(config, choices)
     };
-    let Ok(cluster) = kubectl.clone().with_context(context).cluster_uid() else {
-        return Ok(());
-    };
-    let context = context.to_owned();
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    choices.made = Some(MadeKey {
-        context,
-        cluster,
-        key: key.spelled(),
-    });
-    write_choices(config, choices)
+    let image = install::image_for(choices.operator_image.as_deref());
+    install::apply(&on, part, image, &keep)
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
@@ -2782,12 +3100,15 @@ pub fn create_cluster_pool(
             "nothing was made: choose your team's cluster on Where first".to_owned(),
         ));
     };
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
+    let on = reaching.on(context)?.within(reaching.within());
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
         config,
         name,
         &format!("cluster:{context}"),
-        cluster::create_pool(&kubectl.clone().with_context(context), name, image),
+        cluster::create_pool(&on, name, image),
         |()| true,
     )
 }
@@ -2802,6 +3123,9 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
             "name the operator's image by its digest, {}@sha256: and 64 hex digits",
             install::OPERATOR_REPOSITORY
         )));
+    }
+    if let Some(why) = image.and_then(install::operator::another_than_released) {
+        return Err(Refused::Other(why));
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
@@ -2818,13 +3142,14 @@ pub fn choose_name(config: &Path, name: Option<&str>) -> Result<(), Refused> {
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
-    let kept = runners::pools(config)?;
-    choices.name_free = name.is_some_and(|name| !kept.iter().any(|pool| pool.name() == name));
+    let kept = runners::pool_names(config)?;
+    choices.name_free = name.is_some_and(|name| !kept.iter().any(|pool| pool == name));
     choices.name = name.map(str::to_owned);
     write_choices(config, choices)
 }
 
-/// The names of the pools this machine keeps, Docker's and clusters' (#4494).
+/// The names of the pools this machine keeps, Docker's and clusters' (#4494): those a setup is
+/// gone on with. A native SSH host is added in one go (#10266), so it has none to go on with.
 fn kept_pools(config: &Path) -> Result<Vec<String>, Refused> {
     let mut names: Vec<String> = runners::pools(config)?
         .iter()
@@ -2937,17 +3262,48 @@ fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
 /// ([`unfinished`]), and finished from its own Open setup.
 ///
 /// Starting new forgets what this setup chose, and nothing of any pool's: each pool keeps its
-/// skips and its proof.
-pub fn start_adding(config: &Path) -> Result<(), Refused> {
+/// skips and its proof. The answer is what it forgot ([`Left`]), for the windows to say.
+pub fn start_adding(config: &Path) -> Result<Option<Left>, Refused> {
     let _locked = runners::lock(config);
     let choices = read_choices(config)?;
+    let left = left_by(&choices, &kept_pools(config)?);
     // Before the pool this setup made is forgotten, so it stays the one left unfinished.
     let first = choices.tried_from_chats.is_none();
     let choices = counted_from_chats(config, choices)?;
     if first {
         write_choices(config, choices.clone())?;
     }
-    forget_the_new_one(config, choices)
+    forget_the_new_one(config, choices)?;
+    Ok(left)
+}
+
+/// **The setup a new one replaced** (#9952): what its person had chosen, so no setup goes without
+/// a word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    /// The pool it was on, which stays, on its own row. None where it had made none, so nothing
+    /// of it is kept.
+    pub pool: Option<String>,
+    /// The name typed for a pool not made.
+    pub name: Option<String>,
+    /// The kind chosen on Where.
+    pub kind: Option<Kind>,
+}
+
+/// What a new setup would replace of `choices`, where anything was chosen.
+fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
+    if let Some(pool) = pool_of(choices, kept) {
+        return Some(Left {
+            pool: Some(pool.to_owned()),
+            name: None,
+            kind: choices.kind,
+        });
+    }
+    (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
+        pool: None,
+        name: choices.name.clone(),
+        kind: choices.kind,
+    })
 }
 
 /// **The pools whose setup is unfinished** (#9925): each pool this machine keeps that no chat
@@ -3062,7 +3418,7 @@ pub fn skip(config: &Path, pool: &str, step: StepId) -> Result<(), Refused> {
 /// **Keeps that a real chat was seen to start on pool `pool` at `at`** (#4483): what Try it ends
 /// on. Refused for a pool this machine doesn't keep.
 pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
+    let locked = runners::lock(config);
     if !kept_pools(config)?.iter().any(|one| one == pool) {
         return Err(Refused::Other(format!(
             "there is no pool named {pool} on this machine"
@@ -3070,7 +3426,26 @@ pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
     }
     let mut choices = read_choices(config)?;
     choices.tried.insert(pool.to_owned(), at);
-    write_choices(config, choices)
+    write_choices(config, choices)?;
+    drop(locked);
+    told_of_tried();
+    Ok(())
+}
+
+/// Who is told each time a pool gains its proof ([`telling_of_tried`]).
+static TOLD_OF_TRIED: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// **Tells the window with `tell` each time a pool gains its proof** (#9952), so Pools already
+/// open stops offering Finish setup on it. Set once; a later call changes nothing.
+pub fn telling_of_tried(tell: Box<dyn Fn() + Send + Sync>) {
+    let _ = TOLD_OF_TRIED.set(tell);
+}
+
+/// A pool gained its proof, and it is written: whoever asked is told, off the pools' lock.
+fn told_of_tried() {
+    if let Some(tell) = TOLD_OF_TRIED.get() {
+        tell();
+    }
 }
 
 /// **A chat started on pool `pool` at `at`** (#9925): the same proof as Try it's ([`tried`]), so
@@ -3083,12 +3458,19 @@ pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused
     if read_choices(config)?.tried.contains_key(pool) {
         return Ok(());
     }
-    let _locked = runners::lock(config);
+    let locked = runners::lock(config);
     let mut choices = counted_from_chats(config, read_choices(config)?)?;
-    if !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool) {
+    let gained =
+        !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool);
+    if gained {
         choices.tried.insert(pool.to_owned(), at);
     }
-    write_choices(config, choices)
+    write_choices(config, choices)?;
+    drop(locked);
+    if gained {
+        told_of_tried();
+    }
+    Ok(())
 }
 
 /// **Takes back a skip**, so the person can come back to the step.

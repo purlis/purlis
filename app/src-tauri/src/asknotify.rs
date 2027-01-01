@@ -1684,16 +1684,18 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
             .map_or_else(Sources::default, Sources::of_layout);
         let sound = document.as_ref().is_some_and(expiring_sound_of_layout);
         scheduling = hours.is_some();
-        let quiet = app.try_state::<Notifier>().is_some_and(|notifier| {
-            notifier
-                .sources()
-                .is_quiet(hours.is_some_and(covers_now), Instant::now())
-        });
+        let quiet = quiet_by(app, hours);
         let is_looking = |(plane, session): &Chat| {
             app.try_state::<Planes>()
                 .and_then(|planes| planes.held(plane).ok())
                 .is_some_and(|held| looking(app, plane, *session, &held).is_looking())
         };
+        // What a phone is shown is the computer's: away from every window (#9913).
+        noted_for_a_phone(
+            quiet,
+            away_from_every_window(app),
+            crate::sandboxing::now_secs(),
+        );
         let (acts, ended) = rules.quiet(quiet, wall_now(), away(app), &is_looking);
         for act in acts {
             send(app, act);
@@ -1723,11 +1725,72 @@ fn listen(app: &tauri::AppHandle, heard: &mpsc::Receiver<Poke>) {
     }
 }
 
+/// **Quiet and away, as a paired phone is shown them** (#9913): whether the person is Quiet, and
+/// since when, in seconds since 1970, no window of the app has had the keyboard. Noted at each
+/// pass of the notifier.
+static FOR_A_PHONE: std::sync::Mutex<(bool, Option<u64>)> = std::sync::Mutex::new((false, None));
+
+fn noted_for_a_phone(quiet: bool, away: bool, now: u64) {
+    let mut noted = FOR_A_PHONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let since = if away { noted.1.or(Some(now)) } else { None };
+    *noted = (quiet, since);
+}
+
+/// Whether the person is Quiet, and since when they have been away, as last noted (#9913).
+pub fn quiet_and_away() -> (bool, Option<u64>) {
+    *FOR_A_PHONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether it is Quiet now, where the person's quiet hours are `hours`: by them, by "Quiet now",
+/// or by their typing ([`QuietSources`]). By the hours alone where no notifier runs.
+fn quiet_by<R: tauri::Runtime>(app: &tauri::AppHandle<R>, hours: Option<QuietHours>) -> bool {
+    let scheduled = hours.is_some_and(covers_now);
+    app.try_state::<Notifier>().map_or(scheduled, |notifier| {
+        notifier.sources().is_quiet(scheduled, Instant::now())
+    })
+}
+
+/// **Whether a system notification about no chat is held back now** (#10935): while it is Quiet,
+/// and while the person is at purlis, by the notifier's own two questions. One about a chat is
+/// the notifier's to hold ([`Rules`]).
+pub fn holds_back<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    quiet_by(app, scheduled()) || !away(app)
+}
+
 /// Whether the person is away from every window of the app: none has the keyboard.
-fn away(app: &tauri::AppHandle) -> bool {
+fn away_from_every_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     !app.webview_windows()
         .values()
         .any(|window| window.is_focused().unwrap_or(false))
+}
+
+/// **Whether a paired phone has the person at its screen**, as the session host last said
+/// (1.120, #9757). False from a host that says nothing of it, and once its link is lost.
+static AT_A_PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The session host says whether a paired phone has the person at its screen (#9757): the
+/// notifier's next pass goes by it.
+pub fn at_a_phone(at: bool) {
+    AT_A_PHONE.store(at, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// **Whether the person is away from every client** (#9757, ADR 0134 §2): no window of the app
+/// has the keyboard and no paired phone has them. What the notifier tells while they are away
+/// waits while a phone is in their hand.
+fn away<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    away_from_every_client(
+        away_from_every_window(app),
+        AT_A_PHONE.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}
+
+/// Away from every client: from every window, and at no phone.
+fn away_from_every_client(from_every_window: bool, at_a_phone: bool) -> bool {
+    from_every_window && !at_a_phone
 }
 
 /// **Whether the person is Quiet, as every chat's proxy holds its live asks by it** (ADR 0121

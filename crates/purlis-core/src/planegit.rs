@@ -64,6 +64,7 @@ use crate::gitstate;
 use crate::repocmd::{Say, Sink};
 use crate::secretshape;
 use crate::shown;
+use crate::unknownkeys::Unknown;
 use crate::worktree::git;
 
 /// What a push of the plane root's HEAD did, in one word. Python's module constants.
@@ -601,6 +602,8 @@ pub struct Stale {
     pub since: u64,
     /// Why the latest one failed, as a sentence fragment of at most 600 bytes.
     pub why: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl Standing {
@@ -1099,6 +1102,11 @@ pub fn kept_standing(root: &Path) -> Standing {
 /// the window the plane's git answer changed, and the window reads it again.
 pub fn tell_when_standing_moves(root: &Path, told: Option<crate::standings::Told>) {
     PLANES.tell(root, told);
+}
+
+/// Who [`tell_when_standing_moves`] named for the plane at `root`.
+pub(crate) fn told_when_standing_moves(root: &Path) -> Option<crate::standings::Told> {
+    PLANES.told(root)
 }
 
 /// A watch now hears every move in the plane at `root`'s working tree (`true`) and says so

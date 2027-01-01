@@ -751,6 +751,33 @@ impl Door {
         if let Ok(v6) = TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
             listeners.push(v6);
         }
+        Door::on(port, backend, listeners, held)
+    }
+
+    /// **A door to the server on `socket`, on a port the system picks**, for a test that needs a
+    /// door and not a port of its choosing: the listener is bound once and never let go, so
+    /// nothing can take its port first (#10233). On `127.0.0.1` alone, and with the port not held
+    /// on every interface, which [`Door::open`] does.
+    /// macOS alone, as the one test that asks for it is.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn open_on_a_picked_port(socket: &Path) -> io::Result<Door> {
+        let folder = Pinned::of(socket)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let backend = Backend::Socket {
+            socket: socket.to_path_buf(),
+            folder,
+        };
+        Door::on(port, backend, vec![listener], Vec::new())
+    }
+
+    /// The door on `port`, taking connections on `listeners`, bound there already.
+    fn on(
+        port: u16,
+        backend: Backend,
+        listeners: Vec<TcpListener>,
+        held: Vec<std::os::fd::OwnedFd>,
+    ) -> io::Result<Door> {
         let stop = Arc::new(AtomicBool::new(false));
         let jar = Arc::new(Mutex::new(Jar::default()));
         let busy = Arc::new(AtomicUsize::new(0));

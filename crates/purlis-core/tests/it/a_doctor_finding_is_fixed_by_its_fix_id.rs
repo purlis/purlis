@@ -239,7 +239,8 @@ fn a_fix_id_is_spelled_one_way_and_read_back_the_same() {
             "handoff-rule",
             "project-skills",
             "live-skills",
-            "move-into-repos"
+            "move-into-repos",
+            "set-vouches-aside"
         ]
     );
     for id in FixId::ALL {
@@ -284,6 +285,8 @@ fn every_fix_but_discover_is_applied_by_bare_fix() {
     assert!(FixId::HandoffRule.by_name_only());
     // project-skills moves committed skills in a commit every teammate pulls (#2784).
     assert!(FixId::ProjectSkills.by_name_only());
+    // set-vouches-aside drops every recorded vouch, a *not ready* included (#10504).
+    assert!(FixId::SetVouchesAside.by_name_only());
 }
 
 // ---- local-ignore -------------------------------------------------------------------------

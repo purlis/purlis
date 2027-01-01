@@ -102,7 +102,7 @@ function useSentReports(): Read {
 }
 
 /** When a report left, in this machine's own words for a date and a time. */
-function when(at: string): string {
+export function when(at: string): string {
   const date = new Date(at);
   return Number.isNaN(date.getTime())
     ? at

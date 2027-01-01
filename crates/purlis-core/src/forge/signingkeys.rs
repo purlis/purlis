@@ -300,7 +300,11 @@ pub fn add_over(
             .map_err(|no| unanswered(forge, no.said()))?;
     if !reply.ok() {
         // GitLab answers a key it has already with 400 "has already been taken": the one it has.
-        if forge.kind == Kind::GitLab && reply.said(forge.kind).contains("has already been taken") {
+        // Its own 400, never another failure that quotes those words (#10421).
+        if forge.kind == Kind::GitLab
+            && reply.refused_in_words() == Some(400)
+            && reply.said(forge.kind).contains("has already been taken")
+        {
             return listed_over(transport, forge)?
                 .this_device(signer)
                 .cloned()

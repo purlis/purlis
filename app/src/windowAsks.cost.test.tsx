@@ -144,8 +144,12 @@ type Measured = {
  * older sandbox's two reads, were one ask already. Its store is what holds them there: with a key
  * of each reader's own, a focus asks `sandbox_state` five times.
  *
- * - **Listeners:** 75, one for each of 75 events: the window's one listener per event
- *   (`here.ts`, W1). Before it, 219: `plane-changed` was held 24 times, `chat-events` 7,
+ * - **Listeners:** 87, one for each of 87 events: the window's one listener per event
+ *   (`here.ts`, W1). `your-theme-chosen` (#10262) re-reads your theme when another window
+ *   chooses it; `repos-glance` (#10747) says the project's low disks, for the title bar's notice,
+ *   to a window that does not hold the Repos view. `phones-changed` says when a phone gives a new
+ *   key that waits for a press (`PhoneNewKeyNotice.tsx`, ADR 0136 as amended 2026-12-26). Before
+ *   W1, 219: `plane-changed` was held 24 times, `chat-events` 7,
  *   `asks-changed` 5, and two events once for each chat open and once more (51 each at 50
  *   chats).
  * - **A focus:** 14 asks, among them the asks, the saving rows, the alerts and the sandbox's
@@ -155,10 +159,11 @@ type Measured = {
  *   (`extensions_on` twice; `sandbox_state` once, four times before W0); `git` 5, the last
  *   4.5 s after it; a change the core could not place 29, every reader's (32 before W0).
  *   Nothing on screen holds `rootPanels`.
- * - **A turn's end:** off screen, a chat of the workspace not in front, 5 asks: the finishes once
+ * - **A turn's end:** off screen, a chat of the workspace not in front, 6 asks: the finishes once
  *   (`finishRows.ts`), its new finish row kept in the Inbox (`note_inbox_updates`), the asks, the
- *   signings and the window's word to the others. On screen, the chat in the pane, 7: the same
- *   five and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
+ *   signings, the window's word to the others and the chats' states for a paired phone
+ *   (`phone_chat_states`, #10130). On screen, the chat in the pane, 8: the same
+ *   six and the gauge twice, at once and a moment later (`ChatGauge.tsx`). The finishes read
  *   names only the chat that ended (C3, #7903); before it, every chat the window knew of, 50 at
  *   50 chats. The core answers each read with the named chats' finishes, a new one for the chat
  *   that ended, so a read the window took for short would show here as the chat named again.
@@ -218,12 +223,18 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "notes-asked": 1,
     "notes-handed": 1,
     "open-plane": 1,
+    "phones-changed": 1,
     "plane-changed": 1,
     "plane-closed": 1,
+    "pool-disk": 1,
     "pool-mints-without-asking": 1,
+    "pool-no-room": 1,
     "pool-pin-changed": 1,
     "pool-setup-ready": 1,
+    "pool-setup-started": 1,
     "pool-sign-in-confirm": 1,
+    "pool-sign-ins-wanted": 1,
+    "pool-tried": 1,
     "queued-merges-unread": 1,
     "prerequisites-changed": 1,
     "press-here": 1,
@@ -232,15 +243,21 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "quiet-changed": 1,
     "quit-asked": 1,
     "report-drafts-changed": 1,
+    "repos-glance": 1,
     // The Explorer's set-aside lines follow the Repos model (A4.3, R-641): one listener for
     // every Explorer of the project, until X1 mounts Repos.
     "repos-model-changed": 1,
+    "restarts-owed": 1,
     "run-offer": 1,
     "sandbox-policy-changed": 1,
     "session-bus://answers": 1,
+    // The session host is of another build than the window (#10478).
+    "session-host-another-build": 1,
     "session-host-failing": 1,
     "session-host-not-in-the-background": 1,
     "settings-asked": 1,
+    // A tab window's ⌘, or settings link, shown here by the holder (#10012).
+    "settings-asked-here": 1,
     "smart-close": 1,
     "task-quiet": 1,
     "theme-drafts-close-handed": 1,
@@ -256,6 +273,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "window-hello": 1,
     "window-said": 1,
     "windows-changed": 1,
+    "your-theme-chosen": 1,
   },
   focus: {
     alerts_everywhere: 1,
@@ -362,6 +380,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     asks_waiting: 1,
     finished_turns: 1,
     note_inbox_updates: 1,
+    // The chat's state moved, so the page tells what a paired phone is told of each chat, once
+    // (`phone_chat_states`, #10130). It is sent only when a chat's state or its time moves.
+    phone_chat_states: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },
@@ -384,6 +405,9 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     chat_usage: 2,
     finished_turns: 1,
     note_inbox_updates: 1,
+    // The chat's state moved, so the page tells what a paired phone is told of each chat, once
+    // (`phone_chat_states`, #10130). It is sent only when a chat's state or its time moves.
+    phone_chat_states: 1,
     signing_waiting: 1,
     "plugin:event|emit window-said": 1,
   },

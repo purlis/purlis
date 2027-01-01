@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { Shown } from "./bindings";
 import { nothingKnown, type ChatStates, type State } from "./chatState";
 import type { ListedChat } from "./chatsTree";
-import { countsByState, fleetOf, inFleetOrder, type FleetChat } from "./everyChat";
+import { countsByState, fleetOf, forAPhone, inFleetOrder, type FleetChat } from "./everyChat";
 
 /**
  * **All chats** (ADR 0121 decision 18, #6013): every chat of every open project, each with its
@@ -96,6 +96,21 @@ describe("one project's chats, as All chats lists them", () => {
     expect(done).toEqual(expect.objectContaining({ state: "working", task: true }));
   });
 
+  it("says which chat's stop nobody answered for (#2226)", () => {
+    const [first, second] = fleetOf({
+      plane: "/p",
+      project: "purlis",
+      rows: [listed(1), listed(2)],
+      states: states({ 1: "running", 2: "running" }),
+      since: NONE,
+      asks: [],
+      unanswered: new Set([2]),
+    });
+
+    expect(first).not.toHaveProperty("unanswered");
+    expect(second.unanswered).toBe(true);
+  });
+
   it("has nothing to stop once its program has ended", () => {
     const [ended] = fleetOf({
       plane: "/p",
@@ -165,5 +180,19 @@ describe("how many chats are in each state", () => {
       ended: 0,
       "cant-tell": 0,
     });
+  });
+});
+
+describe("what a paired phone is told of each chat", () => {
+  it("is each chat's state and when it came into it, and none of its words", () => {
+    const chats = [
+      told(1, "needs", { since: 1_797_500_014_250, line: "Allow Bash?", word: "needs you" }),
+      told(2, "working"),
+    ];
+
+    expect(forAPhone(chats)).toEqual([
+      { session: 1, state: "needs", since: 1_797_500_014_250 },
+      { session: 2, state: "working", since: null },
+    ]);
   });
 });

@@ -53,7 +53,7 @@ const sliders = () =>
   screen.queryAllByRole("slider").map((one) => one.getAttribute("aria-label") ?? one.id);
 const count = () => screen.getByRole("status", { name: "Settings found" });
 
-describe("filtering the Settings tab by name", () => {
+describe("filtering Settings by name", () => {
   it("has a labelled search box, empty, with the whole nav under it", () => {
     render(<SettingsTab />);
 
@@ -68,6 +68,7 @@ describe("filtering the Settings tab by name", () => {
       "Chats list",
       "Attention",
       "Reports",
+      "Usage data",
       "Diagnostics",
       "This machine",
       "Browsers",
@@ -131,6 +132,20 @@ describe("filtering the Settings tab by name", () => {
     expect(screen.queryByText(/telemetry/i)).not.toBeInTheDocument();
   });
 
+  it("finds Usage data by each word a person may call it (#10708)", async () => {
+    render(<SettingsTab />);
+
+    for (const word of ["telemetry", "usage", "analytics", "privacy"]) {
+      await userEvent.clear(box());
+      await userEvent.type(box(), word);
+
+      expect(inNav(), word).toContain("Usage data");
+      await userEvent.click(group("Usage data"));
+      expect(shown()).toHaveAccessibleName("Usage data");
+      expect(screen.getByRole("radiogroup", { name: "Usage data" })).toBeInTheDocument();
+    }
+  });
+
   it("says in a sentence when nothing matches, and the nav holds no page of the level", async () => {
     render(<SettingsTab />);
 
@@ -181,6 +196,7 @@ describe("filtering the Settings tab by name", () => {
       "Chats list",
       "Attention",
       "Reports",
+      "Usage data",
       "Diagnostics",
       "This machine",
       "Browsers",
@@ -220,6 +236,7 @@ describe("filtering the Settings tab by name", () => {
       "Chats list",
       "Attention",
       "Reports",
+      "Usage data",
       "Diagnostics",
       "This machine",
       "Browsers",
@@ -252,9 +269,16 @@ describe("the filtered nav, by keyboard", () => {
     // neither group's own label or help: both groups stay, each narrowed to that one setting.
     // This machine's own help has it ("where updates come from"), so it stays whole, and the
     // Chats list keeps Where you answer (#4565), and Reports its Crash reports ("where it
-    // crashed", #5688).
+    // crashed", #5688). Usage data's own help has it ("where you got stuck", #10708).
     await userEvent.type(box(), "wher");
-    expect(inNav()).toEqual(["Text", "Editor", "Chats list", "Reports", "This machine"]);
+    expect(inNav()).toEqual([
+      "Text",
+      "Editor",
+      "Chats list",
+      "Reports",
+      "Usage data",
+      "This machine",
+    ]);
     expect(screen.getByRole("slider", { name: /window text size/i })).toBeInTheDocument();
     expect(screen.queryByRole("slider", { name: /terminal text size/i })).not.toBeInTheDocument();
     group("Text").focus();

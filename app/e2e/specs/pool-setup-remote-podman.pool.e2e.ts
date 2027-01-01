@@ -17,6 +17,7 @@ import {
   typeTheTeamsImage,
   watchTheTabs,
 } from "../poolsetup.js";
+import { leaveSettings } from "../settings.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 
 /**
@@ -32,7 +33,8 @@ import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../rea
  * fixture. Without it the spec says so and fails: that job always serves one.
  */
 
-const POOL = "scenario-podman";
+// Its own for each try: a retry finds the pool the first try made still there.
+const POOL = `scenario-podman-${process.pid}`;
 /** The runner image, by digest, pulled into that Podman (`tests/remote-podman/up.sh`). */
 const IMAGE = process.env.PURLIS_E2E_REMOTE_PODMAN_IMAGE ?? "";
 /** The fixture's machine, as `podman system connection list` names it. */
@@ -87,7 +89,8 @@ describe("Pool setup on rootless Podman on another machine", () => {
         throw new Error(`Try it never passed: ${await theStepSays()}`);
       });
 
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

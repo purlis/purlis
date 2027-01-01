@@ -33,14 +33,39 @@ own, as long as it keeps the contract below.
   version it publishes, so the image's `purlis --version` says the version its app announces,
   a dev build's `<version>-dev.<run>` included (`PURLIS_VERSION_STAMP`). The release's update
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
-  [Updating](updating.md#the-runner-image-a-release-names)). After an update, a Docker pool of
-  this image gets a runner of the new version beside its old one: new chats start on it, and
-  the old runner keeps its chats until they end, then is removed, or is held with its home if it
-  stops during that. One that had stopped already, or whose container was removed outside
-  purlis, is held only where its home holds a chat's conversation, read by a short-lived
-  container of the new image with no network and the old home read-only; Devices then offers to
-  bring those conversations back to the new runner's home, at the same place there, or to
-  discard them. A sign-in is held by one
+  [Updating](updating.md#the-runner-image-a-release-names)).
+- **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
+  such as `session-1.link-1.runner-3`. It holds the session protocol's major, the host link's
+  major and the runner contract's own number, which goes up whenever a desktop needs something
+  an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
+  that runner's image has the same label as the desktop's build, so the runner's home and the
+  sign-ins in it stay. The Pool page then says a newer runner image is available and offers
+  **Update runner**. An image with another label, or none (one built before the label), is
+  moved as below. The dev-lane image, built on this one, has the same label. A kept runner of
+  an older purlis signs profiles in and out as one of the desktop's own version does.
+- **When the runner contract rises** (#10066): raising `RUNNER_CONTRACT`
+  (`crates/purlis-core/src/runnerimage.rs`) is the only way a release reaches the runners that
+  updates keep. Raise it, and the Dockerfile's label with it, for:
+  - a fix of the image's own security: a CVE in its base, or the base's weekly pin
+    (`runner-image/base.json`), which carries those fixes;
+  - any fix of the runner's security in the `purlis` it runs;
+  - any change to the plugin at `/usr/local/lib/purlis/plugin` (`app/src-tauri/plugin`), whose
+    skills and hooks would otherwise go stale on kept runners;
+  - anything else a desktop needs that an older runner cannot do.
+
+  A test fails at each change to `runner-image/Dockerfile` or the plugin until
+  `runner-image/contract.sha256` is written again, with the line the test prints, so each such
+  change is a decision about the contract. The weekly re-pin of the base changes only
+  `base.json`, which the test does not read: whoever lands the weekly pin raises the contract
+  by hand, in that same pull request, when the pin changes the runner's base.
+- **When it moves:** after an update past its runner contract, or when the person presses
+  Update runner, a Docker pool of this image gets a runner of the new version beside its old
+  one: new chats start on it, and
+  the old runner keeps its chats until they end, then is removed. Its chats' conversations are
+  copied to the new runner's home first, at the same place there, by a short-lived container of
+  the new image with no network and the old home read-only, whether the old runner runs, stopped
+  or had its container removed outside purlis (#10753). Where some can't be copied, the old runner
+  is held (#10737): Devices names their chats and why, and offers to try again or to discard them. A sign-in is held by one
   runner at a time: while the old runner has chats, a new chat on the new runner asks to sign
   in there. Once the old runner's last chat has ended, and before it is removed with its home
   volume, its profiles' sign-ins are carried to the new runner's home volume, on the Docker
@@ -50,7 +75,10 @@ own, as long as it keeps the contract below.
   container writes only into a folder of its own under the new runner's data home, and the new
   runner takes each sign-in in as it keeps the profile. One the new runner was signed in with
   meanwhile is kept over it. One that cannot be carried is signed in again, and the old runner is
-  removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30).
+  removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30). When the person changes
+  which image a pool runs, or presses Update runner or Replace runner, the old runner is looked at
+  as the last step, so one with nothing left to finish or bring back has handed on the sign-ins that
+  can be carried before the press is said to be done (#10410, #10425).
 - **Tags:** `sha-<commit>` for the commit it was built from, and `main` for the image of
   the latest commit. `main` only moves forward: when an older commit's run finishes after
   a newer one's, its image gets only its `sha-<commit>` tag. Tags can move, so a pool names
@@ -180,9 +208,11 @@ It adds:
   this one.
 - **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
   **`curl`**.
+- **`unzip`**, which `tools/story-baselines-pull.mjs` unpacks a run's story pictures with.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
-  its `package-lock.json`. Corepack comes with Node.
+  its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package
+  manager is reached through it.
 
 **Caches stay on the pool's volume.** `CARGO_HOME` is not set, so cargo keeps its registry in
 the runner's home, which is the runner's own volume. A sandboxed chat's caches are in its
@@ -192,6 +222,34 @@ project downloads and compiles only what changed. A chat reaches crates.io and t
 through its sandbox's *Toolchains* preset. The image needs nothing from `static.rust-lang.org`
 at run time.
 
+**An ended chat's build outputs are cleared** (#10748). The session host does it by itself, with no
+desktop linked. Once a chat is closed and its folder's build outputs (`target/`, `node_modules/`,
+`dist/`) are unused for an hour, they go. While the runner's disk is low, those of folders whose
+commits reached their base and of chats idle for an hour go too, the longest unused first, until
+there is room again. The folder, its branch and uncommitted work stay, and so do the caches above.
+A build still running in the background keeps its outputs. Each clearing is a line in the runner's
+event log. On an SSH host only the project copies in purlis's data home are looked at.
+
+**One download serves every chat of a project.** The project's chats share one `CARGO_HOME`, so
+what one downloads the others have. cargo holds its package-cache lock while it downloads and
+unpacks, and not while it builds, so a chat that needs the same crates waits for that download and
+then has them. A chat that ends takes every process it started with it, so none is left holding the
+lock (#10418).
+
+**Its chats share its memory** (#10429). The session host works out each chat's share: the runner's
+limit, less a reserve of a tenth (at least 256 MB, at most 4 GB), divided by the chats running,
+those of another purlis host of the same user on the machine included. A chat may use more than its share while there is memory. Once less than the reserve is left, the host
+ends the largest process of the chat furthest over its share, never the harness. **A chat within its
+share is never touched.** The chat is told at its next command which process it was, what it used,
+the chat's share and the runner's total, and so is the person, in a Notice on its pane. Where the system ended a process itself, each chat is told that, and that
+it is not known whose it was. Builds take
+build slots, which are sized by the CPUs and the memory (`docs/design/build-slots.md`), and a chat's own
+`CARGO_BUILD_JOBS` makes one narrower. The host
+looks every half second, and every tenth of one while memory is low: it is no limit the kernel
+keeps, so a process that takes the whole reserve between two looks still meets the kernel's own
+out-of-memory killer, which takes a chat's processes before the host (ADR 0078, amended
+2026-12-25).
+
 **It is still a runner image.** It keeps the contract, runs as the same user (10001), and has no
 credential built in. `runner-image.yml` builds it on each architecture's candidate on a pull
 request and checks it with the contract and with
@@ -200,9 +258,30 @@ image as a Docker pool runs a runner, with no network and with only `PATH` and `
 environment. It asks for each program at the repository's versions and compiles a C program and
 a crate. Then a second runner on the same home volume has to find that build fresh.
 
-**Not yet:** nothing publishes the dev-lane image, so a pool cannot follow it to the desktop's
-version, and Pool setup does not offer it. Until then, a team builds it as above, pushes it, and
-names it by digest, as a team's own image.
+**Published with each release** (#9610). `release.yml` calls `runner-image-dev-lane.yml` on the
+runner image the release built and checked. It builds the dev-lane image on each architecture,
+checks it with the contract and the dev check, and pushes it by digest into the runner image's
+own package, tagged `dev-lane-sha-<commit>`. It then signs it, attests its provenance and an
+SBOM of each architecture, and pulls and checks it with no sign-in. `dev-lane` moves last, and
+only forward. The update manifest names it as `devLaneImage`
+([Updating](updating.md#the-dev-lane-image-beside-it)). A dev-lane image that fails never holds
+a release back: its manifest then names none. It is checked as the runner image is, with its
+own workflow as the identity (`@refs/tags/v<version>` for a stable release):
+
+```bash
+cosign verify ghcr.io/purlis/purlis-runner@sha256:<digest> \
+  --certificate-identity https://github.com/purlis/purlis/.github/workflows/runner-image-dev-lane.yml@refs/heads/main \
+  --certificate-github-workflow-repository purlis/purlis \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+**A pool picks it, and follows it** (#9610). Pool setup's Options and the pool's row in Settings ›
+Pools offer *Runs chats* (the runner image) and *Runs chats and builds code* (this one); `purlis
+pool add --builds-code` is the same choice. The pool's row in `runners.json` keeps it as
+`imageKind`. Each update moves the pool to the release's image of the same kind. Where a release
+names no dev-lane image, the pool stays on the one it has and its row says so: it never drops to
+the image with no tools. Changing the choice on a pool makes a runner of the other image beside
+its own, and the old one drains, as after an update.
 
 ## The contract
 
@@ -227,7 +306,7 @@ it starts the image's default command. It prints every problem it found, one to 
 | purlis's plugin | `/usr/local/lib/purlis/plugin`, holding `.claude-plugin/plugin.json`, readable by the image's user. `purlis serve` arms a Claude Code chat with the plugin it finds beside its binary, and refuses a sandboxed Claude Code chat when there is none. On a runner every sandboxed chat, Claude Code's among them, runs inside purlis's own Linux wrap, so the image needs neither bubblewrap nor socat. |
 | A user who is not root | `USER` is a user number other than 0 (`USER 10001:10001`), so a cluster can check `runAsNonRoot`. Inside the image, `id -u` is not 0. |
 | A home | `HOME` is an absolute path to a folder the user can write. purlis keeps its config and data under it, by the XDG base directory rules. On a Docker pool a volume of the runner's own is mounted there; on a cluster pool the runner's home is made on its pod's volume from it ([below](#on-a-cluster-pool)), so `HOME` is not `/` and does not hold `/var/lib/purlis`, through a link or otherwise. |
-| `/tmp` | Writable. The session host makes its socket's folder there (`/tmp/purlis-<uid>/`, closed to every other user) unless `XDG_RUNTIME_DIR` names a folder of the user's own. With a read-only root file system, mount a writable volume at `/tmp` and at `HOME`. A Docker pool runs every runner that way: a read-only root, its home on a volume of its own, and a `tmpfs` at `/tmp` mounted `noexec`, so nothing in the image may need to run a program from `/tmp`. |
+| `/tmp` | Writable. The session host makes its socket's folder there (`/tmp/purlis-<uid>/`, closed to every other user) unless `XDG_RUNTIME_DIR` names a folder of the user's own. With a read-only root file system, mount a writable volume at `/tmp` and at `HOME`. A Docker pool runs every runner that way: a read-only root, its home on a volume of its own, and a `tmpfs` at `/tmp` mounted `noexec`, so nothing in the image may need to run a program from `/tmp`. **A chat's `TMPDIR` is not there** (#10429): it is a folder of the chat's own in `~/.purlis-tmp/`, on the home's volume, where the programs its builds and tests put there run, under the same sandbox as all the chat runs, and where what it writes takes no memory. It goes with the chat. A cluster's chats have theirs there too. |
 | The default command | `purlis serve`, run under an init that reaps processes (`tini`, `dumb-init`, `catatonit` or `docker-init`) as PID 1: `ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/purlis"]` and `CMD ["serve"]`. It prints `ready` within a minute. A Docker pool runs it as `purlis serve --suspends-unlinked`, so a runner left a day without a link from its desktop stops itself, keeping its home (#2051); a pool with its own time (`suspendAfter`, #3471) runs it as `purlis serve --suspends-unlinked=<duration>`, such as `=12h`, which only a purlis since #3471 takes. A Docker pool runs `/usr/local/bin/purlis` itself, whatever the image's entrypoint (`--entrypoint /usr/local/bin/purlis`), under the runtime's own init (`--init`): the `purlis` it asks of the image before the runner is made is the one that serves (#3702). Docker brings its init with it; Podman's is `catatonit`, which a machine running rootless Podman needs installed (its `catatonit` package, or Podman's `init_path`), or a pool's runner is not made there. Its standard error is its log: purlis's own `info` lines and up, and a library's warnings, each redacted as the app's log is, kept by whatever keeps the container's log. |
 | Tools | `git` and `bash` on `PATH`, and a certificate bundle at `/etc/ssl/certs/ca-certificates.crt`. Nothing more is required: `--carries gh,glab`, which `runner-image.yml` passes for purlis's own image alone, also asks that each answers `--version`. |
 | No harness | No `claude`, `codex` or `opencode` on `PATH`. A runner gets exactly the harness version its profile pins (spec #2030): as a chat first starts on it, as its profile is signed in there (Sign in on the profile's line in Settings › Pools, or `purlis profile sign-in <profile> --pool <pool>` from your own terminal, each of which says so), or as the desktop asks whether it is signed in there (fetched in the background, so the question is not held up; #4007), purlis downloads that version from the harness's own release over https, checks it against the SHA-256 its vendor publishes, and keeps it in the runner's data home on its home volume (`<data>/harnesses/`, never `/tmp`), so a runner needs to reach `storage.googleapis.com` for Claude Code and `api.github.com` and `github.com` for Codex and opencode (#3446). |
@@ -332,6 +411,23 @@ runner was paired with instead of making one. Keep `XDG_CONFIG_HOME` and `PURLIS
 unset in the image, or under `HOME`: purlis keeps the runner's pairing in its config home, and a
 config home off the volume is lost with the pod. The pod's processes are in group 10001, which
 may write the volume.
+
+## On a machine reached over SSH, without a container
+
+A native SSH pool uses no image: purlis runs on the machine itself, as the account it is signed in
+to. Whether its chats keep running while its session host starts again depends on what keeps that
+host:
+
+- **Installed as a service on Linux** (`purlis serve --install`, which is what adding the machine
+  in Settings › Pools runs): the account's systemd keeps the host, and keeps what each chat needs to
+  go on without it. Its chats keep running through a restart and a crash of the host, and the next
+  host takes them back. A stop of the service still ends them.
+- **Started by hand** (`purlis serve` in a terminal, or `purlis serve --foreground`), or kept by
+  something other than systemd: nothing keeps the chats past the host, so they end with it. On
+  Linux a host started by hand says so as it starts, and names `purlis serve --install` as the way
+  to keep them.
+- **On macOS**, launchd starts the service again but keeps nothing of its chats, so they end with
+  the host there too.
 
 ## A team's own image
 

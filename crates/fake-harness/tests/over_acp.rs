@@ -12,6 +12,7 @@ use std::time::Duration;
 use purlis_core::acp::{
     self, Chat, Event, Launch, NotStarted, Stop, ToolKind, ToolStatus, TurnFailed,
 };
+use purlis_core::dispatched::turns::{Kind, Turns};
 use purlis_core::harness::asks::{Admitted, Answerer, Asks, Raised, Refused};
 use purlis_core::harness::model::{Began, Deadline, Plan, Said, Session, Step, Turn, Usage};
 
@@ -753,6 +754,93 @@ fn events_nobody_reads_are_dropped_past_the_bound_and_the_chat_goes_on() {
     assert!(chat.events_dropped() > 0);
     assert!(events.try_iter().count() <= acp::EVENTS_HELD);
     assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
+}
+
+/// Feeds `heard` to chat 7's turn record, as whoever feeds it does: what it answers is masked
+/// apart from it, then handed back.
+fn feed(turns: &mut Turns, at: u64, heard: &acp::Heard) {
+    if let Some(words) = turns.heard_over_acp(7, "run-a", at, heard) {
+        turns.keep_heard(words.masked());
+    }
+}
+
+/// What chat 7's turn record holds of its run but the tool calls the fake makes, fed every event
+/// `events` has until the turn that is under way has ended.
+fn fed_to_the_turns_end(turns: &mut Turns, events: &acp::Events) -> Vec<Kind> {
+    loop {
+        let heard = events.heard_within(PATIENCE).expect("the turn's events");
+        feed(turns, 1, &heard);
+        if *heard.event() == Event::Said(Said::Turn(Turn::Ended)) {
+            break;
+        }
+    }
+    let taken = turns.take(7, "run-a", purlis_core::dispatched::turns::Page::Newest);
+    let read = taken.expect("the run's ring").masked();
+    read.entries
+        .into_iter()
+        .map(|entry| entry.kind)
+        .filter(|kind| !matches!(kind, Kind::Ran { .. }))
+        .collect()
+}
+
+#[test]
+fn a_reply_with_events_dropped_from_it_is_withheld_in_the_turn_record_and_the_next_reads() {
+    let dir = tempfile::tempdir().expect("a worktree");
+    let (chat, events) = start(dir.path(), &[]);
+    let answered = |text: &str| Kind::Answered {
+        text: text.to_owned(),
+    };
+    let mut turns = Turns::default();
+    assert_eq!(turn(&chat, "before"), Ok(Stop::EndTurn));
+    // Its events are still unread as the next turn's are dropped, and it is whole all the same.
+    let many = acp::EVENTS_HELD + 1000;
+    assert_eq!(turn(&chat, &format!("chunks {many}")), Ok(Stop::EndTurn));
+    assert!(chat.events_dropped() > 0, "the unread events were full");
+    let before = answered("you said: before");
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        std::slice::from_ref(&before)
+    );
+
+    // The end of the turn that lost events was lost too: what is left of it is read, and the
+    // next turn's first event says that something before it is missing.
+    while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
+        feed(&mut turns, 2, &heard);
+    }
+    assert_eq!(turn(&chat, "hello"), Ok(Stop::EndTurn));
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        [before.clone(), Kind::Withheld]
+    );
+    assert_eq!(turn(&chat, "after"), Ok(Stop::EndTurn));
+    assert_eq!(
+        fed_to_the_turns_end(&mut turns, &events),
+        [before, Kind::Withheld, answered("you said: after")]
+    );
+}
+
+#[test]
+fn a_reply_with_a_hole_in_it_is_withheld_though_its_turn_began_and_ended_unbroken() {
+    let dir = tempfile::tempdir().expect("a worktree");
+    let (chat, events) = start(dir.path(), &[]);
+    let mut turns = Turns::default();
+    // Nobody reads until a thousand pieces are lost, and the turn goes on until all that was
+    // kept is read, so its end is heard: only the count says that the reply has a hole.
+    let working = prompt_aside(
+        &chat,
+        &format!("chunks and wait {}", acp::EVENTS_HELD + 1000),
+    );
+    let started = std::time::Instant::now();
+    while chat.events_dropped() < 1000 {
+        assert!(started.elapsed() < PATIENCE, "the events were dropped");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    while let Ok(heard) = events.heard_within(Duration::from_millis(200)) {
+        feed(&mut turns, 1, &heard);
+    }
+    chat.cancel();
+    assert_eq!(ended(&working), Ok(Stop::Cancelled));
+    assert_eq!(fed_to_the_turns_end(&mut turns, &events), [Kind::Withheld]);
 }
 
 #[test]

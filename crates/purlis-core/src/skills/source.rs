@@ -340,6 +340,14 @@ pub struct VaultEntry {
     pub user: Option<String>,
 }
 
+impl VaultEntry {
+    /// Why this names no entry: a secret pasted where a name goes ([`crate::secrets::pasted`]).
+    fn pasted(&self) -> Option<String> {
+        let user = self.user.as_deref().unwrap_or_default();
+        crate::secrets::pasted(&[&self.vault, &self.key, user])
+    }
+}
+
 /// **A skill source** (ADR 0100 §1): a repository and its branch, optionally the folder inside it
 /// the skills are in, and how a private one signs in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

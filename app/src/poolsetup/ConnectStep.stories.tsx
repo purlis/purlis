@@ -16,7 +16,7 @@ import type {
   PoolSetupShown,
   PoolSetupStep,
 } from "../bindings";
-import { expectFocusInSight } from "../stories.testkit";
+import { expectFocusInSight, picturedWhole, untilAtWork } from "../stories.testkit";
 import { ConnectStep } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
 
@@ -114,6 +114,7 @@ const shown = (step: PoolSetupStep, pool: string | null = null): PoolSetupShown 
     joining: false,
     pinned: null,
     key_changed: false,
+    signs_in: null,
     kubeconfig: null,
   },
   steps: [step],
@@ -121,6 +122,7 @@ const shown = (step: PoolSetupStep, pool: string | null = null): PoolSetupShown 
 
 const meta = {
   component: ConnectStep,
+  afterEach: picturedWhole,
   args: {
     step: PICK,
     shown: shown(PICK),
@@ -213,8 +215,8 @@ export const PickFromYourPodmanConnections: Story = {
   },
 };
 
-/** The person's Docker contexts beside their SSH hosts (#6268): one reached over SSH, kept, and
- * one on this machine's own socket, offered as this machine's Docker. */
+/** The person's Docker contexts beside their SSH hosts (#6268): one reached over SSH, kept. One on
+ * this machine's own socket is left out. */
 export const PickFromYourDockerContexts: Story = {
   beforeEach: faked(
     ["gpu"],
@@ -238,7 +240,7 @@ export const PickFromYourDockerContexts: Story = {
     const context = await canvas.findByRole("radio", { name: /build-box/ });
     await expect(context).toBeChecked();
     await expect(canvas.getByText("From your Docker contexts")).toBeVisible();
-    await expect(canvas.getByText(/This machine's own Docker/)).toBeVisible();
+    await expect(canvas.queryByRole("radio", { name: /desktop-linux/ })).toBeNull();
     context.focus();
     await userEvent.keyboard("{ArrowUp}");
     await expect(canvas.getByRole("radio", { name: /gpu/ })).toHaveFocus();
@@ -286,6 +288,7 @@ export const CheckingDocker: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "Trust this machine" }));
     await expect(await canvas.findByText(/Checking Docker on build-box/)).toBeVisible();
+    await untilAtWork(() => canvas.getByRole("button", { name: /^Trust this machine/ }));
   },
 };
 
@@ -702,7 +705,8 @@ export const TlsKeyInAVault: Story = {
     await userEvent.click(options);
     const vault = await canvas.findByRole("radio", { name: /In a vault entry/ });
     await expect(vault).toBeChecked();
-    await expect(canvas.getByRole("textbox", { name: "Vault" })).toHaveValue("docker-lab");
+    await expect(canvas.getByRole("button", { name: /Vault entry/ })).toHaveTextContent("TLS_KEY");
+    await expect(canvas.getByText("In vault docker-lab.")).toBeVisible();
     const go = canvas.getByRole("button", { name: "Connect to lab.example.internal" });
     go.focus();
     await expect(go).toHaveFocus();
@@ -938,7 +942,7 @@ const sshFinding = (
   connect({
     state: "attention",
     cause,
-    findings: [finding],
+    findings: finding.split("\n"),
     see,
     next,
     machine: machine({
@@ -1057,7 +1061,7 @@ export const FindsNothingMetThroughAJumpHost: Story = {
 
 const SIGN_IN_REFUSED = sshFinding(
   "sign-in-refused",
-  "build-box didn't accept your sign-in. purlis signs in with your SSH agent and never asks for a password. Add your key to the agent with `ssh-add`, then check again.",
+  "build-box didn't accept your sign-in. purlis signs in with your SSH agent and never asks for a password. Add your key to the agent with `ssh-add`, then check again. If `ssh-add -l` in your terminal lists it already, purlis can't see an agent only your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then check again.",
   {
     note: "The first lists the keys your SSH agent holds, and the second adds your own key to it. The third signs in to build-box as purlis does, never asking for a password.",
     text: "ssh-add -l\nssh-add\nssh sam@build-box -o BatchMode=yes true",
@@ -1186,7 +1190,7 @@ export const FindsYourImageForAnotherPlatform: Story = {
 
 const IMAGE_UNREACHABLE = sshFinding(
   "image-unreachable",
-  "build-box couldn't download the runner image. Check that build-box can reach ghcr.io, then check again.",
+  "build-box couldn't download the runner image. Check that build-box can reach ghcr.io and may download the image from it, then check again.\nDocker said: unauthorized",
   {
     note: "This asks ghcr.io for an answer from build-box, as Docker there does before it downloads. It only reads.",
     text: "ssh sam@build-box 'curl -sSI https://ghcr.io/v2/'",
@@ -1435,7 +1439,7 @@ export const TheAddWasNotTaken: Story = {
     ).toBeVisible();
     // The press is over: the button is back (it is unavailable and `aria-busy` while the add
     // runs), so the picture is not of a frame WebKit drew before it (#7238).
-    await waitFor(() => expect(add).toHaveAttribute("aria-busy", "false"), SETTLES);
+    await waitFor(() => expect(add).not.toHaveAttribute("aria-busy"), SETTLES);
     await expect(add).not.toHaveAttribute("aria-disabled");
     await expect(canvas.queryByText("Connected")).toBeNull();
     await expect(canvas.queryByText(/is ready to run your chats/)).toBeNull();

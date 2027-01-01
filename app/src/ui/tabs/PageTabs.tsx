@@ -17,6 +17,8 @@
  * - **The chosen tab** is told by the indicator under it as well as by its words' colour
  *   (WCAG 1.4.1), and choosing a tab changes a colour and paints the indicator only, so no tab
  *   moves (#2800).
+ * - **For a finger** (`size="touch"`, a phone's chat, #10104) each tab is 44px tall at least and
+ *   they share the row's width.
  * - **Where the room is narrow** the tabs scroll along their row; they never wrap.
  * - **The chosen tab is the owner's** (`selected`, `onSelect`), so a view's history can bring it
  *   back (#3667).
@@ -52,7 +54,7 @@ export function countShown(count: number): string {
 }
 
 /** **One tab**: its words, its count after them, and the indicator under it. */
-function PageTabItem({ tab }: { tab: PageTab }) {
+function PageTabItem({ tab, size }: { tab: PageTab; size?: "touch" }) {
   const said = useId();
   const counted = tab.count !== undefined;
   return (
@@ -60,6 +62,7 @@ function PageTabItem({ tab }: { tab: PageTab }) {
       id={tab.id}
       data-scope="page-tabs"
       data-part="tab"
+      data-size={size}
       // Its words are the body's (#1920), in the tier its state gives them (`tabs.css`).
       className="ui-text-body"
       aria-describedby={counted ? said : undefined}
@@ -96,6 +99,7 @@ export function PageTabs({
   tabs,
   selected,
   onSelect,
+  size,
   children,
 }: {
   /** What the tabs are called (`aria-label`): "deploy's sections". */
@@ -104,6 +108,8 @@ export function PageTabs({
   /** The chosen tab's id: the owner's, so a history can bring it back. */
   selected: string;
   onSelect: (id: string) => void;
+  /** Set for tabs a finger presses. */
+  size?: "touch";
   /** The panel of the tab `id`. */
   children: (id: string) => ReactNode;
 }) {
@@ -115,7 +121,7 @@ export function PageTabs({
     >
       <AriaTabList aria-label={label} data-scope="page-tabs" data-part="list">
         {tabs.map((tab) => (
-          <PageTabItem key={tab.id} tab={tab} />
+          <PageTabItem key={tab.id} tab={tab} size={size} />
         ))}
       </AriaTabList>
       {tabs.map((tab) => (

@@ -1636,6 +1636,94 @@ fn a_blank_page_the_engine_never_says_is_frozen_is_closed_before_anything_is_cle
     assert!(closed < cleared, "closed at {closed}, cleared at {cleared}");
 }
 
+/// A page `PAGE-6` at `url` that refuses to stop its loads `times` times, in a browser whose login
+/// waits long enough to ask it again.
+fn with_a_page_that_refuses_to_stop(url: &str, times: u32) -> (super::StandIn, Arc<Engine>) {
+    let (browser, engine) = browser_with(Limits {
+        login_within: Duration::from_secs(3),
+        ..limits()
+    });
+    as_a_login_form(&engine, true);
+    engine.emit(
+        "Target.targetCreated",
+        json!({"targetInfo":{"targetId":"PAGE-6","type":"page","title":"","url":url,"attached":false}}),
+        None,
+    );
+    {
+        let mut model = super::super::lock(&engine.model);
+        model
+            .freezing
+            .stops_refused
+            .insert("S-PAGE-6".to_owned(), times);
+        model.freezing.closing_ends_pages = true;
+    }
+    let _ = snapshot(&browser, 1);
+    (browser, engine)
+}
+
+/// The calls of `method` sent to `PAGE-6`, by where each comes in all that was sent.
+fn sent_to_page_6(engine: &Engine, method: &str) -> Vec<usize> {
+    super::super::lock(&engine.sent)
+        .iter()
+        .enumerate()
+        .filter(|(_, sent)| {
+            sent.method == method
+                && (sent.session.as_deref() == Some("S-PAGE-6")
+                    || sent.params["targetId"] == "PAGE-6")
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// A page purlis has just sent blank can refuse to stop its loads for a moment (-32000): it is
+/// asked again, and held still as any other once it takes the request (#10088).
+#[test]
+fn a_blank_page_that_refuses_at_first_to_stop_its_loads_is_asked_again_and_held_still() {
+    let (browser, engine) = with_a_page_that_refuses_to_stop("about:blank", 2);
+    let ended = browser.log_in(&in_a_used_browser(), holds()).unwrap();
+    assert!(ended.outcome.is_ok(), "{}", ended_as(&ended.outcome));
+    let stops = sent_to_page_6(&engine, "Page.stopLoading");
+    assert_eq!(stops.len(), 3, "refused twice, then taken");
+    let frozen = sent_to_page_6(&engine, "Page.setWebLifecycleState");
+    assert!(stops[2] < frozen[0], "frozen once its loads stopped");
+    assert!(sent_to_page_6(&engine, "Target.closeTarget").is_empty());
+}
+
+/// A blank page that never takes the request holds nothing of anyone's: it is closed, before
+/// anything is cleared (#10088).
+#[test]
+fn a_blank_page_that_never_stops_its_loads_is_closed_before_anything_is_cleared() {
+    let (browser, engine) = with_a_page_that_refuses_to_stop("about:blank", u32::MAX);
+    let ended = browser.log_in(&in_a_used_browser(), holds()).unwrap();
+    assert!(ended.outcome.is_ok(), "{}", ended_as(&ended.outcome));
+    let closed = sent_to_page_6(&engine, "Target.closeTarget");
+    let cleared = super::super::lock(&engine.sent)
+        .iter()
+        .position(|sent| sent.method == "Storage.clearDataForOrigin")
+        .expect("cleared");
+    assert!(closed.first().expect("closed") < &cleared);
+}
+
+/// A page of another site that never takes the request is left open, and the login still fails
+/// before anything is cleared or filled (#10088).
+#[test]
+fn a_site_page_that_never_stops_its_loads_is_left_open_and_fails_the_login() {
+    let (browser, engine) = with_a_page_that_refuses_to_stop("http://other.test/", u32::MAX);
+    let ended = browser.log_in(&in_a_used_browser(), holds()).unwrap();
+    let said = refused_for_a_page(&ended);
+    assert!(
+        said.starts_with("a page of this browser would not hold still (site page, no opener, 1 frame: the engine would not take the request of stopping its loads (CDP error -32000)"),
+        "{said}"
+    );
+    assert!(
+        sent_to_page_6(&engine, "Page.stopLoading").len() > 1,
+        "asked again before it is refused"
+    );
+    assert!(sent_to_page_6(&engine, "Target.closeTarget").is_empty());
+    assert!(engine.sent("Storage.clearDataForOrigin").is_empty());
+    assert!(inserted(&engine).is_empty(), "nothing filled");
+}
+
 /// A page of another site that never says it is frozen is not closed to make the login go: it
 /// may be the person's, and it may take the browser to the login's site. The login fails, and
 /// the page is still there (#5272).

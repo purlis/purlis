@@ -324,14 +324,19 @@ fn profile_in(root: &Path, name: &str) -> Result<PersonaProfile, String> {
 /// The core refuses a profile the project does not offer on this machine. The window sends a
 /// name it listed; a name it did not is refused all the same, because the line is read back as
 /// what a chat starts on.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows writes its settings (#10003).
 #[tauri::command]
 #[specta::specta]
 pub async fn persona_set_profile(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     name: String,
     profile: Option<String>,
 ) -> Result<(), String> {
+    crate::settings::written_from(&window, &plane)?;
     let held = planes.held(&plane)?;
     crate::answer("persona_set_profile", WRITING, move || {
         let set = purlis_core::personaprofile::set(held.root(), &name, profile.as_deref());

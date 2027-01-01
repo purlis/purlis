@@ -221,20 +221,27 @@ impl Files {
         }
         match &key {
             KeyFrom::File(path) if !path.is_absolute() => {
-                return Err(format!(
-                    "the client key is named as {}, which isn't an absolute path",
-                    path.display()
-                ));
+                return Err(
+                    crate::secrets::pasted(&[&path.to_string_lossy()]).unwrap_or_else(|| {
+                        format!(
+                            "the client key is named as {}, which isn't an absolute path",
+                            path.display()
+                        )
+                    }),
+                );
             }
             KeyFrom::Vault { plane, vault, key } => {
                 if !plane.is_absolute() {
                     return Err("the vault's project isn't named by an absolute path".to_owned());
                 }
                 if !a_name(vault) || !a_name(key) {
-                    return Err(format!(
-                        "{} isn't a vault entry purlis can read the client key from",
-                        crate::shown::short(&format!("{vault}/{key}"))
-                    ));
+                    // A key pasted here is never said back.
+                    return Err(crate::secrets::pasted(&[vault, key]).unwrap_or_else(|| {
+                        format!(
+                            "{} isn't a vault entry purlis can read the client key from",
+                            crate::shown::short(&format!("{vault}/{key}"))
+                        )
+                    }));
                 }
             }
             KeyFrom::File(_) => {}
@@ -543,8 +550,8 @@ pub fn held_from_chats(files: &Files, chats_write: &[PathBuf], host: &str) -> Re
         .chain(files.key_file().map(|key| (key, true)));
     for (file, is_key) in named {
         let instead = if is_key {
-            "keep the key in a vault instead (--tls-key-in VAULT/KEY), which purlis hands each run \
-             alone"
+            "keep the key in a vault instead (In a vault entry in Pool setup, --tls-key-in \
+             VAULT/KEY on the command line), which purlis hands each run alone"
         } else {
             "move it to a folder only you write, such as ~/.docker, and name it there"
         };
@@ -575,6 +582,7 @@ pub fn folders_chats_write(config_root: &Path) -> Vec<PathBuf> {
         PathBuf::from("/tmp"),
         PathBuf::from("/var/tmp"),
     ];
+    folders.extend(crate::sandbox::chattmp::Place::beyond_the_systems());
     folders.extend(
         crate::machine::read(config_root)
             .store

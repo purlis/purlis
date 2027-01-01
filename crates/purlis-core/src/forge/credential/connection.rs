@@ -665,6 +665,26 @@ fn classify(token: &str) -> Result<Class, &'static str> {
     Ok(Class::Unrecognised)
 }
 
+/// **Which forge `token` is for, where it is of a kind its owner narrows to some repos**: GitHub's
+/// fine-grained token and GitLab's access token. Any other is refused, in words that hold none of
+/// it: what a native SSH host keeps (#10267) is held on another machine, so it is never one that
+/// reaches everything its owner can. Whether a GitLab one is a project's own is the forge's to
+/// say: its shape does not.
+pub fn scoped_token(token: &str) -> Result<Kind, String> {
+    match classify(token) {
+        Ok(Class::GitHubFineGrained) => Ok(Kind::GitHub),
+        Ok(Class::GitLabAccess) => Ok(Kind::GitLab),
+        Ok(_) => Err(
+            "the token is not a fine-grained GitHub token (github_pat_) or a GitLab access token \
+             (glpat-), so it can reach more than this project's repos: paste one of those"
+                .to_owned(),
+        ),
+        Err(prefix) => Err(format!(
+            "the token begins with {prefix} and is not of that kind's length: copy it whole"
+        )),
+    }
+}
+
 impl Class {
     fn kind(self) -> Option<Kind> {
         match self {

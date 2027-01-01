@@ -265,7 +265,7 @@ fn an_ask_that_runs_out_of_time_says_the_app_is_busy_not_gone() {
     assert!(no_answer_said(&Silence::Unreadable).contains("could not read"));
 
     // An answer that is not a task's is not one this command can use either.
-    let wrong = failed_of(Ok(Answer::Alive {}), within);
+    let wrong = failed_of(Ok(Answer::Alive { said: None }), within);
     assert!(matches!(wrong, Err(Failed::NoAnswer(Silence::Unreadable))));
     // And no sentence says the app is gone: `the_app` says that where nothing connected.
     for silence in [
@@ -288,6 +288,7 @@ fn a_tell_to_a_task_whose_last_wake_was_refused_says_it_tries_again_and_how_to_s
             name: "builder".to_owned(),
             instruction: Some(4),
             not_woken: Some("the kill switch is thrown.".to_owned()),
+            not_handed: None,
         },
     );
     assert!(
@@ -368,6 +369,8 @@ fn only_what_does_the_same_asked_twice_may_be_asked_twice() {
     assert!(may_ask_twice(&What::Read { of: 9 }));
     assert!(may_ask_twice(&What::Close { of: 9 }));
     assert!(may_ask_twice(&What::Cancel { of: 9 }));
+    // A task cancelled stays cancelled: a second ask is refused as no longer waiting (#9940).
+    assert!(may_ask_twice(&What::CancelWaiting { waiting: 3 }));
     assert!(may_ask_twice(&What::PassOn { to: 9, note: None }));
     assert!(!may_ask_twice(&What::Tell {
         to: 9,
@@ -401,4 +404,122 @@ fn a_refusal_on_a_later_try_never_says_nothing_was_started() {
             .to_lowercase()
             .contains("nothing was started")
     );
+}
+
+/// #10297: only the app starts a question's clock, so a hook takes what it printed off disk
+/// itself only where no app will. A full app read nothing of the take, and will have room.
+#[test]
+fn a_take_is_left_to_an_app_that_is_full_or_slow_and_done_here_where_it_refuses_or_is_gone() {
+    use super::{Answer, is_the_app_s};
+    let no = |why: &str| {
+        Ok(Answer::No {
+            why: why.to_owned(),
+        })
+    };
+    let full = "the app is already serving as many connections as it serves at once (128), so \
+                this one was not read; try again in a moment";
+    assert!(
+        purlis_core::hookwire::turned_away(full),
+        "what a full app says"
+    );
+    let slow = Err(std::io::ErrorKind::TimedOut.into());
+
+    assert!(is_the_app_s(Some(Some(&no(full)))), "full");
+    assert!(is_the_app_s(Some(Some(&slow))), "slow");
+    assert!(is_the_app_s(None), "still being said");
+    assert!(!is_the_app_s(Some(Some(&no("not this chat's")))), "refused");
+    assert!(!is_the_app_s(Some(None)), "gone");
+}
+
+/// #9718: a tell whose text may never reach the task is not said to be sent.
+#[test]
+fn a_tell_whose_text_may_not_be_handed_over_says_so_and_never_that_it_was_sent() {
+    let said = super::told_text(
+        12,
+        super::SentTo {
+            name: "builder".to_owned(),
+            instruction: Some(4),
+            not_woken: None,
+            not_handed: Some("the link is down.".to_owned()),
+        },
+    );
+    assert!(
+        said.contains("purlis can't say the task will be handed its text: the link is down. "),
+        "{said}"
+    );
+    assert!(said.contains("follow-up kept for 'builder'"), "{said}");
+    assert!(said.contains("instruction 4"), "{said}");
+    assert!(!said.contains("follow-up sent"), "{said}");
+}
+
+/// #9718: an answer that came after its question stopped waiting is no surer than a follow-up.
+#[test]
+fn an_answer_whose_text_may_not_be_handed_over_says_so_and_never_that_it_was_sent() {
+    let sent = |not_handed| super::SentTo {
+        name: "builder".to_owned(),
+        instruction: None,
+        not_woken: None,
+        not_handed,
+    };
+
+    let late = super::answered_text(12, sent(Some("the link is down.".to_owned())));
+    assert!(
+        late.contains("answer kept for 'builder' (chat 12)"),
+        "{late}"
+    );
+    assert!(
+        late.ends_with("purlis can't say the task will be handed its text: the link is down."),
+        "{late}"
+    );
+    assert!(!late.contains("answer sent"), "{late}");
+
+    let in_time = super::answered_text(12, sent(None));
+    assert!(in_time.contains("answer sent to 'builder'"), "{in_time}");
+}
+
+/// #9718: what waits on the app's machine reaches a chat whose own disk, a runner's, has none;
+/// a chat that finds its messages on its own disk asks the app nothing.
+#[test]
+fn a_turn_is_handed_the_messages_on_the_app_s_disk_where_its_own_has_none() {
+    use purlis_core::dispatchtalk::{Kind, Message, leave, waiting};
+    let (app_s, runner_s) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let message = Message {
+        kind: Kind::FollowUp,
+        from: "steward 1".to_owned(),
+        chat: 1,
+        text: "Check your build.\nThen the docs.".to_owned(),
+        instruction: Some(496),
+    };
+    leave(app_s.path(), 9, &message).expect("left");
+
+    let on_a_runner =
+        super::here_or_at_the_app(runner_s.path(), 9, || Some(waiting(app_s.path(), 9)));
+    let texts: Vec<&Message> = on_a_runner.iter().map(|(_, one)| one).collect();
+    assert_eq!(texts, [&message]);
+
+    let here = super::here_or_at_the_app(app_s.path(), 9, || panic!("it asked the app"));
+    assert_eq!(here, on_a_runner);
+    assert!(super::here_or_at_the_app(runner_s.path(), 9, || None).is_empty());
+}
+
+/// #10646: a tell queued at a task limit says which, and that it goes out by itself.
+#[test]
+fn a_tell_queued_at_a_task_limit_says_which_and_that_it_goes_out_by_itself() {
+    let said = super::waits_for_room(
+        12,
+        "builder",
+        Some(4),
+        "the chat that asked for it has 6 tasks running, and may have 6 at once",
+    );
+    assert!(
+        said.contains("follow-up queued for 'builder' (chat 12)"),
+        "{said}"
+    );
+    assert!(
+        said.contains("it has 6 tasks running, and may have 6 at once. "),
+        "{said}"
+    );
+    assert!(said.contains("tells this chat when it goes out"), "{said}");
+    assert!(said.contains("instruction 4"), "{said}");
+    assert!(!said.contains("follow-up sent"), "{said}");
 }

@@ -259,6 +259,69 @@ fn a_link_is_never_followed_and_one_named_as_a_name_is_told_as_itself() {
     assert_eq!(fix.look(), [".envrc"]);
 }
 
+/// #10320: a chat may write a protected name where cargo unpacks, so a link that puts such a folder
+/// at a path of the project's is told, through another link too. One that leads elsewhere is not.
+#[test]
+#[cfg(unix)]
+fn a_link_into_where_cargo_unpacks_is_told() {
+    use std::os::unix::fs::symlink;
+    let fix = Fixture::new();
+    let src = fix.plane.join("cargo/registry/src");
+    file(&src.join("index/a-crate-1.0.0/.envrc"), "x\n");
+    file(&fix.folder.join("sub/main.rs"), "fn main() {}\n");
+    symlink(&src, fix.folder.join("there-at-the-start")).expect("a link");
+    let watched = Watched {
+        unpacked: vec![src.clone()],
+        ..fix.watched()
+    };
+    arrived::begin(&fix.plane, CHAT, None, &watched).expect("a record");
+    assert_eq!(fix.look(), Vec::<String>::new());
+
+    fs::rename(fix.folder.join("sub"), fix.folder.join("sub-old")).expect("aside");
+    symlink(src.join("index/a-crate-1.0.0"), fix.folder.join("sub")).expect("a link");
+    symlink(src.join("index"), fix.plane.join("between")).expect("a link");
+    symlink(fix.plane.join("between"), fix.folder.join("through")).expect("a link");
+    symlink(&fix.plane, fix.folder.join("elsewhere")).expect("a link");
+    assert_eq!(fix.look(), ["sub", "through"]);
+}
+
+/// #10344: a chat may write a protected name in a `node_modules` too, so a link from anywhere else
+/// in the project that leads into one is told. A package manager's own links, which stay inside
+/// `node_modules`, are not, and nor is any where the chat may write no such name.
+#[test]
+#[cfg(unix)]
+fn a_link_into_a_node_modules_is_told() {
+    use std::os::unix::fs::symlink;
+    let fix = Fixture::new();
+    file(&fix.folder.join("app/node_modules/p/index.js"), "\n");
+    file(&fix.folder.join("app/src/index.js"), "\n");
+    let watched = Watched {
+        packages: true,
+        ..fix.watched()
+    };
+    arrived::begin(&fix.plane, CHAT, None, &watched).expect("a record");
+    // A `node_modules` outside what is watched: a temp folder's, a cache's, another branch's.
+    let outside = fix.plane.join("tmp/node_modules");
+    file(&outside.join("p/index.js"), "\n");
+    let modules = fix.folder.join("app/node_modules");
+    fs::create_dir_all(modules.join(".bin")).expect("a folder");
+    symlink("../p/cli.js", modules.join(".bin/p")).expect("a link");
+    symlink("src", fix.folder.join("app/source")).expect("a link");
+    // An install shared under its own name is no package put at a path of the project's.
+    symlink(&outside, fix.folder.join("node_modules")).expect("a link");
+    assert_eq!(fix.look(), Vec::<String>::new());
+
+    symlink("app/node_modules/p", fix.folder.join("tool")).expect("a link");
+    symlink(outside.join("p"), fix.folder.join("far")).expect("a link");
+    assert_eq!(fix.look(), ["far", "tool"]);
+
+    let other = Fixture::new();
+    file(&other.folder.join("node_modules/p/index.js"), "\n");
+    other.begin();
+    symlink("node_modules/p", other.folder.join("tool")).expect("a link");
+    assert_eq!(other.look(), Vec::<String>::new());
+}
+
 #[test]
 #[cfg(unix)]
 fn a_fifo_with_a_protected_name_holds_no_look() {
@@ -1362,4 +1425,14 @@ fn a_notice_says_when_the_look_that_told_it_was_and_put_away_forgets_it() {
     file(&fix.folder.join("other/.envrc"), "export B=1\n");
     assert_eq!(fix.look(), ["other/.envrc"]);
     assert!(arrived::told(&fix.plane)[0].at.is_some());
+}
+
+/// A disk that folds case keeps the dotless i apart from `i`, though its upper case is `I`.
+#[test]
+fn a_name_the_disk_keeps_apart_from_a_protected_one_is_not_told() {
+    let fix = Fixture::new();
+    fix.begin();
+    file(&fix.folder.join("a/m\u{131}se.toml"), "x\n");
+    file(&fix.folder.join("a/mi\u{17f}e.toml"), "x\n");
+    assert_eq!(fix.look(), ["a/mi\u{17f}e.toml"]);
 }

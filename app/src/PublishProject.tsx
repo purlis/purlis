@@ -6,7 +6,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type CreateProgress, type PlaneId } from "./bindings";
 import { FORGE_NAME, OwnerAndVisibility, StagesShown, useForgeOwners } from "./CreateOnForge";
-import { askSettingsLink } from "./settings/links";
+import { showSettingsLink } from "./settings/show";
 import { Choice, Field, SettingRow } from "./settings/components";
 import { Button } from "./ui/button/Button";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -116,7 +116,7 @@ export function PublishProject({
         published
           ? { children: "Done" }
           : // While it publishes, its stages carry their own Cancel, which takes everything back.
-            { children: "Close", isDisabled: publishing }
+            { children: "Close", unavailable: publishing }
       }
       main={
         published
@@ -175,7 +175,7 @@ export function PublishProject({
                 in to {forgeName}.{" "}
                 <Button
                   onPress={() => {
-                    askSettingsLink(plane, { group: "you.accounts" });
+                    showSettingsLink({ group: "you.accounts" }, plane);
                     onClose();
                   }}
                 >

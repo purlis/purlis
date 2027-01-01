@@ -7,7 +7,7 @@
 # `noexec` tmpfs, its home a volume of its own, and a pool's default limits: two CPUs, 4 GiB,
 # 1024 processes), with no network, holds the toolchain `runner-image/dev.Dockerfile` adds, at the versions the
 # repository names: `rustc` at `rust-toolchain.toml`'s channel, with rustfmt and clippy, and
-# `node` at `.nvmrc`'s major. It compiles C with `cc` and builds a crate with cargo, and a second
+# `node` at `.nvmrc`'s major, and `unzip`, which `tools/story-baselines-pull.mjs` needs. It compiles C with `cc` and builds a crate with cargo, and a second
 # runner on the same home volume finds that build fresh: the home is where a lane's caches and
 # `target/` stay.
 # Usage: tools/runner-image-dev-check.sh IMAGE   (from the repository's root; needs docker)
@@ -46,7 +46,7 @@ runner '
 set -eu
 fail() { echo "::error title=The dev-lane image::$*"; exit 1; }
 test "$(id -u)" != 0 || fail "it runs as root"
-for program in cargo rustc rustfmt cargo-clippy cc make pkg-config curl node npm; do
+for program in cargo rustc rustfmt cargo-clippy cc make pkg-config curl unzip node npm; do
   command -v "$program" >/dev/null || fail "no $program on PATH"
 done
 cargo --version
@@ -57,6 +57,7 @@ cc --version | head -n 1
 pkg-config --version
 node --version | grep "^v$WANT_NODE\." || fail "node is $(node --version), .nvmrc names $WANT_NODE"
 npm --version
+! command -v corepack >/dev/null || fail "corepack is on PATH, and reaches a package manager the repository does not use"
 node -e "process.exit(1 + 1 === 2 ? 0 : 1)" || fail "node did not run a line"
 
 cd "$HOME"

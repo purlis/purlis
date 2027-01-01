@@ -643,3 +643,96 @@ fn on_a_runner_a_named_tool_s_absent_program_is_named_and_never_looked_for_by_th
     assert!(shim.contains("exit 127"), "{shim}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn two_tool_names_that_differ_only_in_case_are_both_refused() {
+    // #9986: their shims would be one file on a volume that ignores case, as macOS's does.
+    let (tools, refused) = read(
+        r#"tools = {
+            Curl = { vault = "sentry", key = "read", as = "T env" },
+            curl = { vault = "devops", key = "write", as = "T env" },
+            sentry-read = { program = "curl", vault = "sentry", key = "other", as = "T env" } }"#,
+    );
+    assert_eq!(
+        tools
+            .iter()
+            .map(|tool| tool.name.as_str())
+            .collect::<Vec<_>>(),
+        ["sentry-read"]
+    );
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    for (name, other) in [("Curl", "curl"), ("curl", "Curl")] {
+        assert!(
+            refused.iter().any(|why| {
+                why.contains(&format!("tools.{name} in charter.toml runs nothing"))
+                    && why.contains(&format!("differs only in case from {other},"))
+            }),
+            "{name}: {refused:?}"
+        );
+    }
+    // Named tools too, whatever program each runs.
+    let (tools, refused) = read(
+        r#"tools = {
+            Sentry-Read = { program = "curl", vault = "sentry", key = "read", as = "T env" },
+            sentry-read = { program = "wget", vault = "devops", key = "read", as = "T env" } }"#,
+    );
+    assert!(tools.is_empty(), "{tools:?}");
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    // A name refused for its own fault writes no shim, so the other is read.
+    let (tools, refused) = read(
+        r#"tools = {
+            Curl = { vault = "sentry", key = "read" },
+            curl = { vault = "devops", key = "write", as = "T env" } }"#,
+    );
+    assert_eq!(tools.len(), 1, "{refused:?}");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("does not say as what"), "{refused:?}");
+}
+
+#[test]
+fn a_named_tool_that_takes_the_name_of_a_program_purlis_knows_says_so_beside_its_allow() {
+    // #9986: `git (runs curl)` stays a tool, and its Allow says what `git` now runs.
+    let (tools, refused) = read(
+        r#"tools = { git = { program = "curl", vault = "sentry", key = "read", as = "T env" } }"#,
+    );
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(tools.len(), 1, "not refused: the person declared it");
+    assert_eq!(
+        caution(&tools[0], &[]).as_deref(),
+        Some(
+            "git (runs curl) can show the values it is handed in the chat's output; allow it only \
+             for a persona you trust with them. git (runs curl) takes the name of the program \
+             git, so git in this persona's chats runs curl instead; allow it only if you meant \
+             that."
+        )
+    );
+    // A name purlis knows over a program it says nothing of: that sentence alone.
+    for name in ["npm", "npx", "cargo", "make", "NPM"] {
+        let tool = Tool {
+            program: Some("kubectl".to_owned()),
+            ..Tool::one(name, "devops", "K", Handed::File, "k")
+        };
+        assert_eq!(
+            caution(&tool, &[]),
+            Some(format!(
+                "{name} (runs kubectl) takes the name of the program {name}, so {name} in this \
+                 persona's chats runs kubectl instead; allow it only if you meant that."
+            )),
+            "{name}"
+        );
+    }
+    // A name of its own, a name that is only a form of a known one, or its own program: nothing.
+    for (name, program) in [
+        ("cluster", Some("kubectl")),
+        ("logs-make", Some("kubectl")),
+        ("git2", Some("kubectl")),
+        ("npm", Some("NPM")),
+        ("npm", None),
+    ] {
+        let tool = Tool {
+            program: program.map(str::to_owned),
+            ..Tool::one(name, "devops", "K", Handed::File, "k")
+        };
+        assert_eq!(caution(&tool, &[]), None, "{name} runs {program:?}");
+    }
+}

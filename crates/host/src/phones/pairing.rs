@@ -25,7 +25,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::websocket::NotUpgraded;
-use super::{PhoneRecord, Phones};
+use super::{HeldKey, PhoneRecord, Phones};
 use crate::recording::NotPaired;
 
 /// How long a code lives unspent, and how long a phone then waits for its number.
@@ -54,8 +54,31 @@ enum Stage {
         until: Instant,
     },
     /// A phone completed the handshake.
-    Spent(Waiting),
+    Spent(Box<Waiting>),
     Ended(PairingEnded),
+}
+
+/// A phone that introduced itself: the record it would have, and the device id of the phone it
+/// proved it was.
+pub(crate) struct Introduced {
+    pub(crate) record: PhoneRecord,
+    pub(crate) replaces: Option<String>,
+}
+
+impl From<PhoneRecord> for Introduced {
+    fn from(record: PhoneRecord) -> Self {
+        Self {
+            record,
+            replaces: None,
+        }
+    }
+}
+
+/// A phone just paired: its device id, and that of the phone whose place it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Paired {
+    pub(crate) device: String,
+    pub(crate) replaced: Option<String>,
 }
 
 struct Waiting {
@@ -63,7 +86,7 @@ struct Waiting {
     number: u64,
     until: Instant,
     /// The phone, once it has introduced itself, and the number it shows.
-    phone: Option<(PhoneRecord, String)>,
+    phone: Option<(Introduced, String)>,
     tells: watch::Sender<Heard>,
 }
 
@@ -216,12 +239,12 @@ impl Pairing {
         state.pairings += 1;
         let (tells, heard) = watch::channel(Heard::Nothing);
         let (number, until) = (state.pairings, Instant::now() + LIVES_FOR);
-        state.stage = Stage::Spent(Waiting {
+        state.stage = Stage::Spent(Box::new(Waiting {
             number,
             until,
             phone: None,
             tells,
-        });
+        }));
         Some(Spent {
             number,
             until,
@@ -229,12 +252,17 @@ impl Pairing {
         })
     }
 
-    /// The phone of the pairing `number` introduced itself as `record`, and shows `shown`.
+    /// The phone of the pairing `number` introduced itself as `phone`, and shows `shown`.
     /// Whether that pairing still waits.
-    pub(crate) fn introduced(&self, number: u64, record: PhoneRecord, shown: String) -> bool {
+    pub(crate) fn introduced(
+        &self,
+        number: u64,
+        phone: impl Into<Introduced>,
+        shown: String,
+    ) -> bool {
         match &mut self.state().at(Instant::now()).stage {
             Stage::Spent(waiting) if waiting.number == number => {
-                waiting.phone = Some((record, shown));
+                waiting.phone = Some((phone.into(), shown));
                 true
             }
             _ => false,
@@ -260,12 +288,12 @@ impl Pairing {
     /// **The person typed `typed`**: where it is the number of the phone that waits, its record is
     /// written, and then it is told that it is paired. What it comes to is the phone's device id,
     /// or why it is not paired. Any wrong number ends the pairing.
-    pub(crate) fn confirmed(&self, typed: &str, phones: &Arc<Phones>) -> Result<String, String> {
+    pub(crate) fn confirmed(&self, typed: &str, phones: &Arc<Phones>) -> Result<Paired, String> {
         let mut state = self.state();
         let Stage::Spent(waiting) = &state.at(Instant::now()).stage else {
             return Err("no phone is waiting to be paired".into());
         };
-        let Some((record, shown)) = &waiting.phone else {
+        let Some((Introduced { record, replaces }, shown)) = &waiting.phone else {
             return Err("the phone has not asked to be paired yet".into());
         };
         if !same_number(typed, shown) {
@@ -277,33 +305,37 @@ impl Pairing {
             );
         }
         let device = record.device.clone();
-        if let Err(why) = phones.add(record.clone()) {
-            state.ends(
-                PairingEnded::Refused,
-                "The computer could not keep this phone. Look there for why",
-            );
-            return Err(why);
-        }
+        let replaced = match phones.pairs(record.clone(), replaces.as_deref()) {
+            Ok(replaced) => replaced,
+            Err(why) => {
+                state.ends(
+                    PairingEnded::Refused,
+                    "The computer could not keep this phone. Look there for why",
+                );
+                return Err(why);
+            }
+        };
         waiting.tells.send_replace(Heard::Paired(device.clone()));
         state.stage = Stage::Ended(PairingEnded::Paired {
             device: device.clone(),
         });
-        Ok(device)
+        Ok(Paired { device, replaced })
     }
 
     /// The pairing as the window is shown it: never its code, nor the number.
     pub(crate) fn now(&self) -> Option<PairingNow> {
         let mut state = self.state();
         let now = Instant::now();
+        let mut reads_only = false;
         let (left, waiting, ended) = match &state.at(now).stage {
             Stage::None => return None,
             Stage::Live { until, .. } => (Some(*until - now), None, None),
             Stage::Spent(waiting) => (
                 Some(waiting.until - now),
-                waiting
-                    .phone
-                    .as_ref()
-                    .map(|(record, _)| record.name.clone()),
+                waiting.phone.as_ref().map(|(phone, _)| {
+                    reads_only = phone.record.approves == HeldKey::Nothing {};
+                    phone.record.name.clone()
+                }),
                 None,
             ),
             Stage::Ended(ended) => (None, None, Some(ended.clone())),
@@ -311,6 +343,7 @@ impl Pairing {
         let used = matches!(state.stage, Stage::Spent(_));
         Some(PairingNow {
             seconds_left: left.map(|left| left.as_secs()),
+            reads_only,
             used,
             waiting,
             tried: state.tried,

@@ -2035,6 +2035,72 @@ fn adopting_into_a_plane_whose_workspaces_folder_leads_out_of_it_refuses_rather_
     assert!(refused.contains("cannot adopt"), "{refused}");
 }
 
+/// Every file below `folder`, by the disk and the number that name it there.
+fn files_below(folder: &Path) -> std::collections::BTreeSet<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found = std::collections::BTreeSet::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("a folder") {
+            let entry = entry.expect("an entry");
+            let meta = entry.metadata().expect("what is there");
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else {
+                found.insert((meta.dev(), meta.ino()));
+            }
+        }
+    }
+    found
+}
+
+/// **A repo added from a folder is a full copy of its own**: the copy keeps no file in common
+/// with the folder it came from.
+#[test]
+fn a_repo_added_from_a_folder_keeps_no_file_in_common_with_it() {
+    let (dir, root) = empty_plane();
+    let source = a_source_repo(dir.path(), "widget", None);
+
+    let (_, copy) =
+        adopt_as_workspace(&root, &source, jiff::Timestamp::now()).expect("the repo is added");
+
+    let (theirs, ours) = (files_below(&source), files_below(&copy));
+    assert_eq!(
+        theirs.first().map(|file| file.0),
+        ours.first().map(|file| file.0),
+        "both are on one disk, where files can be in common"
+    );
+    assert_eq!(theirs.intersection(&ours).count(), 0);
+    let whole = crate::testgit::run(&copy, &["fsck", "--full"]);
+    assert!(whole.ok(), "{}", whole.err);
+}
+
+/// The same for a folder that borrows its commits from another one: the copy has them itself.
+#[test]
+fn a_repo_added_from_a_folder_that_borrows_its_commits_has_them_itself() {
+    let (dir, root) = empty_plane();
+    let lender = a_source_repo(dir.path(), "lender", None);
+    git(
+        dir.path(),
+        &["clone", "-q", "--shared", "lender", "borrower"],
+    );
+    let source = dir.path().join("borrower");
+    let borrows = |repo: &Path| repo.join(".git/objects/info/alternates").exists();
+    assert!(borrows(&source), "the folder borrows its commits");
+
+    let (_, copy) =
+        adopt_as_workspace(&root, &source, jiff::Timestamp::now()).expect("the repo is added");
+
+    assert!(!borrows(&copy));
+    assert!(
+        borrows(&source),
+        "the folder it came from is left as it was"
+    );
+    std::fs::remove_dir_all(&lender).expect("the lender is gone");
+    let whole = crate::testgit::run(&copy, &["fsck", "--full"]);
+    assert!(whole.ok(), "{}", whole.err);
+}
+
 /// **A first clone that fails leaves no `repos/` of its own behind** (#5534), and its error
 /// claims nothing it did not check.
 #[test]

@@ -85,6 +85,45 @@
 //! 1.117's message from a paired phone handed to the window and said delivered (#9764, id 266).
 //! 1.118's send that names the commits its bundle carries without their parents, for the host to
 //! record as cut (#9929, id 267).
+//! 1.119's summary a window gives of a project for a phone's screens, and a phone's read of a
+//! chat handed to the window and answered each way it may be (#9913, ids 268 to 273).
+//! 1.120's word that a phone has the person at its screen, the summary's snoozed and seen asks,
+//! and a phone's mark handed to the window and said kept (#9757, ids 274 and 275).
+//! 1.121's summary that says what a phone's Chats tab shows of each open chat (#10098, id 276).
+//! 1.123's page of a chat's conversation read for a phone, each kind of entry in it, and the page
+//! before and after an entry (#10104, id 277).
+//! 1.124's screen of a chat a phone watches, each way the window may show it, the refusal once
+//! nobody watches, and a page of its history (#9918, ids 278 to 284), a screen shown once the
+//! window learned a value, and the word that it still stands (ids 285 and 286).
+//! 1.126's chat a paired phone asks for, handed to the window and said started, with its number,
+//! or refused (#9914, ids 287 and 288).
+//! 1.127's conversation of a chat a phone follows, each way the window may answer it, the refusal
+//! once nobody follows, the word to forget those phones keep, a page that says where the
+//! conversation stood, and a message that names its action (#10351, ids 289 to 296).
+//! 1.128's window of another build asking the host to make way, answered and refused (#10478,
+//! ids 297 and 298).
+//! 1.129's paired phones with what each approves with, one of them with a new key that waits, a
+//! phone that pairs as reading only, and the press on that key (ADR 0136 as amended 2026-12-26,
+//! id 299).
+//! 1.130's word of what a window knows of a held project's chats, and what the home holds of them
+//! (#10617, id 300).
+//! 1.132's word of whose bytes are typed into a chat (#10601, id 305).
+//! 1.133's part of what a window masks, given to its home with the facts (#10619, id 306).
+//! 1.135's word of which host this is and of what a start came to (#10845, ids 307 to 311).
+//! 1.136's stop pressed in a window and what its home makes of it, and the word that the home moved
+//! (#2226, id 312).
+//! 1.137's screen and read of a chat that began before what the window knows of its secrets (#10585,
+//! ids 313 and 314).
+//! 1.138's word of whether a chat's prompt is empty, and a line typed only there (#10601, ids 315
+//! to 319).
+//! 1.139's part of what the home alone masks, asked by its window (#10619, id 320).
+//! 1.140's refusal for want of room that names what holds the disk, by kind and size, and the word
+//! that a runner is making room (#10752).
+//! 1.141's branch folder whose work a window fetched, named and by its branch alone, and what
+//! became of each: gone, not there, or kept and why (#10328, ids 321 to 323).
+//! 1.142's ask of how full a runner's disk is and what holds it, and its answer while neither is
+//! known (#10756, ids 324 and 325).
+//! 1.143's word that a chat is kept from a phone only for now (#10619, ids 326 to 328).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back
@@ -290,6 +329,16 @@ fn the_ui_rpc_is_not_part_of_the_promise() {
 fn the_version_negotiated_is_the_session_protocols() {
     assert_eq!(session::speaks().majors(), vec![session::VERSION.major]);
     assert_eq!(session::VERSION.major, 1);
+}
+
+/// A word this build does not know says nothing of the prompt, so no line is typed or kept out by
+/// it (1.138).
+#[test]
+fn what_a_prompt_holds_in_a_word_of_a_later_minor_reads_as_not_known() {
+    let later = json!({"reply": {"re": 1, "ok": {"prompt": {"holds": "a_later_word"}}}});
+    let read: Frame = serde_json::from_value(later).expect("it reads");
+    let known = json!({"reply": {"re": 1, "ok": {"prompt": {"holds": "not_known"}}}});
+    assert_eq!(serde_json::to_value(&read).unwrap(), known);
 }
 
 /// A host that answers a stop with what it heard, and everything else with done.

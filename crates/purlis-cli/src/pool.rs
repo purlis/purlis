@@ -39,13 +39,27 @@ pub enum PoolCommand {
     /// only once you give it with `--trust`. Plain tcp:// without them is refused. With
     /// `--context NAME`, the machine is the one your Docker context names, read once into one of
     /// those two.
+    ///
+    /// With `--native` beside `--on ssh://…`, chats run on that machine with no Docker: purlis is
+    /// installed there for your account, and its service keeps running after you sign out.
     #[command(group(clap::ArgGroup::new("machine").args(["on", "context"])))]
     Add {
         /// The pool's name: lower-case letters, digits and dashes.
         name: String,
         /// The runner image, by its digest. See what this does in Pool setup names purlis's own.
-        #[arg(long)]
-        image: String,
+        #[arg(long, required_unless_present = "native")]
+        image: Option<String>,
+        /// Run chats on the machine itself, without Docker. It needs Linux 6.12 with systemd, and an
+        /// ssh:// address in --on.
+        #[arg(
+            long,
+            requires = "on",
+            conflicts_with_all = [
+                "image", "cpus", "memory_mib", "processes", "tmp_mib", "suspend_after", "frames",
+                "width", "builds_code", "tls_ca", "tls_cert", "tls_key", "tls_key_in",
+            ]
+        )]
+        native: bool,
         /// How many CPUs its runner may use, to the thousandth.
         #[arg(long)]
         cpus: Option<String>,
@@ -85,6 +99,11 @@ pub enum PoolCommand {
         /// (`podman system connection list`). Without it, your SSH agent and settings.
         #[arg(long, value_name = "FILE", requires = "on")]
         identity: Option<String>,
+        /// Make it of purlis's image that builds code: the runner image with Rust, Node and a C
+        /// compiler, about 2 GB. An update moves it to the same kind of image. Give --image the
+        /// digest Pool setup names for it.
+        #[arg(long)]
+        builds_code: bool,
         /// The files Docker's TLS API is reached with (#6267).
         #[command(flatten)]
         tls: Box<TlsArgs>,
@@ -106,23 +125,31 @@ pub enum PoolCommand {
     /// Take a profile off a pool: its runner forgets it first, and its sign-in there with it, and
     /// then the pool leaves it out.
     ///
-    /// This is what Pool setup's Sign-ins button does to a profile you untick. Only the running
+    /// This is what Remove does to a profile on the pool's Profiles tab, in Settings. Only the running
     /// purlis window can reach the runner, so you confirm it there, against the code this prints,
     /// and with no window it refuses. A pool that names no profiles yet keeps your project's
-    /// default: take that off in Pool setup.
+    /// default: take that off there.
     RemoveProfile {
         /// The pool's name.
         pool: String,
         /// The profile, by name, as `purlis pool setup` shows it.
         profile: String,
     },
-    /// Pool setup: each step's state and what to do next, for a pool or a new one. It only reads.
+    /// Pool setup: each step's state and what to do next, for a pool or a new one. It only reads,
+    /// but for --run-program.
     Setup {
         /// The pool. Without it, a new Docker pool.
         name: Option<String>,
         /// One JSON object for a script.
         #[arg(long)]
         json: bool,
+        /// Let purlis run the program your kubeconfig's context signs in with, named by its whole
+        /// path. Setup shows the program first; if any of it changes, purlis asks again.
+        #[arg(long, value_name = "PATH")]
+        run_program: Option<std::path::PathBuf>,
+        /// The code Setup showed with the program, so your yes is to exactly what you read.
+        #[arg(long, value_name = "CODE", requires = "run_program")]
+        as_shown: Option<String>,
     },
     /// Where a pool's link stands: its state, why its last try failed, which try it is on and
     /// when the next is, the last link's step times and the measured round trip.
@@ -136,9 +163,10 @@ pub enum PoolCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Check a pool on another machine: that its machine and engine are the ones you trusted.
-    /// It exits 1 when they aren't, or when the machine can't be reached, saying why. It opens
-    /// the pool's connection, and changes nothing.
+    /// Check a pool: whether its runner may be signed in to, and, for a pool on another machine,
+    /// that its machine and engine are the ones you trusted. It exits 1 when one of them fails,
+    /// or when the machine can't be reached, saying why. It opens the pool's connection, and
+    /// changes nothing.
     Doctor {
         /// The pool's name.
         name: String,
@@ -220,6 +248,14 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
         in_a_chat
     };
     match command {
+        PoolCommand::Setup {
+            run_program: Some(_),
+            ..
+        } if in_a_chat => Err(format!(
+            "Whether purlis may run your kubeconfig's sign-in program is the person's choice, \
+             which a chat doesn't make. {} Or answer it in Pool setup in the window.",
+            outside_purlis()
+        )),
         // A chat doesn't reach this machine's Docker or a runner, so it asks nothing of them.
         PoolCommand::Setup { .. } if in_a_chat => Err(format!(
             "Pool setup reads this machine's Docker and pools, which a chat doesn't reach. {}",
@@ -253,6 +289,7 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
         PoolCommand::Add {
             name,
             image,
+            native,
             cpus,
             memory_mib,
             processes,
@@ -265,11 +302,25 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             trust,
             identity,
             tls,
+            builds_code,
         } => {
+            if *native {
+                return added_native(
+                    &config()?,
+                    &poolsetup::native::Native {
+                        name: name.clone(),
+                        on: on.clone().unwrap_or_default(),
+                        identity: identity.clone(),
+                        trust: trust.clone(),
+                    },
+                );
+            }
             let tls = tls_files(&tls.tls_ca, &tls.tls_cert, &tls.tls_key, &tls.tls_key_in)?;
             let asked = Asked {
                 name: name.clone(),
-                image: image.clone(),
+                image: image
+                    .clone()
+                    .ok_or("a pool on Docker needs --image, the runner image by its digest")?,
                 cpus: cpus.clone(),
                 memory_mib: *memory_mib,
                 processes: *processes,
@@ -282,6 +333,11 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
                 identity: identity.clone(),
                 tls,
                 docker_context: None,
+                kind: if *builds_code {
+                    purlis_core::runnerimage::Kind::DevLane
+                } else {
+                    purlis_core::runnerimage::Kind::Runner
+                },
             };
             let asked = match context {
                 None => asked,
@@ -321,7 +377,16 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             left_behind(&config()?, *remove)?;
             Ok(0)
         }
-        PoolCommand::Setup { name, json } => {
+        PoolCommand::Setup {
+            name,
+            json,
+            run_program,
+            as_shown,
+        } => {
+            if let Some(program) = run_program {
+                let code = as_shown.as_deref();
+                crate::poolsetup::run_program(&config()?, name.as_deref(), program, code)?;
+            }
             crate::poolsetup::answered(name.as_deref(), *json)?;
             Ok(0)
         }
@@ -373,7 +438,8 @@ fn answered(command: &PoolCommand) -> Result<u8, String> {
             let held = runners::PoolLimitsHeld {
                 chosen: poollimits::Chosen::default(),
                 refused: Vec::new(),
-                docker: false,
+                // Which kind the pool is isn't said to a chat, so every limit there is is listed.
+                kind: poollimits::PoolKind::Cluster,
             };
             if *json {
                 let mut said = limits_json(&held);
@@ -474,12 +540,12 @@ fn writes_a_pool(command: &PoolCommand) -> bool {
         | PoolCommand::RemoveProfile { .. }
         | PoolCommand::Limit { .. } => true,
         PoolCommand::LeftBehind { remove } => *remove,
+        PoolCommand::Setup { run_program, .. } => run_program.is_some(),
         // Whatever follows the pool's name changes its code settings.
         PoolCommand::Code { reset, rest, .. } => !asks_help(rest) && (*reset || !rest.is_empty()),
-        PoolCommand::Limits { .. }
-        | PoolCommand::Setup { .. }
-        | PoolCommand::Doctor { .. }
-        | PoolCommand::Status { .. } => false,
+        PoolCommand::Limits { .. } | PoolCommand::Doctor { .. } | PoolCommand::Status { .. } => {
+            false
+        }
     }
 }
 
@@ -501,7 +567,7 @@ fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, Str
         A_STATUS_IS_SAID_WITHIN,
     );
     let no_answer = "the app that started this chat did not say where the pool stands, so \
-                     nothing is shown. Pool setup in the window shows it.";
+                     nothing is shown. Settings › Pools in the window shows it.";
     match asked {
         Ok(Ok(Answer::PoolStatus(standing))) => (*standing).checked().ok_or_else(|| {
             "the app answered for no pool, so nothing is shown: update purlis.".to_owned()
@@ -540,8 +606,8 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
                 .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
         }
         Answered::NoAnswer => Err(
-            "the purlis window did not say in time where the pool stands. Pool setup in the \
-             window shows it."
+            "the purlis window did not say in time where the pool stands. Settings › Pools in \
+             the window shows it."
                 .to_owned(),
         ),
     }
@@ -553,7 +619,7 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
     runners::usable_pool_name(name)?;
     Err(
         "only the purlis window keeps a pool's link, and this command cannot reach it on this \
-         system. Pool setup in the window shows it."
+         system. Settings › Pools in the window shows it."
             .to_owned(),
     )
 }
@@ -746,6 +812,29 @@ fn with_docker_context(asked: Asked, name: &str) -> Result<Asked, String> {
     asked
         .reading_docker_context(context)
         .map_err(|why| why.to_string())
+}
+
+/// **Adds the native SSH host `asked` names** (#10266), as Pool setup's button does.
+fn added_native(config: &std::path::Path, asked: &poolsetup::native::Native) -> Result<u8, String> {
+    let keyring = purlis_core::linkkey::this_builds_keyring(config);
+    let desktop = purlis_core::linkkey::desktop(config, &*keyring)?.pinned();
+    poolsetup::native::create(
+        config,
+        asked,
+        &desktop,
+        poolsetup::native::this_versions_asset(),
+    )
+    .map_err(|why| why.to_string())?;
+    crate::voice::ok(format!(
+        "Pool {} is added: purlis is installed on that machine, and chats run there.",
+        asked.name
+    ));
+    let kept = purlis_core::runners::host_runner_for(config, asked.name.trim())
+        .map_err(|why| why.to_string())?;
+    if let Some(off) = kept.and_then(|(_, kept)| kept.rules_off()) {
+        println!("{off}");
+    }
+    Ok(0)
 }
 
 fn added(config: &std::path::Path, asked: &Asked) -> Result<u8, String> {
@@ -963,12 +1052,18 @@ fn code_lines(view: &poolcode::InForceView) -> Vec<String> {
 
 /// The limits this kind of pool has, under `held`.
 fn listed(held: &runners::PoolLimitsHeld) -> impl Iterator<Item = &'static Limit> + use<> {
-    let docker = held.docker;
+    use poollimits::PoolKind;
+    let kind = held.kind;
     let refused: Vec<_> = held.refused.iter().map(|one| one.limit).collect();
-    // A value a Docker pool should never have held is still listed, so it can be reset.
+    let has = move |limit: &Limit| match kind {
+        PoolKind::Docker | PoolKind::Host => limit.is_on(kind),
+        // Its team's shape of the runner is listed too, on purlis's defaults.
+        PoolKind::Cluster => true,
+    };
+    // A value a pool should never have held is still listed, so it can be reset.
     poollimits::all()
         .iter()
-        .filter(move |limit| !(docker && limit.clusters_only) || refused.contains(&limit.id))
+        .filter(move |limit| has(limit) || refused.contains(&limit.id))
 }
 
 fn limits_lines(held: &runners::PoolLimitsHeld) -> Vec<String> {

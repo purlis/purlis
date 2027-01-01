@@ -214,11 +214,14 @@ fn a_set_aside_the_child_could_not_record_is_tried_again() {
             ws: "alpha".to_owned(),
             repo: "api".to_owned(),
             piece: "done".to_owned(),
+            line: None,
         },
         Step::ClearingEntry {
-            path: "done/target".to_owned(),
+            path: "target".to_owned(),
             dev: 1,
             ino: 2,
+            bytes: None,
+            in_place: false,
         },
         Step::Cleared {
             ts: at().to_string(),

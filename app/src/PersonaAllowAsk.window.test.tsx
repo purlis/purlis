@@ -70,7 +70,12 @@ const ASK: Shown = {
   ],
   source: "persona-allow",
   chain: ["steward"],
-  answer: { via: "persona-allow", persona: "steward", digest: "steward-digest-2" },
+  answer: {
+    via: "persona-allow",
+    persona: "steward",
+    digest: "steward-digest-2",
+    waits: ["gh-line"],
+  },
 };
 
 /** A core whose persona waits until the window answers it, from either place. */
@@ -168,7 +173,7 @@ describe("a persona whose tools wait for an Allow (ADR 0121, amended 2026-11-12)
 
     await waitFor(() =>
       expect(asked("allow_persona_hosts")).toEqual([
-        { plane: PLANE, persona: "steward", digest: "steward-digest-2" },
+        { plane: PLANE, persona: "steward", digest: "steward-digest-2", waits: ["gh-line"] },
       ]),
     );
     await waitFor(() => expect(row()).toBeUndefined());

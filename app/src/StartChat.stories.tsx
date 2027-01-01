@@ -754,7 +754,7 @@ export const StartingOnAPool: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve({ name: "runner_start", sent: null }),
+    readStep: () => Promise.resolve({ name: "runner_start", sent: null, gives_up_secs: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async ({ userEvent }) => {
@@ -781,7 +781,18 @@ export const StartingWithALargeSend: Story = {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
     readStep: () =>
-      Promise.resolve({ name: "code_send", sent: { mib: 120, of_mib: 412, all: false } }),
+      Promise.resolve({
+        name: "code_send",
+        sent: {
+          mib: 120,
+          of_mib: 412,
+          of_kib: 421_888,
+          all: false,
+          kib_per_second: null,
+          needs_secs: null,
+        },
+        gives_up_secs: null,
+      }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {
@@ -792,12 +803,46 @@ export const StartingWithALargeSend: Story = {
   },
 };
 
+/**
+ * **A start that waits on another chat's send of the code** (#10411): it says so, and how much of
+ * that send has gone.
+ */
+export const StartingAsAnotherChatSendsTheCode: Story = {
+  args: {
+    runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
+    starting: true,
+    readStep: () =>
+      Promise.resolve({
+        name: "code_wait",
+        sent: {
+          mib: 300,
+          of_mib: 1086,
+          of_kib: 1_112_064,
+          all: false,
+          kib_per_second: 2048,
+          needs_secs: 393,
+        },
+        gives_up_secs: 1050,
+      }),
+  },
+  decorators: [pinnedNow("2026-11-29T12:00:00Z")],
+  play: async () => {
+    const page = within(document.body);
+    const line = await page.findByTestId("start-chat-step", {}, { timeout: 3000 });
+    await expect(line).toHaveTextContent(
+      "Waiting for another chat to send the code to builds… 300 of 1086 MiB at 2.0 MiB/s, about 6 min 33 s to go, 0 s",
+    );
+    await pictureNow();
+  },
+};
+
 /** A step this window has no words for, from a newer purlis: shown as it is, never a guess. */
 export const StartingOnAStepItHasNoWordsFor: Story = {
   args: {
     runsOn: { pool: "builds", level: "project", at_root: false, pools: POOLS, ran_on: POOLS },
     starting: true,
-    readStep: () => Promise.resolve({ name: "a_step_from_a_newer_purlis", sent: null }),
+    readStep: () =>
+      Promise.resolve({ name: "a_step_from_a_newer_purlis", sent: null, gives_up_secs: null }),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],
   play: async () => {
@@ -815,7 +860,10 @@ export const StartingBetweenSteps: Story = {
     starting: true,
     readStep: (() => {
       let asked = 0;
-      return () => Promise.resolve(asked++ === 0 ? { name: "first_link", sent: null } : null);
+      return () =>
+        Promise.resolve(
+          asked++ === 0 ? { name: "first_link", sent: null, gives_up_secs: null } : null,
+        );
     })(),
   },
   decorators: [pinnedNow("2026-11-29T12:00:00Z")],

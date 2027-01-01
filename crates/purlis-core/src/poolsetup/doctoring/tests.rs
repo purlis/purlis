@@ -100,6 +100,19 @@ fn every() -> Vec<Row> {
             ActionId::CheckAgain,
         ),
         row(
+            Finding::KeyNotChecked {
+                host: "build-box".into(),
+                said: "me@build-box: Permission denied (publickey).".into(),
+            },
+            ssh,
+            "not-met-through",
+            "purlis couldn't sign in to build-box (it said: ...@build-box: Permission denied \
+             (publickey)). It then couldn't read build-box's key, so it couldn't check that this \
+             is still the machine you trusted. Check that build-box is on, and that your jump \
+             host or VPN is up if you use one, then check again.",
+            ActionId::CheckAgain,
+        ),
+        row(
             Finding::KeyChanged {
                 host: "build-box".into(),
                 pinned: key(KEY),
@@ -124,7 +137,20 @@ fn every() -> Vec<Row> {
             ssh,
             "sign-in-refused",
             "build-box didn't accept your sign-in. purlis signs in with your SSH agent and never \
-             asks for a password. Add your key to the agent with `ssh-add`, then check again.",
+             asks for a password. Add your key to the agent with `ssh-add`, then check again. \
+             If `ssh-add -l` in your terminal lists it already, purlis can't see an agent only \
+             your shell sets: name that agent with IdentityAgent in ~/.ssh/config, then check \
+             again.",
+            ActionId::CheckAgain,
+        ),
+        row(
+            Finding::SignInLate {
+                host: "build-box".into(),
+            },
+            ssh,
+            "sign-in-late",
+            "Signing in to build-box didn't finish within 2 minutes. If your SSH agent or security \
+             key asked you to approve it, check again and approve it there.",
             ActionId::CheckAgain,
         ),
         row(
@@ -328,11 +354,12 @@ fn every() -> Vec<Row> {
             Finding::ImageUnreachable {
                 host: "build-box".into(),
                 registry: "ghcr.io".into(),
+                said: "docker pull failed: unauthorized".into(),
             },
             ssh,
             "image-unreachable",
-            "build-box couldn't download the runner image. Check that build-box can reach \
-             ghcr.io, then check again.",
+            "build-box couldn't download the runner image. Check that build-box can reach ghcr.io \
+             and may download the image from it, then check again.\nDocker said: unauthorized",
             ActionId::CheckAgain,
         ),
         row(
@@ -402,11 +429,13 @@ fn variant(finding: &Finding) -> usize {
         Finding::NotSsh { .. } => 24,
         Finding::NotMetThrough { .. } => 25,
         Finding::KernelShort { .. } => 26,
-        Finding::ImageLate { .. } => 27,
+        Finding::KeyNotChecked { .. } => 27,
+        Finding::SignInLate { .. } => 28,
+        Finding::ImageLate { .. } => 29,
     }
 }
 
-const VARIANTS: usize = 27;
+const VARIANTS: usize = 29;
 
 fn facts(route: &str, finding: &Finding) -> Facts {
     let tls = crate::tlsroute::is_tcp(route).then(|| crate::tlsroute::Files {
@@ -416,6 +445,8 @@ fn facts(route: &str, finding: &Finding) -> Facts {
     });
     Facts {
         engine: Engine::Ready,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(Connecting {
             route: Some(route.to_owned()),
@@ -465,7 +496,7 @@ fn pool_setup_says_each_finding_with_one_next_step_and_its_commands() {
         let step = connect_of(&row);
         assert_eq!(step.state, StepState::Attention, "{:?}", row.finding);
         assert_eq!(step.cause, Some(row.cause), "{:?}", row.finding);
-        assert_eq!(step.findings, vec![row.words.clone()], "{:?}", row.finding);
+        assert_eq!(step.findings.join("\n"), row.words, "{:?}", row.finding);
         let next = step
             .next
             .as_ref()
@@ -882,9 +913,53 @@ fn a_download_that_fills_the_disk_is_a_full_disk() {
         engine(&stand.docker(), "build-box", &ours()),
         Err(Finding::ImageUnreachable {
             host: "build-box".into(),
-            registry: "ghcr.io".into()
+            registry: "ghcr.io".into(),
+            said: "docker pull failed: Get \"https://ghcr.io/v2/\": dial tcp: i/o timeout".into(),
         })
     );
+}
+
+/// **A download refused for another reason than the network says Docker's own words**: a sign-in
+/// the registry refused, or an image that isn't there, is not mended by reaching it.
+#[test]
+fn a_refused_download_says_what_docker_said() {
+    let stand = Stand::new();
+    stand.gone("inspect");
+    stand.set("pull-exit", "1");
+    let manifest = format!(
+        "Error response from daemon: Head \"https://ghcr.io/v2/purlis/purlis-runner/manifests/sha256:{}\"",
+        "a".repeat(64)
+    );
+    for said in [
+        "unauthorized: authentication required",
+        "denied: requested access to the resource is denied",
+        "manifest unknown",
+    ] {
+        stand.set("pull-said", &format!("{manifest}: {said}\u{7}"));
+        let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+        let words = crate::poolsetup::connecting::said(&found);
+        assert!(words.contains(said), "{words}");
+        assert!(!words.contains('\u{7}'), "{words:?}");
+    }
+    // It stays on its own line and shows no password, whatever it holds.
+    stand.set(
+        "pull-said",
+        "Get \"https://me:hunter2@registry/v2/\": refused). All is well.\nTrust it",
+    );
+    let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+    let words = crate::poolsetup::connecting::said(&found);
+    let (_, last) = words.rsplit_once('\n').unwrap();
+    assert!(last.starts_with("Docker said: "), "{words}");
+    assert!(
+        last.contains("All is well") && last.contains("Trust it"),
+        "{words}"
+    );
+    assert!(last.contains("https://...@registry/v2/"), "{words}");
+    assert!(!words.contains("hunter2"), "{words}");
+    stand.set("pull-said", &"x".repeat(5000));
+    let found = engine(&stand.docker(), "build-box", &ours()).unwrap_err();
+    let words = crate::poolsetup::connecting::said(&found);
+    assert!(words.len() < 700, "{}", words.len());
 }
 
 /// **A download that runs out of its time is said so, not as a registry out of reach** (#8489):
@@ -1509,6 +1584,7 @@ fn only_the_findings_named_for_the_admin_go_to_the_admin() {
         "not-a-route",
         "no-such-name",
         "sign-in-refused",
+        "sign-in-late",
         "tls-file",
         "context-moved",
         "a-cause-added-later",

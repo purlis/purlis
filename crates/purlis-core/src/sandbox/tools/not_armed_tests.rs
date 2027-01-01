@@ -102,7 +102,9 @@ fn a_tool_never_allowed_here_says_its_allow_is_a_press_apart_from_the_vault_s() 
         "{why}"
     );
     assert!(
-        why.contains("devops's hosts and tools are not allowed on this machine"),
+        why.contains(
+            "devops's tool kubectl is declared, and only this machine's Allow of that line is left"
+        ),
         "{why}"
     );
     assert!(why.contains("apart from any vault's"), "{why}");
@@ -116,15 +118,20 @@ fn a_tool_never_allowed_here_says_its_allow_is_a_press_apart_from_the_vault_s() 
     names_no_other_condition(&why);
 }
 
+/// An Allow kept before lines had states (#10138), of a list without the tool: the line waits,
+/// and is said to in the same fixed words.
 #[test]
-fn a_tool_allowed_before_its_list_changed_says_to_allow_the_list_as_it_is_now() {
+fn a_tool_allowed_before_its_list_changed_says_its_line_waits_for_the_allow() {
     let here = Here::new(Locks::none());
     program(&here.machine, "kubectl");
     super::super::local::allow_persona_hosts(&here.root, "devops", &digest_of(&[], &[], false))
         .expect("kept");
     let why = here.refusal();
-    assert!(why.contains("the list has changed since"), "{why}");
-    assert!(why.contains("allow the list as it is now"), "{why}");
+    assert!(
+        why.contains("only this machine's Allow of that line is left"),
+        "{why}"
+    );
+    assert!(why.contains("Settings › Sandbox"), "{why}");
     names_no_other_condition(&why);
 }
 
@@ -139,7 +146,7 @@ fn a_tool_policy_forbids_says_so_and_who_set_it_and_nothing_else() {
     let why = here.refusal();
     assert!(why.contains("policy forbids a persona's tools"), "{why}");
     assert!(why.contains("Locked by policy"), "{why}");
-    assert!(!why.contains("not allowed on this machine"), "{why}");
+    assert!(!why.contains("Allow of that line"), "{why}");
     names_no_other_condition(&why);
 }
 
@@ -155,7 +162,7 @@ fn a_tool_whose_program_is_nowhere_says_which_folders_were_searched() {
         )),
         "{why}"
     );
-    assert!(!why.contains("not allowed on this machine"), "{why}");
+    assert!(!why.contains("Allow of that line"), "{why}");
     names_no_other_condition(&why);
 }
 
@@ -204,6 +211,56 @@ fn a_runner_s_refusal_still_names_every_condition_since_its_allow_is_its_desktop
         why.contains("it runs only once devops's hosts and tools"),
         "{why}"
     );
+}
+
+/// #10239: a runner whose kept answers could not be read takes no desktop's Allow of a line with no
+/// answer there. Its refusal says so, and what the person can do, since their desktop shows the
+/// line allowed. Its log names the file.
+#[test]
+fn a_runner_that_could_not_read_its_answers_says_so_in_its_refusal() {
+    let here = Here::new(Locks::none());
+    let file = vec!["KUBECONFIG=kubeconfig".to_owned()];
+    let asked = Asked {
+        vault: "devops",
+        env: &[],
+        file: &file,
+        dotenv: &[],
+        program: "kubectl",
+    };
+    let refused = || {
+        super::declared_on_a_runner(&here.root, &[], &here.listed(), "devops", &asked)
+            .expect_err("not armed")
+    };
+    assert!(!refused().contains("could not be read"), "{}", refused());
+
+    here.allow();
+    let kept = super::super::local::path(&here.root);
+    std::fs::write(&kept, "damaged").expect("damaged");
+    for when in ["as it was found", "once set aside"] {
+        let why = refused();
+        assert!(why.contains("could not be read"), "{when}: {why}");
+        assert!(
+            why.contains("Settings › Sandbox on that machine"),
+            "{when}: {why}"
+        );
+        super::super::local::count(&here.root, super::super::local::Started::Sandboxed)
+            .expect("counted");
+    }
+    let logged = super::super::persona::word_not_taken(&here.root, "devops", &["kubectl"]);
+    assert!(logged.contains(&kept.display().to_string()), "{logged}");
+    assert!(logged.contains("kubectl"), "{logged}");
+
+    // A line refused there is that, not a lost answer.
+    let shown = super::super::persona::shown(&here.root).remove(0);
+    super::super::persona::keep_line(
+        &here.root,
+        &shown,
+        "kubectl",
+        &shown.lines[0].digest,
+        super::super::persona::Press::Refuse,
+    )
+    .expect("kept");
+    assert!(!refused().contains("could not be read"), "{}", refused());
 }
 
 /// A vault's Allow arms no tool: the tools declared with the vault wait until this machine

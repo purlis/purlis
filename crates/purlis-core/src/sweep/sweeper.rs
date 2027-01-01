@@ -15,16 +15,22 @@
 //!   in its own counted scope. The thread is handed its count scope where it is built
 //!   ([`Sweeper::start_counted`]) and never takes [`counting::carried`] from the thread that
 //!   builds it, so the opening thread counts none of its work (D25.3).
-//! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, on one
+//! - **One thread, in order** (R-072): `recover`, the sweep, the measure pass, the clearing, on one
 //!   [`Limiter`] of [`Limits::readers`]. `recover` is empty until phase 2's A4; the measure pass
 //!   hands the project's measure worker the sweep's readings (D2), and the worker's `du` takes
 //!   its places from the same limiter.
+//! - **Build outputs are cleared after each run** (D4.2, #8207, [`Steps::clear`]), and while a
+//!   disk is low the folders on it are read again for it ([`Pressing`]): at once as it comes to a
+//!   level that clears, then every [`Limits::timer`]. Nothing goes until this computer's clock has
+//!   been steady for a while ([`super::clocks`]).
+//! - **What purlis keeps of its removals expires after a run** (R1.2, [`Steps::expire`]), once a
+//!   day at most, by the same clocks.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,12 +40,18 @@ use crate::dispatchplace::{HostUnknown, OpenChats};
 use crate::filelock;
 use crate::forge::budget::Time;
 use crate::forklock::counting::{self, Carried};
+use crate::measure::disks::Pressed;
 use crate::pieces::Who;
+use crate::reposmodel::{Found, Pressure, Stays, Went};
 use crate::worktree::git;
 
+mod applying;
+pub use applying::{Applying, WorksIn};
+
+use super::clocks::Steady;
 use super::{
-    Asked, Asker, Because, BranchPolicy, Folder, Heard, Kept, Limits, ListedFolder, Mode, Pending,
-    Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
+    Agreed, Asked, Asker, Because, BranchPolicy, Folder, Freshness, Heard, Kept, Limits,
+    ListedFolder, Mode, Pending, Records, Removal, Schedule, Scope, Swept, Timestamp, Trigger,
 };
 #[cfg(not(unix))]
 use super::{Mark, RemovedLine, Step};
@@ -451,6 +463,38 @@ pub fn run_once_through(
     heard: &(dyn Fn(Heard) + Sync),
     trash: Option<&super::TrashPath<'_>>,
 ) -> Swept {
+    run_through(pending, with, heard, trash, None)
+}
+
+/// **The person's Remove of the folders they `agreed` to** (R-191): `pending` run in
+/// `Mode::You`, through `trash`. A branch goes only where they were told it does.
+pub fn remove_agreed(
+    pending: &Pending,
+    with: &Run<'_>,
+    heard: &(dyn Fn(Heard) + Sync),
+    trash: Option<&super::TrashPath<'_>>,
+    agreed: &Agreed,
+) -> Swept {
+    run_through(pending, with, heard, trash, Some(agreed))
+}
+
+/// [`run_once_through`], or, where `agreed` names what the person agreed to, their Remove.
+fn run_through(
+    pending: &Pending,
+    with: &Run<'_>,
+    heard: &(dyn Fn(Heard) + Sync),
+    trash: Option<&super::TrashPath<'_>>,
+    agreed: Option<&Agreed>,
+) -> Swept {
+    let (mode, branches) = match agreed {
+        None => (Mode::Propose, BranchPolicy::KeepAll),
+        Some(_) => (
+            Mode::You {
+                judge: super::Judge::Finished,
+            },
+            BranchPolicy::DeleteReached,
+        ),
+    };
     let who = Who::here(None, None, None);
     let open = || {
         if (with.stopped)() {
@@ -462,8 +506,8 @@ pub fn run_once_through(
     let at_start = open();
     let asked = Asked {
         scope: pending.scope.clone(),
-        mode: Mode::Propose,
-        branches: BranchPolicy::KeepAll,
+        mode,
+        branches,
         open: &open,
         asker: Asker {
             who: &who,
@@ -481,6 +525,7 @@ pub fn run_once_through(
         trigger: pending.trigger,
         sizes: None,
         mounts: None,
+        agreed,
         trash,
     };
     let now = trash
@@ -594,11 +639,108 @@ pub trait Steps: Send + Sync {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept;
+    /// **Removes the folders the person `agreed` to**, all of one workspace (R-191): a run of
+    /// `Mode::You` that judges each again by the full protocol. Steps that remove nothing answer
+    /// that nothing went.
+    fn remove(
+        &self,
+        agreed: &Agreed,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        let _ = (agreed, limiter, stopped, heard);
+        Swept::default()
+    }
+
     /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
     /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
     fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
         let _ = (pending, swept, limiter);
     }
+    /// **The clearing of build outputs** (D4.2, #8207), after each run, of the folders it read.
+    /// `clocks_agree` is whether an age can be told now ([`super::clocks`]); nothing goes where it
+    /// cannot. None by default. **It answers each folder an ended chat left build outputs in, and
+    /// when it is worth reading again** (#10749). One not answered is not read again for it.
+    fn clear(
+        &self,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Again)> {
+        let _ = (pending, swept, clocks_agree, stopped);
+        Vec::new()
+    }
+    /// **The expiry of what purlis keeps of its removals** (R1.2, #8161, design §3.6), after each
+    /// run: at most once a day, and only where `expiring` and `steady` say an age can be told.
+    /// None by default.
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        let _ = (expiring, steady, stopped);
+    }
+    /// **What the run that answered `swept` found of each folder's build outputs** (#10750), as they
+    /// are now: what the list for Clear build outputs is made from. Cut short once `stopped`
+    /// answers true. Nothing by default.
+    fn outputs(
+        &self,
+        swept: &Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> BTreeMap<Folder, Found> {
+        let _ = (swept, stopped);
+        BTreeMap::new()
+    }
+    /// **Clears the build outputs of the folders the person `chosen`** (#10750, R-236), which the
+    /// run that answered `swept` read, and answers what came of each. Steps that clear nothing
+    /// keep every one.
+    fn clear_chosen(
+        &self,
+        chosen: &[Folder],
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Went)> {
+        let _ = (swept, clocks_agree, stopped);
+        chosen
+            .iter()
+            .map(|folder| (folder.clone(), Went::stays(Stays::Unread)))
+            .collect()
+    }
+    /// **Whether a disk under `pressure` has its folders read again to clear them**: whether
+    /// [`Steps::clear`] may take anything there. Never, by default.
+    fn clears_under(&self, pressure: &Pressure) -> bool {
+        let _ = pressure;
+        false
+    }
+}
+
+/// **When a folder an ended chat left is worth reading again** (#10749).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// So long from now: its outputs are too new, or what kept them may have passed by then.
+    In(std::time::Duration),
+    /// Once another chat ends: one that has not, or a task, keeps it.
+    OnceAChatEnds,
+}
+
+/// **What the sweeper clears build outputs with** (D4.2, #8207): what only the app knows.
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct Clearer {
+    /// Who is open now, and which chat stands where.
+    pub who: Arc<dyn Fn() -> super::clearing::OpenNow + Send + Sync>,
+    /// The event log's events, which say when a chat's last turn ended.
+    pub events: Arc<dyn Fn() -> io::Result<Vec<crate::eventlog::Event>> + Send + Sync>,
+    /// Told of a folder cleared for low disk with a chat standing in it, which it tells the chat
+    /// at its next turn (R-242).
+    pub told: Arc<dyn Fn(&crate::outputscleared::OutputsCleared) + Send + Sync>,
+    /// Told of each idle project whose caches went (#10751), which it writes in the event log.
+    pub caches_went: Arc<dyn Fn(&super::caches::Went) + Send + Sync>,
 }
 
 /// **How a fresh run asks the forge** of a workspace's repo's branch (C3.1): [`Run::ask`],
@@ -628,6 +770,10 @@ pub struct Real {
     pub arrival_followed: Arc<AtomicBool>,
     /// **Its clock**, the app's: recovery's time and the trash path's (R-606).
     pub time: Arc<dyn Time>,
+    /// What it clears build outputs with; none clears none. It needs [`Real::measure`] too, whose
+    /// disk and sizes it reads.
+    #[cfg(unix)]
+    pub clearing: Option<Clearer>,
 }
 
 impl Steps for Real {
@@ -650,53 +796,30 @@ impl Steps for Real {
         stopped: &(dyn Fn() -> bool + Sync),
         heard: &(dyn Fn(Heard) + Sync),
     ) -> Swept {
-        // Every place free: the measure worker's `du` holds the others (R-072).
-        let places = limiter.take_free();
-        let limits = Limits {
-            readers: places.count(),
-            ..Limits::default()
-        };
-        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
-        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
-        let records = self.records();
-        let queue = self
-            .deleting
-            .as_deref()
-            .map(|queue| queue as &dyn super::Later);
-        // Before the app state has followed the project's arrival, no mark is read: the open
-        // sweep goes through no trash and rolls nothing forward (R-147).
+        self.run(limiter, stopped, |run, trash| {
+            run_once_through(pending, run, heard, trash)
+        })
+    }
+
+    fn remove(
+        &self,
+        agreed: &Agreed,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        heard: &(dyn Fn(Heard) + Sync),
+    ) -> Swept {
+        // Nothing goes before the app state has followed the project's arrival: its records may
+        // still be where the project was (R-147).
         if !self.arrival_followed.load(Ordering::SeqCst) {
-            return run_once_heard(
-                pending,
-                &Run {
-                    plane: &self.plane,
-                    open: &*self.open,
-                    records: &records,
-                    isolation: &self.isolation,
-                    limits: &limits,
-                    stopped,
-                    cache: &self.cache,
-                    ask: &*self.ask,
-                },
-                heard,
-            );
+            return Swept::default();
         }
-        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
-            run_once_through(
-                pending,
-                &Run {
-                    plane: &self.plane,
-                    open: &*self.open,
-                    records: &records,
-                    isolation: &self.isolation,
-                    limits: &limits,
-                    stopped,
-                    cache: &self.cache,
-                    ask: &*self.ask,
-                },
-                heard,
-                trash,
-            )
+        let pending = Pending::new(
+            Scope::Folders(agreed.keys().cloned().collect()),
+            Trigger::You,
+            super::Freshness::Fresh,
+        );
+        self.run(limiter, stopped, |run, trash| {
+            remove_agreed(&pending, run, heard, trash, agreed)
         })
     }
 
@@ -710,9 +833,328 @@ impl Steps for Real {
             worker.swept(&swept.ignored, &whole);
         }
     }
+
+    #[cfg(unix)]
+    fn clear(
+        &self,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Again)> {
+        // As a removal: nothing goes through the trash before the app state has followed the
+        // project's arrival (R-147).
+        if let (Some(with), Some(worker)) = (&self.clearing, &self.measure)
+            && self.arrival_followed.load(Ordering::SeqCst)
+        {
+            return self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
+        }
+        Vec::new()
+    }
+
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        // As recovery: nothing is read or written in a state a move has yet to carry (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        let limits = Limits::default();
+        let Some(at) = expiring.ran(&self.state, steady, &*self.time, &limits) else {
+            return;
+        };
+        let expired = super::expiry::run(
+            &super::expiry::Expires {
+                plane: &self.plane,
+                records: &self.records(),
+                limits: &limits,
+                isolation: &self.isolation,
+                stopped: &stopped,
+            },
+            at,
+        );
+        if expired != super::expiry::Expired::default() {
+            tracing::info!(?expired, "purlis: what it keeps of its removals expired");
+        }
+    }
+
+    #[cfg(unix)]
+    fn outputs(
+        &self,
+        swept: &Swept,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> BTreeMap<Folder, Found> {
+        let Some(worker) = &self.measure else {
+            return BTreeMap::new();
+        };
+        let places = super::trash::Places {
+            plane: &self.plane,
+            state: &self.state,
+            project_state: &crate::names::state(&self.plane),
+        };
+        super::clearing::chosen::read(
+            &self.plane,
+            &swept.clearable,
+            &swept.ignored,
+            worker.volume(),
+            &places,
+            stopped,
+        )
+    }
+
+    #[cfg(unix)]
+    fn clear_chosen(
+        &self,
+        chosen: &[Folder],
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Went)> {
+        let kept = || {
+            let unread = |folder: &Folder| (folder.clone(), Went::stays(Stays::Unread));
+            chosen.iter().map(unread).collect()
+        };
+        // As a clearing of purlis's own: none before the app state has followed the arrival.
+        let (Some(with), Some(worker)) = (&self.clearing, &self.measure) else {
+            return kept();
+        };
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return kept();
+        }
+        let pending = Pending::new(
+            Scope::Folders(chosen.to_vec()),
+            Trigger::You,
+            Freshness::CacheOnly,
+        );
+        self.with_clears(
+            (with, worker),
+            &pending,
+            swept,
+            clocks_agree,
+            stopped,
+            |clears, now| {
+                clears.map_or_else(kept, |clears| {
+                    super::clearing::chosen::chosen(clears, chosen, now)
+                })
+            },
+        )
+    }
+
+    #[cfg(unix)]
+    fn clears_under(&self, pressure: &Pressure) -> bool {
+        self.clearing.is_some() && super::may_clear(pressure, super::ClearedBecause::Pressure)
+    }
+}
+
+#[cfg(unix)]
+impl Real {
+    /// [`super::clearing::run::run`] over the folders `swept` read, through this machine's trash.
+    fn clear_outputs(
+        &self,
+        with: &Clearer,
+        worker: &crate::measure::worker::Worker,
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<(Folder, Again)> {
+        use super::clearing::run::{run, unread};
+        self.with_clears(
+            (with, worker),
+            pending,
+            swept,
+            clocks_agree,
+            stopped,
+            |clears, now| {
+                clears.map_or_else(
+                    || unread(&self.plane, asked_of(pending), &[], &Limits::default()),
+                    |clears| {
+                        let again = run(clears, now).again;
+                        self.clear_caches_after(with, clears, now);
+                        again
+                    },
+                )
+            },
+        )
+    }
+
+    /// The caches of an idle project, once purlis's own clearing `clears` has run (#10751): never
+    /// after the person's, which takes only what they chose.
+    fn clear_caches_after(
+        &self,
+        with: &Clearer,
+        clears: &super::clearing::run::Clears<'_>,
+        now: jiff::Timestamp,
+    ) {
+        use super::clearing::run::{OfCaches, caches_after};
+        let Some(data) = crate::appstate::data_home(&self.plane) else {
+            return;
+        };
+        // This project's chats are the app's to say; another's sweeper judges its own.
+        let nobody = |project: &Path| -> Result<super::caches::Closed, String> {
+            if std::fs::canonicalize(&self.plane).is_ok_and(|own| own == project) {
+                super::caches::nobody_is_open(&(with.who)())?;
+            } else {
+                // Only here: most runs find no idle project, and need no config folder.
+                let config = crate::machine::config_root();
+                super::caches::nobody_has_open(&data, config.as_deref(), project)?;
+            }
+            Ok(Box::new(()))
+        };
+        let of = OfCaches {
+            data: &data,
+            nobody: &nobody,
+            heard: &*with.caches_went,
+        };
+        caches_after(clears, &of, now);
+    }
+
+    /// **`go` with what a clearing of the folders `swept` read is given**, through this machine's
+    /// trash, and the time it is now; with nothing where removals do not go through the trash.
+    fn with_clears<T>(
+        &self,
+        (with, worker): (&Clearer, &crate::measure::worker::Worker),
+        pending: &Pending,
+        swept: &Swept,
+        clocks_agree: bool,
+        stopped: &(dyn Fn() -> bool + Sync),
+        go: impl FnOnce(Option<&super::clearing::run::Clears<'_>>, jiff::Timestamp) -> T,
+    ) -> T {
+        use super::clearing::run::{Clears, standing_in};
+        let now = wall(&*self.time);
+        let asked = asked_of(pending);
+        let every = every_folder(&self.plane);
+        let workspaces: Vec<String> = every.workspaces().into_iter().map(str::to_owned).collect();
+        let limits = Limits::default();
+        let records = self.records();
+        let mounts = super::mounts::on_this_machine();
+        let sizes = worker.kept_sizes();
+        let data = crate::appstate::data_home(&self.plane);
+        let mut elsewhere = data
+            .as_deref()
+            .map(super::child::every_state)
+            .unwrap_or_default();
+        elsewhere.retain(|other| other.state != self.state);
+        let pressed = worker.pressed();
+        let whole = |device: u64| match &pending.scope {
+            Scope::Folders(_) => false,
+            Scope::Every { ws } => pressed
+                .iter()
+                .find(|one| one.device == device)
+                .is_none_or(|one| one.workspaces.iter().all(|each| ws.contains(each))),
+        };
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+            let Some(trash) = trash else {
+                return go(None, now);
+            };
+            go(
+                Some(&Clears {
+                    plane: &self.plane,
+                    folders: &swept.clearable,
+                    asked,
+                    ignored: &swept.ignored,
+                    workspaces: &workspaces,
+                    elsewhere: &elsewhere,
+                    whole: &whole,
+                    was: &|device| worker.pressure_on(device),
+                    volume: worker.volume(),
+                    trigger: pending.trigger,
+                    who: &*with.who,
+                    events: &*with.events,
+                    clocks: if clocks_agree {
+                        super::removed::Clocks::Agree
+                    } else {
+                        super::removed::Clocks::Disagree
+                    },
+                    mounts: &*mounts,
+                    records: &records,
+                    limits: &limits,
+                    trash,
+                    stuck: &|mark| super::child::refuses(data.as_deref(), mark).is_some(),
+                    sizes: &sizes,
+                    isolation: &self.isolation,
+                    stopped: &stopped,
+                    heard: &|folder, because, bytes| {
+                        worker.cleared(folder.clone(), because, bytes, now);
+                    },
+                    told: &|folder, open, bytes| {
+                        let chat_ids = standing_in(&self.plane, folder, open);
+                        if !chat_ids.is_empty() {
+                            (with.told)(&crate::outputscleared::OutputsCleared {
+                                ws: folder.ws.clone(),
+                                repo: folder.repo.clone(),
+                                piece: folder.piece.clone(),
+                                bytes,
+                                chat_ids,
+                            });
+                        }
+                    },
+                }),
+                now,
+            )
+        })
+    }
+}
+
+/// The folders `pending` reads because a chat that stood there ended.
+#[cfg(unix)]
+fn asked_of(pending: &Pending) -> &[Folder] {
+    match &pending.scope {
+        Scope::Folders(folders) if pending.trigger == Trigger::ChatClosed => folders,
+        _ => &[],
+    }
 }
 
 impl Real {
+    /// **`go` with this machine's records, places and trash**, reading as many folders at once
+    /// as `limiter` has places free.
+    fn run(
+        &self,
+        limiter: &Limiter,
+        stopped: &(dyn Fn() -> bool + Sync),
+        go: impl FnOnce(&Run<'_>, Option<&super::TrashPath<'_>>) -> Swept,
+    ) -> Swept {
+        // Every place free: the measure worker's `du` holds the others (R-072).
+        let places = limiter.take_free();
+        let limits = Limits {
+            readers: places.count(),
+            ..Limits::default()
+        };
+        // Through this machine's trash (A4.2's switch, R-622): what it removes moves first, and
+        // the marks its workspaces left in the trash are rolled forward, once a run (R-119).
+        let records = self.records();
+        let queue = self
+            .deleting
+            .as_deref()
+            .map(|queue| queue as &dyn super::Later);
+        let run = Run {
+            plane: &self.plane,
+            open: &*self.open,
+            records: &records,
+            isolation: &self.isolation,
+            limits: &limits,
+            stopped,
+            cache: &self.cache,
+            ask: &*self.ask,
+        };
+        // Before the app state has followed the project's arrival, no mark is read: the open
+        // sweep goes through no trash and rolls nothing forward (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return go(&run, None);
+        }
+        super::here::with_trash_at(&self.plane, &self.state, queue, &*self.time, |trash| {
+            go(&run, trash)
+        })
+    }
+
     /// Its records: on unix with the project's own state and the plane, so a mark that went
     /// through the trash can be read where its entry is.
     fn records(&self) -> StateRecords {
@@ -828,6 +1270,21 @@ pub struct Seen {
     /// What needs the person in each folder beyond the sweep's reading, read after the last
     /// run, the view open or closed ([`Status::needs`], R-287, D28.35).
     pub needs: BTreeMap<Folder, crate::reposmodel::NeedsRead>,
+    /// What becomes of each finished folder's branch if its folder is removed, as its last
+    /// reading said (R-314). None of a folder not read since this launch: its branch is listed
+    /// as kept, and then is kept.
+    pub fates: BTreeMap<Folder, super::BranchFate>,
+    /// Why the person's own Remove of a folder last failed (R-195): it reads
+    /// `Finished(Failed(why))` at once, with nothing counted and nothing tried again.
+    pub failures: BTreeMap<Folder, super::FailWhy>,
+    /// **The branches an earlier tidy left with no folder** (R-186): the first list shows them.
+    /// Nothing fills it before phase 3's B1.4, which finds and deletes them.
+    pub left_behind: Vec<crate::reposmodel::LeftBehind>,
+    /// What the last run that read each folder found of its build outputs (#10750). None of a
+    /// folder not read since this launch: the list for Clear build outputs keeps it.
+    pub outputs: BTreeMap<Folder, Found>,
+    /// From when an age can be told ([`super::clocks`]), as last looked at; `None` before that.
+    pub ages_from: Option<Timestamp>,
 }
 
 /// **The reads of the open marks, in order** (#8803; the #8929 review's Must 2): every read of a
@@ -959,10 +1416,20 @@ impl Seen {
                 };
                 self.answers
                     .retain(|folder, _| folder.ws != ws || unchanged(folder));
+                self.fates
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
+                self.failures
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
+                self.outputs
+                    .retain(|folder, _| folder.ws != ws || unchanged(folder));
                 self.listings.insert(ws, Listing { at, repos, folders });
             }
-            Heard::Read { answers, .. } => {
+            Heard::Read { answers, fates, .. } => {
                 for (folder, answer) in answers {
+                    self.fates.remove(&folder);
+                    if answer.is_err() {
+                        self.failures.remove(&folder);
+                    }
                     self.answers.insert(
                         folder,
                         Answer {
@@ -972,6 +1439,7 @@ impl Seen {
                         },
                     );
                 }
+                self.fates.extend(fates);
             }
             Heard::Marks {
                 ws,
@@ -987,6 +1455,30 @@ impl Seen {
                 }
             }
         }
+    }
+
+    /// **`folder` was removed**: nothing of it is listed until git lists it again.
+    fn removed(&mut self, folder: &Folder) {
+        if let Some(listing) = self.listings.get_mut(&folder.ws) {
+            listing.folders.retain(|listed| listed.folder != *folder);
+        }
+        self.answers.remove(folder);
+        self.fates.remove(folder);
+        self.failures.remove(folder);
+        self.outputs.remove(folder);
+    }
+
+    /// Whether an age can be told now on `time`, the sweeper's clock ([`super::clocks`]).
+    pub fn ages_told(&self, time: &dyn Time) -> bool {
+        self.ages_from
+            .is_some_and(|from| Timestamp::read(time) >= from)
+    }
+
+    /// Keeps what a run of `scope` found of each folder's build outputs: `outputs` is all of it, so
+    /// one of the scope that is not there was not read.
+    fn read_outputs(&mut self, scope: &Scope, outputs: BTreeMap<Folder, Found>) {
+        self.outputs.retain(|folder, _| !covers(scope, folder));
+        self.outputs.extend(outputs);
     }
 
     /// **Takes in the kept readings** (R-078): each workspace it reads that has no listing yet
@@ -1107,6 +1599,11 @@ struct Shared {
     /// Set by [`Sweeper::repos_view`], so the waiting thread wakes for it.
     viewed: AtomicBool,
     handed: Mutex<Vec<(Trigger, Scope)>>,
+    /// The lists a person said yes to that no turn of the thread has taken yet.
+    applying: Mutex<Vec<Applying>>,
+    /// The branch folders of the chats that ended since the thread last looked: `None` for one
+    /// that stood in none.
+    left: Mutex<Vec<Option<Folder>>>,
     /// Folders [`Sweeper::hand_once`] handed that no run has taken yet.
     waiting: Mutex<Vec<Folder>>,
     seen: Mutex<Seen>,
@@ -1183,6 +1680,8 @@ impl Sweeper {
             view_open: AtomicBool::new(false),
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
+            applying: Mutex::default(),
+            left: Mutex::default(),
             waiting: Mutex::default(),
             seen: Mutex::default(),
             state: Mutex::default(),
@@ -1231,6 +1730,15 @@ impl Sweeper {
         lock(&self.shared.handed).push((trigger, scope));
         self.time.wake();
         Accepted
+    }
+
+    /// **A chat that stood in `folder`, or in no branch folder, ended** (D-DISK-4, #10749), and its
+    /// closed record is written: the folder is read an hour from now, and its build outputs go if
+    /// they were unused for that long; at once where its disk is at the floor ([`Leaving`]). So is
+    /// each folder an earlier chat left that waits for a chat to end.
+    pub fn chat_ended(&self, folder: Option<Folder>) {
+        lock(&self.shared.left).push(folder);
+        self.time.wake();
     }
 
     /// **`folder` read again by `trigger`, unless a read of it is already waiting** (F2.1): asks
@@ -1298,6 +1806,12 @@ impl Sweeper {
     /// What it has seen so far.
     pub fn seen(&self) -> Seen {
         lock(&self.shared.seen).clone()
+    }
+
+    /// Hands it left-behind branches, as phase 3's B1.4 will find them.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_left_behind(&self, branches: Vec<crate::reposmodel::LeftBehind>) {
+        lock(&self.shared.seen).left_behind = branches;
     }
 
     /// The project's measure worker, beside it (D2); none where it did not start.
@@ -1378,6 +1892,132 @@ pub fn every_folder(plane: &Path) -> Scope {
 /// of an app that does not hold the lock (R-074).
 pub fn passes_over(pending: &Pending, standing: &Standing) -> bool {
     pending.timer_only() || *standing != Standing::Sweeps
+}
+
+/// **When a disk under pressure has its folders read again to be cleared** (D4.2, #8207, R-258):
+/// at once as it comes to a level that clears, or falls to the floor, then every
+/// [`Limits::timer`] while it lasts, since what is in use now is unused later; never once its
+/// pressure is off. A disk is its device.
+#[derive(Debug, Default)]
+pub struct Pressing {
+    /// Each such disk's last read for it, and the level it had.
+    read: BTreeMap<u64, (Pressure, Timestamp)>,
+}
+
+impl Pressing {
+    /// **When the first of `disks` is due**, and which workspaces are due at `now`. `clears` says
+    /// whether a level clears anything; none is due before `from`, when the clocks are known.
+    pub fn due(
+        &mut self,
+        disks: &[Pressed],
+        clears: &dyn Fn(&Pressure) -> bool,
+        from: Timestamp,
+        limits: &Limits,
+        now: Timestamp,
+    ) -> (Option<Timestamp>, Vec<String>) {
+        let clearing: Vec<&Pressed> = disks
+            .iter()
+            .filter(|one| !one.workspaces.is_empty() && clears(&one.pressure))
+            .collect();
+        self.read
+            .retain(|device, _| clearing.iter().any(|one| one.device == *device));
+        let mut first: Option<Timestamp> = None;
+        let mut workspaces = std::collections::BTreeSet::new();
+        for one in clearing {
+            let at = match self.read.get(&one.device) {
+                Some((level, at))
+                    if *level == Pressure::Floor || one.pressure != Pressure::Floor =>
+                {
+                    at.after(limits.timer)
+                }
+                _ => now,
+            }
+            .max(from);
+            if at <= now {
+                workspaces.extend(one.workspaces.iter().cloned());
+            }
+            first = Some(first.map_or(at, |first| first.min(at)));
+        }
+        (first, workspaces.into_iter().collect())
+    }
+
+    /// Each of `disks` whose every workspace is in `scope` was read at `now`.
+    pub fn ran(&mut self, disks: &[Pressed], scope: &Scope, now: Timestamp) {
+        let Scope::Every { ws } = scope else {
+            return;
+        };
+        for one in disks {
+            if one.workspaces.iter().all(|each| ws.contains(each)) {
+                self.read.insert(one.device, (one.pressure.clone(), now));
+            }
+        }
+    }
+}
+
+/// **When a folder whose chat ended is read to be cleared** (D-DISK-4, #10749): once its build
+/// outputs will have been unused for [`Limits::unused_after`], and at once while its disk is at the
+/// floor. One reading a folder, none while no ended chat left anything it may clear, so this is no
+/// poll (ADR 0086). One that could not be judged is read again an hour later, and one that another
+/// chat or a task keeps waits for the next chat to end. It keeps nothing on the disk: the project's
+/// open sweep reads every folder, and finds what an earlier launch left.
+#[derive(Debug, Default)]
+pub struct Leaving {
+    due: BTreeMap<Folder, Timestamp>,
+    /// Those that wait for a chat to end.
+    kept: BTreeSet<Folder>,
+}
+
+impl Leaving {
+    /// A chat that stood in `folder`, or in none, ended at `now`, with `disks` under pressure.
+    pub fn told(
+        &mut self,
+        folder: Option<Folder>,
+        disks: &[Pressed],
+        limits: &Limits,
+        now: Timestamp,
+    ) {
+        for folder in std::mem::take(&mut self.kept).into_iter().chain(folder) {
+            let at_the_floor = disks
+                .iter()
+                .any(|one| one.pressure == Pressure::Floor && one.workspaces.contains(&folder.ws));
+            let due = if at_the_floor {
+                now
+            } else {
+                now.after(limits.unused_after)
+            };
+            self.due.insert(folder, due);
+        }
+    }
+
+    /// When the first of them is due, none before `from`, when the clocks are known.
+    pub fn next(&self, from: Timestamp) -> Option<Timestamp> {
+        self.due.values().min().map(|at| (*at).max(from))
+    }
+
+    /// The folders due at `now`.
+    pub fn due(&self, from: Timestamp, now: Timestamp) -> Vec<Folder> {
+        self.due
+            .iter()
+            .filter(|(_, at)| (**at).max(from) <= now)
+            .map(|(folder, _)| folder.clone())
+            .collect()
+    }
+
+    /// A run read the folders of `scope`, and at `now` answered those worth reading `again`.
+    pub fn ran(&mut self, scope: &Scope, again: Vec<(Folder, Again)>, now: Timestamp) {
+        self.due.retain(|folder, _| !covers(scope, folder));
+        self.kept.retain(|folder| !covers(scope, folder));
+        for (folder, when) in again {
+            match when {
+                Again::In(wait) => {
+                    self.due.insert(folder, now.after(wait));
+                }
+                Again::OnceAChatEnds => {
+                    self.kept.insert(folder);
+                }
+            }
+        }
+    }
 }
 
 /// **When the model asks the StateCache** (R-281, D28.21): once as the view opens, then after
@@ -1564,7 +2204,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     let mut state = (built.state)();
     *lock(&shared.state) = state.as_ref().ok().cloned();
     let mut held = Lock::try_in(state.as_deref().map_err(String::as_str));
-    let mut steps = None;
+    let mut steps: Option<Box<dyn Steps>> = None;
     let limiter = built.measure.as_ref().map_or_else(
         || Limiter::new(built.limits.readers),
         |worker| worker.limiter().clone(),
@@ -1579,6 +2219,15 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         lock(&shared.seen).kept(readings);
     }
     let mut asking = ViewAsking::default();
+    // The clearing of build outputs (D4.2, #8207): when an age can be told, and which disks are
+    // low.
+    let mut steady = Steady::begun(time, &built.limits);
+    #[cfg(unix)]
+    let mut expiring = super::Expiring::default();
+    let mut pressing = Pressing::default();
+    let mut leaving = Leaving::default();
+    let measure = built.measure.as_deref();
+    let moves = || measure.map_or(0, crate::measure::worker::Worker::pressure_moves);
     // What was last written to the kept readings: an unchanged run writes nothing.
     let mut kept = None;
     let mut schedule = Schedule::new(
@@ -1602,14 +2251,86 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         }
     };
     note(&held, &state, &mut stamp);
+    // What a run hears is kept as it comes.
+    let listed = built.listed.as_deref();
+    let heard = |one: Heard| {
+        let at = wall(time);
+        let ws = match &one {
+            Heard::Listed { ws, .. } => Some(ws.clone()),
+            Heard::Read { .. } | Heard::Marks { .. } => None,
+        };
+        let mut seen = lock(&shared.seen);
+        seen.heard(one, at);
+        let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
+        drop(seen);
+        if let (Some(listed), Some((listing, ws))) = (listed, listing) {
+            listed(&ws, &listing);
+        }
+    };
+    // What needs the person in each listed folder, read again after anything lists them (D28.35).
+    let read_needs = || {
+        if let Some(status) = &built.status {
+            let needs = counts.enter(|| needs_of(&**status, &shared.seen, &built.plane));
+            lock(&shared.seen).needs = needs;
+        }
+    };
     while !stopped() {
         let now = Timestamp::read(time);
         for (trigger, scope) in std::mem::take(&mut *lock(&shared.handed)) {
             schedule.told(trigger, scope, now);
         }
+        // The lists a person said yes to come before anything purlis does by itself (R-191).
+        let acts = std::mem::take(&mut *lock(&shared.applying));
+        if !acts.is_empty() {
+            let clocks = std::cell::RefCell::new(&mut steady);
+            for act in acts {
+                let outcome = match applying::may_not(&held.standing()) {
+                    Some(refused) => Some(refused),
+                    None => {
+                        let steps = steps.get_or_insert_with(|| {
+                            (built.steps)(state.clone().unwrap_or_default())
+                        });
+                        let with = applying::With {
+                            steps: &**steps,
+                            limiter: &limiter,
+                            stopped: &stopped,
+                            heard: &heard,
+                            seen: &shared.seen,
+                            read_marks: &|wss| read_marks(shared, time, wss),
+                            clocks_agree: &|| clocks.borrow_mut().agree(time, &built.limits),
+                        };
+                        let outcome = counts.enter(|| applying::carry_out(&act, &with));
+                        // It listed whole workspaces again, as a run does: the rows it left
+                        // are read against their new commits.
+                        read_needs();
+                        asking.ran();
+                        outcome
+                    }
+                };
+                if let Some(outcome) = outcome {
+                    (act.tell)(outcome);
+                }
+            }
+            // The person's act is a run too (D25.2).
+            #[cfg(unix)]
+            if let Some(steps) = &steps
+                && held.standing() == Standing::Sweeps
+            {
+                counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
+            }
+            if let Some(data) = &built.data {
+                keep(shared, data, &built.plane, &mut kept);
+            }
+            continue;
+        }
         // The Repos view's StateCache asks (R-281): only while a window holds it open, on
         // this thread, in its count scope.
         asking.viewed(shared);
+        // Before the disks are read: a move between the two wakes the wait below.
+        let moved = moves();
+        let mut clocks_agree = steady.agree(time, &built.limits);
+        lock(&shared.seen).ages_from = Some(steady.at());
+        let pressed = measure.map_or_else(Vec::new, crate::measure::worker::Worker::pressed);
         if let Some(status) = &built.status
             && asking
                 .ask_by(&**status, &built.limits, now)
@@ -1620,33 +2341,67 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.asked(began);
             continue;
         }
-        if let Some(pending) = schedule.due(now) {
+        for folder in std::mem::take(&mut *lock(&shared.left)) {
+            leaving.told(folder, &pressed, &built.limits, now);
+        }
+        // Only once it sweeps: its first run is the project's open, whatever the disk.
+        let sweeps = steps.is_some() && held.standing() == Standing::Sweeps;
+        let (leaving_due, left) = if sweeps {
+            (leaving.next(steady.at()), leaving.due(steady.at(), now))
+        } else {
+            (None, Vec::new())
+        };
+        let (pressing_due, low) = match &steps {
+            Some(steps) if held.standing() == Standing::Sweeps => {
+                let steps: &dyn Steps = &**steps;
+                let clears = |pressure: &Pressure| steps.clears_under(pressure);
+                pressing.due(&pressed, &clears, steady.at(), &built.limits, now)
+            }
+            _ => (None, Vec::new()),
+        };
+        let scheduled = schedule.due(now);
+        // The low disks' run is no due of the schedule's, and moves none of its dues: it asks no
+        // forge, and reads only the workspaces with a folder there. Nor is that of the folders
+        // ended chats left, which reads those alone.
+        let of_the_schedule = scheduled.is_some();
+        let pending = scheduled
+            .or_else(|| {
+                (!low.is_empty()).then(|| {
+                    Pending::new(
+                        Scope::Every { ws: low },
+                        Trigger::Timer,
+                        Freshness::CacheOnly,
+                    )
+                })
+            })
+            .or_else(|| {
+                (!left.is_empty()).then(|| {
+                    Pending::new(
+                        Scope::Folders(left),
+                        Trigger::ChatClosed,
+                        Freshness::CacheOnly,
+                    )
+                })
+            });
+        if let Some(pending) = pending {
             // A run takes every waiting folder it covers: an ask from now on is a pass of its own.
             lock(&shared.waiting).retain(|folder| !covers(&pending.scope, folder));
             // Until B5 a due the timer alone caused runs nothing (R-624, D25.2); an app without
             // the lock runs nothing.
-            if passes_over(&pending, &held.standing()) {
+            if of_the_schedule && passes_over(&pending, &held.standing()) {
+                // Every window hidden, nothing else reads the disks: one that filled meanwhile
+                // is known at the timer, and wakes this thread to clear it.
+                if let Some(worker) = measure
+                    && held.standing() == Standing::Sweeps
+                {
+                    worker.read_disks();
+                }
                 schedule.ran(&Swept::default(), Timestamp::read(time));
                 continue;
             }
             let steps =
                 steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
-            let listed = built.listed.as_deref();
-            let heard = |one: Heard| {
-                let at = wall(time);
-                let ws = match &one {
-                    Heard::Listed { ws, .. } => Some(ws.clone()),
-                    Heard::Read { .. } | Heard::Marks { .. } => None,
-                };
-                let mut seen = lock(&shared.seen);
-                seen.heard(one, at);
-                let listing = ws.and_then(|ws| Some((seen.listings.get(&ws)?.clone(), ws)));
-                drop(seen);
-                if let (Some(listed), Some((listing, ws))) = (listed, listing) {
-                    listed(&ws, &listing);
-                }
-            };
-            let swept = counts.enter(|| {
+            let (swept, again, outputs) = counts.enter(|| {
                 steps.recover(&limiter);
                 // Every workspace's open marks, once recovery has settled what it settles, in
                 // one scan (#8803): a mark not seen written, an earlier launch's or another
@@ -1660,18 +2415,29 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 read_marks(shared, time, &wss);
                 let swept = steps.sweep(&pending, &limiter, &stopped, &heard);
                 steps.measure(&pending, &swept, &limiter);
-                swept
+                // Read again: a computer that slept since this run began makes a build output in
+                // use look old.
+                clocks_agree = steady.agree(time, &built.limits);
+                lock(&shared.seen).ages_from = Some(steady.at());
+                let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
+                #[cfg(unix)]
+                steps.expire(&mut expiring, &mut steady, &stopped);
+                // After the clearing: what it took is no longer there to go.
+                let outputs = steps.outputs(&swept, &stopped);
+                (swept, again, outputs)
             });
-            schedule.ran(&swept, Timestamp::read(time));
-            let needs = built
-                .status
-                .as_ref()
-                .map(|status| counts.enter(|| needs_of(&**status, &shared.seen, &built.plane)));
+            let ended = Timestamp::read(time);
+            leaving.ran(&pending.scope, again, ended);
+            if of_the_schedule {
+                schedule.ran(&swept, ended);
+            }
+            if clocks_agree {
+                pressing.ran(&pressed, &pending.scope, ended);
+            }
+            read_needs();
             {
                 let mut seen = lock(&shared.seen);
-                if let Some(needs) = needs {
-                    seen.needs = needs;
-                }
+                seen.read_outputs(&pending.scope, outputs);
                 seen.swept = Some(swept);
                 seen.runs += 1;
             }
@@ -1681,16 +2447,27 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             asking.ran();
             continue;
         }
-        let handed = || !lock(&shared.handed).is_empty();
-        let woken = || stopped() || handed() || shared.viewed.load(Ordering::SeqCst);
+        let handed = || {
+            !lock(&shared.handed).is_empty()
+                || !lock(&shared.applying).is_empty()
+                || !lock(&shared.left).is_empty()
+        };
+        // The pressure is read as a number, under no lock: the clock asks this under its own.
+        let woken =
+            || stopped() || handed() || shared.viewed.load(Ordering::SeqCst) || moves() != moved;
         let asking_due = built
             .status
             .as_ref()
             .and_then(|status| asking.ask_by(&**status, &built.limits, now));
-        let due = match (schedule.next_due(now), asking_due) {
-            (Some(one), Some(other)) => Some(one.min(other)),
-            (one, other) => one.or(other),
-        };
+        let due = [
+            schedule.next_due(now),
+            asking_due,
+            pressing_due,
+            leaving_due,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let came = match due {
             Some(due) => due.wait_on_or(time, &woken),
             // Nothing is due until it is told: only a stop, a trigger or the view wakes it.

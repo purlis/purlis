@@ -24,9 +24,10 @@ import type {
 import { pickIn, querySelectNamed } from "../ui/select/select.testkit";
 import { tipOf } from "../ui/tooltip/tooltip.testkit";
 import { chooseInRow, moreFor, offeredInRow, rowMenu, rowsOf, unfold } from "./rowMenu.testkit";
+import { levelRadio } from "./levels.testkit";
 
 /**
- * **The Settings tab at the Project level** (SE-17, #1167; the spec on #558, V89b, V89e, V89h):
+ * **Settings at the Project level** (SE-17, #1167; the spec on #558, V89b, V89e, V89h):
  * the project's groups in V89h's order, each control writing its one key through the core as it
  * changes, Undo of the last change, and a refused write said beside its setting. The core is the
  * mock here: what it keeps of a file and what it refuses is `purlis_core::settings`'s tests.
@@ -314,9 +315,9 @@ describe("the Project level", () => {
     core();
     render(<Tab at="you" />);
 
-    await userEvent.click(screen.getByRole("radio", { name: "Project" }));
+    await userEvent.click(levelRadio("project"));
 
-    expect(screen.getByRole("radio", { name: "Project" })).toBeChecked();
+    expect(levelRadio("project")).toBeChecked();
     expect(await within(nav()).findByRole("button", { name: "General" })).toBeInTheDocument();
   });
 
@@ -695,6 +696,26 @@ const LOCAL_MODE: SettingsFile = {
   text: `${LOCAL.text}[plane]\nmode = "pr"\n`,
   fields: [...LOCAL.fields, field(["plane", "mode"], { kind: "text", value: "pr" })],
 };
+
+describe("what a page says at its top (#10008)", () => {
+  it("names in General's help what its rows set, and not the harness, which is a page of its own", async () => {
+    core();
+    await atProject();
+    await open("General");
+    expect(screen.getByRole("region", { name: "General" })).toHaveTextContent(
+      "The workspace and persona a chat starts with when nothing else names one, the update channel, the version lock, where branch folders go and what agents may send.",
+    );
+  });
+
+  it("says a change to Runs on reaches a chat from its next start", async () => {
+    core();
+    await atProject();
+    await open("Runs on");
+    expect(screen.getByRole("region", { name: "Runs on" })).toHaveTextContent(
+      "A change here reaches a chat from its next start. A chat running now stays where it runs.",
+    );
+  });
+});
 
 describe("one form for Shared and Local (SE-18)", () => {
   it("says once, in General's header, where its values are kept, and each row's help under its label (R48, R52)", async () => {
@@ -1082,7 +1103,7 @@ describe("the Project level of a read-only project (#826)", () => {
     // Why it is off: its group\'s description, which its legend\'s tooltip says too (#2908).
     expect(mode.closest("fieldset")).toHaveAccessibleDescription(SENTENCE);
     // The level switcher and the nav are not the project's files: still on.
-    expect(screen.getByRole("radio", { name: "You" })).toBeEnabled();
+    expect(levelRadio("you")).toBeEnabled();
   });
 
   /** The tab, on a read-only project, at the Project level. */

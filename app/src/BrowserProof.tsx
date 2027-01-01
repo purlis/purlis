@@ -147,13 +147,7 @@ export function BrowserProof({
         </ol>
         {refusal}
         <ButtonRow>
-          <Button
-            variant="primary"
-            aria-disabled={step.attaching ? true : undefined}
-            onPress={() => {
-              if (!step.attaching) attach(showing);
-            }}
-          >
+          <Button variant="primary" pending={step.attaching} onPress={() => attach(showing)}>
             Attach proof
           </Button>
           <Button
@@ -198,11 +192,7 @@ export function BrowserProof({
         )}
         {refusal}
         <ButtonRow>
-          <Button
-            variant="primary"
-            type="submit"
-            aria-disabled={request === "" || asking ? true : undefined}
-          >
+          <Button variant="primary" type="submit" pending={asking} unavailable={request === ""}>
             Show what goes
           </Button>
           <Button variant="ghost" onPress={onDone}>

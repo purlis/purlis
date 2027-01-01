@@ -11,7 +11,9 @@ import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { generate, NOTICES_FILE, render } from "../tools/third-party-notices.mjs";
 import { withTheFamilies } from "./src/ui/stylesheets.ts";
+import { stopsAtItsEnd } from "./src/overscroll.ts";
 import { keyedOnClasses } from "./src/ui/partClasses.ts";
+import { privacyNotice } from "./privacyNotice.plugin.ts";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -129,11 +131,13 @@ export default defineConfig(async ({ command }) => ({
     familyStylesheets(),
     tailwind(),
     ownLicence(),
+    privacyNotice(),
     thirdPartyNotices(),
   ],
   // Each part's classes beside its attributes, and every rule keyed on them (#4351,
   // `src/ui/partClasses.ts`): the window's JSX runs through React's runtime by way of ours, and
-  // its CSS is keyed on the classes once it is built.
+  // its CSS is keyed on the classes once it is built. The same step gives what scrolls its
+  // `overscroll-behavior` (`src/overscroll.ts`, #10940).
   resolve: {
     alias: [
       { find: `${PARTS_JSX}/jsx-runtime`, replacement: here("src/ui/jsx-runtime.ts") },
@@ -148,7 +152,7 @@ export default defineConfig(async ({ command }) => ({
         : []),
     ],
   },
-  css: { postcss: { plugins: [keyedOnClasses()] } },
+  css: { postcss: { plugins: [keyedOnClasses(), stopsAtItsEnd()] } },
   // Keep Rust errors visible, and give Tauri the fixed port it expects.
   clearScreen: false,
   server: {
@@ -181,6 +185,11 @@ export default defineConfig(async ({ command }) => ({
             fileURLToPath(new URL("../tools/vitest-flaky-reporter.mjs", import.meta.url)),
           ],
         }
+      : {}),
+    // The stories' shards hold every file and cell once (#10491, `.storybook/shards.ts`).
+    // Loaded only when Vitest reads this file, as the stories are.
+    ...(process.env.VITEST
+      ? { sequence: { sequencer: (await import("./.storybook/shards.ts")).StoriesSequencer } }
       : {}),
     projects: [
       {

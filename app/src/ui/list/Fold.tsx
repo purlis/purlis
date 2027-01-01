@@ -15,6 +15,9 @@
  *   a mark and "N …", which unfolds them in place, followed by an optional closing line. **A row
  *   of the run that must show** (it needs the person, it clashes, it matches the filter:
  *   `standsOut`) is drawn on its own, before the line, and never folded.
+ * - **What belongs to one row of a tree, folded to one line under it** (`ListFoldLine`, #9915): a
+ *   row of its own in that row's block, its twist where the block's marks stand, how many it folds,
+ *   and at its end what its owner says of them (counts).
  * - **Folding moves only what is under it**: the rows above keep their place. The twist is the
  *   tree's own (`TwistMark`), never a chevron drawn here.
  * - **Only a section's own line sticks** (#8117, R-452), in a list in its view's scroller
@@ -23,7 +26,7 @@
  *   no line sticks, and the list tells its view which section is open at its top
  *   (`onGroupAtTop`, by the section's `id`, `data-group`).
  *
- * Both live in a `List` of rows that act. **In a list that chooses** (`selectionMode`, the
+ * All live in a `List` of rows that act. **In a list that chooses** (`selectionMode`, the
  * studio's Library) a fold's row and a run's closing line are never chosen (#3769): they say so
  * themselves (`isDisabled`, under the list's `disabledBehavior="selection"`, its default there),
  * so they are still reached, a press or a key still folds, and Select all leaves them out. Their
@@ -51,6 +54,8 @@ import {
   ListSize,
   useSaidOnRow,
 } from "./List";
+import type { ListRowPlace } from "./place";
+import { placed } from "./Row";
 
 /** **Folded or not**, held by its owner (`folded`) or here, starting as `defaultFolded`. */
 function useFolded(
@@ -92,6 +97,7 @@ function FoldRow({
   part,
   tone,
   named = false,
+  place,
   children,
 }: {
   id: string;
@@ -101,6 +107,8 @@ function FoldRow({
   part: "header" | "run";
   tone?: "waiting";
   named?: boolean;
+  /** Where it stands in a list drawn as a tree. */
+  place?: ListRowPlace;
   children: ReactNode;
 }) {
   const folds = useContext(ListFolds);
@@ -134,6 +142,7 @@ function FoldRow({
       data-sticky={part === "header" && !inPart ? "" : undefined}
       data-expanded={open || undefined}
       data-tone={tone}
+      {...placed(place)}
     >
       {children}
     </AriaGridListItem>
@@ -198,6 +207,56 @@ export function ListFoldSection({
       </FoldRow>
       {!isFolded && children}
     </AriaGridListSection>
+  );
+}
+
+export interface ListFoldLineProps {
+  /** Its key among the list's rows. */
+  id: string;
+  /** Where it stands: one level in from the row whose own rows it folds (`placesOf`). */
+  place: ListRowPlace;
+  /** How many it folds, as its line says it: "5 tasks". */
+  says: string;
+  /** What a reader hears for the line: whose they are, and what its end says. */
+  heard: string;
+  folded: boolean;
+  onFoldedChange: (folded: boolean) => void;
+  /** Its end: what is worth knowing of the rows it folds, kept from a reader (`heard` says it). */
+  children?: ReactNode;
+}
+
+/**
+ * **What belongs to one row of a tree, folded to one line under it** (#9915): the rows it folds are
+ * its owner's to draw after it, one level at a time, since each may have a line of its own.
+ */
+export function ListFoldLine({
+  id,
+  place,
+  says,
+  heard,
+  folded,
+  onFoldedChange,
+  children,
+}: ListFoldLineProps) {
+  return (
+    <FoldRow
+      id={id}
+      textValue={heard}
+      open={!folded}
+      onOpen={(open) => onFoldedChange(!open)}
+      part="run"
+      place={place}
+    >
+      <TwistMark />
+      <span data-scope="list" data-part="label">
+        {says}
+      </span>
+      {children !== undefined && (
+        <span data-scope="list" data-part="trail" aria-hidden="true">
+          {children}
+        </span>
+      )}
+    </FoldRow>
   );
 }
 

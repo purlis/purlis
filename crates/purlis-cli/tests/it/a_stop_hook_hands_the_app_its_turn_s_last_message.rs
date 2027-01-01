@@ -19,9 +19,32 @@ use purlis_core::hookwire::{
     CHAT_ENV, Hearing, Listener, Output, Report, SOCKET_ENV, TOKEN_ENV, TurnOutput, spool,
 };
 
-/// What the host heard of one `purlis hook stop` run as chat 7 with `payload`, in the order
-/// it heard them: `Ok` a turn's output, `Err` a report.
+/// What the host heard of one `purlis hook stop` run ([`heard_of`]).
 fn stop(payload: &serde_json::Value) -> Vec<Result<TurnOutput, Report>> {
+    heard_of("stop", payload)
+}
+
+/// Every file under `dir` that holds `words`.
+fn files_holding(dir: &std::path::Path, words: &str) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("a folder").flatten() {
+        let path = entry.path();
+        let kind = entry.file_type().expect("its type");
+        if kind.is_dir() {
+            found.extend(files_holding(&path, words));
+        } else if kind.is_file()
+            && std::fs::read(&path).is_ok_and(|read| String::from_utf8_lossy(&read).contains(words))
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What the host heard of one `purlis hook <word>` run as chat 7 with `payload`, in the order
+/// it heard them: `Ok` a turn's output, `Err` a report. The prompt it was handed, if any, is in
+/// no file once it is done.
+fn heard_of(word: &str, payload: &serde_json::Value) -> Vec<Result<TurnOutput, Report>> {
     let dir = tempfile::tempdir().expect("a directory");
     let path = support::hooks_socket(dir.path());
     let listener = Listener::bind(dir.path(), &path).expect("a socket");
@@ -52,7 +75,7 @@ fn stop(payload: &serde_json::Value) -> Vec<Result<TurnOutput, Report>> {
         reason: Box::new(|_| {}),
     });
     let mut child = support::purlis()
-        .args(["hook", "stop"])
+        .args(["hook", word])
         .current_dir(dir.path())
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -76,7 +99,50 @@ fn stop(payload: &serde_json::Value) -> Vec<Result<TurnOutput, Report>> {
         spool::Spooled::Report(report) => Some(Err(report)),
         _ => None,
     }));
+    if let Some(prompt) = payload["prompt"].as_str() {
+        assert_eq!(
+            files_holding(dir.path(), prompt),
+            Vec::<std::path::PathBuf>::new()
+        );
+    }
     support::distinct(heard)
+}
+
+#[test]
+fn a_prompt_reaches_the_app_on_its_own_line_before_the_turn_begins_and_is_in_no_file() {
+    // For the chat's turn record (ADR 0138, #10244), which the app keeps in memory alone.
+    let words = "please check the cache errors";
+    let heard = heard_of(
+        "userpromptsubmit",
+        &serde_json::json!({
+            "session_id": "s",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": words,
+        }),
+    );
+    assert_eq!(heard.len(), 2, "{heard:?}");
+    let Ok(output) = &heard[0] else {
+        panic!("the prompt came first: {heard:?}");
+    };
+    assert_eq!(output.chat, 7);
+    assert!(
+        output.turn_output
+            == Output::Prompt {
+                text: words.to_owned()
+            }
+    );
+    let Err(report) = &heard[1] else {
+        panic!("then the report: {heard:?}");
+    };
+    let line = serde_json::to_string(report).unwrap();
+    assert!(
+        !line.contains("cache"),
+        "the report carries none of it: {line}"
+    );
+    assert!(
+        !format!("{heard:?}").contains("cache"),
+        "no debug print shows it"
+    );
 }
 
 #[test]

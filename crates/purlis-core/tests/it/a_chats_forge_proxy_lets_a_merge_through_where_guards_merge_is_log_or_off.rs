@@ -5,7 +5,7 @@
 //! amended 2026-11-22).
 //!
 //! `enforce` holds a merge for the person; `log` forwards it and records one line (the chat and
-//! the repo, never a body); `off` forwards it. Every shape a chat merges by is covered: REST and
+//! the repo, never a body); `off` forwards it, with a line for what merges alone. Every shape a chat merges by is covered: REST and
 //! GraphQL on GitHub (merge, auto-merge, the merge queue and their undoing) and on GitLab (merge,
 //! merge when the pipeline succeeds). What `log` and `off` open is only that: another repo, a
 //! branch merge, a release, a tag, a ruleset, administration and a request with no sentinel stay
@@ -23,7 +23,8 @@ use purlis_core::heldact::Requested;
 use purlis_core::sandbox::policy::Locks;
 
 use crate::support::forge_proxy::{
-    Auth, CountingObjects, GITLAB_SELF, Objects, Scene, graphql, is_refused, kept_pulls,
+    Auth, CountingObjects, GITLAB_SELF, KEPT, Objects, Scene, graphql, is_refused, kept_pulls,
+    own_and_vouched,
 };
 
 struct Asks;
@@ -56,8 +57,9 @@ fn scene(mode: impl Fn() -> Mode + Send + Sync + 'static) -> (Scene, Lines) {
         .objects
         .0
         .insert("I_kwDO_2".into(), "acme/app".into());
-    let s = Scene::tuned(objects, |proxy| {
+    let s = Scene::with_github_ids(objects, &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_held(Box::new(Asks))
             .with_merge_stance(Arc::new(stance))
     });
@@ -309,7 +311,7 @@ fn every_shape_is_forwarded_and_logged_once_under_log() {
 }
 
 #[test]
-fn every_shape_is_forwarded_and_not_logged_under_off() {
+fn every_shape_is_forwarded_under_off_and_only_what_merges_is_logged() {
     purlis_core::unsteered!();
     let (s, lines) = in_mode(Mode::Off);
     for shape in shapes() {
@@ -319,8 +321,17 @@ fn every_shape_is_forwarded_and_not_logged_under_off() {
             "{}: {out:?}",
             shape.what
         );
+        // Turning auto-merge off and leaving the queue merge nothing (#10657).
+        let undoes = ["disable", "dequeue", "cancel"]
+            .iter()
+            .any(|undo| shape.what.contains(undo));
+        assert_eq!(
+            lines.lock().unwrap().drain(..).count(),
+            usize::from(!undoes),
+            "{}",
+            shape.what
+        );
     }
-    assert!(lines.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -631,8 +642,9 @@ fn an_administrators_pin_still_wins_over_a_merge_let_through() {
         Path::new("/etc/purlis/policy.json"),
     );
     let pin = PolicyPin::reading(move || pinned.clone());
-    let s = Scene::tuned(kept_pulls(), |proxy| {
+    let s = Scene::with_github_ids(kept_pulls(), &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_pin(Arc::new(pin))
             .with_merge_stance(Arc::new(PolicyMergeStance::reading(
                 || Mode::Off,
@@ -813,8 +825,9 @@ fn a_caller_that_has_not_proved_itself_costs_no_lookup_and_learns_nothing_of_an_
         known: kept_pulls(),
         asked: asked.clone(),
     };
-    let s = Scene::tuned(counting, |proxy| {
+    let s = Scene::with_github_ids(counting, &[], false, &[("github.com", 4242)], |proxy| {
         proxy
+            .with_standing(Arc::new(own_and_vouched(KEPT.1)))
             .with_held(Box::new(Asks))
             .with_merge_stance(Arc::new(PolicyMergeStance::reading(
                 || Mode::Log,
@@ -875,7 +888,7 @@ fn raw_enqueue(selection: &str) -> Vec<u8> {
         ),
         serde_json::json!({
             "id": "PR_kwDO_1",
-            "head": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "head": "abc1234def5678abc1234def5678abc1234def56",
             "jump": false,
         }),
     )

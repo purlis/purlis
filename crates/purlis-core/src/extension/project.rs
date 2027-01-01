@@ -3,7 +3,7 @@
 
 //! Which extensions a project has on, and what it set for them (charter-app#253, ADR 0048).
 //!
-//! **One function answers it, [`resolve`], and every consumer asks it**: the settings tab, the
+//! **One function answers it, [`resolve`], and every consumer asks it**: Settings, the
 //! window's filter on panels, views and themes for the project in front, and the executor's gate
 //! before it starts a program for a view opened in that project.
 //!
@@ -31,7 +31,7 @@
 //! A value its declaration would not accept is ignored and said ([`Effective::ignored`]), and
 //! the next file down is used — never a guess. A file charter cannot read or parse says
 //! nothing, which leaves every extension at the machine's answer rather than turning them all
-//! off: the settings tab is where that file's refusal is shown (`crate::settings`).
+//! off: Settings is where that file's refusal is shown (`crate::settings`).
 //!
 //! **A `charter.local.toml` git would carry is no layer at all** (charter-app#308): tracked, or
 //! not ignored, it would reach every clone, so [`Choices::read`] takes the two files through
@@ -188,8 +188,8 @@ impl Choices {
     }
 
     /// Why `charter.local.toml` is not among the choices, when it is there, git would carry it,
-    /// and it said something here: the ignore check's sentence, which the Settings tab says at the Project level too
-    /// (charter-app#319). A settings tab says it in every group that shows these in force, so a
+    /// and it said something here: the ignore check's sentence, which Settings says at the Project level too
+    /// (charter-app#319). Settings says it in every group that shows these in force, so a
     /// value set in Local and not applied is never shown without its reason.
     pub fn local_left_out(&self) -> Option<&str> {
         self.local_left_out.as_deref()

@@ -201,6 +201,8 @@ function core(
   found: () => unknown = () => null,
   /** Whether the core's events reach the window, for a test that has the core send one. */
   events = false,
+  /** What the core says to an end, when it refuses it. */
+  refusesEnd?: string,
 ): { asked: { cmd: string; args: unknown }[] } {
   const asked: { cmd: string; args: unknown }[] = [];
   let opened = 0;
@@ -222,6 +224,7 @@ function core(
       if (cmd === "start_options" || cmd === "start_options_first") return options;
       if (cmd === "start_chat") return { session: ++opened };
       if (cmd === "harness_setup_found") return found();
+      if (cmd === "close_session" && refusesEnd !== undefined) throw refusesEnd;
       return null;
     },
     { shouldMockEvents: events },
@@ -306,9 +309,12 @@ describe("App", () => {
     // The line under its heading says the resolver's words. Every command fails here, so the
     // recent list says it could not be read too (#1719), in its own status.
     expect(heading.nextElementSibling).toHaveTextContent(/no charter.toml in \/tmp/);
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "could not read the recent projects",
-    );
+    // By its words: the window also keeps an empty status of its own for a note to come (#10262).
+    expect(
+      await screen.findByText(/could not read the recent projects/, {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Open a folder on this machine…" }),
     ).toBeInTheDocument();
@@ -893,6 +899,23 @@ describe("App", () => {
     expect(asked.filter(({ cmd }) => cmd === "close_session").map(({ args }) => args)).toEqual([
       { plane: "/home/dev/plane", session: 1 },
     ]);
+  });
+
+  it("says in End…'s dialog why the core refused, and the pane does not say it ended (#10931)", async () => {
+    const why = "purlis could not end chat 1: its session host does not answer.";
+    const { asked } = core(START_OPTIONS, () => null, false, why);
+    render(<App />);
+    await openAChat();
+
+    const asking = await askToEnd("steward 1");
+    await userEvent.click(within(asking).getByRole("button", { name: "Close" }));
+
+    expect(await within(asking).findByRole("alert")).toHaveTextContent(why);
+    expect(asked.filter(({ cmd }) => cmd === "close_session")).toHaveLength(1);
+    await userEvent.click(within(asking).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("status", { name: /ended/i })).toBeNull();
+    expect(panes()).toEqual(["session 1"]);
   });
 
   it("splits the pane the button is ON, not the focused one", async () => {

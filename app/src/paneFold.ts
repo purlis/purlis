@@ -91,6 +91,25 @@ const holds = (layout: Layout, pane: number): boolean =>
   panes(layout).some((one) => one.pane === pane);
 
 /**
+ * **Whether two rooms draw a tab the same** (#11106): the same sides folded, the same panes whole,
+ * and each of those refused the same splits. The pixels between are nothing drawn, so the window
+ * is not drawn again for them, and a {@link Drawn} it holds may be some pixels old.
+ */
+export function drawsTheSame(one: Drawn | undefined, other: Drawn | undefined): boolean {
+  if (one === undefined || other === undefined) return one === other;
+  const said = ({ folds, sizes }: Drawn) =>
+    JSON.stringify([
+      folds,
+      Object.entries(sizes).map(([pane, size]) => [
+        pane,
+        splitRefused(size, "row"),
+        splitRefused(size, "column"),
+      ]),
+    ]);
+  return said(one) === said(other);
+}
+
+/**
  * **Why Split right (`row`) or Split down (`column`) is refused for a pane of `size`**, or
  * nothing when it can split: each half must keep the minimum (`PANE_FLOOR`). A split greys out
  * with this reason; it never switches direction by itself (spec #4750 story 84). A pane whose

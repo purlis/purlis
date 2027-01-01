@@ -14,6 +14,8 @@ declare global {
       /** What the app menu says as an event, sent the way the core sends it (SE-23). */
       event: {
         emit: (event: string, payload?: unknown) => Promise<void>;
+        /** Sends `event` to the window `target` alone, as the core's `emit_to` does. */
+        emitTo: (target: string, event: string, payload?: unknown) => Promise<void>;
         /** Hears `event` as the window does, until the returned stop is called. */
         listen: <T>(event: string, heard: (event: { payload: T }) => void) => Promise<() => void>;
       };

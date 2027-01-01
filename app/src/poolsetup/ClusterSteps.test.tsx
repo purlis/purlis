@@ -73,6 +73,14 @@ function core(refuse?: string) {
   return sent;
 }
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("Install (#4493)", () => {
   it("applies a part only on its own button, and reads the setup again after", async () => {
     const sent = core();
@@ -93,7 +101,7 @@ describe("Install (#4493)", () => {
     const sent = core("kubectl apply said: forbidden");
     render(<InstallStep step={FIRST} onNext={() => {}} changed={() => {}} />);
     await userEvent.click(screen.getByRole("button", { name: "Install purlis's definitions" }));
-    expect(await screen.findByText("purlis's definitions wasn't installed")).toBeInTheDocument();
+    expect(await screen.findByText("purlis's definitions: this didn't finish")).toBeInTheDocument();
     expect(screen.getByText("kubectl apply said: forbidden")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() =>
@@ -117,6 +125,13 @@ describe("Install (#4493)", () => {
     await waitFor(() =>
       expect(sent).toContainEqual({ cmd: "pool_setup_operator_image", args: { image } }),
     );
+  });
+
+  it("keeps the operator's image box once everything is installed, to correct or name a mirror", () => {
+    core();
+    const step = { ...install([part("operator", "Cluster operator", true)]), state: "done" };
+    render(<InstallStep step={step} onNext={() => {}} changed={() => {}} />);
+    expect(screen.getByRole("button", { name: "Options" })).toBeInTheDocument();
   });
 
   it("never offers uninstalling as a button, only its commands and who they affect", async () => {
@@ -156,6 +171,7 @@ const CONTEXTS = (pools: string[]) => ({
   joining: false,
   pinned: null,
   key_changed: false,
+  signs_in: null,
   kubeconfig: null,
 });
 
@@ -193,6 +209,30 @@ function cluster(madeHere = false) {
 }
 
 describe("The Pool step on a cluster (#4494)", () => {
+  it.each(["current", "done"])("leads to the operator's update on a %s step", async (state) => {
+    cluster();
+    const onOpenInstall = vi.fn();
+    const also = {
+      id: "open-install",
+      label: "See the update",
+      does: "Another operator runs.",
+      command: null,
+      url: null,
+    };
+    render(
+      <ClusterPoolStep
+        step={{ ...poolStep("add-cluster-pool"), state, also }}
+        contexts={CONTEXTS(["team"])}
+        image={IMAGE}
+        onNext={() => {}}
+        onOpenInstall={onOpenInstall}
+        changed={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "See the update" }));
+    expect(onOpenInstall).toHaveBeenCalled();
+  });
+
   it("makes the Pool in the cluster on its own button, of this build's runner image", async () => {
     const sent = cluster();
     const changed = vi.fn();
@@ -292,7 +332,7 @@ describe("The vouch wait is a pool option (#7191)", () => {
     const wait = screen.getByRole("textbox", {
       name: "Longest wait for a cluster runner to be vouched for",
     });
-    expect(wait).toHaveAttribute("placeholder", "5");
+    expect(wait).toHaveAttribute("placeholder", "20");
     await userEvent.type(wait, "10");
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
     await screen.findByText("Check the cluster operator key");
@@ -624,5 +664,21 @@ describe("Every check line says how long it took (#7191)", () => {
     );
     expect(screen.getByText("1 min 34 s")).toBeInTheDocument();
     expect(screen.getByText(/docker pull on build-box: the image is 1.2 GB/)).toBeInTheDocument();
+  });
+});
+
+describe("a part of the install at work (#10789)", () => {
+  it("holds the other parts, which would be ignored, and shows only its own mark", async () => {
+    mockIPC((cmd) => (cmd === "pool_setup_install" ? new Promise(() => {}) : null));
+    const two = install([
+      part("definitions", "purlis's definitions", false, "install-definitions"),
+      part("operator", "Cluster operator", false, "install-operator"),
+    ]);
+    render(<InstallStep step={two} onNext={() => {}} changed={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: "Install purlis's definitions" }));
+    await atWork("Install purlis's definitions");
+    const other = screen.getByRole("button", { name: "Install Cluster operator" });
+    expect(other).toHaveAttribute("aria-disabled", "true");
+    expect(other.querySelector(".spinning")).toBeNull();
   });
 });

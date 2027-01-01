@@ -592,8 +592,11 @@ fn retrying_a_project_still_putting_its_chats_back_says_how_many_are_back_so_far
     let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
     let plane = approve_and_open(&planes, &root);
     let held = planes.held(&plane).expect("it is held");
-    until("the first chat to start", || {
-        held.chats().open_now().len() == 1
+    // A started chat is open before it leaves the ones still to start (so a record written
+    // meanwhile holds it once), and the count reads the ones still to start: wait for both, or
+    // the Retry can land between them and read none back (#10134).
+    until("the first chat to start and be counted back", || {
+        held.chats().open_now().len() == 1 && held.chats().still_coming() == 2
     });
 
     let retried = planes.retry_project(&plane).expect("it is held");
@@ -745,5 +748,219 @@ fn a_project_whose_record_is_refused_does_not_know_its_chats_without_a_program()
     // As its put back is while it goes.
     *lock_put_back(&held) = PutBack::Going { wanted: 0 };
     assert_eq!(held.without_a_program(), None);
+    planes.let_go_of_all();
+}
+
+/// The run of the chat a home started: a ULID, or the window's record reads as naming none.
+#[cfg(unix)]
+const HOMES_RUN: &str = "01K6W0RKER00000000000000RN";
+
+/// The home's file in the project at `root`: chat 7, in the run [`HOMES_RUN`].
+#[cfg(unix)]
+fn a_home_started_chat_seven(root: &Path, version: u32) {
+    let file = purlis_core::homechats::path(root);
+    std::fs::create_dir_all(file.parent().expect("its folder")).expect("the folder");
+    let kept = serde_json::json!({"v": version, "chats": [{
+        "id": "01K6W0RKER000000000000000A", "number": 7, "run": HOMES_RUN, "began": true,
+        "harness": "/bin/sh", "sandbox": "on",
+    }]});
+    std::fs::write(file, kept.to_string()).expect("the home's file");
+}
+
+/// #10618: a chat the project's home started while no window was there comes back beside the
+/// record's own, by its number and its run, and one that does not run is not started.
+#[cfg(unix)]
+#[test]
+fn a_chat_the_projects_home_started_is_taken_back_as_it_runs_and_never_started() {
+    for (run, back) in [(Some(HOMES_RUN), 2), (Some("another-run"), 1), (None, 1)] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = a_plane_with_chats(&dir.path().join("plane"), 1);
+        a_home_started_chat_seven(&root, 1);
+        let host = Pretend::default();
+        if let Some(run) = run {
+            host.leaves_running(7, None);
+            host.left_in_run(7, run);
+        }
+        let (planes, told) = telling_ready(planes_on(&[&host], &dir.path().join("config")));
+        let plane = approve_and_open(&planes, &root);
+        until("the project to say it is ready", || {
+            !told.lock().unwrap().is_empty()
+        });
+        assert_eq!(
+            told.lock().unwrap()[0].outcome,
+            ProjectOutcome::Ready { back, wanted: back },
+            "{run:?}"
+        );
+        let open = planes.held(&plane).expect("it is held").chats().open_now();
+        assert_eq!(open.len(), back as usize, "{run:?}");
+        planes.let_go_of_all();
+    }
+}
+
+/// A plane whose home started chat 7, which a window took back since: the window's record names it.
+#[cfg(unix)]
+fn a_plane_that_took_back_chat_seven(at: &Path) -> PathBuf {
+    let root = a_plane_with_chats(at, 1);
+    a_home_started_chat_seven(&root, 1);
+    let mut record = reopen::read_or_refusal(&root).expect("the record reads");
+    record.chats.push(reopen::Chat {
+        program: "/bin/sh".to_owned(),
+        name: "chat 7".to_owned(),
+        number: Some(7),
+        identity: reopen::Identity {
+            id: Some("01K6W0RKER000000000000000A".to_owned()),
+            run: Some(HOMES_RUN.to_owned()),
+            ..reopen::Identity::default()
+        },
+        ..reopen::Chat::default()
+    });
+    reopen::write(&root, &record).expect("the record is written");
+    root
+}
+
+/// #10618: a chat a window took back from the home is in the window's record, so a fresh start drops
+/// it as it drops the rest: the home's file, which names it still, brings it back no more, and it
+/// ends.
+#[cfg(unix)]
+#[test]
+fn a_homes_chat_dropped_at_a_fresh_start_is_not_taken_back_and_ends() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_that_took_back_chat_seven(&dir.path().join("plane"));
+    let host = Pretend::default();
+    host.leaves_running(7, None);
+    host.left_in_run(7, HOMES_RUN);
+    let planes = planes_on(&[&host], &dir.path().join("config"));
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+
+    let read = reopen::read_or_refusal(&root);
+    held.reopen(super::STARTING, read, reopen::Choice::StartFresh);
+
+    assert!(held.chats().open_now().is_empty());
+    assert_eq!(host.closed_left(), [7]);
+    let may_end = purlis_core::homechats::may_end(&root).expect("the home's file reads");
+    assert!(may_end("01K6W0RKER000000000000000A"));
+    planes.let_go_of_all();
+}
+
+/// #10618: the same, where which chats were closed cannot be read, at the fresh start or after it:
+/// what was dropped is not taken back and ends by the person's word, and the file is named.
+#[cfg(unix)]
+#[test]
+fn a_homes_chat_dropped_at_a_fresh_start_ends_where_the_closed_chats_cannot_be_read() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_that_took_back_chat_seven(&dir.path().join("plane"));
+    let closed = purlis_core::chatrecords::path(&root);
+    std::fs::write(&closed, "not json").expect("a file that does not read");
+    let host = Pretend::default();
+    // Chat 9 is nobody's. This host ends whatever is left, in this order, once it is asked to: chat
+    // 7 before it is chat 7 ended by itself.
+    host.leaves_running(9, None);
+    host.leaves_running(7, None);
+    host.left_in_run(7, HOMES_RUN);
+    let planes = planes_on(&[&host], &dir.path().join("config"));
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+
+    let read = reopen::read_or_refusal(&root);
+    let begun = held.begin_reopen(read, reopen::Choice::StartFresh);
+    let said = held.finish_reopen(begun, super::STARTING);
+
+    assert!(held.chats().open_now().is_empty());
+    assert_eq!(host.closed_left(), [7, 9]);
+    assert!(
+        matches!(&said, ProjectOutcome::Failed { error } if error.contains("closed.json")),
+        "{said:?}"
+    );
+    planes.let_go_of_all();
+}
+
+/// #10618: a launch ends the dispatch of a chat that is gone, never that of a chat the project's
+/// home started, whether or not it runs, nor any where the home's file cannot be read.
+#[cfg(unix)]
+#[test]
+fn a_launch_ends_no_dispatch_of_a_chat_the_projects_home_started() {
+    use purlis_core::dispatchrecord as records;
+    for version in [1, 99] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let root = a_plane_with_chats(&dir.path().join("plane"), 1);
+        a_home_started_chat_seven(&root, version);
+        let chat = |number: u32, id: &str| records::ChatRef {
+            chat: number,
+            id: Some(id.to_owned()),
+            name: format!("chat {number}"),
+            persona: None,
+        };
+        let opening = records::Opening {
+            mode: records::Mode::Task,
+            asker: records::Asker {
+                chat: chat(1, "01K6ASKER0000000000000000A"),
+                workspace: None,
+                by_person: false,
+                session_record: None,
+                rest: Default::default(),
+            },
+            persona: None,
+            worker: records::Worker {
+                chat: chat(7, "01K6W0RKER000000000000000A"),
+                harness: None,
+                profile: None,
+                session_record: None,
+                rest: Default::default(),
+            },
+            task: Some("look at the queue".to_owned()),
+            place: records::Place {
+                workspace: None,
+                folder: None,
+                worktree: None,
+                rest: Default::default(),
+            },
+            brief: "Look at the queue.".to_owned(),
+            report_owed: true,
+        };
+        let its = records::open(&root, opening, jiff::Timestamp::now()).expect("it is kept");
+        let (planes, told) = telling_ready(planes_on(
+            &[&Pretend::default()],
+            &dir.path().join("config"),
+        ));
+        approve_and_open(&planes, &root);
+        until("the project to say how it came out", || {
+            !told.lock().unwrap().is_empty()
+        });
+
+        let its = records::read(&root, &its.id).expect("its record");
+        assert!(its.running(), "version {version}: {its:?}");
+        planes.let_go_of_all();
+    }
+}
+
+/// Where the home's file cannot be read, the record's own chats are back, the row says why, and a
+/// Retry puts none back twice.
+#[cfg(unix)]
+#[test]
+fn a_homes_file_that_cannot_be_read_is_said_and_a_retry_puts_no_chat_back_twice() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane_with_chats(&dir.path().join("plane"), 2);
+    a_home_started_chat_seven(&root, 99);
+    let (planes, told) = telling_ready(planes_on(
+        &[&Pretend::default()],
+        &dir.path().join("config"),
+    ));
+    let plane = approve_and_open(&planes, &root);
+    until("the project to say why", || {
+        !told.lock().unwrap().is_empty()
+    });
+    let said = told.lock().unwrap()[0].outcome.clone();
+    assert!(
+        matches!(&said, ProjectOutcome::Failed { error }
+            if error.contains("Removing home.json instead ends the chats it names")),
+        "{said:?}"
+    );
+    let held = planes.held(&plane).expect("it is held");
+    assert_eq!(held.chats().open_now().len(), 2);
+
+    planes.retry_project(&plane).expect("it is held");
+
+    assert_eq!(held.chats().open_now().len(), 2);
     planes.let_go_of_all();
 }

@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { PoolCodeFile, PoolCodeSettingRow, PoolLimitGroup, PoolLimitRow } from "../bindings";
 import { Notice } from "../Notice";
 import {
+  KEPT,
   askLimits,
   checkLimit,
   replaceRunner,
@@ -12,6 +13,9 @@ import {
   resetPoolCode,
   saveLimits,
   setPoolCode,
+  signedInThere,
+  signInsMoveSaid,
+  useKept,
   usePools,
 } from "../pools";
 import { Badge } from "../ui/badge/Badge";
@@ -27,10 +31,10 @@ const ABOUT =
 
 /**
  * What Replace does, said before it does it (#4286, Q13): running chats carry on where they are,
- * and nothing stops them. Its sign-ins follow only once the old runner has drained.
+ * and nothing stops them. When its sign-ins move is `signInsMoveSaid`'s to say.
  */
 const REPLACE_SAID =
-  "purlis makes a new runner held to this pool's limits, and new chats start there. Chats running now carry on on the old runner until they end: this interrupts none of them. If the old runner stops first, its chats end with it, and purlis keeps it until you bring their conversations back or discard them in Devices. Once the last one ends, purlis removes the old runner with what chats left in it, and its sign-ins follow to the new one. Until then a profile signs in again on the new runner, and both runners use this machine.";
+  "purlis makes a new runner held to this pool's limits, and new chats start there. Chats running now carry on on the old runner until they end: this interrupts none of them. If the old runner stops first, its chats end with it, and purlis keeps it until you bring their conversations back or discard them in Devices. Once the last one ends, purlis removes the old runner with what chats left in it. Until then both runners use this machine.";
 
 /** A value as the box holds it: CPUs are held in thousandths, and written as a person writes them. */
 const typedOf = (row: PoolLimitRow, value: number): string =>
@@ -49,6 +53,7 @@ export function ReplaceRunner({
   onCancel: () => void;
   onReplace: () => void;
 }) {
+  const signedIn = signedInThere(usePools().profiles[pool]);
   return (
     <AlertDialog
       onClose={onCancel}
@@ -58,6 +63,7 @@ export function ReplaceRunner({
           {onCurrentImage
             ? REPLACE_SAID.replace("a new runner held", "a new runner on the current image, held")
             : REPLACE_SAID}
+          {` ${signInsMoveSaid(signedIn)}`}
         </p>
       }
       main={{ children: "Replace the runner", onPress: onReplace }}
@@ -79,8 +85,8 @@ function ChangeWaits({
   waiting: readonly string[];
 }) {
   const [asking, setAsking] = useState(false);
-  const [replacing, setReplacing] = useState(false);
-  const [why, setWhy] = useState<string>();
+  const [replacing, setReplacing] = useKept(pool, KEPT.replacing, false);
+  const [why, setWhy] = useKept<string | undefined>(pool, KEPT.replaceRefused, undefined);
   const replace = async () => {
     setAsking(false);
     setReplacing(true);
@@ -149,6 +155,8 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
     void askLimits(pool);
   }, [pool]);
   const shown = read !== undefined && "groups" in read ? read : undefined;
+  // Left open, it is open as the person comes back, over a value refused there.
+  const [open, setOpen] = useKept(pool, "limits.open", false);
   // The pool's row says its limits in a line: a value changed here reaches it.
   const values = shown
     ? [...shown.groups.flatMap((group) => group.limits), ...shown.advanced]
@@ -169,11 +177,13 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
     <Disclosure
       className="pool-limits"
       label={`Limits of pool ${pool}`}
-      level={3}
+      level={4}
+      isExpanded={open}
       trail={set > 0 ? <Badge variant="accent">{`${set} set by you`}</Badge> : undefined}
       // Saved elsewhere meanwhile, say from a refused start in another window.
-      onExpandedChange={(open) => {
-        if (open) void askLimits(pool);
+      onExpandedChange={(to) => {
+        setOpen(to);
+        if (to) void askLimits(pool);
       }}
     >
       {read === undefined && <p className="ui-setting-help ui-text-secondary">Reading…</p>}
@@ -197,7 +207,7 @@ export function PoolLimits({ pool, plane }: { pool: string; plane?: string }) {
             <Group key={group.label} pool={pool} group={group} />
           ))}
           {shown.advanced.length > 0 && (
-            <Disclosure className="pool-limits-advanced" label="Advanced" level={4}>
+            <Disclosure className="pool-limits-advanced" label="Advanced" level={5}>
               {shown.advanced.map((row) => (
                 <LimitRow key={row.key} pool={pool} row={row} />
               ))}
@@ -267,9 +277,9 @@ function Group({ pool, group }: { pool: string; group: PoolLimitGroup }) {
   return (
     <section className="pool-limits-group" aria-labelledby={heading}>
       <header className="pool-limits-head">
-        <h4 id={heading} className="ui-text-heading">
+        <h5 id={heading} className="ui-text-heading">
           {group.label}
-        </h4>
+        </h5>
         <p className="ui-setting-help ui-text-secondary">
           {group.help}
           {group.applies !== null && ` ${group.applies}`}
@@ -310,7 +320,7 @@ function originSaid(setting: PoolCodeSettingRow): string | undefined {
  * of reach: the Code group's own Reset writes the file anew.
  */
 function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSettingRow }) {
-  const [why, setWhy] = useState<string>();
+  const [why, setWhy] = useKept<string | undefined>(pool, `code.why.${setting.key}`, undefined);
   // One save after another, and only the newest pick's answer is shown.
   const saves = useRef<Promise<unknown>>(Promise.resolve());
   const picking = useRef(0);
@@ -341,7 +351,7 @@ function CodeSettingRow({ pool, setting }: { pool: string; setting: PoolCodeSett
         reset={{
           label: `Reset to ${setting.default_said}`,
           name: `Reset to ${setting.default_said}: ${setting.plain} on pool ${pool}`,
-          disabled: !(set || unread),
+          nothing: !(set || unread),
           onReset: () => save(null),
         }}
         control={(ids) => (
@@ -377,8 +387,8 @@ function LimitRow({ pool, row }: { pool: string; row: PoolLimitRow }) {
   const says = useId();
   const refusal = useId();
   // What is typed, until what the core holds replaces it.
-  const [typed, setTyped] = useState<string>();
-  const [why, setWhy] = useState<string>();
+  const [typed, setTyped] = useKept<string | undefined>(pool, `limit.typed.${row.key}`, undefined);
+  const [why, setWhy] = useKept<string | undefined>(pool, `limit.why.${row.key}`, undefined);
   // The newest typing: an answer about older words is dropped.
   const typing = useRef(0);
   const isSet = row.set !== null;
@@ -431,7 +441,7 @@ function LimitRow({ pool, row }: { pool: string; row: PoolLimitRow }) {
           label: `Reset to ${row.default_said}`,
           name: `Reset to ${row.default_said}: ${row.plain} on pool ${pool}`,
           // A refused value on a limit never set still has to be clearable.
-          disabled: !isSet && !refused && row.refused === null && (typed ?? "") === "",
+          nothing: !isSet && !refused && row.refused === null && (typed ?? "") === "",
           onReset: () => {
             const mine = ++typing.current;
             setWhy(undefined);

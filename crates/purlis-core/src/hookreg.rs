@@ -12,7 +12,7 @@
 //!
 //! ```json
 //! {"schema": 1, "handlers": [
-//!   {"name": "sessionstart", "event": "SessionStart", "matcher": null, "timeout": 5,
+//!   {"name": "sessionstart", "event": "SessionStart", "matcher": null, "timeout": 15,
 //!    "args": ["hook", "sessionstart"]},
 //!   {"name": "pretooluse", "event": "PreToolUse", "matcher": "Bash", "timeout": 10,
 //!    "args": ["hook", "pretooluse"]}
@@ -21,7 +21,7 @@
 //!
 //! - `matcher` is the harness's tool matcher — a `|`-separated alternation of tool names — or
 //!   `null` for an event that has no tool.
-//! - `timeout` is seconds, what the Python charter's own plugin gave the same word.
+//! - `timeout` is seconds. The hook ends by itself before it.
 //! - `args` is what to run after the `charter` binary's own path.
 //!
 //! # What is answered and NOT listed
@@ -138,19 +138,27 @@ impl Handler {
 /// which it fires when its own check refuses a call (its auto-mode classifier among them).
 pub const HARNESS_DENIED: &str = "permissiondenied";
 
+/// **The timeout of every hook that is not a guard**, in seconds (#10297).
+///
+/// The hook ends by itself well before it: its waits on the app are bounded, and their sum is
+/// held under this (`purlis-cli`'s `hookwait`). It is this much longer than an ordinary hook
+/// takes because a harness that reaches it discards what the hook said and warns the person, and
+/// on a busy machine starting the process alone can take seconds.
+pub const A_REPORTING_HOOKS_TIMEOUT: u32 = 15;
+
 /// Every hook the Rust `charter` answers, in the order a session meets them.
 pub const HANDLERS: [Handler; 20] = [
     Handler {
         name: "sessionstart",
         event: "SessionStart",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "userpromptsubmit",
         event: "UserPromptSubmit",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A `/<skill>` the person sent expanding into its skill (SK-12, #2775): which skill a prompt
     // started, the start of a skill Use skill… typed. It answers nothing.
@@ -158,7 +166,7 @@ pub const HANDLERS: [Handler; 20] = [
         name: "userpromptexpansion",
         event: "UserPromptExpansion",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "pretooluse",
@@ -193,13 +201,13 @@ pub const HANDLERS: [Handler; 20] = [
         name: "posttooluse",
         event: "PostToolUse",
         matcher: Some("Write|Edit|MultiEdit"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "posttooluse-skill",
         event: "PostToolUse",
         matcher: Some("Skill"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A helper came back. It answers the harness nothing since #1451; what the app hears of
     // it is what ends "waiting on a helper" in a chat's line of what it is doing (`doing`).
@@ -207,7 +215,7 @@ pub const HANDLERS: [Handler; 20] = [
         name: "posttooluse-dispatch",
         event: "PostToolUse",
         matcher: Some("Task|Agent"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A sandbox block in what a Bash command came back with (#1338): read in the hook, which
     // runs outside the chat's sandbox, and told to the app as an operation and a kind only
@@ -218,7 +226,7 @@ pub const HANDLERS: [Handler; 20] = [
         name: "posttooluse-blocked",
         event: "PostToolUse",
         matcher: Some("Bash|BashOutput|Read"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A piece of the chat's own work its tool started (#5750), heard as the call comes back so
     // it is on the record though a kill cuts the turn mid-way. A background shell and a
@@ -228,13 +236,13 @@ pub const HANDLERS: [Handler; 20] = [
         name: "posttooluse-ownwork",
         event: "PostToolUse",
         matcher: Some("Monitor|Workflow|CronCreate|ScheduleWakeup"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "posttoolusefailure-blocked",
         event: "PostToolUseFailure",
         matcher: Some("Bash"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A purlis tool that failed (#5697): one whose error says it failed inside purlis is
     // handed to the app as a Report draft (`caught`). Claude Code reads a matcher that is not a
@@ -243,7 +251,7 @@ pub const HANDLERS: [Handler; 20] = [
         name: crate::caught::TOOL_WORD,
         event: "PostToolUseFailure",
         matcher: Some("mcp__purlis__.*"),
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // The harness's own check refused a call (R-094): Claude Code's `PermissionDenied`, whose
     // line the host writes as a block by that check ([`HARNESS_DENIED`]). Its own event, never
@@ -256,19 +264,19 @@ pub const HANDLERS: [Handler; 20] = [
         name: HARNESS_DENIED,
         event: "PermissionDenied",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "notification",
         event: "Notification",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "stop",
         event: "Stop",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     // A turn an API error ended, in place of its `Stop` (#5718): Claude Code's own category of
     // the error, which is how a grade's chat that met the usage limit or lost the network is
@@ -277,19 +285,19 @@ pub const HANDLERS: [Handler; 20] = [
         name: "stopfailure",
         event: "StopFailure",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "subagentstop",
         event: "SubagentStop",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
     Handler {
         name: "sessionend",
         event: "SessionEnd",
         matcher: None,
-        timeout: 5,
+        timeout: A_REPORTING_HOOKS_TIMEOUT,
     },
 ];
 
@@ -369,7 +377,7 @@ mod tests {
         assert_eq!(
             first,
             &serde_json::json!({"name": "sessionstart", "event": "SessionStart",
-                "matcher": null, "timeout": 5, "args": ["hook", "sessionstart"]})
+                "matcher": null, "timeout": 15, "args": ["hook", "sessionstart"]})
         );
         assert_eq!(doc["handlers"].as_array().unwrap().len(), HANDLERS.len());
     }

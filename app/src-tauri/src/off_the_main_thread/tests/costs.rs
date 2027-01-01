@@ -420,6 +420,11 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
         "IN_MEMORY",
         &[
             "about_charter",
+            // That the person looks at changes (#10711): a project held in memory, a digest of a
+            // name, and two facts put on a channel nothing waits on.
+            "changes_looked_at",
+            // That the person got stuck on a screen (#10805): one fact put on that channel.
+            "got_stuck",
             // An artifact's link followed as a press would, and what the run opened in place
             // of the browser (ADR 0122, the `e2e` build only): the served page's snapshot and
             // the opened list, in memory; a link to a place is read off this thread.
@@ -438,6 +443,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // filter reloaded in memory, and at most one watcher thread spawned, never joined.
             "detailed_remote_log",
             "set_detailed_remote_log",
+            // Whether this window times typing: a label in a set, and a flag.
+            "time_typing",
             "activity_chat",
             "pending_asks",
             "forget_sandbox_block",
@@ -454,11 +461,12 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_chat_step",
             "take_up_sandbox_block",
             "task_question",
-            "persona_chats_of",
             "chats_that_would_not_start",
             "skill_move_needs_grant",
             "chat_states",
             "chat_doings",
+            // Each chat's Chat state as the page told it for a phone (#10130): kept in memory.
+            "phone_chat_states",
             // The skill run open in each chat (SK-3): in memory.
             "chat_skill_runs",
             "running_sessions",
@@ -470,13 +478,14 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // `Viewers`' lock, in memory. It overtakes an async `repos_model` still out, so the
             // window sends it only once its last ask has settled.
             "repos_view_closed",
+            // The project's low disks, as its measure worker last read them (#10747): in memory.
+            "low_disks",
             // A move waiting on a sign-in prepared again (#3477): in memory, the preparing on its
             // own thread.
             "chat_move_signed_in",
             // A command confirmation's answer (`poolsignin_confirm`): in memory.
             "answer_pool_sign_in",
             "smart_closing",
-            "task_ending",
             "all_tasks_ending",
             "stopping_chats",
             "vault_refusals",
@@ -495,6 +504,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // and a `link_now` handed to an open link's runtime, never waited for.
             "runner_links_down",
             "runner_link_now",
+            // Whether a project's home was not heard yet (#10619): in memory.
+            "home_waits",
             // A task's fresh runners kept (#4569): in memory.
             "fresh_runners_kept",
             // The queued merges the forge does not say of (#9491): in memory.
@@ -505,6 +516,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_the_session_host_again",
             // Why the session host is not run in the background (FD-17): in memory.
             "session_host_not_in_the_background",
+            // Whether the session host is of another build (#10478): in memory.
+            "session_host_another_build",
             // A task's quiet note, read and put away (#1981): in memory.
             "task_quiet",
             "put_away_task_quiet",
@@ -539,6 +552,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "forge_device_sign_in_cancel",
             "forge_pkce_sign_in_cancel",
             "pool_sign_in_cancel",
+            // A sign-in its strip left (#10170): a deadline set in memory, and its steps asked
+            // on a task of its own, never waited for.
+            "pool_sign_in_leave",
             "pool_setup_try_cancel",
         ],
     ),
@@ -642,6 +658,9 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // A press on a chat in another window of the project (#4768): the core's layout
             // read in memory, that window brought forward and told, as `show_window_holding`.
             "press_elsewhere",
+            // Settings asked in the holder (#10012): the holding window read in memory, brought
+            // forward and told, as `show_window_holding`.
+            "ask_settings_in_holder",
             "restart_on_the_session_bus",
             "restart_to_update",
             "restart_to_update_choosing",
@@ -1074,12 +1093,12 @@ fn the_doors_are_the_two_in_lib_and_no_counted_command_reaches_a_raw_hand_off() 
 /// one hand-off the doors make (`handed_off` in lib.rs), in the files the app ships. FS-M1b
 /// (#7897) moves each to a door: an answer to `crate::answer`, other work to
 /// `crate::off_the_window_background`. Only ever lowered.
-const RAW_HAND_OFF_CEILING: usize = 223;
+const RAW_HAND_OFF_CEILING: usize = 215;
 
 /// The commands [`Class::Uncounted`](crate::off_the_main_thread::Class::Uncounted) still holds:
 /// nothing counts what each starts. FS-M1b (#7897) moves each through the door with its ceiling
 /// recorded. Only ever lowered.
-const UNCOUNTED_CEILING: usize = 317;
+const UNCOUNTED_CEILING: usize = 306;
 
 /// `found`, held to `ceiling` both ways: above it a new one fails, under it the ceiling is
 /// lowered, so it is only ever lowered.

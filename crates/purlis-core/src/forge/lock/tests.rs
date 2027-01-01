@@ -85,8 +85,12 @@ fn the_person_alone() -> Protection {
         ],
         classic: vec![],
         sign_in_can_bypass: None,
+        checks_bypassed: Vec::new(),
+        checks_bypass_unsaid: Vec::new(),
         ci: None,
         roles_only: false,
+        unread_group_rules: None,
+        nested_tags_unconfirmed: false,
     }
 }
 
@@ -1414,4 +1418,89 @@ fn a_loosening_that_keeps_the_base_covered_is_another_gaps_digest() {
         }),
         ""
     );
+}
+
+/// **A group's protected branch rules, unread, never read as locked** (#9436): rules no one
+/// bypasses, in a project whose group may set rules of its own that let others push, leave it
+/// not locked until the person accepts the gap; accepted, it reads locked but for it.
+#[test]
+fn a_project_whose_groups_branch_rules_are_unread_reads_not_locked_until_accepted() {
+    let group = Named {
+        id: 7,
+        name: "acme".to_owned(),
+    };
+    let protection = Protection {
+        unread_group_rules: Some(group.clone()),
+        nested_tags_unconfirmed: false,
+        ..no_one()
+    };
+    let gap = Gap::GroupBranchRulesUnread { group };
+    assert_eq!(open(protection.clone()), vec![gap.clone()]);
+    assert_eq!(
+        read(&facts(protection), std::slice::from_ref(&gap)).state,
+        LockState::LockedExcept {
+            accepted: vec![gap.clone()]
+        }
+    );
+    assert!(!gap.accepted_by_default());
+}
+
+/// #10785: whether the sign-in can bypass a rule that requires checks is said of the branch asked
+/// of alone, from the rulesets of required checks and from classic protection not enforced for the
+/// admin it is, and never of a lock that was not read. It raises no gap of the lock.
+#[test]
+fn a_sign_in_that_can_bypass_required_checks_is_said_of_the_branch_they_are_on() {
+    let bypassed = Protection {
+        checks_bypassed: vec!["main".to_owned()],
+        ..no_one()
+    };
+    let bypassed = facts(bypassed);
+    assert_eq!(read(&bypassed, &[]).state, LockState::Locked);
+    assert_eq!(bypassed.skips_checks("main"), Some(true));
+    assert_eq!(bypassed.skips_checks("nightly"), Some(false));
+
+    let person = Actor::User(Named {
+        id: PERSON_ID,
+        name: PERSON.to_owned(),
+    });
+    let classic = |list, actor| facts(with_classic(list, actor));
+    let main = |facts: Facts| facts.skips_checks("main");
+    assert_eq!(
+        main(classic(ClassicList::AdminsNotEnforced, person.clone())),
+        Some(true)
+    );
+    let admins = Actor::RepositoryRole("admin".to_owned());
+    for (list, actor) in [
+        (ClassicList::AdminsNotEnforced, admins),
+        (ClassicList::PushRestriction, person),
+    ] {
+        assert_eq!(main(classic(list, actor)), Some(false));
+    }
+    assert_eq!(main(facts(no_one())), Some(false));
+
+    let unread = Facts {
+        read: Err("HTTP 403".to_owned()),
+        ..facts(no_one())
+    };
+    assert_eq!(unread.skips_checks("main"), None);
+}
+
+/// #10785: a ruleset applies to the branches its patterns name and do not exclude, while active.
+#[test]
+fn a_ruleset_applies_to_the_branches_its_patterns_name() {
+    let on = |include: &str, exclude: &[&str]| Ruleset {
+        include: vec![include.to_owned()],
+        exclude: exclude.iter().map(|one| (*one).to_owned()).collect(),
+        ..branches(vec![])
+    };
+    let applies = |ruleset: &Ruleset| applies_to(ruleset, "main", "main");
+    assert!(applies(&on("~DEFAULT_BRANCH", &[])));
+    assert!(applies(&on("~ALL", &["refs/heads/docs"])));
+    assert!(!applies(&on("~ALL", &["refs/heads/main"])));
+    assert!(!applies(&on("refs/heads/release/*", &[])));
+    let off = Ruleset {
+        enforcement: Enforcement::Disabled,
+        ..on("~ALL", &[])
+    };
+    assert!(!applies(&off));
 }

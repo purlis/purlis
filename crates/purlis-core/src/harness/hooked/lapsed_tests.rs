@@ -299,3 +299,120 @@ fn a_chat_that_ended_keeps_neither_its_lapsed_asks_nor_its_waiting_answers() {
         .expect("raised");
     assert!(held.answered.try_recv().is_err());
 }
+
+#[test]
+fn an_ask_past_its_deadline_that_nothing_let_lapse_yet_is_not_over() {
+    let hooks = hooks();
+    let t0 = Instant::now();
+    let held = hooks
+        .raise("3", Source::ClaudeCode, &bash("npm test"), t0)
+        .expect("raised");
+    let id = held.raised.id;
+    let late = after_its_hook(t0);
+    assert!(
+        hooks.pending(late).is_empty() && hooks.lapsed(late).is_empty(),
+        "it is in neither list"
+    );
+    assert_eq!(hooks.not_over(late), std::slice::from_ref(&id));
+
+    hooks.lapse(&id, late);
+    assert_eq!(hooks.not_over(late), std::slice::from_ref(&id), "lapsed");
+    hooks
+        .answer_late("3", &id, "allow", window(), late)
+        .expect("it is answered");
+    assert!(hooks.not_over(late).is_empty(), "answered");
+}
+
+#[test]
+fn an_answer_that_finds_the_deadline_passed_is_kept_for_the_same_request() {
+    // Nothing let the ask lapse yet: the answer itself is what comes too late for its hook.
+    let hooks = hooks();
+    let t0 = Instant::now();
+    let held = hooks
+        .raise("3", Source::ClaudeCode, &bash("npm test"), t0)
+        .expect("raised");
+    let late = after_its_hook(t0);
+
+    let given = hooks
+        .give("3", &held.raised.id, "allow", window(), late)
+        .expect("it is kept");
+
+    assert!(given.late.is_some(), "{given:?}");
+    assert!(held.answered.try_recv().is_err(), "its hook is told none");
+    let again = hooks
+        .raise("3", Source::ClaudeCode, &bash("npm test"), late)
+        .expect("raised");
+    assert_eq!(again.answered.try_recv().expect("at once").id, "allow");
+}
+
+#[test]
+fn a_second_answer_to_a_timed_out_ask_hears_it_was_answered_elsewhere_and_by_whom() {
+    let hooks = hooks();
+    let t0 = Instant::now();
+    let id = timed_out(&hooks, "3", Source::ClaudeCode, &bash("npm test"), t0);
+    let now = after_its_hook(t0);
+    hooks
+        .give("3", &id, "deny", approval(), now)
+        .expect("the first is kept");
+
+    let second = hooks.give("3", &id, "allow", window(), now);
+
+    assert_eq!(second, Err(Refused::AnsweredElsewhere));
+    assert_eq!(hooks.answered_by("3", &id), Some(approval()));
+    assert_eq!(hooks.answered_by("4", &id), None, "another chat's");
+}
+
+#[test]
+fn letting_go_of_a_chat_takes_its_lapsed_ask_and_the_answer_kept_for_it_and_no_other_chats() {
+    let hooks = hooks();
+    let t0 = Instant::now();
+    let answered = timed_out(&hooks, "3", Source::ClaudeCode, &bash("npm test"), t0);
+    let now = after_its_hook(t0);
+    hooks
+        .give("3", &answered, "allow", window(), now)
+        .expect("kept");
+    let lapsed = timed_out(&hooks, "3", Source::ClaudeCode, &bash("npm run lint"), t0);
+    let another = timed_out(&hooks, "4", Source::ClaudeCode, &bash("npm test"), t0);
+
+    assert!(hooks.let_go_of("3"), "one was listed");
+
+    let listed: Vec<AskId> = hooks
+        .lapsed(now)
+        .into_iter()
+        .map(|one| one.raised.id)
+        .collect();
+    assert_eq!(listed, [another]);
+    assert!(hooks.give("3", &lapsed, "allow", window(), now).is_err());
+    let again = hooks
+        .raise("3", Source::ClaudeCode, &bash("npm test"), now)
+        .expect("raised");
+    assert!(again.answered.try_recv().is_err(), "the kept answer went");
+    assert!(!hooks.let_go_of("5"), "it had none");
+}
+
+#[test]
+fn what_lapsed_is_let_go_of_for_the_chats_named_with_each_answer_kept_and_no_others() {
+    for kept in ["allow", "deny"] {
+        let hooks = hooks();
+        let t0 = Instant::now();
+        let now = after_its_hook(t0);
+        for chat in ["3", "4"] {
+            let id = timed_out(&hooks, chat, Source::ClaudeCode, &bash("npm test"), t0);
+            hooks.give(chat, &id, kept, window(), now).expect("kept");
+            timed_out(&hooks, chat, Source::ClaudeCode, &bash("npm run lint"), t0);
+        }
+
+        assert!(hooks.let_go_of_lapsed(&|chat| chat == "3"));
+
+        let left = hooks.lapsed(now);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].raised.chat, "4");
+        let asked_again = |chat| {
+            let held = hooks.raise(chat, Source::ClaudeCode, &bash("npm test"), now);
+            held.expect("raised").answered.try_recv().ok()
+        };
+        assert_eq!(asked_again("3"), None, "the person is asked again: {kept}");
+        assert_eq!(asked_again("4").expect("kept still").id, kept);
+        assert!(!hooks.let_go_of_lapsed(&|chat| chat == "3"), "none is left");
+    }
+}

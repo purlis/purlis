@@ -94,7 +94,7 @@ impl fmt::Display for SessionId {
 const MOST: usize = 128;
 
 /// A harness the app knows how to start and resume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Harness {
     ClaudeCode,
     Codex,
@@ -154,6 +154,15 @@ impl Harness {
             .find(|known| known.registry == name)
             .map_or(name, |known| known.word);
         Self::of_kind(word)
+    }
+
+    /// Whether it says that it sits idle at its prompt ([`crate::state::Detail::idle`]): only Claude
+    /// Code does.
+    pub fn says_when_idle(self) -> bool {
+        match self {
+            Self::ClaudeCode => true,
+            Self::Codex | Self::Opencode => false,
+        }
     }
 
     /// This harness's built-in declaration (FD-14b, #966): every fact measured on it is read

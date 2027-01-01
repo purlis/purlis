@@ -94,6 +94,31 @@ fn what_no_ref_reaches_is_not_measured() {
     );
 }
 
+/// #9952: a linked worktree's refs are its repository's, so it never adds to the measure.
+#[test]
+fn a_linked_worktree_measures_as_its_repository_does_and_adds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    a_clone(&project, "app", "web", 3);
+    let workspace = project.join("workspaces/app");
+    let web = workspace.join("web");
+    git(
+        &web,
+        &["worktree", "add", "-q", "-b", "side", "../web-side"],
+    );
+    let alone = reached_bytes(&web, "web").unwrap();
+
+    let linked = reached_bytes(&workspace.join("web-side"), "web-side").unwrap();
+    let largest = largest_clone(&project, "app").unwrap().expect("a clone");
+
+    assert_eq!(linked, alone);
+    assert!(
+        (3..=4).contains(&largest.mib),
+        "measured {} MiB, not the repository's 3 once",
+        largest.mib
+    );
+}
+
 #[test]
 fn two_clones_each_under_the_limit_get_no_notice_though_together_they_are_over_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -127,9 +152,9 @@ fn code_over_a_new_pools_limit_is_offered_a_limit_that_holds_it() {
 
     let hit = over_the_limit(config.path(), "docker-contabo", 2550)
         .unwrap()
-        .expect("2550 MiB is over the default 1024");
+        .expect("2550 MiB is over the default 2048");
 
-    assert_eq!((hit.in_force, hit.needed), (1024, 2550));
+    assert_eq!((hit.in_force, hit.needed), (2048, 2550));
     assert!(
         hit.suggested.is_some_and(|raise_to| raise_to >= 2550),
         "{hit:?}"

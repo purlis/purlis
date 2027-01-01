@@ -336,8 +336,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".purlis/skills-deleted"),
         plane.path().join(".purlis/skills-deleting"),
-        // Every report a chat is handed: the app's alone to write.
-        plane.path().join(".purlis/handbacks"),
         plane.path().join(".purlis/harness-profiles-launched.json"),
         plane
             .path()
@@ -350,7 +348,6 @@ fn a_chat_never_writes_charters_integrity_state() {
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
         plane.path().join(".charter/skills-deleted"),
         plane.path().join(".charter/skills-deleting"),
-        plane.path().join(".charter/handbacks"),
         plane.path().join(".charter/harness-profiles-launched.json"),
         plane
             .path()
@@ -374,6 +371,12 @@ fn a_chat_never_writes_charters_integrity_state() {
         held.extend(SKILL_STUDIO_RECORDS.map(|record| plane.path().join(state).join(record)));
     }
     assert_eq!(paths(&denied, Class::Integrity, Access::Write), held);
+    // Every report a chat is handed: the app's alone to write, and to read (#10619).
+    let neither = paths(&denied, Class::Integrity, Access::ReadWrite);
+    for state in [".purlis", ".charter"] {
+        let reports = plane.path().join(state).join("handbacks");
+        assert!(neither.contains(&reports), "{neither:?}");
+    }
 }
 
 /// #1458: the persona MCP approvals are read where `$PURLIS_HOME` puts the state folder, so
@@ -561,28 +564,18 @@ fn a_chat_never_reads_or_writes_any_chats_hook_spool_or_its_keys() {
                 .filter_map(|path| path.as_str().map(std::path::PathBuf::from))
                 .collect()
         };
-        let tools = |tool: &str| -> Vec<std::path::PathBuf> {
-            let opens = format!("{tool}(/");
-            settings
-                .deny
-                .iter()
-                .filter_map(|rule| rule.strip_prefix(opens.as_str())?.strip_suffix("/**)"))
-                .map(std::path::PathBuf::from)
-                .collect()
-        };
-        let (tools_read, tools_edit) = (tools("Read"), tools("Edit"));
         for file in &files {
             // As the kernel names it, which is what the compiler hands the harness.
             let named = super::real(file);
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                under(&tools_read, &named),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
             assert!(
-                under(&tools_edit, &named),
+                settings.keeps("Edit", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -673,7 +666,7 @@ fn every_harness_denies_a_chat_reading_or_writing_the_dispatch_records() {
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -748,6 +741,22 @@ fn a_lock_acceptance_never_reaches_a_chat() {
 #[test]
 fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue() {
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
+}
+
+/// #10390: what the app remembers of the values it read masks what a phone is shown. Held from
+/// every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
+    every_harness_denies_reading_and_writing(crate::secrets::seen::root);
+}
+
+/// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
+/// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
+/// would learn what other chats asked for. Held from every chat, reading and writing, in every
+/// harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_push_asks() {
+    every_harness_denies_reading_and_writing(crate::pushasks::root);
 }
 
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
@@ -825,7 +834,7 @@ fn every_harness_denies_reading_and_writing(
         assert!(listed("denyWrite").contains(&named), "{os:?}: {named}");
         // The file tools' own denial.
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{os:?}: {named}: {:?}",
             settings.deny
         );
@@ -1076,9 +1085,7 @@ fn every_harness_denies_a_chat_the_record_of_what_was_refused_while_nobody_was_t
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1149,6 +1156,17 @@ fn every_harness_denies_a_chat_the_records_of_closed_chats() {
     );
 }
 
+/// #10618: the chats a project's home started (`homechats`) are denied the same way: a chat that
+/// wrote there would choose what a window takes back, and what it leaves running.
+#[test]
+fn every_harness_denies_a_chat_the_record_of_the_homes_chats() {
+    every_harness_denies_a_chat_the_store(
+        crate::chatrecords::DIR_NAME,
+        crate::homechats::FILE_NAME,
+        crate::chatrecords::dir,
+    );
+}
+
 /// #6309: the names of what each chat was handed (`secrets::handedto`) are denied the same way:
 /// a chat that rewrote its own would choose what its kept screen is masked with after a crash.
 #[test]
@@ -1215,9 +1233,7 @@ fn every_harness_denies_a_chat_the_store(
             assert!(under(&listed("denyRead"), &named), "{os:?}: {named:?}");
             assert!(under(&listed("denyWrite"), &named), "{os:?}: {named:?}");
             assert!(
-                settings
-                    .deny
-                    .contains(&format!("Read(/{}/**)", folder.display())),
+                settings.keeps("Read", &named),
                 "{os:?}: {named:?}: {:?}",
                 settings.deny
             );
@@ -1371,7 +1387,7 @@ fn every_harness_denies_a_chat_writing_the_persons_harness_approvals_or_the_decl
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1492,7 +1508,7 @@ fn every_harness_denies_a_chat_writing_the_skill_studio_s_records() {
                     let named = super::real(path).display().to_string();
                     assert!(deny_write.contains(&named.as_str()), "{named}");
                     assert!(
-                        settings.deny.contains(&format!("Edit(/{named})")),
+                        settings.keeps("Edit", &named),
                         "{named}: {:?}",
                         settings.deny
                     );
@@ -1644,7 +1660,7 @@ fn every_row_purlis_holds_for_its_own_state_is_held_in_every_case_on_macos() {
         }
         for os in [Os::MacOs, Os::Linux] {
             let machine = machine_with_state(os, purlis_home);
-            let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+            let denied = Denied::of(plane.path(), &machine);
             let held: Vec<&Denial> = denied
                 .paths
                 .iter()
@@ -1749,12 +1765,12 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&super::real(path).display().to_string());
                         assert!(deny_write.contains(&cased.as_str()), "{cased} missing");
                         assert!(
-                            settings.deny.contains(&format!("Edit(/{cased}/**)")),
-                            "Edit(/{cased}/**) missing"
+                            settings.keeps("Edit", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Edit tool"
                         );
                     }
                     // What waits for a chat's next turn is kept from its reads too, in either
-                    // case: its hooks run outside its sandbox.
+                    // case.
                     let deny_read: Vec<&str> = settings.sandbox["filesystem"]["denyRead"]
                         .as_array()
                         .expect("a list")
@@ -1766,8 +1782,8 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                         let cased = claude::either_case(&path.display().to_string());
                         assert!(deny_read.contains(&cased.as_str()), "{cased} read");
                         assert!(
-                            settings.deny.contains(&format!("Read(/{cased}/**)")),
-                            "Read(/{cased}/**) missing"
+                            settings.keeps("Read", claude::uncased(&cased).to_uppercase()),
+                            "{cased} is open to the Read tool"
                         );
                     }
                 }
@@ -1816,6 +1832,28 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
                             );
                         }
                     }
+                    // What waits for a chat's next turn is neither read nor listed: the reports,
+                    // and the messages beside them. Its hooks run inside, and ask the app.
+                    for state in [".charter", ".purlis"] {
+                        let store = super::real(&plane.path().join(state).join("handbacks"));
+                        let folders = [
+                            store.clone(),
+                            store.join("chat-3"),
+                            store.join("workspace-alpha"),
+                            store.join("said-3"),
+                        ];
+                        for folder in &folders {
+                            let file = folder.join("01JZ0000000000000000000000.json");
+                            for (path, kind) in [(folder, Kind::Directory), (&file, Kind::Regular)]
+                            {
+                                assert!(
+                                    !done(FileOp::ReadData, path, kind),
+                                    "{harness:?} on {os:?}: read {}",
+                                    path.display()
+                                );
+                            }
+                        }
+                    }
                     // The app's own records, which it reads back as its own, under another
                     // spelling of the app's folder on macOS.
                     let app = super::real(&plane.path().join(".purlis")).join("app");
@@ -1844,34 +1882,16 @@ fn every_harness_denies_a_chat_making_purlis_s_state_records_under_another_spell
 }
 
 /// D-T59-19: what waits to be told to a chat on its next turn (a task's report, purlis's word
-/// on a held dispatch) is left by the app and taken by purlis's hooks. **Denied for reading
-/// and writing where the harness's hooks run outside its sandbox, and left as it was where
-/// they run inside it**: there the hook that delivers is held to the same sandbox, and a
-/// denial would cut every report off.
+/// on a held dispatch) is left by the app and handed over by purlis's hooks. **Denied for reading
+/// and writing on every harness**, wherever its hooks run: one inside the sandbox asks the app for
+/// it (#10619).
 #[test]
-fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_the_sandbox() {
+fn what_waits_for_a_chat_s_next_turn_is_denied_to_a_chat_of_every_harness() {
     let plane = tempfile::tempdir().expect("a plane");
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
         .collect();
-    // Every harness is denied writing it: the app alone writes what a chat is handed. Reading
-    // it is denied per harness.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    for store in &stores {
-        assert!(
-            classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::Write)
-        );
-        assert!(
-            !classes
-                .paths
-                .iter()
-                .any(|it| it.path == *store && it.access == Access::ReadWrite)
-        );
-    }
     let mut kinds = (0, 0);
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -1893,27 +1913,11 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
         };
         if harness.adapter().sandbox_holds_what_it_starts() {
             kinds.1 += 1;
-            for store in &stores {
-                assert!(
-                    !denies(store),
-                    "{harness:?} runs its hooks inside its sandbox, and they read from {}",
-                    store.display()
-                );
-                // Read, never written: the app takes what they read.
-                assert!(
-                    applied
-                        .denied
-                        .iter()
-                        .any(|it| it.path == *store && it.access == Access::Write),
-                    "{harness:?}: {} is not denied to writes",
-                    store.display()
-                );
-            }
         } else {
             kinds.0 += 1;
-            for store in &stores {
-                assert!(denies(store), "{harness:?}: {} not denied", store.display());
-            }
+        }
+        for store in &stores {
+            assert!(denies(store), "{harness:?}: {} not denied", store.display());
         }
     }
     assert!(
@@ -1924,8 +1928,7 @@ fn what_waits_for_a_chat_s_next_turn_is_denied_only_where_the_hooks_run_outside_
 
 /// The messages between an asking chat and its tasks (#1442) wait in that same store, in
 /// `said-<chat>/` beside the reports, so the one rule holds them too: denied with the reports
-/// where the hooks run outside the sandbox, and reachable by the hook that takes them where
-/// they run inside it (D-T59-19, D-T59-j14).
+/// (D-T59-19, D-T59-j14).
 #[test]
 fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
     let plane = tempfile::tempdir().expect("a plane");
@@ -1942,25 +1945,11 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
         "{}",
         file.display()
     );
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let held = paths(&denied, Class::Integrity, Access::ReadWrite);
     assert!(
         held.iter().any(|store| file.starts_with(store)),
         "{} is under none of {held:?}",
-        file.display()
-    );
-    // And without that rule, as on a harness whose hooks run inside its sandbox, it is denied
-    // to writes alone: the hook that reads the message there can still read it, and the app
-    // takes it.
-    let classes = Denied::of(plane.path(), &machine(Os::MacOs));
-    assert!(
-        !classes.paths.iter().any(|it| {
-            it.reach == Reach::AndBelow
-                && it.access == Access::ReadWrite
-                && file.starts_with(&it.path)
-        }),
-        "{}",
         file.display()
     );
 }
@@ -1970,8 +1959,7 @@ fn the_messages_between_chats_wait_inside_the_store_that_denial_names() {
 #[test]
 fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_writing() {
     let plane = tempfile::tempdir().expect("a plane");
-    let denied =
-        Denied::of(plane.path(), &machine(Os::MacOs)).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine(Os::MacOs));
     let stores: Vec<std::path::PathBuf> = [".charter", ".purlis"]
         .iter()
         .map(|state| plane.path().join(state).join("handbacks"))
@@ -1995,7 +1983,7 @@ fn a_chat_whose_hooks_run_outside_is_handed_what_waits_denied_for_reading_and_wr
         assert!(listed("denyRead").contains(&named), "{named}");
         assert!(listed("denyWrite").contains(&named), "{named}");
         assert!(
-            settings.deny.contains(&format!("Read(/{named}/**)")),
+            settings.keeps("Read", &named),
             "{named}: {:?}",
             settings.deny
         );
@@ -2044,6 +2032,26 @@ fn a_chat_can_neither_read_nor_write_the_forge_write_log() {
     }
 }
 
+/// Usage data is the person's to answer and to see (#10706): a chat reads neither the answer, the
+/// ID nor what was sent, and changes none of it, under each name the config home has. The whole
+/// folder is denied, so a copy being written is too (#10806). So is the network log, which says
+/// when this machine sent, and so that the person said yes.
+#[test]
+fn a_chat_can_neither_read_nor_write_usage_data_or_the_network_log() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            for folder in ["usage-data", "network-log"] {
+                let folder = std::path::PathBuf::from(format!(
+                    "/nonexistent-home/op/.config/{config}/{folder}"
+                ));
+                assert!(held.contains(&folder), "{os:?}: {}", folder.display());
+            }
+        }
+    }
+}
+
 /// The phone records say who is a paired phone, and the route's setting what listens for one (ADR
 /// 0136 §7): a chat neither reads, writes nor replaces them, under every name the config home has.
 #[test]
@@ -2059,6 +2067,21 @@ fn a_chat_cannot_read_or_write_the_phone_records_or_the_route_setting() {
                 assert!(held.contains(&file), "{os:?}: {}", file.display());
             }
             assert!(folders.contains(&home), "{os:?}: {}", home.display());
+        }
+    }
+}
+
+/// A native SSH host's forge credentials (#10267) are the host's alone to use: a chat neither
+/// reads, writes nor replaces the folder that holds them, under every name the config home has.
+#[test]
+fn a_chat_cannot_read_or_write_the_forge_credentials_of_its_native_host() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            let folder = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"))
+                .join(crate::machine::FORGE_HOST_DIR);
+            assert!(held.contains(&folder), "{os:?}: {}", folder.display());
         }
     }
 }
@@ -2107,6 +2130,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The phones paired with this machine (#9758).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-host"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             // The kept answers about pools (#3409), and their lock.
@@ -2118,8 +2143,12 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.key"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-clearings.json"),
             // When each of them ran (#3492).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-hours.jsonl"),
             // Each cluster pool's own copy of its kubeconfig's context (#3292).
@@ -2127,12 +2156,17 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // purlis's own copies of the TLS files read from Docker contexts (#6268).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-etags"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-writes.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/purlisd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/charterd"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-host"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             // The kept answers about pools (#3409), and their lock.
             std::path::PathBuf::from(
@@ -2143,11 +2177,18 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             ),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.key"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-clearings.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-etags"),
+            // Usage data (#10706), and the network log, which says when it was sent (#10806).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/usage-data"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/network-log"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-writes.jsonl"),
             // This machine's profiles' folders (#2034).
             Homes::charter_data(&machine(Os::Linux))
@@ -2173,6 +2214,10 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             Homes::charter_data(&machine(Os::Linux))
                 .expect("a data home")
                 .join(crate::browserlogins::DIR),
+            // The host's event log, with its lock and its args key.
+            Homes::charter_data(&machine(Os::Linux))
+                .expect("a data home")
+                .join(crate::eventlog::EVENTS),
             // The session host's socket folder (#1997), where the host itself takes it.
             crate::hostsocket::socket_for(None)
                 .parent()
@@ -2418,11 +2463,7 @@ fn claude_code_and_codex_both_deny_a_chat_the_forge_etag_store() {
             .is_some_and(|all| all.iter().any(|p| p == etags)),
         "{read_denied}"
     );
-    assert!(
-        settings.deny.contains(&format!("Read(/{etags}/**)")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Read", etags), "{:?}", settings.deny);
     let wrap = codex::wrap(&compiled(denied, Os::MacOs)).expect("compiles");
     assert!(
         wrap.denied
@@ -2516,6 +2557,13 @@ fn each_preset_has_the_name_settings_shows_it_by() {
         titles,
         ["AI providers", "Code hosting", "Package registries"]
     );
+}
+
+/// mise fetches Node there (the steward's ruling of 2026-12-27, #10543).
+#[test]
+fn package_registries_reach_the_host_node_is_downloaded_from() {
+    assert!(hosts_of(&[Preset::Toolchains], None).contains(&"nodejs.org".to_owned()));
+    assert!(!hosts_of(&[Preset::Forge], None).contains(&"nodejs.org".to_owned()));
 }
 
 #[test]
@@ -2733,6 +2781,7 @@ fn this_machine_s_hosts_in_a_file_git_would_commit_grant_nothing() {
 
 fn compiled(denied: Denied, os: Os) -> Compiled {
     Compiled {
+        project: std::path::PathBuf::from("/p"),
         level: Level::Full,
         held: Vec::new(),
         denied,
@@ -2783,11 +2832,7 @@ fn a_claude_code_chat_is_held_from_writing_a_program_held_by_its_own_name() {
     let deny_write = deny_write(&settings);
     let program = program.display().to_string();
     assert!(deny_write.contains(&program), "{deny_write:?}");
-    assert!(
-        settings.deny.contains(&format!("Edit(/{program})")),
-        "{:?}",
-        settings.deny
-    );
+    assert!(settings.keeps("Edit", &program), "{:?}", settings.deny);
     assert!(
         !deny_write.contains(&bin.display().to_string()),
         "the folder's own rule would hold what is below it: {deny_write:?}"
@@ -2896,15 +2941,11 @@ fn a_path_denied_to_read_is_denied_to_the_sandbox_and_to_claude_codes_own_tools(
             vec!["/p/.charter/vaults".to_owned()]
         )
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        [
-            "Read(//p/.charter/vaults)",
-            "Read(//p/.charter/vaults/**)",
-            "Edit(//p/.charter/vaults)",
-            "Edit(//p/.charter/vaults/**)",
-        ]
-    );
+    // By the rule on every project's, which holds this one's too, so it has none of its own (#11065).
+    for tool in ["Read", "Edit"] {
+        assert!(settings.keeps(tool, "/p/.charter/vaults/ops.json"));
+    }
+    assert!(by_path(&settings.deny)[3..].is_empty());
 }
 
 #[test]
@@ -2921,10 +2962,7 @@ fn a_path_denied_to_write_stays_readable() {
         filesystem_by_path(&settings),
         (Vec::new(), vec!["/p/.charter/app".to_owned()])
     );
-    assert_eq!(
-        by_path(&settings.deny)[3..],
-        ["Edit(//p/.charter/app)", "Edit(//p/.charter/app/**)"]
-    );
+    assert_eq!(by_path(&settings.deny)[3..], ["Edit(//p/.charter/app)"]);
 }
 
 /// A Claude Code sandbox's `denyWrite`, the later-code class's included.
@@ -2947,10 +2985,6 @@ fn a_claude_code_chat_is_held_from_writing_every_later_code_name_at_any_depth() 
                 .deny
                 .iter()
                 .any(|it| *it == format!("Edit({glob})"))
-            && settings
-                .deny
-                .iter()
-                .any(|it| *it == format!("Edit({glob}/**)"))
     };
     // Every name the class holds with what is below it, for the commands Claude Code's sandbox
     // runs and for its own Edit and Write tools. A name that holds only itself (`.git`) is the
@@ -3401,6 +3435,193 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
             crate::sandboxblock::is_planted(Path::new(path)),
             "{path} is later code"
         );
+    }
+}
+
+/// The names themselves, written out here a second time, so that one taken out of [`MISE_CONFIGS`]
+/// is seen: every other test reads that list.
+#[test]
+fn no_name_mise_reads_its_config_under_is_left_out() {
+    for name in [
+        ".tool-versions",
+        "mise.toml",
+        "mise.*.toml",
+        ".mise.toml",
+        ".mise.*.toml",
+        ".mise",
+        "mise",
+        "mise/config.toml",
+        "mise/config.*.toml",
+        "mise/conf.d",
+        "mise/miserc.toml",
+        "mise/tasks",
+        "mise-tasks",
+        ".mise-tasks",
+        ".config/mise",
+        ".config/mise.toml",
+        ".config/mise.*.toml",
+        ".config/miserc.toml",
+        "miserc.toml",
+        ".miserc.toml",
+        ".miserc.*.toml",
+        ".rtx.toml",
+        ".rtx.*.toml",
+        "mise.lock",
+        "mise.*.lock",
+        ".mise.lock",
+        ".mise.*.lock",
+    ] {
+        assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
+    }
+}
+
+/// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
+/// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
+#[test]
+fn the_files_that_declare_a_projects_tools_are_later_code() {
+    let named = |config: &str| format!("web/{}", config.replace('*', "production"));
+    for config in MISE_CONFIGS {
+        assert!(
+            PLANTED
+                .iter()
+                .any(|planted| planted.path == config && planted.reach == Reach::AndBelow),
+            "{config} is not held"
+        );
+        let path = named(config);
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(&path)),
+            "{path}"
+        );
+        // A package may ship one, and it is held in a `node_modules` all the same: mise reads each
+        // it finds going up from there.
+        let path = format!("/p/web/node_modules/x/{path}");
+        // But a folder only called `mise` is no proof that no chat writes in it.
+        assert_eq!(
+            crate::sandboxblock::is_held_by_name(StdPath::new("/p"), StdPath::new(&path), true),
+            config != MISE_FOLDER,
+            "{path}"
+        );
+        // As the wrap holds it: its rules are the kernel's, whatever case a name is in.
+        let rules = seatbelt::planted_rules_but(StdPath::new("/p"), &[], true).expect("rules");
+        let profile = purlis_linux_sandbox::profile::Profile::parse(&format!(
+            "(version 1)\n(allow default)\n{}\n",
+            rules.join("\n")
+        ))
+        .expect("the Linux wrap reads it");
+        let makes = |path: &str| {
+            profile.allows(&purlis_linux_sandbox::profile::Op::File {
+                what: purlis_linux_sandbox::profile::FileOp::Create,
+                path: StdPath::new(path),
+                kind: purlis_linux_sandbox::profile::Kind::Regular,
+            })
+        };
+        assert!(!makes(&path), "{path}");
+        assert!(makes("/p/web/node_modules/x/.vscode/tasks.json"));
+        assert!(makes("/p/web/node_modules/x/mise.md"));
+    }
+    for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+    for path in [
+        "docs/mise.md",
+        "promise.toml",
+        // mise's own folders, and purlis's for what it installs, are no project's `mise/`.
+        "/d/cache-homes/k/mise/full/wide/data/x",
+        "/nonexistent-home/.local/share/mise/installs/node/24/bin/node",
+        "/nonexistent-home/.local/state/mise/tracked-configs/x",
+        "/nonexistent-home/.cache/mise/node/versions",
+        "/Users/op/Library/Caches/mise/node/versions",
+    ] {
+        assert!(
+            !crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+}
+
+/// #10543: each name mise's documentation lists, written out as a file or folder a chat would make,
+/// is refused to a wrapped chat in its project, whether it is written there or moved into place.
+/// Files that only pick another tool's version stay a chat's to write.
+#[test]
+fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..mac_with(&[])
+        };
+        for harness in [Harness::Opencode, Harness::Codex] {
+            let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+            let profile = Profile::parse(&text).expect("the wrap reads it");
+            // A move into place is judged as making the entry it is moved to.
+            let makes = |path: &str, kind: Kind| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &StdPath::new(PROJECT).join("web").join(path),
+                    kind,
+                })
+            };
+            for file in [
+                ".tool-versions",
+                "mise.toml",
+                "mise.local.toml",
+                "mise.production.toml",
+                "mise.lock",
+                "mise.local.lock",
+                ".config/mise.lock",
+                ".mise.toml",
+                ".mise.local.toml",
+                ".mise.production.toml",
+                "mise/config.toml",
+                "mise/conf.d/node.toml",
+                "mise/tasks/build",
+                "mise-tasks/build",
+                ".mise-tasks/build",
+                ".config/mise-tasks/build",
+                ".mise/config.toml",
+                ".mise/conf.d/node.toml",
+                ".mise/tasks/build",
+                ".config/mise.toml",
+                ".config/mise/mise.toml",
+                ".config/mise/config.toml",
+                ".config/mise/conf.d/node.toml",
+                ".config/miserc.toml",
+                ".miserc.toml",
+                // Filled under another name, a folder would bring these to `.config`.
+                "aside/mise.toml",
+                "aside/miserc.toml",
+                "aside/mise/config.toml",
+            ] {
+                assert!(!makes(file, Kind::Regular), "{os:?} {harness:?}: {file}");
+            }
+            for folder in [
+                "mise",
+                ".mise",
+                "mise-tasks",
+                ".mise-tasks",
+                ".config/mise",
+                "aside/mise",
+            ] {
+                assert!(
+                    !makes(folder, Kind::Directory),
+                    "{os:?} {harness:?}: {folder}"
+                );
+            }
+            for free in [
+                ".nvmrc",
+                ".node-version",
+                ".python-version",
+                "docs/mise.md",
+                "Cargo.lock",
+                "mise-notes/a.toml",
+            ] {
+                assert!(makes(free, Kind::Regular), "{os:?} {harness:?}: {free}");
+            }
+            assert!(makes(".config", Kind::Directory), "{os:?} {harness:?}");
+        }
     }
 }
 
@@ -4055,19 +4276,21 @@ fn a_branch_folders_git_is_held_from_the_edit_tool_by_one_glob_however_many_fold
         few.deny.len(),
         "the Edit rules grew with the branch folders"
     );
-    let glob = format!("{}/*/*/.git", workspace.join(".worktrees").display());
+    // One for the branch folders of every workspace (#11065).
+    let all = workspace.parent().expect("workspaces");
+    let glob = format!("{}/*/.worktrees/*/*/.git", all.display());
     assert!(
         many.deny.contains(&format!("Edit(/{glob})")),
         "{:?}",
         many.deny
     );
-    assert!(many.deny.contains(&format!("Edit(/{glob}/**)")));
     for n in [1, 59] {
         let git = workspace.join(format!(".worktrees/repo/p{n}/.git"));
         assert!(
             !many.deny.contains(&format!("Edit(/{})", git.display())),
-            "a branch folder's own pair is still written"
+            "a branch folder's own rule is still written"
         );
+        assert!(many.keeps("Edit", &git), "{}", git.display());
     }
 }
 
@@ -4087,18 +4310,13 @@ fn each_branch_folders_git_is_still_pinned_by_its_own_path_in_the_sandbox() {
     }
 }
 
-/// A pin that is no branch folder's `.git` keeps its exact pair: the clone's git folder is
-/// pinned at its `config`, which the glob does not reach.
+/// A pin that is no branch folder's `.git` is held from the Edit tool too: the clone's git folder is
+/// pinned at its `config`, which the branch folders' glob does not reach.
 #[test]
-fn a_clones_git_keeps_its_own_edit_rules_beside_the_branch_folders_glob() {
+fn a_clones_git_config_is_held_from_the_edit_tool_beside_the_branch_folders_glob() {
     let (_plane, workspace, settings) = settings_with_branch_folders(3);
     let config = workspace.join("repo/.git/config");
-    for rule in [
-        format!("Edit(/{})", config.display()),
-        format!("Edit(/{}/**)", config.display()),
-    ] {
-        assert!(settings.deny.contains(&rule), "{rule} is not written");
-    }
+    assert!(settings.keeps("Edit", &config), "{:?}", settings.deny);
 }
 
 #[test]
@@ -4129,9 +4347,8 @@ fn a_project_root_whose_git_is_a_file_keeps_it_as_it_was() {
     )
     .unwrap();
     let settings = claude_settings_in(&root, &root);
-    let path = root.join(".git").display().to_string();
     assert!(
-        !settings.deny.contains(&format!("Edit(/{path}/**)")),
+        !settings.keeps("Edit", root.join(".git")),
         "{:?}",
         settings.deny
     );
@@ -4176,9 +4393,7 @@ fn a_project_root_whose_git_is_a_link_records_no_held_git() {
 /// Whether `settings` deny writing `path`, to Claude Code's sandbox and to its Edit tool.
 fn claude_holds(settings: &claude::Settings, path: &Path) -> bool {
     let path = path.display().to_string();
-    deny_write(settings).contains(&path)
-        && settings.deny.contains(&format!("Edit(/{path})"))
-        && settings.deny.contains(&format!("Edit(/{path}/**)"))
+    deny_write(settings).contains(&path) && settings.keeps("Edit", &path)
 }
 
 #[test]
@@ -4306,6 +4521,7 @@ fn a_manifest_of_the_chats_folders_linked_to_its_ground_refuses_the_chat() {
             &At {
                 cwd: Some(&sub),
                 hook_socket: None,
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,
@@ -5037,7 +5253,7 @@ fn claude_code_allows_a_chat_no_unix_socket_but_its_hook_socket() {
         without.deny.split_off(settings.deny.len()),
         folders
             .iter()
-            .flat_map(|folder| [format!("Edit(/{folder})"), format!("Edit(/{folder}/**)")])
+            .map(|folder| format!("Edit(/{folder})"))
             .collect::<Vec<_>>()
     );
     assert_eq!(without, settings);
@@ -5889,7 +6105,7 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
             );
             // The later-code names stay denied at any depth inside each.
             let regex = format!(
-                "^{}/(.*/)?\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$",
+                "^{}/(.*/)?\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$",
                 seatbelt::escaped(&tree.display().to_string())
             );
             let planted = format!(
@@ -5907,6 +6123,280 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
         }
         assert!(!off.contains("cache-homes"), "{harness:?}:\n{off}");
     }
+}
+
+/// #10320: a crate may ship a `.vscode`, an `.idea` or an `.envrc`, and a git dependency's checkout
+/// is a repository, so a chat purlis wraps on Linux writes those names where cargo unpacks, and
+/// nowhere else: not in its project, a branch folder, its temp folder, the rest of cargo's home or
+/// another tool's cache. No folder is moved out of there into any of those, or back.
+#[test]
+fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+        // #10344: held by the folder it is in, but not where nothing is held.
+        (".claude/skills/s/node_modules/p/a.js", Kind::Regular),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        let crates = [
+            "cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.9.1",
+            "cargo/git/checkouts/a-crate-0123456789abcdef/89abcde",
+        ];
+        for unpacked in crates {
+            for (name, kind) in shipped {
+                let path = home.join(unpacked).join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            StdPathBuf::from(PROJECT),
+            StdPath::new(PROJECT).join("workspaces/w/.worktrees/repo/branch"),
+            // A project's own folder of the same name is not cargo's.
+            StdPath::new(PROJECT).join("cargo/registry/src/index/a-crate-1.0.0"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("cargo/registry"),
+            home.join("cargo/registry/cache"),
+            home.join("cargo/registry/src-beside"),
+            home.join("pip"),
+            home.join("pnpm-store"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for unpacked in crates {
+                let (inside, outside) = (home.join(unpacked), held.join("a-folder"));
+                assert!(
+                    !profile.may_move(&inside, &outside) && !profile.may_move(&outside, &inside),
+                    "{harness:?}: a folder moves between {} and {}",
+                    inside.display(),
+                    outside.display()
+                );
+            }
+        }
+    }
+}
+
+/// #10344: an npm package may ship a `.vscode` as a crate may, and npm writes it twice: in its
+/// cache's temp folder and in `node_modules`. So a chat purlis wraps on Linux writes the names
+/// there, and nowhere else in its project. What git runs from stays held in `node_modules`, and a
+/// `node_modules` made inside a held folder frees nothing in that folder.
+#[test]
+fn npm_unpacks_what_a_package_ships_and_the_project_s_own_names_stay_held() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let project = StdPath::new(PROJECT);
+    let branch = project.join("workspaces/w/.worktrees/repo/branch");
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".husky/pre-commit", Kind::Regular),
+        (".claude/settings.local.json", Kind::Regular),
+    ];
+    let of_git = [
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+        (".git/hooks/pre-commit", Kind::Regular),
+        (".git/modules/m/config", Kind::Regular),
+    ];
+    let packages = [
+        project.join("node_modules/p"),
+        branch.join("app/node_modules/@scope/p"),
+        branch.join("app/node_modules/p/node_modules/q"),
+        branch.join("node_modules/.pnpm/p@1.0.0/node_modules/p"),
+        StdPathBuf::from("/Users/op/project-tmp/a/node_modules/p"),
+        home.join("yarn/v6/npm-p-1.0.0/node_modules/p"),
+    ];
+    let cached = [
+        home.join("npm/_cacache/tmp/sFCooM"),
+        home.join("npm/_npx/0123456789abcdef/node_modules/p"),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        for folder in packages.iter().chain(&cached) {
+            for (name, kind) in shipped {
+                let path = folder.join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for (name, kind) in of_git {
+            for folder in &packages {
+                let path = folder.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            project.to_path_buf(),
+            branch.clone(),
+            branch.join("app"),
+            branch.join("node_modules_old/p"),
+            branch.join("my-node_modules/p"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("yarn"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped.into_iter().chain(of_git) {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for package in packages.iter().chain(&cached) {
+                let to = held.join("a-folder");
+                assert!(
+                    !profile.may_move(package, &to) && !profile.may_move(&to, package),
+                    "{harness:?}: a folder moves between {} and {}",
+                    package.display(),
+                    to.display()
+                );
+            }
+        }
+        // Held by the folder it is in, whatever is made below that one.
+        for held in [
+            ".vscode/node_modules/p/tasks.json",
+            ".vscode/node_modules",
+            ".claude/skills/node_modules/p/SKILL.md",
+            ".husky/node_modules/p/pre-commit",
+            ".git/hooks/node_modules/p/pre-commit",
+        ] {
+            let path = branch.join(held);
+            assert!(!makes(&path, Kind::Regular), "{harness:?}: {held}");
+        }
+        // npm puts an old package aside beside the new one, and moves a cached one into place.
+        for (from, to) in [
+            (
+                branch.join("app/node_modules/p"),
+                branch.join("app/node_modules/.p-a1B2c3"),
+            ),
+            (
+                home.join("npm/_cacache/tmp/0a1b2c"),
+                home.join("npm/_cacache/content-v2/sha512/00/11/22"),
+            ),
+        ] {
+            assert!(profile.may_move(&from, &to), "{harness:?}: {from:?}");
+        }
+    }
+}
+
+/// #10344: at the full sandbox too, another project that lies below a `node_modules` the chat writes
+/// is no package in it: its own names stay held, whichever harness the chat runs.
+#[test]
+fn another_project_below_a_node_modules_a_chat_writes_keeps_its_own_names() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let project = StdPath::new(PROJECT);
+    let other = project.join("node_modules/other");
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let mut applied = under_presets(harness, &[Preset::Toolchains], &machine);
+        applied
+            .form
+            .hold_projects(vec![project.to_path_buf(), other.clone()]);
+        let profile = Profile::parse(&wrap_profile(&applied)).expect("the Linux wrap reads it");
+        let makes = |path: StdPathBuf| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path: &path,
+                kind: Kind::Regular,
+            })
+        };
+        assert!(makes(other.join("src/main.rs")), "{harness:?}");
+        assert!(!makes(other.join(".vscode/tasks.json")), "{harness:?}");
+        let package = project.join("node_modules/p");
+        assert!(makes(package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !profile.may_move(&package, &other.join("app")),
+            "{harness:?}"
+        );
+    }
+}
+
+/// #10344: a chat granted many folders still gets a profile it can be started with. Freeing the names
+/// a package ships makes the profile no longer than holding them everywhere does: said again for
+/// each held name, it took a real chat's profile past what a start may hand over.
+#[test]
+fn freeing_what_packages_ship_makes_a_chats_profile_no_longer() {
+    let sized = |packages| {
+        let own = seatbelt::Own {
+            roots: (0..24)
+                .map(|n| StdPathBuf::from(format!("/nonexistent-home/op/granted/{n}")))
+                .collect(),
+            packages,
+            ..Default::default()
+        };
+        let (cwd, tmp) = (StdPath::new(PROJECT), StdPath::new("/scratch"));
+        seatbelt::profile(&[], &own, cwd, tmp, &[], None).map(|text| text.len())
+    };
+    let held = sized(false).expect("it fits with the names held everywhere");
+    let written = sized(true);
+    assert!(
+        written.is_ok_and(|size| size <= held),
+        "{held} bytes with the names held everywhere: {written:?}"
+    );
+}
+
+/// #10344: Seatbelt cannot keep a folder from being moved out whole, so on macOS the names stay
+/// held in a `node_modules` as everywhere else.
+#[test]
+fn on_macos_the_names_stay_held_in_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let text = wrap_profile(&under_presets(
+        Harness::Codex,
+        &[Preset::Toolchains],
+        &mac_with(&[]),
+    ));
+    let profile = Profile::parse(&text).expect("it reads");
+    let makes = |below: &str| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path: &StdPath::new(PROJECT).join(below),
+            kind: Kind::Regular,
+        })
+    };
+    assert!(makes("node_modules/p/index.js"));
+    assert!(!makes("node_modules/p/.vscode/settings.json"));
 }
 
 #[test]
@@ -7000,10 +7490,7 @@ fn the_reporting_socket_s_folder_is_denied_under_every_name_it_has() {
         deny_write(&reporting).split_off(deny_write(&settings).len()),
         names
     );
-    let edits: Vec<String> = names
-        .iter()
-        .flat_map(|name| [format!("Edit(/{name})"), format!("Edit(/{name}/**)")])
-        .collect();
+    let edits: Vec<String> = names.iter().map(|name| format!("Edit(/{name})")).collect();
     assert_eq!(reporting.deny.split_off(settings.deny.len()), edits);
     // The one socket a chat may reach is still the one the kernel names.
     assert_eq!(
@@ -7528,7 +8015,7 @@ fn no_chat_sandbox_writes_the_browser_engines_beside_the_cache_homes_it_may_writ
 fn what_the_window_keeps_from_its_file_reads_is_every_path_no_chat_reads() {
     let plane = tempfile::tempdir().expect("a plane");
     let machine = machine(Os::MacOs);
-    let denied = Denied::of(plane.path(), &machine).and_what_waits_for_a_chat(plane.path());
+    let denied = Denied::of(plane.path(), &machine);
     let unread: Vec<std::path::PathBuf> = denied
         .paths
         .iter()
@@ -7724,6 +8211,7 @@ fn asked(how: Asking, asker: Option<&str>) -> Made {
 fn asked_by(how: Asking, above: &[Option<&str>]) -> Made {
     Made::Asked {
         how,
+        from_a_phone: false,
         above: Some(above.iter().map(|one| one.map(str::to_owned)).collect()),
     }
 }
@@ -7889,10 +8377,12 @@ fn a_start_that_does_not_say_how_it_was_made_or_who_asked_never_turns_the_sandbo
     personal::set_by_you(plane.path(), None, Some(personal::Choice::Off)).unwrap();
     let unknown = Made::Asked {
         how: Asking::Handoff,
+        from_a_phone: false,
         above: None,
     };
     let empty = Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above: Some(Vec::new()),
     };
     for made in [Made::Unnamed, unknown, empty] {
@@ -7906,6 +8396,135 @@ fn a_start_that_does_not_say_how_it_was_made_or_who_asked_never_turns_the_sandbo
             "{made:?}: {decided:?}"
         );
     }
+}
+
+#[test]
+fn a_chat_started_from_a_phone_is_sandboxed_whatever_level_the_person_or_the_project_chose() {
+    // The person's own `off`, and a project whose own level is no sandbox, once accepted.
+    let theirs = plane_with_local("[sandbox]\nlevel = \"off\"\n");
+    personal::set_by_you(theirs.path(), None, Some(personal::Choice::Off)).unwrap();
+    let projects = team_off_accepted("");
+    for plane in [&theirs, &projects] {
+        assert!(
+            matches!(
+                decided_made(plane.path(), None, &Made::Window),
+                Ok(Some(Decided::Unsandboxed(_)))
+            ),
+            "the window's start has no sandbox here"
+        );
+        let decided = decided_made(plane.path(), None, &Made::Phone);
+        assert!(sandboxed(&decided), "{decided:?}");
+    }
+}
+
+#[test]
+fn a_chat_started_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
+    // Neither the floor's "starts as before" nor a system with no backend starts it.
+    for said in ["schema = 1\n", "[sandbox]\nmode = \"on\"\n"] {
+        let plane = plane_saying(said);
+        let decided = |made: &Made| {
+            decide_granted(
+                Harness::ClaudeCode,
+                plane.path(),
+                &machine(Os::Windows),
+                &|_| false,
+                &Person {
+                    opt_out: None,
+                    level_as: None,
+                    made,
+                },
+                None,
+                &grant::Grants::default(),
+            )
+        };
+        assert!(
+            matches!(
+                decided(&Made::Window),
+                Ok(Some(Decided::Floorless(_) | Decided::Unsandboxed(_)))
+            ),
+            "{said}"
+        );
+        let Err(refused) = decided(&Made::Phone) else {
+            panic!("{said}: it started");
+        };
+        let why = refused.to_string();
+        assert!(why.contains("only in the sandbox"), "{why}");
+        assert!(why.ends_with("Nothing was started."), "{why}");
+    }
+}
+
+/// Asked for, as `how`, by a chat that came from the person's phone.
+fn asked_from_a_phone(how: Asking, above: Option<Vec<Option<String>>>) -> Made {
+    Made::Asked {
+        how,
+        above,
+        from_a_phone: true,
+    }
+}
+
+#[test]
+fn a_chat_asked_for_by_one_from_a_phone_is_sandboxed_as_that_one_is() {
+    let theirs = plane_with_local("[sandbox]\nlevel = \"off\"\n");
+    personal::set_by_you(theirs.path(), None, Some(personal::Choice::Off)).unwrap();
+    let projects = team_off_accepted("");
+    for plane in [&theirs, &projects] {
+        assert!(
+            matches!(
+                decided_made(plane.path(), None, &asked(Asking::Dispatch, None)),
+                Ok(Some(Decided::Unsandboxed(_)))
+            ),
+            "one the window's chat asked for has no sandbox here"
+        );
+        for how in [Asking::Dispatch, Asking::Handoff] {
+            for above in [Some(vec![None]), Some(vec![None, None]), None] {
+                let made = asked_from_a_phone(how, above);
+                assert_eq!(
+                    level_of(&decided_made(plane.path(), None, &made)),
+                    level_of(&decided_made(plane.path(), None, &Made::Phone)),
+                    "{made:?}"
+                );
+                assert!(sandboxed(&decided_made(plane.path(), None, &made)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_from_a_phone_runs_at_the_projects_own_level_where_that_is_stricter_than_the_persons() {
+    // The project's own level is the full sandbox, and the person's, confirmed, is the floor.
+    let plane = plane_with_local("[sandbox]\nlevel = \"floor\"\n");
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Floor)).unwrap();
+    let level = |made: &Made| level_of(&decided_made(plane.path(), None, made));
+
+    assert_eq!(level(&Made::Window), Some(Level::Floor), "the person's own");
+    assert_eq!(level(&Made::Phone), Some(Level::Full));
+    for how in [Asking::Dispatch, Asking::Handoff] {
+        let made = asked_from_a_phone(how, Some(vec![None]));
+        assert_eq!(level(&made), Some(Level::Full), "{how:?}");
+    }
+}
+
+#[test]
+fn a_chat_asked_for_by_one_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
+    let plane = plane_saying("schema = 1\n");
+    let made = asked_from_a_phone(Asking::Dispatch, Some(vec![None]));
+    let decided = decide_granted(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::Windows),
+        &|_| false,
+        &Person {
+            opt_out: None,
+            level_as: None,
+            made: &made,
+        },
+        None,
+        &grant::Grants::default(),
+    );
+    assert!(
+        matches!(decided, Err(NotStarted::FromAPhone(_))),
+        "{decided:?}"
+    );
 }
 
 #[test]
@@ -8311,6 +8930,7 @@ fn a_chat_asked_for_through_a_chain_purlis_cannot_read_never_starts_lower_than_t
     personal::set_by_you(plane.path(), Some("qa"), Some(personal::Choice::Floor)).unwrap();
     let unread = Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above: None,
     };
     for made in [unread, Made::Unnamed] {
@@ -8546,16 +9166,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
     // This project's trash place alone is denied to reads (A3a): its clone key, as written and
     // in either case.
     let key = crate::plane::CloneKey::of(plane.path()).as_str().to_owned();
-    let either_key: String = key
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphabetic() {
-                format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase())
-            } else {
-                c.to_string()
-            }
-        })
-        .collect();
+    let either_key = seatbelt::either_case(&key);
     let mut compiled_harnesses = 0;
     for harness in Harness::ALL {
         if compiler(harness).is_none() {
@@ -8593,7 +9204,7 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                     "{named} in either case: {deny_write:?}"
                 );
                 assert!(
-                    settings.deny.contains(&format!("Edit(/{named})")),
+                    settings.keeps("Edit", &named),
                     "{named}: {:?}",
                     settings.deny
                 );
@@ -8635,7 +9246,8 @@ fn every_harness_denies_a_chat_writing_the_app_state_and_lets_it_read_it() {
                 assert!(
                     !profile.lines().any(|line| line.contains("file-read*")
                         && line.contains("[aA][pP][pP]-")
-                        && !line.contains(&format!("/{}/[tT][rR][aA][sS][hH](/.*)?$", either_key))),
+                        && !line
+                            .contains(&format!("/{}/[tT][rR][aA]([sS]|ſ)[hH](/.*)?$", either_key))),
                     "{harness:?}: the app state is denied to reads"
                 );
             }
@@ -8737,7 +9349,7 @@ fn both_trash_denials_hold_on_every_backend() {
                     }
                     for tool in ["Read", "Edit"] {
                         assert!(
-                            settings.deny.contains(&format!("{tool}(/{named}/**)")),
+                            settings.keeps(tool, format!("{named}/x")),
                             "{tool} of {named}: {:?}",
                             settings.deny
                         );
@@ -9110,19 +9722,8 @@ fn a_claude_code_chat_denies_a_path_in_each_repository_s_git_folder() {
             for name in [pin.clone(), super::real(&pin)] {
                 let shown = name.display().to_string();
                 assert!(deny_write.contains(&shown), "{level:?}: {shown} not denied");
-                // The Edit tool's rules need no pin: a branch folder's `.git` is held for it by
-                // its `.worktrees` folder's one glob (#8532), any other pin by its own pair.
-                let held = match name.parent().and_then(Path::parent).and_then(Path::parent) {
-                    Some(worktrees)
-                        if name.ends_with(".git") && worktrees.ends_with(".worktrees") =>
-                    {
-                        format!("{}/*/*/.git", worktrees.display())
-                    }
-                    _ => shown,
-                };
-                for rule in [format!("Edit(/{held})"), format!("Edit(/{held}/**)")] {
-                    assert!(settings.deny.contains(&rule), "{level:?}: {rule}");
-                }
+                // The Edit tool's rules need no pin, so a glob may hold it there (#8532, #11065).
+                assert!(settings.keeps("Edit", &name), "{level:?}: {shown}");
             }
         }
     }
@@ -10182,6 +10783,7 @@ fn a_wrapper_that_is_not_the_resolved_sccache_is_refused() {
     let at = At {
         cwd: Some(project.path()),
         hook_socket: None,
+        read_here: None,
         confinement: None,
         no_opt_out: false,
         purlis: None,
@@ -10379,6 +10981,7 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
     let at = |confinement: Option<&'static Confinement>| At {
         cwd: Some(project),
         hook_socket: None,
+        read_here: None,
         confinement,
         no_opt_out: false,
         purlis: None,
@@ -10417,8 +11020,8 @@ fn no_chat_purlis_cannot_grant_the_socket_gets_a_wrapper() {
 }
 
 /// The file the chat's commands read pins sccache's config to purlis's empty file, drops every
-/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder and the
-/// socket: a command that sources it reaches no team cache and no dist scheduler.
+/// other `SCCACHE_*` variable the command inherited, and sets the wrapper, the folder, its size
+/// limit and the socket: a command that sources it reaches no team cache and no dist scheduler.
 #[cfg(target_os = "macos")]
 #[test]
 fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_variable() {
@@ -10463,6 +11066,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
                 .env("SCCACHE_REDIS_ENDPOINT", "redis://team")
                 .env("SCCACHE_DIST_SCHEDULER_URL", "https://scheduler")
                 .env("SCCACHE_CONF", "/Users/op/team.conf")
+                .env("SCCACHE_CACHE_SIZE", "900G")
                 .env("RUSTC_WRAPPER", "/Users/op/project/evil"),
         )
         .expect("ran");
@@ -10475,6 +11079,7 @@ fn the_compile_cache_script_pins_its_config_and_drops_every_inherited_sccache_va
         assert_eq!(
             sccache_vars,
             [
+                format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB),
                 format!("SCCACHE_CONF={}", declared.conf.display()),
                 format!("SCCACHE_DIR={}", declared.dir.display()),
                 format!("SCCACHE_SERVER_UDS={}", socket.display()),
@@ -10686,6 +11291,47 @@ fn the_chats_own_server_is_started_to_wait_out_a_compile_longer_than_sccaches_te
     );
     // Longer than any one crate has taken under load: purlis-core's `it` crate took 19 minutes.
     const { assert!(compile_cache::IDLE_SECONDS >= 60 * 60) };
+}
+
+/// **#10751's first box**: each command of a chat has the size limit purlis set for its project's
+/// compile caches in its environment, and so has the chat's own server, which is what keeps to it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_chats_commands_see_the_size_limit_purlis_set() {
+    use std::os::unix::fs::PermissionsExt;
+    let limit = format!("SCCACHE_CACHE_SIZE={}M", compile_cache::PROJECT_MB);
+    for inside in [Sourced::Inside, Sourced::Outside] {
+        let tmp = tempfile::tempdir().expect("a chat's temp folder");
+        let record = tmp.path().join("started");
+        let (_dir, sccache) = program_outside_temp("bin/sccache");
+        let mode = |mode| {
+            std::fs::set_permissions(&sccache, std::fs::Permissions::from_mode(mode))
+                .expect("its mode");
+        };
+        mode(0o755);
+        std::fs::write(
+            &sccache,
+            format!(
+                "#!/bin/sh\necho \"SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE\" >> '{}'\n",
+                record.display()
+            ),
+        )
+        .expect("the program");
+        mode(0o555);
+
+        let (_, env) = sourced_in("/bin/sh", &sccache, tmp.path(), inside);
+
+        if inside == Sourced::Inside {
+            assert!(env.lines().any(|line| line == limit), "{env}");
+            assert_eq!(
+                std::fs::read_to_string(&record).expect("the server was started"),
+                format!("{limit}\n")
+            );
+        } else {
+            // The person's own command there uses no compile cache of the chat's.
+            assert!(!record.exists(), "a server outside the sandbox");
+        }
+    }
 }
 
 /// Where a server answers on the chat's socket, the file starts none, and holds no command up.
@@ -10993,6 +11639,7 @@ fn the_compile_cache_reaches_the_chats_commands_and_never_its_harness() {
     let at = At {
         cwd: Some(&cwd),
         hook_socket: None,
+        read_here: None,
         confinement: Some(&confinement),
         no_opt_out: false,
         purlis: None,
@@ -11104,6 +11751,7 @@ fn the_compile_cache_reaches_a_chat_with_no_ssh_route() {
         let at = At {
             cwd: Some(&cwd),
             hook_socket: None,
+            read_here: None,
             confinement: Some(confinement),
             no_opt_out: false,
             purlis: None,
@@ -11179,6 +11827,7 @@ fn the_wrapper_is_judged_against_every_folder_the_compiled_sandbox_writes() {
     let at = At {
         cwd: Some(&cwd),
         hook_socket: None,
+        read_here: None,
         confinement: None,
         no_opt_out: false,
         purlis: None,
@@ -11319,5 +11968,148 @@ fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
             "{path:?}: {:?}",
             denied.paths
         );
+    }
+}
+
+/// The regular expression Claude Code turns the glob `glob` into for macOS's sandbox, as
+/// `tools/seatbelt-case.sh` records it of the real program.
+fn claude_codes_regex(glob: &str) -> regex::Regex {
+    let mut out = String::from(if glob.starts_with('/') {
+        "^"
+    } else {
+        "^/(.*/)?"
+    });
+    let mut rest = glob.strip_prefix("**/").unwrap_or(glob);
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("**/") {
+            out.push_str("(.*/)?");
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**") {
+            out.push_str(".*");
+            rest = after;
+            continue;
+        }
+        match c {
+            '*' => out.push_str("[^/]*"),
+            c if ".^$+{}()|\\".contains(c) => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    regex::Regex::new(&format!("{out}(/.*)?$")).expect("a glob's regex")
+}
+
+/// Whether one of `rules` holds `path` as macOS's sandbox reads the two for Claude Code: a long s and a
+/// Kelvin sign as the plain letters in either case, which its run of 2026-12-28 showed of the first in a rule. That it
+/// reads a path so too is asked of a real chat by `tools/seatbelt-case.sh`.
+fn held_as_macos_reads_it(rules: &[regex::Regex], path: &str) -> bool {
+    [("s", "k"), ("S", "K")].iter().any(|(s, k)| {
+        let path = path.replace('\u{17f}', s).replace('\u{212a}', k);
+        rules.iter().any(|it| it.is_match(&path))
+    })
+}
+
+/// #10736: on macOS Claude Code's globs hold a later-code name under each spelling the disk takes
+/// for it, past ASCII too, for its commands and for its own file tools, at both levels.
+#[test]
+fn claude_code_on_macos_holds_a_later_code_name_spelled_with_a_letter_past_ascii() {
+    for level in [Level::Full, Level::Floor] {
+        let compiled = Compiled {
+            level,
+            ..compiled(Denied::default(), Os::MacOs)
+        };
+        let settings = claude::settings(&compiled).expect("compiles");
+        let tools: Vec<regex::Regex> = settings
+            .deny
+            .iter()
+            .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+            .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+            .collect();
+        // Claude Code holds a command to the Edit rules as to `denyWrite`.
+        let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(claude_codes_regex)
+            .chain(tools.iter().cloned())
+            .collect();
+        let held = held_as_macos_reads_it;
+        for planted in PLANTED
+            .iter()
+            .filter(|it| !it.path.contains("**") && it.path != MISE_FOLDER)
+            .filter(|it| it.reach == Reach::AndBelow)
+        {
+            let name = planted.path.replace('*', "local");
+            for spelled in crate::casefold::spelled_alike(&name) {
+                let path = format!("/q/web/{spelled}");
+                assert!(held(&commands, &path), "{level:?}, commands: {path}");
+                assert!(held(&tools, &path), "{level:?}, file tools: {path}");
+            }
+        }
+        for free in ["/q/web/m\u{131}se.toml", "/q/web/vscode", "/q/web/notes.md"] {
+            assert!(!held(&commands, free), "{level:?}, commands: {free}");
+            assert!(!held(&tools, free), "{level:?}, file tools: {free}");
+        }
+    }
+}
+
+/// The same for a held path with letters past ASCII of its own, not there yet: Claude Code's globs
+/// hold it in either case, and with its accent written whole or apart.
+#[test]
+fn claude_code_on_macos_holds_a_path_with_letters_past_ascii_under_every_spelling_of_them() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = real(dir.path());
+    let denied = Denied {
+        paths: vec![Denial {
+            class: Class::LaterCode,
+            path: base.join("Caf\u{e9} \u{3a3}\u{f8}/state"),
+            access: Access::Write,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        }],
+        ..Denied::default()
+    };
+    let settings = claude::settings(&compiled(denied, Os::MacOs)).expect("compiles");
+    let tools: Vec<regex::Regex> = settings
+        .deny
+        .iter()
+        .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+        .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+        .collect();
+    // Claude Code holds a command to the Edit rules as to `denyWrite`.
+    let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(claude_codes_regex)
+        .chain(tools.iter().cloned())
+        .collect();
+    let held = held_as_macos_reads_it;
+    for spelled in [
+        "Caf\u{e9} \u{3a3}\u{f8}/state/x",
+        "CAF\u{c9} \u{3c3}\u{d8}/STATE",
+        "cafe\u{301} \u{3c3}\u{f8}/state",
+        "cafe\u{301} \u{3c2}\u{f8}/state",
+        "CAFE\u{301} \u{3a3}\u{d8}/\u{fb06}ate/x",
+    ] {
+        let path = base.join(spelled).display().to_string();
+        assert!(held(&commands, &path), "commands: {path}");
+        assert!(held(&tools, &path), "file tools: {path}");
+    }
+    for free in [
+        "Cafe \u{3a3}\u{f8}/state/x",
+        "Caf\u{e8} \u{3a3}\u{f8}/state",
+    ] {
+        let path = base.join(free).display().to_string();
+        assert!(!held(&commands, &path), "commands: {path}");
+        assert!(!held(&tools, &path), "file tools: {path}");
     }
 }

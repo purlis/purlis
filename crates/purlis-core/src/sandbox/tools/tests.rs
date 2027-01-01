@@ -1451,6 +1451,90 @@ fn an_unallowed_tool_absent_from_the_image_refuses_in_a_sentence() {
     let _ = std::fs::remove_dir_all(system);
 }
 
+/// **A start from a desktop is decided one line at a time** (#4071, #10140): the lines allowed on
+/// this machine, and those the desktop names that have no answer here. A line refused here stays
+/// refused, whichever word the desktop sends.
+#[test]
+fn a_start_from_a_desktop_arms_each_line_by_its_answer_here_and_then_by_the_desktops_word() {
+    use super::super::persona::{DesktopAllowed, Press, arming, keep_line};
+
+    let system = outside_temp("by-line-system");
+    program(&system, "sentry-cli");
+    program(&system, "kubectl");
+    // Not a forge's CLI, which takes no value from a vault whatever is allowed (ADR 0128).
+    let sentry = Tool::one("sentry-cli", "devops", "SENTRY_TOKEN", Handed::Env, "token");
+    let personas = devops_declaring(vec![sentry, kubectl()]);
+    let shown = |root: &Path| {
+        arming(root, &personas, "devops", &Locks::none(), true).expect("devops is declared")
+    };
+    let nothing_answered = outside_temp("by-line-desktop");
+    let there = shown(&nothing_answered);
+    let digest = |tool: &str| {
+        there
+            .lines
+            .iter()
+            .find(|line| line.tool.name == tool)
+            .map(|line| line.digest.clone())
+            .expect("a line")
+    };
+    let armed = |answered: &[(&str, Press)], said: &DesktopAllowed| -> Vec<String> {
+        let root = outside_temp("by-line-root");
+        for (tool, press) in answered {
+            keep_line(&root, &shown(&root), tool, &digest(tool), *press).expect("kept");
+        }
+        super::for_chat_on(
+            &root,
+            &personas,
+            "devops",
+            &Locks::none(),
+            std::slice::from_ref(&system),
+            &[],
+            &[],
+            Some(said),
+            None,
+        )
+        .map(|resolved| {
+            resolved
+                .ready
+                .into_iter()
+                .map(|one| one.tool.name)
+                .collect()
+        })
+        .unwrap_or_default()
+    };
+    let both = DesktopAllowed {
+        whole: None,
+        lines: Some(vec![digest("sentry-cli"), digest("kubectl")]),
+    };
+    let whole = DesktopAllowed::whole(&there.digest);
+    let nothing = DesktopAllowed::default();
+
+    for said in [&both, &whole] {
+        assert_eq!(
+            armed(&[], said),
+            ["sentry-cli", "kubectl"],
+            "no answer here"
+        );
+        assert_eq!(armed(&[("sentry-cli", Press::Refuse)], said), ["kubectl"]);
+        assert_eq!(
+            armed(&[("sentry-cli", Press::Allow)], said),
+            ["sentry-cli", "kubectl"]
+        );
+        assert_eq!(
+            armed(
+                &[("sentry-cli", Press::Allow), ("kubectl", Press::Refuse)],
+                said
+            ),
+            ["sentry-cli"]
+        );
+    }
+    assert_eq!(
+        armed(&[("sentry-cli", Press::Allow)], &nothing),
+        ["sentry-cli"]
+    );
+    assert_eq!(armed(&[], &nothing), Vec::<String>::new());
+}
+
 /// The persona `devops` declaring `tools`, none of them allowed on this machine.
 fn devops_declaring(
     tools: Vec<Tool>,
@@ -1680,6 +1764,47 @@ fn an_undeclared_glab_gets_a_shim_that_says_to_sign_in_and_exits_1() {
     assert!(said.contains("never your own glab login"), "{said}");
     assert!(!said.contains("gitlab access"), "{said}");
     assert!(!ran.exists(), "the program ran");
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_dir_all(system);
+}
+
+/// #9986: a tool named `GLAB` is no `glab`, so the guard is still written, and after every
+/// tool's shim: where case is ignored, as on macOS, the two are one file and it is the guard's,
+/// so `glab` never runs the tool's program with its values without its own line.
+#[cfg(not(feature = "forge-wiring"))]
+#[test]
+fn a_tool_named_glab_in_another_case_never_takes_the_place_of_the_guard() {
+    let root = outside_temp("glab-case-root");
+    let system = outside_temp("glab-case-system");
+    program(&system, "glab");
+    let purlis = Path::new("/usr/local/bin/purlis");
+    let mut upper = Tool {
+        program: Some("glab".to_owned()),
+        ..Tool::one("GLAB", "forge", "GITLAB_TOKEN", Handed::Env, "token")
+    };
+    upper.host = Some("gitlab.example.com".to_owned());
+    let resolved = resolve(
+        &root,
+        "devops",
+        &[upper],
+        &Locks::none(),
+        std::slice::from_ref(&system),
+        &[],
+    );
+
+    let guarded = guard_forges(resolved, &root, "devops").expect("tools");
+
+    assert_eq!(
+        guarded.guards,
+        [("glab".to_owned(), super::GLAB_SIGN_IN_SAID.to_owned())]
+    );
+    let written = guarded.write(purlis).expect("written").expect("shims");
+    let guard = std::fs::read_to_string(written.bin.join("glab")).expect("the guard");
+    assert!(guard.contains("exit 1"), "{guard}");
+    assert!(
+        !guard.contains(&purlis.display().to_string()),
+        "the guard runs nothing: {guard}"
+    );
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::remove_dir_all(system);
 }

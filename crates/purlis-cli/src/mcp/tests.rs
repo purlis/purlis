@@ -124,6 +124,15 @@ fn the_line_that_says_the_question_carries_its_words_masked_and_its_end_carries_
     };
     assert!(!question.contains(&token), "{question}");
     assert!(question.starts_with("Is "), "{question}");
+    // A long one goes whole: with its middle cut out, a value the cut parted would be found by
+    // no mask of the app's.
+    let long = "Which of these hosts? ".repeat(300);
+    assert!(long.len() > purlis_core::handoff::MOST_REPORT_BYTES);
+    let asked = question_line(Some(&long), &env).expect("a line");
+    let purlis_core::hookwire::Output::Asking { question } = &asked.turn_output else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(question, long.trim());
     let ended = question_line(None, &env).expect("a line");
     assert_eq!(ended.turn_output, purlis_core::hookwire::Output::Asked);
     // No chat of the app's runs this server: nothing is said.

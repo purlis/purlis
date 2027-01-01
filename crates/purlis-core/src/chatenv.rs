@@ -575,7 +575,7 @@ fn well_formed(entry: &str) -> bool {
 
 /// The operator's entries in `local`, the text of `charter.local.toml`: each well-formed text
 /// under `[chat_env] pass`. Anything else passes nothing — a file that cannot be read, a `pass`
-/// that is not a list, an entry that is not a name — and the settings tab says why
+/// that is not a list, an entry that is not a name — and Settings says why
 /// ([`refusals`]).
 pub fn from_text(local: Option<&str>) -> Vec<String> {
     let Some(table) = local.and_then(|text| text.parse::<toml::Table>().ok()) else {

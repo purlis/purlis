@@ -80,7 +80,7 @@ impl Kind {
 }
 
 /// The harness's folder, by the end of its path.
-const HARNESS: &str = ".claude/.cc-writes";
+pub(crate) const HARNESS: &str = ".claude/.cc-writes";
 
 /// **The build outputs of `piece`** (R-008, R-233): its ignored folders that
 /// [`crate::piececmd::regenerated`] passes, at any depth, each by its path and [`Kind`], in git's
@@ -196,6 +196,18 @@ impl Measured {
             .iter()
             .filter(|(_, kind, _)| counted(*kind))
             .try_fold(0u64, |sum, (_, _, kb)| Some(sum.saturating_add((*kb)?)))
+    }
+
+    /// **Each measured build output's bytes, by its path in `folder`** (#8206): what a clearing
+    /// says it freed. One not measured is left out.
+    pub fn output_bytes(&self, folder: &Path) -> std::collections::BTreeMap<String, u64> {
+        self.outputs
+            .iter()
+            .filter_map(|(path, _, kb)| {
+                let below = path.strip_prefix(folder).ok()?.to_str()?;
+                Some((below.to_owned(), (*kb)?.saturating_mul(1024)))
+            })
+            .collect()
     }
 
     /// The figures the sizes file keeps, in bytes, as measured at `measured_at` (ms since the
@@ -361,6 +373,9 @@ impl Volume for FixedVolume {
 #[cfg(any(test, feature = "e2e-clock"))]
 #[derive(Debug, Default)]
 pub struct Volumes {
+    /// The device of its first disk: no two fakes of one process share a device, as no two disks
+    /// of one machine do.
+    first: u64,
     disks: std::sync::Mutex<Vec<FakeDisk>>,
 }
 
@@ -380,7 +395,11 @@ struct FakeDisk {
 impl Volumes {
     /// No disk: every path is on none.
     pub fn new() -> Volumes {
-        Volumes::default()
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Volumes {
+            first: NEXT.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed),
+            ..Volumes::default()
+        }
     }
 
     /// With a disk mounted at `mount`, `free` of `size` bytes free.
@@ -463,12 +482,12 @@ impl Volume for Volumes {
         Ok((disk.free, disk.size))
     }
 
-    /// The disk's index is its device, and the folder it was mounted at its one name.
+    /// The disk's index, counted from the fake's first, is its device, and the folder it was mounted at its one name.
     fn mount(&self, at: &Path) -> io::Result<Mount> {
         let disks = self.held();
         let (n, _) = Self::holding(&disks, at)?;
         Ok(Mount {
-            device: n as u64,
+            device: self.first + n as u64,
             name: disks[n].mount.clone(),
         })
     }

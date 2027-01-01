@@ -95,6 +95,7 @@ fn tools(items: &[Drained]) -> Vec<(u32, u64, String)> {
                 chat,
                 seq,
                 line: Spooled::Tool(call),
+                ..
             } => Some((*chat, *seq, call.call.clone().unwrap_or_default())),
             _ => None,
         })
@@ -216,6 +217,36 @@ fn a_spool_line_holds_no_token() {
     assert!(!keys.contains(token.expose()), "{keys}");
 }
 
+/// #10601: what a hook spools of a report ([`crate::hookwire::SpoolLine::kept`]) has no digest of
+/// the prompt.
+#[test]
+fn a_spooled_report_holds_no_digest_of_its_prompt() {
+    use crate::hookwire::SpoolLine as _;
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let token = issued(&spool, 2);
+    let key = crate::skillspan::PromptSalt::of_key(&"5f".repeat(32)).expect("a key");
+    let whole = crate::promptline::WholePrompt::of("go on", &key).expect("a digest");
+    let digest = serde_json::to_string(&whole).expect("it is said live");
+    let report = crate::hookwire::Report {
+        chat: 2,
+        event: crate::state::Event::UserPromptSubmit,
+        conversation: crate::hookwire::Conversation::default(),
+        pid: None,
+        agent: None,
+        detail: crate::state::Detail {
+            whole_prompt: Some(Box::new(whole)),
+            ..crate::state::Detail::default()
+        },
+    };
+    let kept = report.kept().expect("a form of its own");
+    append(&spool, 2, &token, &kept).expect("spooled");
+
+    let text = std::fs::read_to_string(line_file(&spool, 2, &token, 1)).expect("the line");
+    assert!(!text.contains(digest.trim_matches('"')), "{text}");
+    assert!(!text.contains("whole_prompt"), "{text}");
+}
+
 #[test]
 fn the_spool_and_its_keys_are_private_to_their_owner() {
     use std::os::unix::fs::PermissionsExt;
@@ -333,8 +364,8 @@ fn a_hook_spools_while_another_process_holds_the_chats_spool() {
     let spool = dir.path().join(".charter/app").join(DIR);
     let token = issued(&spool, 4);
     append(&spool, 4, &token, &call(4, "a")).expect("the first line is spooled");
-    // The lock a drain holds on the folder while it reads and hands on, for as long as it
-    // takes. A second open is a second holder to flock, as another process is.
+    // The lock an older build's drain holds on the folder while it reads and hands on, for as
+    // long as it takes. A second open is a second holder to flock, as another process is.
     let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
     holder.lock().expect("the holder takes the lock");
 
@@ -650,6 +681,7 @@ fn a_hook_that_outlives_a_drain_numbers_on_from_it_and_its_line_is_handed_on() {
                 chat: 4,
                 seq: 3,
                 line: Spooled::Tool(call(4, "c")),
+                heard: false,
             },
             Drained::Spool {
                 chat: 4,
@@ -1085,10 +1117,11 @@ fn a_spool_that_is_not_what_it_should_be_is_reported_and_the_drain_reads_the_oth
 
 /// How many hooks are inside [`on_a_slow_disk`]'s disk now.
 ///
-/// **One caller only**: [`sixteen_hooks_spooling_two_thousand_lines_for_one_chat_on_a_slow_disk_lose_none`].
-/// `cargo test` runs a binary's tests on threads of one process, so a second test on this disk
-/// would add its own hooks to the count, and two tests' hooks overlapping would hide one test's
-/// hooks queuing behind each other.
+/// **One caller only**:
+/// [`sixteen_hooks_spooling_two_thousand_lines_for_one_chat_on_a_slow_disk_lose_none`]. `cargo
+/// test` runs a binary's tests on threads of one process, so a second test on this disk would add
+/// its own hooks to the count, and two tests' hooks overlapping would hide one test's hooks queuing
+/// behind each other.
 static ON_THE_SLOW_DISK_NOW: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
@@ -1468,7 +1501,7 @@ fn two_drains_at_once_hand_on_each_line_once_between_them() {
     let spool = dir.path().join(".charter/app").join(DIR);
     let token = issued(&spool, 4);
     for n in 0..60 {
-        append(&spool, 4, &token, &call(4, &format!("{n:02}"))).expect("spooled");
+        append_patiently(&spool, 4, &token, &call(4, &format!("{n:02}"))).expect("spooled");
     }
 
     // A drain waits for the other's lock at most THE_KEYS_ARE_WAITED_FOR_AT_MOST and, past it,
@@ -1890,12 +1923,138 @@ fn a_hook_that_took_a_number_a_drain_had_already_handed_on_lets_it_go_and_takes_
     assert_eq!(asked.get(), 2, "once per number it took, and never before");
 }
 
-/// The lock on the spool directory, as another process holding it would: a second open is a
+/// The lock on the spool's keys, as another process holding it would: a second open is a
 /// second holder to flock.
-fn holding_the_keys(spool: &Path) -> File {
-    let holder = File::open(spool).expect("the spool opens");
+fn holding_the_keys(spool: &Path) -> crate::filelock::Held {
+    crate::filelock::beside(&spool.join(KEYS), Duration::ZERO, "the keys").expect("it is free")
+}
+
+/// The lock an older build takes, on the spool directory itself.
+fn holding_the_folder(folder: &Path) -> File {
+    let holder = File::open(folder).expect("the folder opens");
     holder.lock().expect("the holder takes the lock");
     holder
+}
+
+/// A lock on the spool's folder, or on a chat's folder in it, keeps nothing from the app: a token's
+/// key is recorded, a running chat is drained, one that ends is ended, and the drain at an open
+/// finishes.
+#[test]
+fn a_lock_on_a_folder_of_the_spool_holds_up_no_key_no_drain_and_no_chats_end() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let four = issued(&spool, 4);
+    append(&spool, 4, &four, &call(4, "a")).expect("spooled");
+    let _spool = holding_the_folder(&spool);
+    let _chat = holding_the_folder(&folder_for(&spool, 4));
+
+    let token = ChatToken("a token issued meanwhile".to_owned());
+    remember(&spool, 5, &token).expect("its key is recorded");
+    assert_eq!(tools(&drained_running(&spool, 4)), [(4, 1, "a".to_owned())]);
+    append(&spool, 4, &four, &call(4, "b")).expect("spooled");
+    let mut items = Vec::new();
+    end_chat(&spool, 4, &mut |item| {
+        items.push(item);
+        Ok(())
+    })
+    .expect("the chat ends");
+    assert_eq!(tools(&items), [(4, 2, "b".to_owned())]);
+    assert_eq!(kept(&spool), [(5, SpoolKey::of(&token).id())]);
+    drain_at_open(&spool, &[5], &mut |_| Ok(())).expect("the drain at an open");
+}
+
+/// A drain writes into the machine's event log, which one process at a time can open. A host with
+/// none, at a project's open and at a chat's end, hands no line on and leaves each line's file as
+/// it is.
+#[test]
+fn a_host_with_no_event_log_reads_no_line_and_leaves_the_files() {
+    use crate::hookchannel::{drain_at_open, spool_ended};
+    let dir = tempfile::tempdir().expect("a directory");
+    let socket = dir.path().join(".charter/app/hooks.sock");
+    let spool = dir_for(&socket);
+    let token = issued(&spool, 4);
+    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
+    append(&spool, 4, &token, &call(4, "b")).expect("spooled");
+    let files = || {
+        names(&spool, 4)
+            .into_iter()
+            .map(|name| {
+                let bytes = std::fs::read(folder_for(&spool, 4).join(&name)).expect("a file");
+                (name, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = files();
+    assert_eq!(before.len(), 2);
+
+    drain_at_open(&socket, dir.path(), None);
+
+    assert_eq!(files(), before, "at the open");
+    let held = read_keys(&spool).expect("the keys");
+    assert_eq!(held.keys.len(), 1, "its key is kept while its lines wait");
+    assert_eq!(held.keys[0].drained, 0, "nothing was handed on");
+
+    spool_ended(&socket, dir.path(), None, 4);
+
+    assert_eq!(files(), before, "at the chat's end");
+    assert!(kept(&spool).is_empty(), "the chat ended, so its key went");
+}
+
+/// An older build is still kept out where the folder's lock is free: it is held while the keys are.
+#[test]
+fn the_folders_lock_is_held_with_the_keys_where_it_is_free() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let _token = issued(&spool, 4);
+    let folder = File::open(&spool).expect("the spool opens");
+    keys_locked(&spool, || {
+        assert!(matches!(
+            folder.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        Ok(())
+    })
+    .expect("the keys are free");
+    folder.try_lock().expect("let go of with the keys");
+}
+
+/// What another build writes to `keys.json` between this one's read and its write is kept: a key it
+/// added, and the higher of the two floors, whichever wrote last. A key dropped here stays dropped.
+#[test]
+fn a_write_of_the_keys_keeps_what_another_build_wrote_since_they_were_read() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let four = SpoolKey::of(&issued(&spool, 4)).id();
+    let _five = issued(&spool, 5);
+    let mut ours = read_keys(&spool).expect("the keys");
+
+    let mut theirs = read_keys(&spool).expect("the keys");
+    let added = SpoolKey::of(&ChatToken("another build's".to_owned()));
+    theirs.keys[0].messages = 9;
+    theirs.keys[0].drained = 6;
+    theirs.keys[0].missing = vec![(2, 3)];
+    theirs.keys.push(KeptKey {
+        id: added.id(),
+        chat: 6,
+        ..theirs.keys[1].clone()
+    });
+    write_keys(&spool, &mut theirs).expect("the other build's write");
+
+    ours.keys[0].messages = 7;
+    ours.keys[0].drained = 4;
+    ours.keys[0].missing = vec![(3, 3)];
+    ours.keys.retain(|held| held.chat != 5);
+    write_keys(&spool, &mut ours).expect("this build's write");
+
+    assert_eq!(kept(&spool), [(4, four), (6, added.id())]);
+    let now = read_keys(&spool).expect("the keys");
+    assert_eq!(now.keys[0].messages, 9);
+    assert_eq!(now.keys[0].drained, 6);
+    assert_eq!(
+        now.keys[0].missing,
+        [(3, 3)],
+        "the only one neither handed on"
+    );
 }
 
 /// #1426: issuing a token waits for the spool's keys only so long. The token's key is then not
@@ -2095,20 +2254,22 @@ fn a_drain_the_spools_lock_kept_out_reads_nothing_and_the_next_one_drains_it_all
     assert_eq!(tools(&drained(&spool)), [(4, 1, "a".to_owned())]);
 }
 
-/// #1419: the drain waits for one chat's spool only so long. That chat is left as it is, every
-/// key it has kept, and the other chats are drained; once it is let go of, the next drain hands
-/// on its lines, the ones under the key it was issued first too.
+/// #1419: the drain waits for one chat's spool file, which a build before #983 wrote, only so
+/// long. That chat is left as it is, its folder and every key it has too, and the other chats are
+/// drained; once the file is let go of, the next drain hands on all its lines.
 #[test]
-fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_drained() {
+fn a_chats_older_file_another_process_holds_is_left_with_its_keys_and_the_rest_are_drained() {
     let dir = tempfile::tempdir().expect("a directory");
     let spool = dir.path().join(".charter/app").join(DIR);
     let first = issued(&spool, 4);
-    append(&spool, 4, &first, &call(4, "first-start")).expect("spooled");
     let again = issued(&spool, 4);
-    append(&spool, 4, &again, &call(4, "second-start")).expect("spooled");
     let other = issued(&spool, 5);
+    as_a_build_before_wrote_its_keys(&spool);
+    let old = file_for(&spool, 4);
+    std::fs::write(&old, a_spool_line(4, &first, 1, "first-start")).expect("the old spool");
+    append(&spool, 4, &again, &call(4, "second-start")).expect("spooled");
     append(&spool, 5, &other, &call(5, "other")).expect("spooled");
-    let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
+    let holder = File::open(&old).expect("the file opens");
     holder.lock().expect("the holder takes the lock");
 
     let mut items = Vec::new();
@@ -2126,14 +2287,13 @@ fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_dr
             && waited < THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST + Duration::from_secs(3),
         "waited {waited:?}"
     );
-    assert_eq!(names(&spool, 4).len(), 2, "chat 4's lines are left");
     assert_eq!(
-        keys_of(&spool)["keys"]
-            .as_array()
-            .expect("keys")
-            .iter()
-            .filter(|held| held["chat"] == 4)
-            .count(),
+        names(&spool, 4).len(),
+        1,
+        "the line in chat 4's folder is left"
+    );
+    assert_eq!(
+        kept(&spool).iter().filter(|(chat, _)| *chat == 4).count(),
         2,
         "chat 4 keeps both its keys"
     );
@@ -2148,18 +2308,20 @@ fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_dr
     );
 }
 
-/// #1419: a chat's end waits for its spool only so long, and then keeps its keys, as an end
-/// whose lines could not be recorded does.
+/// #1419: a chat's end waits for its older spool file only so long, and then keeps its keys, as an
+/// end whose lines could not be recorded does.
 #[test]
-fn a_chat_whose_spool_is_held_as_it_ends_keeps_its_keys_for_the_next_drain() {
+fn a_chat_whose_older_file_is_held_as_it_ends_keeps_its_keys_for_the_next_drain() {
     let dir = tempfile::tempdir().expect("a directory");
     let spool = dir.path().join(".charter/app").join(DIR);
     let token = issued(&spool, 4);
-    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
-    let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
+    as_a_build_before_wrote_its_keys(&spool);
+    let old = file_for(&spool, 4);
+    std::fs::write(&old, a_spool_line(4, &token, 1, "a")).expect("the old spool");
+    let holder = File::open(&old).expect("the file opens");
     holder.lock().expect("the holder takes the lock");
 
-    let refused = end_chat(&spool, 4, &mut |_| Ok(())).expect_err("its spool is held");
+    let refused = end_chat(&spool, 4, &mut |_| Ok(())).expect_err("its file is held");
 
     assert_eq!(refused.kind(), io::ErrorKind::TimedOut, "{refused}");
     drop(holder);
@@ -2527,4 +2689,403 @@ fn a_tool_line_heard_live_with_its_digest_is_known_in_its_spooled_copy_without_o
     append(&spool, 12, &token, &line).expect("spooled");
 
     assert_eq!(tools(&drained_running(&spool, 12)), Vec::new());
+}
+
+#[test]
+fn a_drain_keeps_every_field_a_newer_build_put_in_the_keys() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let token = issued(&spool, 4);
+    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&keys_of(&spool), &[]);
+    std::fs::write(spool.join(KEYS), newer.to_string()).expect("the newer build's");
+
+    assert_eq!(tools(&drained(&spool)), [(4, 1, "a".to_owned())]);
+
+    newer["keys"][0]["drained"] = 1.into();
+    assert_eq!(keys_of(&spool), newer);
+}
+
+/// A line of chat `chat` that this host heard live, as its hook would keep a copy of it.
+fn heard_here(chat: u32, id: &str) -> serde_json::Value {
+    let (delivery, line) = delivered(chat, id);
+    let content = crate::hookwire::content_of(&call(chat, id));
+    assert!(crate::hookwire::deliveries().begin(chat, &delivery, &content, NOW));
+    crate::hookwire::deliveries().heard(chat, &delivery, &content);
+    crate::hookwire::deliveries().finish(chat, &delivery, &content, false);
+    line
+}
+
+/// A line of chat `chat` with an id of its own, and that id.
+fn delivered(chat: u32, id: &str) -> (crate::hookwire::Delivery, serde_json::Value) {
+    let delivery = crate::hookwire::Delivery::new().expect("an id");
+    let line = crate::hookwire::with_delivery(&call(chat, id), Some(&delivery)).expect("a line");
+    (delivery, line)
+}
+
+/// #11121: with no window a hook keeps a copy of each line this host heard. A look tells it from a
+/// line no host heard, and what it can't tell counts as one.
+#[test]
+fn a_look_tells_a_copy_of_a_line_heard_here_from_one_that_no_host_heard() {
+    use crate::hookwire::{content_of, deliveries};
+    type Keeps = fn(&Path, &crate::hookwire::ChatToken);
+    let rows: [(&str, Keeps, bool); 13] = [
+        ("nothing", |_, _| {}, true),
+        (
+            "copies of lines heard here",
+            |spool, token| {
+                append_patiently(spool, 4, token, &heard_here(4, "one")).unwrap();
+                append_patiently(spool, 4, token, &heard_here(4, "two")).unwrap();
+            },
+            true,
+        ),
+        (
+            "one that no host heard, after a copy",
+            |spool, token| {
+                append_patiently(spool, 4, token, &heard_here(4, "one")).unwrap();
+                append_patiently(spool, 4, token, &delivered(4, "two").1).unwrap();
+            },
+            false,
+        ),
+        (
+            "one with no id",
+            |spool, token| {
+                append_patiently(spool, 4, token, &call(4, "one")).unwrap();
+            },
+            false,
+        ),
+        (
+            "one a drain recorded, which no host heard",
+            |spool, token| {
+                let (delivery, line) = delivered(4, "one");
+                let content = content_of(&call(4, "one"));
+                assert!(deliveries().begin(4, &delivery, &content, NOW));
+                deliveries().finish(4, &delivery, &content, true);
+                append_patiently(spool, 4, token, &line).unwrap();
+            },
+            false,
+        ),
+        (
+            "one that is being heard",
+            |spool, token| {
+                let (delivery, line) = delivered(4, "one");
+                assert!(deliveries().begin(4, &delivery, &content_of(&call(4, "one")), NOW));
+                append_patiently(spool, 4, token, &line).unwrap();
+            },
+            false,
+        ),
+        (
+            "other words under the id of a line heard here",
+            |spool, token| {
+                let mut line = heard_here(4, "one");
+                line["call"] = "another".into();
+                append_patiently(spool, 4, token, &line).unwrap();
+            },
+            false,
+        ),
+        (
+            "a copy signed by another's token",
+            |spool, _| {
+                let another = issued(spool, 5);
+                append_patiently(spool, 4, &another, &heard_here(4, "one")).unwrap();
+            },
+            false,
+        ),
+        (
+            "a line half written",
+            |spool, token| {
+                append_patiently(spool, 4, token, &heard_here(4, "one")).unwrap();
+                let part = name_of(&SpoolKey::of(token).id(), 2, Kind::Part);
+                std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
+            },
+            false,
+        ),
+        (
+            "a copy whose other name is not gone yet",
+            |spool, token| {
+                append_patiently(spool, 4, token, &heard_here(4, "one")).unwrap();
+                let part = name_of(&SpoolKey::of(token).id(), 1, Kind::Part);
+                std::fs::write(folder_for(spool, 4).join(part), "{").unwrap();
+            },
+            true,
+        ),
+        (
+            "a name no hook gives",
+            |spool, token| {
+                append_patiently(spool, 4, token, &heard_here(4, "one")).unwrap();
+                std::fs::write(folder_for(spool, 4).join("1.json"), "{}").unwrap();
+            },
+            false,
+        ),
+        (
+            "a line as an older hook kept it",
+            |spool, _| std::fs::write(file_for(spool, 4), "{}\n").unwrap(),
+            false,
+        ),
+        (
+            "more copies than one look reads",
+            |spool, token| {
+                for at in 0..=A_LOOK_READS_AT_MOST {
+                    append_patiently(spool, 4, token, &heard_here(4, &at.to_string())).unwrap();
+                }
+            },
+            false,
+        ),
+    ];
+    for (what, keeps, is_copies) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        keeps(&spool, &token);
+        let key = SpoolKey::of(&token);
+        let none_missed = look(&spool, 4, Some(&key)).none_missed(&spool, 4);
+        assert_eq!(none_missed, is_copies, "{what}");
+    }
+}
+
+/// #11121: only the very file a hook kept, checked under its chat's key, is a copy.
+#[test]
+fn a_copy_that_was_cut_or_changed_or_cannot_be_checked_counts_as_missed() {
+    type Changes = fn(&Path);
+    let rows: [(&str, Changes, bool, bool); 4] = [
+        ("as it is", |_| {}, true, true),
+        ("with no key to check it by", |_| {}, false, false),
+        (
+            "cut",
+            |file| {
+                let whole = std::fs::read(file).unwrap();
+                std::fs::write(file, &whole[..whole.len() / 2]).unwrap();
+            },
+            true,
+            false,
+        ),
+        (
+            "changed",
+            |file| {
+                let whole = std::fs::read_to_string(file).unwrap();
+                let changed = whole.replace("pretooluse", "posttooluse");
+                assert_ne!(changed, whole);
+                std::fs::write(file, changed).unwrap();
+            },
+            true,
+            false,
+        ),
+    ];
+    for (what, changes, has_key, is_copies) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        append_patiently(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+        changes(&folder_for(&spool, 4).join(&names(&spool, 4)[0]));
+        let key = SpoolKey::of(&token);
+        let looked = look(&spool, 4, has_key.then_some(&key));
+        assert_eq!(looked.none_missed(&spool, 4), is_copies, "{what}");
+    }
+}
+
+/// #11121: a drain says of each line whether it is a copy of one heard here, and that a sequence was
+/// drained is no line that anyone missed.
+#[test]
+fn a_drain_says_which_lines_no_host_may_have_heard() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    append_patiently(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+    let copies = drained_running(&spool, 4);
+    assert_eq!(tools(&copies).len(), 1, "it is recorded all the same");
+    assert!(!copies.iter().any(Drained::may_be_missed), "{copies:?}");
+
+    append_patiently(&spool, 4, &token, &heard_here(4, "two")).unwrap();
+    append_patiently(&spool, 4, &token, &delivered(4, "three").1).unwrap();
+    let missed: Vec<Drained> = drained_running(&spool, 4)
+        .into_iter()
+        .filter(Drained::may_be_missed)
+        .collect();
+    assert_eq!(tools(&missed), [(4, 3, "three".to_owned())]);
+}
+
+/// #11121: a look reads the names it listed, and what it found counts only while the same names are
+/// there. So a line that lands, is given its name or goes meanwhile is never passed over.
+#[test]
+fn a_line_that_comes_or_goes_while_a_spool_is_looked_at_is_not_passed_over() {
+    type Then = fn(&Path, &crate::hookwire::ChatToken);
+    fn part(spool: &Path, token: &crate::hookwire::ChatToken) -> PathBuf {
+        folder_for(spool, 4).join(name_of(&SpoolKey::of(token).id(), 2, Kind::Part))
+    }
+    let rows: [(&str, Then, Then); 4] = [
+        (
+            "a line half written is given its name",
+            |spool, token| std::fs::write(part(spool, token), "{").unwrap(),
+            |spool, token| {
+                let line = name_of(&SpoolKey::of(token).id(), 2, Kind::Line);
+                std::fs::hard_link(part(spool, token), folder_for(spool, 4).join(line)).unwrap();
+            },
+        ),
+        (
+            "a line half written is lost",
+            |spool, token| std::fs::write(part(spool, token), "{").unwrap(),
+            |spool, token| std::fs::remove_file(part(spool, token)).unwrap(),
+        ),
+        (
+            "a line comes whole",
+            |_, _| {},
+            |spool, token| {
+                append_patiently(spool, 4, token, &delivered(4, "two").1).unwrap();
+            },
+        ),
+        (
+            "a copy is drained",
+            |_, _| {},
+            |spool, _| drop(drained_running(spool, 4)),
+        ),
+    ];
+    for (what, before, meanwhile) in rows {
+        let dir = tempfile::tempdir().expect("a directory");
+        let spool = dir.path().join(".purlis/app").join(DIR);
+        let token = issued(&spool, 4);
+        let key = SpoolKey::of(&token);
+        append_patiently(&spool, 4, &token, &heard_here(4, "one")).unwrap();
+        before(&spool, &token);
+
+        // As it happens between the list and what is read by it, and then after both.
+        let listed = Listed::of(&spool, 4).expect("it lists");
+        let looked = look(&spool, 4, Some(&key));
+        meanwhile(&spool, &token);
+
+        let read_late = listed.is_all_copies(4, Some(&key));
+        let read_late = Look {
+            copies: read_late.then_some(listed.names),
+        };
+        assert!(
+            !read_late.none_missed(&spool, 4),
+            "{what}, before it is read"
+        );
+        assert!(!looked.none_missed(&spool, 4), "{what}, after it is read");
+    }
+}
+
+/// #11121: what is half written is no copy by the list it is in, though its line has its name by the
+/// time it is looked at.
+#[test]
+fn a_line_given_its_name_after_the_list_is_no_copy_by_that_list() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    append_patiently(&spool, 4, &token, &delivered(4, "one").1).unwrap();
+    let line = folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Line));
+    let part = folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Part));
+    std::fs::rename(&line, &part).unwrap();
+    let listed = Listed::of(&spool, 4).expect("it lists");
+
+    std::fs::hard_link(&part, &line).unwrap();
+
+    assert!(!listed.is_all_copies(4, Some(&key)));
+}
+
+/// #11121: what is there and can't be read is no copy that anyone can tell.
+#[test]
+fn a_name_that_cannot_be_read_counts_as_missed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    std::fs::create_dir_all(folder_for(&spool, 4).join(name_of(&key.id(), 1, Kind::Line))).unwrap();
+    assert!(!look(&spool, 4, Some(&key)).none_missed(&spool, 4));
+}
+
+/// #11121: a copy leaves out what matters only live, and is known all the same.
+#[test]
+fn a_copy_is_known_without_what_only_a_live_line_says() {
+    use crate::hookwire::{
+        CommitRefused, Report, SpoolLine, content_of, deliveries, with_delivery,
+    };
+    fn heard_and_kept(live: &impl serde::Serialize, content: &[u8]) -> serde_json::Value {
+        let delivery = crate::hookwire::Delivery::new().expect("an id");
+        assert!(deliveries().begin(4, &delivery, content, NOW));
+        deliveries().heard(4, &delivery, content);
+        with_delivery(live, Some(&delivery)).expect("a line")
+    }
+    let salt = crate::skillspan::PromptSalt::of_key("the-key-of-this-test").expect("a key");
+    let mut report = Report {
+        chat: 4,
+        event: crate::state::Event::UserPromptSubmit,
+        conversation: crate::hookwire::Conversation::Unknown,
+        pid: None,
+        agent: None,
+        detail: crate::state::Detail::default(),
+    };
+    report.detail.whole_prompt = crate::promptline::WholePrompt::of("go on", &salt).map(Box::new);
+    report.detail.folder = Some("/a/folder".into());
+    assert!(report.detail.whole_prompt.is_some());
+    let mut tool = call(4, "one");
+    tool.args = Some(crate::eventlog::args_hash(&serde_json::json!({"x": 1})));
+    let refused = CommitRefused {
+        chat: 4,
+        commit_refused: "a finding".to_owned(),
+    };
+    let kept = report.kept().expect("it leaves something out");
+    assert_ne!(content_of(&kept), content_of(&report));
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let key = SpoolKey::of(&token);
+    for line in [
+        heard_and_kept(&kept, &content_of(&report.at_rest())),
+        heard_and_kept(&tool, &content_of(&tool.at_rest())),
+        heard_and_kept(&refused, &content_of(&refused)),
+    ] {
+        append_patiently(&spool, 4, &token, &line).unwrap();
+        assert!(look(&spool, 4, Some(&key)).none_missed(&spool, 4), "{line}");
+    }
+}
+
+/// #11121: a drain never takes a line for one heard here while it is still being heard.
+#[test]
+fn a_line_drained_while_it_is_being_heard_counts_as_missed() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".purlis/app").join(DIR);
+    let token = issued(&spool, 4);
+    let (delivery, line) = delivered(4, "one");
+    let content = crate::hookwire::content_of(&call(4, "one"));
+    assert!(crate::hookwire::deliveries().begin(4, &delivery, &content, NOW));
+    append_patiently(&spool, 4, &token, &line).unwrap();
+    let missed: Vec<Drained> = drained_running(&spool, 4)
+        .into_iter()
+        .filter(Drained::may_be_missed)
+        .collect();
+    assert_eq!(tools(&missed), [(4, 1, "one".to_owned())]);
+}
+
+#[test]
+fn a_number_that_is_missing_or_did_not_check_may_be_of_a_line_missed() {
+    let chat = 4;
+    let gap = Drained::Gap {
+        chat,
+        from: 1,
+        to: 2,
+    };
+    let rejected = Drained::Rejected {
+        chat,
+        seq: None,
+        why: Why::Unfinished,
+    };
+    assert!(gap.may_be_missed() && rejected.may_be_missed());
+}
+
+/// #11121: a host remembers so many lines, and a copy of one it let go of is no copy it can tell.
+#[test]
+fn a_line_let_go_of_is_no_longer_one_heard_here() {
+    use crate::hookwire::{A_HOST_REMEMBERS_AT_MOST, Deliveries, Delivery};
+    // One of its own: the process's is shared with every other test.
+    let known = Deliveries::default();
+    let first = Delivery::new().expect("an id");
+    assert!(known.begin(4, &first, b"a line", NOW));
+    known.heard(4, &first, b"a line");
+    assert!(known.has_heard(4, &first, b"a line"));
+    for _ in 0..A_HOST_REMEMBERS_AT_MOST {
+        assert!(known.begin(4, &Delivery::new().expect("an id"), b"a line", NOW));
+    }
+    assert!(!known.has_heard(4, &first, b"a line"));
 }

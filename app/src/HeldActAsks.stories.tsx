@@ -12,7 +12,12 @@ import { expect, waitFor, within } from "storybook/test";
 import type { HeldActShown } from "./bindings";
 import { HeldActRow, onceMoreSaid, type FirstPress } from "./HeldActAsks";
 import { CI_PUSH, CI_PUSH_NEEDS_SIGN_IN, FORK, RELEASE, TAG } from "./HeldActAsks.fixtures";
+import { MOVED_JUST_NOW } from "./InboxAsks";
+import { SETTLE_MS } from "./noticeSettle";
 import { expectFocusInSight } from "./stories.testkit";
+
+/** The person reads the row first: a press as it is drawn or moved is held (#11015, ADR 0097). */
+const read = () => new Promise((done) => setTimeout(done, SETTLE_MS + 50));
 
 /** One ask, as Asks draws it, with the two presses walked: what it said last is written beside it. */
 function OneAsk({ act }: { act: HeldActShown }) {
@@ -61,6 +66,7 @@ export const Tag: Story = {
     await userEvent.tab();
     await expect(canvas.getByRole("button", { name: "Don't" })).toHaveFocus();
     expectFocusInSight();
+    await read();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText("Put away; nothing was made")).toBeInTheDocument());
   },
@@ -128,14 +134,23 @@ export const AsksOnceMore: Story = {
   args: { act: TAG },
   play: async ({ canvas, userEvent }) => {
     await userEvent.tab();
+    await read();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText(onceMoreSaid(TAG))).toBeInTheDocument());
     await expect(canvas.getByRole("button", { name: "Yes, make the tag" })).toBeInTheDocument();
     const cancel = canvas.getByRole("button", { name: "Cancel" });
+    await read();
     await userEvent.click(cancel);
     await waitFor(() => expect(canvas.queryByText(onceMoreSaid(TAG))).toBeNull());
     await userEvent.tab();
+    await read();
     await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByText(onceMoreSaid(TAG))).toBeInTheDocument());
+    // Enter twice makes nothing: the question has to be read first.
+    await userEvent.keyboard("{Enter}");
+    await expect(canvas.getByText(MOVED_JUST_NOW)).toBeInTheDocument();
+    await expect(canvas.getByText("Nothing pressed yet")).toBeInTheDocument();
+    await read();
     await userEvent.keyboard("{Enter}");
     await waitFor(() =>
       expect(canvas.getByText("Made, with the nonce the first press returned")).toBeInTheDocument(),

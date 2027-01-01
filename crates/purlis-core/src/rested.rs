@@ -106,6 +106,9 @@ pub struct AsATask {
     /// Its report is owed (`HandedFrom.report == Owed::Due`): its parent waits on it, or will.
     /// The one condition both a report owed and a parent waiting are.
     pub owes_its_report: bool,
+    /// It has reported, and waits on its request ([`crate::reopen::Owed::Waiting`]): nobody
+    /// reads its pane for it to go on, so the looked-at clock does not hold it.
+    pub waits_on_its_request: bool,
 }
 
 impl AsATask {
@@ -113,6 +116,7 @@ impl AsATask {
     pub fn of(from: &crate::reopen::HandedFrom) -> Self {
         Self {
             owes_its_report: from.report == crate::reopen::Owed::Due,
+            waits_on_its_request: from.report.request().is_some(),
         }
     }
 }
@@ -154,6 +158,29 @@ pub enum NotRested {
     LookedAt,
 }
 
+impl NotRested {
+    /// Whether it does not pass by itself: a reason [`never`] gives.
+    pub fn lasts(self) -> bool {
+        match self {
+            Self::CannotResume
+            | Self::CannotSeeItsOwnWork
+            | Self::Observed
+            | Self::OnARunner
+            | Self::ChildRun => true,
+            Self::Working
+            | Self::Asking
+            | Self::Paused
+            | Self::Hibernated
+            | Self::Ended
+            | Self::OwnWork
+            | Self::LineComing
+            | Self::TaskOpen
+            | Self::ReportOwed
+            | Self::LookedAt => false,
+        }
+    }
+}
+
 /// **Whether a chat may be hibernated by itself**, and if not, the first reason why.
 pub fn rested(facts: &Facts) -> Result<(), NotRested> {
     stands_apart(facts)?;
@@ -180,7 +207,10 @@ pub fn rested(facts: &Facts) -> Result<(), NotRested> {
     if !facts.reports_its_own_work {
         return Err(NotRested::CannotSeeItsOwnWork);
     }
-    if facts.looked_at {
+    let waits_on_its_request = facts
+        .as_a_task
+        .is_some_and(|task| task.waits_on_its_request);
+    if facts.looked_at && !waits_on_its_request {
         return Err(NotRested::LookedAt);
     }
     Ok(())
@@ -201,6 +231,19 @@ pub fn by_hand(facts: &Facts) -> Result<(), NotRested> {
     })
 }
 
+/// **Why a chat can never be hibernated**, for a reason that does not pass (#10659): the kind of
+/// chat it is, or a harness that cannot pick its conversation up again or does not say what work it
+/// left running. `None` where any reason there is now may pass.
+pub fn never(facts: &Facts) -> Option<NotRested> {
+    if let Err(why) = stands_apart(facts) {
+        return Some(why);
+    }
+    if !facts.resumes_by_id {
+        return Some(NotRested::CannotResume);
+    }
+    (!facts.reports_its_own_work).then_some(NotRested::CannotSeeItsOwnWork)
+}
+
 /// The kinds of chat never hibernated: observed, a runner's, a child run.
 fn stands_apart(facts: &Facts) -> Result<(), NotRested> {
     if facts.observed {
@@ -213,6 +256,22 @@ fn stands_apart(facts: &Facts) -> Result<(), NotRested> {
         return Err(NotRested::OnARunner);
     }
     Ok(())
+}
+
+/// **Whether a task waiting on its request may be put to sleep as it comes to rest** (#11132), and
+/// if not, why: nobody is there to be warned or asked. **Every reason that may pass is said
+/// first**, so one that lasts ([`NotRested::lasts`], [`never`]) is said only of a task that is at
+/// rest, and its caller may end the task for it.
+pub fn waiting_at_rest(facts: &Facts) -> Result<(), NotRested> {
+    rested(&Facts {
+        resumes_by_id: true,
+        reports_its_own_work: true,
+        observed: false,
+        on_a_runner: false,
+        child_run: false,
+        ..facts.clone()
+    })?;
+    never(facts).map_or(Ok(()), Err)
 }
 
 /// **[`by_hand`], once its caller has asked the person about the chat's own work** (SC-4d,

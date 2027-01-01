@@ -7,9 +7,10 @@ import App from "./App";
 import { menuRowKey } from "./keys/registry";
 import { MenuShortcuts } from "./ui/menu/Menu";
 import { attach } from "./bench";
-import { settleLayout } from "./regions";
+import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
+import { tellWhereStuck } from "./tellWhereStuck";
 import { watchTheAnswers } from "./answerWatch";
 import { followTheLanes } from "./reads";
 import { watchForStalls } from "./slowLog";
@@ -28,6 +29,7 @@ import { firstFollowsSystem, firstFrameOnce } from "./windowprefs";
 import { drawNatively } from "./theme/native";
 import { arriveAtOnceInScenarioTests } from "./theme/motion";
 import { partsLand } from "./theme/partsLater";
+import { WindowBoundary } from "./DrawingBoundary";
 import { watchWindowErrors } from "./windowErrors";
 
 // An error the window does not catch is handed to the core, which sends it as a Crash report
@@ -69,6 +71,10 @@ drawWindowText(textSizes().window);
 onTextSizes((sizes) => drawWindowText(sizes.window));
 listenForSizeKeys(window);
 
+// What another window writes to the layout file is put in force here too (#9988): each window
+// writes only the keys it changed and tells every window so.
+listenForLayoutChanges();
+
 // In a scenario-test build only, WebdriverIO's window-side plugin, which its Tauri service
 // looks for. `vite build --mode e2e` is the only build that sets this.
 if (import.meta.env.VITE_E2E) void import("@wdio/tauri-plugin");
@@ -85,6 +91,9 @@ keepTheirOrder();
 
 // What each project switch took in this window, for the doctor's dialog (`switchClock.ts`).
 startTheSwitchClock();
+
+// Where the person gets stuck on a screen of Usage data's list (`ui/gettingStuck.ts`).
+tellWhereStuck();
 
 // A command the core has not answered for a while is said on the window's line, and a failed
 // scenario test reads which (`answerWatch.ts`).
@@ -113,10 +122,13 @@ watchTheFramesOutsideScenarioTests(Boolean(import.meta.env.VITE_E2E));
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
-    <MenuShortcuts.Provider value={menuRowKey}>
-      <App />
-    </MenuShortcuts.Provider>
+    {/* The last resort: an error in no pane and no split still leaves a way on (#10944). */}
+    <WindowBoundary>
+      {/* Every menu's row says the key the key registry holds for its act (#2921, N25). */}
+      <MenuShortcuts.Provider value={menuRowKey}>
+        <App />
+      </MenuShortcuts.Provider>
+    </WindowBoundary>
   </React.StrictMode>,
 );
 

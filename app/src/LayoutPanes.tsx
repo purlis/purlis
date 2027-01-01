@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type CSSProperties,
   type ReactNode,
   type RefObject,
@@ -22,7 +23,7 @@ import { chatNumberSaid } from "./chatNumber";
 import { Badge, Count } from "./ui/badge/Badge";
 import { inForce, tintVariables, type Token } from "./theme/theme";
 import { followTheme } from "./PersonaMark";
-import { Group, Panel, useParentGroup } from "react-resizable-panels";
+import { Group, Panel, useGroupRef, useParentGroup } from "react-resizable-panels";
 import { Separator } from "./ui/panel/Separator";
 // The line between two groups, named apart from the panel's resize handle above.
 import { Separator as Divider } from "./ui/separator/Separator";
@@ -78,11 +79,12 @@ import type { ExtensionView, Shown } from "./bindings";
 import { qualifierOf, shownOf } from "./finished";
 import { HarnessChip } from "./HarnessCard";
 import { movedAt, stateOf, useChatsHere, useChatsSelect } from "./chatState";
+import { DrawingBoundary, DrawingBroke } from "./DrawingBoundary";
 import { EmptyPane } from "./EmptyPane";
 import { EndedBand, endedBy, endedState, resumeOf } from "./EndedBand";
 import { RunnerGoneScreen, RunnerLeftBehindScreen } from "./RunnerGoneScreen";
 import { StudioChatChip, useStudioChats } from "./studioChats";
-import { markOf } from "./StripMarks";
+import { Doer, markOf } from "./StripMarks";
 import {
   type RestartAct,
   type RestartSaid,
@@ -106,6 +108,7 @@ import {
 import {
   paneKindOf,
   paneLinesOf,
+  widthStep,
   FOOT_ROWS,
   WHOLE_ACTIONS,
   type ActionPart,
@@ -233,6 +236,7 @@ export function PaneTasksWord({
       shell={chat.shell}
       report={chat.report}
       outcome={chat.outcome}
+      request={chat.request}
       harness={chat.harness}
       heardOnly={!said}
     />
@@ -508,6 +512,7 @@ export function PaneFrame({
                     shell={head.chat.shell}
                     report={head.chat.report}
                     outcome={head.chat.outcome}
+                    request={head.chat.request}
                     harness={head.chat.harness}
                   />
                 </span>
@@ -988,15 +993,24 @@ function harnessWord(head: ChatHead, glance: HarnessGlance | undefined): string 
  *  them where nothing says otherwise. */
 export const PaneActionsOf = createContext<readonly ActionPart[]>(WHOLE_ACTIONS);
 
-/** How wide the pane frame in `frame` is, in CSS pixels, as it is resized: none where it cannot
- *  be measured, or is not laid out, as in a test with no layout. */
+/** How wide the pane frame in `frame` is, as it is resized, by the width its lines drop parts at
+ *  (`paneHead.widthStep`): the pane is drawn again only where a part comes or goes, not at every
+ *  pixel of a drag (#11106). None where it cannot be measured, or is not laid out, as in a test
+ *  with no layout. */
 function usePaneWidth(frame: RefObject<HTMLDivElement | null>): number | undefined {
   const [width, setWidth] = useState<number>();
   useLayoutEffect(() => {
     const element = frame.current;
     if (element === null || typeof ResizeObserver === "undefined") return;
     // Nothing laid out (a pane not drawn yet, or a test with no layout) is not narrow.
-    const measure = () => setWidth(element.getBoundingClientRect().width || undefined);
+    let last: number | undefined;
+    const measure = () => {
+      const now = widthStep(element.getBoundingClientRect().width || undefined);
+      // Not left to React to see they are equal: it may draw once more before it does.
+      if (now === last) return;
+      last = now;
+      setWidth(now);
+    };
     measure();
     const watching = new ResizeObserver(measure);
     watching.observe(element);
@@ -1246,8 +1260,68 @@ function railOf(
     }));
 }
 
+/**
+ * **A tab's layout, each pane and each split of it in a boundary of its own** (#10944): what
+ * throws as one is drawn, or in its effects, takes down that one and says so in its place. An
+ * error in a split itself (#10932 was one) is outside every pane, so the split has one too.
+ */
+export function LayoutPanes(props: ComponentProps<typeof LayoutDrawn>) {
+  const { layout, tab, focused, onFocus, onOpenFolded = onFocus, path } = props;
+  return (
+    <DrawingBoundary
+      of={JSON.stringify([tab, layout])}
+      // A pane that throws as it is closed is caught here, and the panes that stay are fine.
+      redraws
+      instead={(again, at) => {
+        // The keyboard follows into what is drawn: Show it again goes as it is pressed.
+        const show = (pane: number) => () => {
+          again();
+          onOpenFolded(pane);
+        };
+        if (layout.kind === "split")
+          return (
+            <div className="pane view">
+              <DrawingBroke what={path ? "part" : "split"} onAgain={show(focused)} at={at} />
+            </div>
+          );
+        const { pane } = layout;
+        return (
+          <div
+            className="pane-frame"
+            data-focused={pane === focused || undefined}
+            onPointerDown={() => onFocus(pane)}
+            {...dropPane(tab, pane)}
+          >
+            <div
+              className={pane === focused ? "pane view focused" : "pane view"}
+              onFocus={() => onFocus(pane)}
+            >
+              <DrawingBroke
+                what="pane"
+                onAgain={show(pane)}
+                at={at}
+                also={
+                  // A tab's only pane has no close: its tab's own does the same.
+                  !props.alone && (
+                    <Doer
+                      offer={props.closeOf(pane)}
+                      onPress={(offer) => props.onPaneDoes(pane, offer)}
+                    />
+                  )
+                }
+              />
+            </div>
+          </div>
+        );
+      }}
+    >
+      <LayoutDrawn {...props} />
+    </DrawingBoundary>
+  );
+}
+
 /** A tab's layout, as panes with a handle between each split. */
-export function LayoutPanes({
+function LayoutDrawn({
   plane,
   restoring = NONE_RESTORING,
   withoutAScreen = NONE_RESTORING,
@@ -1300,7 +1374,6 @@ export function LayoutPanes({
   onVaultChanged,
   memory,
   firstTask,
-  onNewChatOn,
   split,
   runningIn,
   noWorkspace = false,
@@ -1440,9 +1513,6 @@ export function LayoutPanes({
   };
   /** What the first task's tab asks the plane to do (FR-28). */
   firstTask: FirstTaskDoes;
-  /** Asks for a new chat on pool `pool`, in workspace `workspace` where one is named: the picker,
-   *  with the pool chosen on its Runs on row (#4483). */
-  onNewChatOn?: (pool: string, workspace?: string) => void;
   /** Where a view's divider was, and where the operator moved it to (FM-2); and where a
    *  split's handle was dragged to, by the split's path in the tab (#4751). */
   split: {
@@ -1606,7 +1676,6 @@ export function LayoutPanes({
               onCloseView={memory.onClose}
               onShowInstead={memory.showInstead}
               firstTask={firstTask}
-              onNewChatOn={onNewChatOn}
               split={split.of(content.view)}
               onSplit={(to) => split.moved(content.view, to)}
             />
@@ -1923,7 +1992,6 @@ export function LayoutPanes({
       onVaultChanged={onVaultChanged}
       memory={memory}
       firstTask={firstTask}
-      onNewChatOn={onNewChatOn}
       split={split}
       runningIn={runningIn}
       noWorkspace={noWorkspace}
@@ -1958,11 +2026,13 @@ export function LayoutPanes({
     );
   }
   return (
-    <Group
+    <SharedGroup
       // **A tab's sizes are its own** (#4755): the library reads a side's size once, as it
       // mounts, so a split drawn in this place for another tab is a new one, not that tab's
       // sizes carried over.
       key={`tab-${tab}`}
+      sides={[`pane-${sideOf(0)}`, `pane-${sideOf(1)}`]}
+      share={share}
       orientation={layout.direction === "row" ? "horizontal" : "vertical"}
       onLayoutChanged={settled}
     >
@@ -1987,7 +2057,6 @@ export function LayoutPanes({
           {side === 1 && (
             <EvenedSeparator
               sides={[`pane-${sideOf(0)}`, `pane-${sideOf(1)}`]}
-              share={share}
               onEven={() => split.shared?.(path, EVEN)}
             />
           )}
@@ -2003,8 +2072,42 @@ export function LayoutPanes({
           </Panel>
         </Fragment>
       ))}
-    </Group>
+    </SharedGroup>
   );
+}
+
+/**
+ * **A split draws the share its tree holds** (#5291). The library reads a side's size once, as it
+ * mounts, and a drop that leaves other panes on the same two sides keeps its group, so the window
+ * would draw the old sizes where the preview promised the tree's. A separator's own drag says back
+ * what the library already draws.
+ *
+ * **Told from the group's parent, never from inside the group** (#10932). Tile all, its Undo, a
+ * drop or a close can turn a live split and change its share at once. The library takes a group
+ * out of its registry and puts it back, in a layout effect, when its orientation changes, and
+ * React runs a child's layout effects before its parent's: an effect inside the group asked for a
+ * group that was not there, which threw and blanked the window. A parent's effect runs after the
+ * group is back.
+ */
+function SharedGroup({
+  sides: [a, b],
+  share,
+  ...group
+}: {
+  sides: [string, string];
+  /** What the tree holds as the first side's share, of `WHOLE`. */
+  share: number;
+} & Omit<ComponentProps<typeof Group>, "groupRef">) {
+  const handle = useGroupRef();
+  const shareDrawn = useRef(share);
+  useLayoutEffect(() => {
+    if (handle.current === null || shareDrawn.current === share) return;
+    shareDrawn.current = share;
+    const first = share / 10;
+    if (Math.abs((handle.current.getLayout()[a] ?? first) - first) > 0.1)
+      handle.current.setLayout({ [a]: first, [b]: (WHOLE - share) / 10 });
+  }, [handle, share, a, b]);
+  return <Group {...group} groupRef={handle} />;
 }
 
 /**
@@ -2014,27 +2117,12 @@ export function LayoutPanes({
  */
 export function EvenedSeparator({
   sides,
-  share,
   onEven,
 }: {
   sides: [string, string];
-  /** What the tree holds as the first side's share: a drop can change it under a live group. */
-  share?: number;
   onEven: () => void;
 }) {
   const group = useParentGroup();
-  // **A split draws the share its tree holds** (#5291): the library reads a side's size once, as
-  // it mounts, and a drop that leaves other panes on the same two sides keeps its group, so the
-  // window would draw the old sizes where the preview promised the tree's. A separator's own drag
-  // says back what the library already draws.
-  const shareDrawn = useRef(share);
-  useLayoutEffect(() => {
-    if (share === undefined || shareDrawn.current === share) return;
-    shareDrawn.current = share;
-    const first = share / 10;
-    if (group !== null && Math.abs((group.getLayout()[sides[0]] ?? first) - first) > 0.1)
-      group.setLayout({ [sides[0]]: first, [sides[1]]: (WHOLE - share) / 10 });
-  }, [group, share, sides]);
   const even = () => {
     group?.setLayout({ [sides[0]]: EVEN / 10, [sides[1]]: (WHOLE - EVEN) / 10 });
     onEven();

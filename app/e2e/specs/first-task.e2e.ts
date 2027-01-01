@@ -25,7 +25,7 @@ import {
   theRunsStandIns,
   wrapsClaudeCode,
 } from "../harness.js";
-import { closeProject, fromThePalette } from "../opening.js";
+import { closeProject, fromThePalette, untilTheQuestionTakesAPress } from "../opening.js";
 import { ask } from "../switching.js";
 
 /**
@@ -113,7 +113,7 @@ function theStandIn(): string {
   const sessionStart = [
     `printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}'`,
     '"$CLAUDE_CODE_SESSION_ID"',
-    '| CLAUDE_PID=$PPID "${CHARTER_HOOK_BINARY:-charter}" hook sessionstart',
+    '| CLAUDE_PID=$PPID "${PURLIS_HOOK_BINARY:-purlis}" hook sessionstart',
     `| grep -c ${singleQuoted(LESSON_MARK)}`,
     "| sed 's/^/lesson in the briefing: /'",
   ].join(" ");
@@ -343,6 +343,7 @@ describe("the first task, from its tab", function () {
     // The local project is a project this machine has approved nothing about yet.
     const approve = await $("button=Open project");
     await approve.waitForExist({ timeout: 60_000 });
+    await untilTheQuestionTakesAPress();
     await approve.click();
     await browser.waitUntil(
       async () => (await ask<string[]>("open_planes")).some((one) => !before.includes(one)),

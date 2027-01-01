@@ -4,31 +4,34 @@
 import { useEffect, useState } from "react";
 import { useRefusalFocus } from "./refusalFocus";
 import {
-  commands,
   type ClusterPoolKey,
   type PoolAdding,
   type PoolLimitOffer,
   type PoolLimitsShown,
+  type SignInProgram as SignInAsked,
 } from "./bindings";
 import { Choice, Field, SettingRow } from "./settings/components";
 import {
   addClusterPool,
   addPool,
+  askedSignIn,
   checkClusterPoolKey,
   keyNotConfirmed,
   choosePoolKind,
   doneWithTheAddedPool,
-  goOnWithPoolSetupOf,
   readClusterContexts,
   readReleaseImage,
-  startANewPoolSetup,
+  setUpANewPool,
+  signInOf,
   stopAddingAPool,
   usePools,
   type PoolKind,
   type ReleaseImage,
+  type SignInOf,
 } from "./pools";
 import { ClusterSetupGuide } from "./settings/ClusterSetupGuide";
 import { ChooseProfiles } from "./settings/PoolChooseProfiles";
+import { SignInProgram } from "./poolsetup/SignInProgram";
 import { RaiseLimit } from "./RaiseLimit";
 import { Dialog } from "./ui/dialog/Dialog";
 
@@ -59,37 +62,19 @@ import { Dialog } from "./ui/dialog/Dialog";
  * Drawn wherever the window is, while the palette's row or the Pools group asked for it
  * ({@link AddDockerPoolHost}).
  *
- * **A pool is added in Pool setup** (#4484, #4492, spec #4469): with a project in front, asking
- * for a Docker pool or a cluster pool opens its Pool setup tab instead of this form, which stays
- * only for a window with no project to hold the tab.
+ * **A pool is added by its guided setup, in Settings › Pools** (#4484, #4492, #10265): with a
+ * project in front, asking for a Docker pool or a cluster pool opens it there instead of this form,
+ * which stays only for a window with no project, whose personas and workspaces the setup reads.
  */
-export function AddDockerPoolHost({
-  plane,
-  onPoolSetup,
-}: {
-  plane?: string;
-  /** Opens Pool setup in project `plane`: where a Docker pool is added. */
-  onPoolSetup?: (plane: string) => void;
-}) {
+export function AddDockerPoolHost({ plane }: { plane?: string }) {
   const pools = usePools();
-  const toPoolSetup = pools.adding && plane !== undefined && onPoolSetup !== undefined;
-  // Add starts a new pool's setup, and a pool's Open setup its own (#6256), before the tab shows.
-  // A cluster's setup is Pool setup's too (#4492): its kind is kept once the new setup has
-  // started, so the tab opens on it.
-  const setupOf = pools.setupOf;
+  const toPoolSetup = pools.adding && plane !== undefined;
   const kind = pools.kind;
   useEffect(() => {
     if (!toPoolSetup) return;
     stopAddingAPool();
-    void (async () => {
-      if (setupOf !== undefined) await goOnWithPoolSetupOf(setupOf);
-      else {
-        await startANewPoolSetup();
-        if (kind === "cluster") await commands.poolSetupChooseCluster(null, null);
-      }
-      onPoolSetup(plane);
-    })();
-  }, [toPoolSetup, onPoolSetup, plane, setupOf, kind]);
+    void setUpANewPool(plane, kind);
+  }, [toPoolSetup, plane, kind]);
   // What was typed is kept while the dialog is open, across a change of Kind, and no longer.
   useEffect(() => {
     if (!pools.adding) drafts.clear();
@@ -319,7 +304,7 @@ function AddDockerPool({
       }}
       title="Add a pool"
       subtitle="on this machine; its runner is a container of the image, run on your Docker"
-      cancel={{ isDisabled: adding, onPress: stopAddingAPool }}
+      cancel={{ unavailable: adding, onPress: stopAddingAPool }}
       main={{
         children: adding ? "Making its runner…" : "Add pool",
         reserve: ["Add pool", "Making its runner…"],
@@ -446,6 +431,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
   const [pool, setPool] = useDrafted("cluster", "pool");
   const [pasted, setPasted] = useState("");
   const [checked, setChecked] = useState<ClusterPoolKey | undefined>();
+  const [asked, setAsked] = useState<{ of: SignInOf; asks: SignInAsked } | undefined>();
   const [trouble, setTrouble] = useState<string | undefined>();
   const [busy, setBusy] = useState<"checking" | "adding" | undefined>();
   // Its fields are disabled while it works: a refusal gives the keyboard back (#9850).
@@ -485,6 +471,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     <T,>(to: (value: T) => void) =>
     (value: T) => {
       setChecked(undefined);
+      setAsked(undefined);
       to(value);
     };
 
@@ -501,6 +488,21 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
     setTrouble(undefined);
     keyboard.hold();
     setBusy("checking");
+    // The program the context signs in with is asked about before anything runs on it.
+    const of = signInOf(kubeconfig, context);
+    const signsIn = await askedSignIn(of);
+    if ("trouble" in signsIn) {
+      setBusy(undefined);
+      setTrouble(signsIn.trouble);
+      keyboard.give();
+      return;
+    }
+    setAsked(signsIn.asks === undefined ? undefined : { of, asks: signsIn.asks });
+    if (signsIn.asks !== undefined) {
+      setBusy(undefined);
+      keyboard.give();
+      return;
+    }
     const read = await checkClusterPoolKey(kubeconfig, context, pool, pasted);
     setBusy(undefined);
     if ("trouble" in read) {
@@ -554,7 +556,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       }}
       title="Add a pool"
       subtitle="in your team's cluster; its runner is claimed from a pool of purlis's cluster operator, through your kubectl"
-      cancel={{ isDisabled: busy !== undefined, onPress: stopAddingAPool }}
+      cancel={{ unavailable: busy !== undefined, onPress: stopAddingAPool }}
       main={{
         children: main,
         reserve: ["Check its key", "Reading its key…", "Add pool", "Claiming its runner…"],
@@ -583,7 +585,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       />
       <SettingRow
         label="Kubeconfig"
-        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, add the pool again."
+        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, save it again in the pool's settings."
         control={(ids) => (
           <Field
             kind="text"
@@ -640,6 +642,19 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
           />
         )}
       />
+      {asked !== undefined && (
+        <SignInProgram
+          inline
+          asks={asked.asks}
+          of={asked.of}
+          // Kept or changed since, the key is checked next, which asks again where it has to.
+          onAnswered={() => check()}
+          onAnother={() => {
+            setAsked(undefined);
+            setContext(undefined);
+          }}
+        />
+      )}
       {checked?.key && (
         <SettingRow
           label="Cluster operator key"

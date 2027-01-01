@@ -1,19 +1,24 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   commands,
   type NeversToKeep,
   type PlaneId,
   type PolicyLog,
   type PolicyState,
+  type SettingsEdit,
+  type SettingsFile,
+  type SettingsStep,
 } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
 import { SETTLE_MS } from "../noticeSettle";
+import { pressBegan } from "../pressBegan";
+import { codeSpans } from "../PanelList";
 import { SETTINGS, usePlaneChanged } from "../planeChanged";
 import { grantingAnswer, pressToAccept } from "../PrerequisiteDialog";
-import { holdPolicy, modeSaid, templateSaid } from "../projectPolicy";
+import { holdPolicy, modeSaid, templateSaid, useHeldPolicy } from "../projectPolicy";
 import {
   keepNevers,
   mayAcceptPolicy,
@@ -27,12 +32,14 @@ import {
   POLICY_UNSEALED_SAID,
   waitingSaid,
 } from "../ProjectPolicyNotice";
+import { useReadOnlySaid } from "../ReadOnlyLine";
 import { sandboxCommandReturned } from "../sandboxAsked";
 import { inertly } from "../sandboxBlocks";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
-import type { RowIds } from "./components";
-import type { SettingsGroup } from "./groups";
+import { carriedSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
+import { Choice, type RowIds } from "./components";
+import { useNotYet, type LiveSetting, type SettingsGroup } from "./groups";
 import { linkedControl, linkToGroup, settingsPlace } from "./links";
 
 /** The Policy group's address in Settings › Project. */
@@ -139,14 +146,14 @@ export function PolicyStanding({
   };
   const accept = () => {
     if (state === undefined || busy) return;
-    if (newKey && performance.now() - armedAt.current < SETTLE_MS) {
+    if (newKey && pressBegan() - armedAt.current < SETTLE_MS) {
       setSaid(NEW_KEY_TOO_SOON);
       return;
     }
     const shown = state.digest;
     setBusy(true);
     setSaid(undefined);
-    void pressToAccept(plane, shown, newKey, async () => {
+    return pressToAccept(plane, shown, newKey, async () => {
       const now = await readAgain();
       return now?.digest === shown && now.key_foreign;
     })
@@ -163,7 +170,7 @@ export function PolicyStanding({
     if (kept === null || kept === undefined || busy) return;
     setBusy(true);
     setSaid(undefined);
-    void press(plane, kept)
+    return press(plane, kept)
       .then((done) => {
         if (done.status !== "ok") {
           // Refused, as where the list changed since it was shown: read what stands now.
@@ -216,6 +223,9 @@ export function PolicyStanding({
               family is enforced.
             </p>
           )}
+          {state.merge_lineage_refused !== null && (
+            <p>{codeSpans(inertly(state.merge_lineage_refused))}</p>
+          )}
           {state.nevers_new_key && (
             <>
               <p>
@@ -226,7 +236,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_keep !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown: an answer that refuses, never one that grants. */}
-                  <Button isDisabled={busy} onPress={keep}>
+                  <Button unavailable={busy} onPress={keep}>
                     Keep these nevers
                   </Button>
                 </ButtonRow>
@@ -243,7 +253,7 @@ export function PolicyStanding({
               {canAccept && state.nevers_to_seal !== null && (
                 <ButtonRow>
                   {/* It seals the pairs shown and clears grants: it refuses, never grants. */}
-                  <Button isDisabled={busy} onPress={seal}>
+                  <Button unavailable={busy} onPress={seal}>
                     Seal these nevers
                   </Button>
                 </ButtonRow>
@@ -261,7 +271,7 @@ export function PolicyStanding({
               {canAccept && (
                 <ButtonRow>
                   {/* Accepting loosens what your chats run under: an answer that grants. */}
-                  <Button variant="grants" isDisabled={busy} onPress={accept} onFocus={reached}>
+                  <Button variant="grants" unavailable={busy} onPress={accept} onFocus={reached}>
                     {grantingAnswer({ needs_new_key: state.key_foreign })}
                   </Button>
                 </ButtonRow>
@@ -339,14 +349,17 @@ const droppedSaid = (dropped: number): string =>
     ? "One line of the log is not as purlis writes it, so it is left out."
     : `${dropped} lines of the log are not as purlis writes them, so they are left out.`;
 
-/** One line of the log as the window says it: the family, the rule, the chat and the host. */
+/** One line of the log as the window says it: the family, the rule, the chat and the host, or the
+ *  merge that was carried. */
 function lineSaid(line: PolicyLog["lines"][number]): string {
-  const chat = line.session === null ? "a chat purlis does not know" : chatNumberSaid(line.session);
+  if (line.carried) return carriedSaid(line.carried, line.session);
+  const chat = line.session === null ? UNKNOWN_CHAT_SAID : chatNumberSaid(line.session);
   const host = line.host === null ? "" : `, about ${line.host}`;
   return `${line.family} would have blocked it in ${chat}${host}`;
 }
 
-/** **The enforcement log** (Q308a): each block a family set to `log` let through, newest first. */
+/** **The enforcement log** (Q308a): each block a family set to `log` let through, and each merge
+ *  carried without the person, newest first. */
 export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   const { log, said } = usePolicyLog(plane);
   return (
@@ -360,7 +373,7 @@ export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
           <ul className="granted-list" aria-label="Enforcement log">
             {log.lines.map((line, at) => (
               <li key={`${at}\u0000${line.at}\u0000${line.rule}`}>
-                <code>{line.rule}</code> <span>{lineSaid(line)}</span>{" "}
+                <code>{line.rule}</code> <span>{codeSpans(lineSaid(line))}</span>{" "}
                 <span className="granted-note">{line.at}</span>
               </li>
             ))}
@@ -378,6 +391,175 @@ export function PolicyLogList({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
   );
 }
 
+/** The committed key that lets a chat merge from any step below it, and its one value. */
+const MERGE_LINEAGE: SettingsStep[] = [{ key: "merge_lineage" }];
+const REACH: SettingsStep[] = [...MERGE_LINEAGE, { key: "reach" }];
+const ANY = "any";
+
+/** Whether `file` says `[merge_lineage] reach = "any"` and nothing beside it, as the core reads
+ *  it (`enforcement::merge_lineage_in`). */
+function saysAnyStep(file: SettingsFile): boolean {
+  const held = file.fields.filter((one) => one.path[0]?.key === "merge_lineage");
+  return (
+    held.length === 1 &&
+    held[0].path.length === 2 &&
+    held[0].path[1].key === "reach" &&
+    held[0].value.kind === "text" &&
+    held[0].value.value === ANY
+  );
+}
+
+/**
+ * **Where the key stands, in one sentence**: `written` is what the file on disk says, `state`
+ * what `HEAD` says and what is in force. On is never said alone while something else holds the
+ * merges it is for: what holds every merge first, then what narrows them.
+ */
+function mergeLineageSaid(state: PolicyState, written: boolean): string {
+  if (written !== (state.merge_lineage !== "off"))
+    return "Written. It applies once the project is saved.";
+  if (state.merge_lineage === "off")
+    return "A chat merges only its own requests and those of tasks it started itself. To be asked before every merge, set `guards.merge` to `enforce`.";
+  if (state.merge_lineage === "waiting") return "Saved. Accept it below.";
+  if (state.locked.includes("guards.merge"))
+    return "On, but merges are held here: an administrator's lock enforces `guards.merge`.";
+  if (!state.merges_accepted)
+    return "On, but merges are held here: `guards.merge` is `enforce` in this project.";
+  if (state.lineage_locked)
+    return "On, but only a chat's own requests merge here: an administrator's lock denies `[policy] lineage`.";
+  if (!state.lineage_allowed)
+    return "On, but only a chat's own requests merge here: `[policy] lineage` is denied.";
+  return "On.";
+}
+
+/** What turning the key off leaves in the merge queue. */
+const queuedSaid = (count: number): string =>
+  count === 1
+    ? "1 request is already in a merge queue and will still merge."
+    : `${count} requests are already in a merge queue and will still merge.`;
+
+/**
+ * The project's committed file and its policy, read together and again when either changes. What
+ * is in force is what the window last held ({@link useHeldPolicy}), so an Accept pressed on this
+ * page is said at once; the queue's count is this read's, since only it counts.
+ */
+function useMergeLineage(plane: PlaneId) {
+  const [read, setRead] = useState<PolicyState>();
+  const [file, setFile] = useState<SettingsFile>();
+  const [trouble, setTrouble] = useState<readonly string[]>([]);
+  const [busy, setBusy] = useState(false);
+  /** Turned off here: what is queued is still said once the project is saved. */
+  const [turnedOff, setTurnedOff] = useState(false);
+  const [wrote, setWrote] = useState(0);
+  const held = useHeldPolicy(plane);
+  const onDisk = usePlaneChanged([plane], SETTINGS);
+  useEffect(() => {
+    let live = true;
+    void commands
+      .projectPolicyState(plane)
+      .then((answer) => {
+        if (!live) return;
+        if (answer.status !== "ok") setTrouble([answer.error]);
+        else if (drawable(answer.data)) setRead(answer.data);
+      })
+      .catch(
+        (err: unknown) => live && setTrouble([`purlis could not read the policy: ${String(err)}`]),
+      );
+    void commands
+      .projectSettings(plane)
+      .then((answer) => {
+        if (!live) return;
+        if (answer.status !== "ok") setTrouble([answer.error]);
+        // A whole-window test answers a command it does not care about with nothing.
+        else if (Array.isArray(answer.data?.shared?.fields)) setFile(answer.data.shared);
+      })
+      .catch(
+        (err: unknown) =>
+          live && setTrouble([`purlis could not read the project's settings: ${String(err)}`]),
+      );
+    return () => {
+      live = false;
+    };
+  }, [plane, onDisk, wrote]);
+
+  const turn = (on: boolean) => {
+    if (file === undefined || busy) return;
+    // The table goes whole: a key beside `reach`, or a value that is no table, is not read as on.
+    const edits: SettingsEdit[] = [{ path: MERGE_LINEAGE, value: null }];
+    if (on) edits.push({ path: REACH, value: { kind: "text", value: ANY } });
+    setBusy(true);
+    setTrouble([]);
+    void commands
+      .saveProjectSettings(plane, "shared", file.exists ? file.text : null, {
+        kind: "edits",
+        edits,
+      })
+      .then((done) => {
+        if (done.status === "error") setTrouble([done.error]);
+        else if (done.data.kind === "refused") setTrouble(done.data.reasons);
+        else {
+          setFile(done.data.file);
+          setTurnedOff(!on);
+        }
+        // Read again either way: a refusal is most often a file that changed since it was read.
+        setWrote((was) => was + 1);
+      })
+      .catch((err: unknown) =>
+        setTrouble([`purlis could not save the project's settings: ${String(err)}`]),
+      )
+      .finally(() => setBusy(false));
+  };
+  const queued = turnedOff ? (read?.merges_queued ?? 0) : 0;
+  return { state: held ?? read, file, queued, trouble, turn };
+}
+
+/**
+ * **Merges from further down** (`[merge_lineage]`, #10505): writes the key to the committed file
+ * or takes it out, with no confirm, since off only tightens. It then waits for the project's
+ * save and, to loosen, for the Accept under it on this page. Hidden until C2-03 opens the key's
+ * gate in the core, which reads it as off meanwhile.
+ */
+function mergeLineageSetting(plane: PlaneId): LiveSetting {
+  return {
+    id: `${POLICY}.merge_lineage`,
+    label: "Merges from further down",
+    writes: "per control",
+    // The sentence on giving goes with D-04, which brings it.
+    help: "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it. Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI. Giving a branch arrives in a later build.",
+    useShown: useNotYet,
+    useControl: function useMergeLineageControl() {
+      const { state, file, queued, trouble, turn } = useMergeLineage(plane);
+      const readOnly = useReadOnlySaid();
+      const standing = useId();
+      const written = file !== undefined && saysAnyStep(file);
+      return {
+        error: trouble.length === 0 ? undefined : trouble,
+        control: (ids) => (
+          <div className="ui-setting-status">
+            <Choice
+              kind="switch"
+              ids={{
+                ...ids,
+                title: readOnly,
+                describedBy: [ids.describedBy, standing].filter(Boolean).join(" "),
+              }}
+              checked={written}
+              disabled={readOnly !== undefined || state === undefined || file?.parsed !== true}
+              onCheckedChange={turn}
+            />
+            {state !== undefined && file !== undefined && (
+              <p id={standing} data-testid="merge-lineage-standing">
+                {codeSpans(mergeLineageSaid(state, written))}
+              </p>
+            )}
+            {queued > 0 && <p>{queuedSaid(queued)}</p>}
+            <p>Chats already running follow from their next call.</p>
+          </div>
+        ),
+      };
+    },
+  };
+}
+
 /**
  * **Settings › Project › Policy** (instruction 45): the project's `[policy]`, which families of
  * purlis's refusals run, and the count of what the families set to `log` let through.
@@ -390,6 +572,8 @@ export function policyGroup(plane: PlaneId, file = "the project's settings file"
     also: ["enforcement", "template", "would have blocked", "watch", "strict"],
     kept: `Kept in ${file}, under [policy], which your team sees.`,
     settings: [
+      // Above the Accept that "Accept it below" names.
+      mergeLineageSetting(plane),
       {
         id: `${POLICY}.standing`,
         label: "Template and families",
@@ -404,7 +588,7 @@ export function policyGroup(plane: PlaneId, file = "the project's settings file"
         id: `${POLICY}.blocked`,
         label: "Would have blocked",
         writes: "nothing",
-        help: "What a family set to log let through, in every chat here: each would have been blocked under enforce.",
+        help: "What a family set to log let through, in every chat here, and each merge carried without your press: each would have been blocked under enforce.",
         useControl: () => ({
           control: (ids) => <WouldHaveBlocked plane={plane} ids={ids} />,
         }),
@@ -418,7 +602,7 @@ export function policyLogGroup(plane: PlaneId): SettingsGroup {
   return {
     id: POLICY_LOG,
     label: "Enforcement log",
-    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value.",
+    help: "Each block a family set to log let through, newest first: the rule, the family, the chat and the host:port it was about, never the command, a path or a value. A merge carried without your press is listed whether guards.merge is log or off, with its request, repo and commit.",
     sub: true,
     settings: [
       {

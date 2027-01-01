@@ -17,6 +17,8 @@ fn key(text: &str) -> HostKey {
 fn remote_facts(connect: Connecting) -> Facts {
     Facts {
         engine: Engine::Ready,
+        stopped: None,
+        passed_over: None,
         elsewhere: None,
         connect: Some(connect),
         pool: None,
@@ -114,6 +116,8 @@ fn a_key_met_is_shown_by_its_fingerprint_with_trust_this_machine_as_the_next() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -133,6 +137,8 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
             met: Some(Met {
                 key: key(KEY),
                 known: Some(key(known)),
+                revoked: false,
+                authority: false,
             }),
             ..routed("ssh://me@build-box")
         }))
@@ -143,7 +149,116 @@ fn a_key_the_persons_own_ssh_knows_is_said_so_and_another_one_is_warned_of() {
     let other = met(OTHER);
     assert_eq!(other.machine.unwrap().known, Some(false));
     assert!(other.findings[0].contains("knows a different one"));
+    // One of another type is neither: a caution of its own.
+    let of_another_type = met(ECDSA);
+    assert_eq!(of_another_type.machine.unwrap().known, Some(false));
+    let said = &of_another_type.findings[0];
+    assert!(said.contains("by a key of another type"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert!(!said.contains("knows a different one"), "{said}");
+    assert!(
+        said.contains("can also mean something else is answering in its place"),
+        "{said}"
+    );
 }
+
+/// **An authority the person's ssh trusts for the machine is told**, and the key is still theirs
+/// to check: it is not said to be known. A key marked revoked is still warned of as that.
+#[test]
+fn an_authority_the_persons_own_ssh_trusts_is_told_and_the_key_is_still_to_check() {
+    let met = |revoked| {
+        connect_of(&remote_facts(Connecting {
+            met: Some(Met {
+                key: key(KEY),
+                known: None,
+                revoked,
+                authority: true,
+            }),
+            ..routed("ssh://me@build-box")
+        }))
+    };
+    let step = met(false);
+    let said = &step.findings[0];
+    assert!(said.contains("trusts an authority for build-box"), "{said}");
+    assert!(said.contains("can't check this key by it"), "{said}");
+    assert!(said.contains("before you trust it"), "{said}");
+    assert_eq!(step.machine.unwrap().known, None);
+    assert!(met(true).findings[0].contains("marks it as revoked"));
+}
+
+/// **A key the person's ssh marks revoked is warned of as that**, whatever else it knows, and the
+/// same where a made pool's machine is met again.
+#[test]
+fn a_key_the_persons_own_ssh_marks_revoked_is_warned_of_whatever_else_it_knows() {
+    for trusted in [None, Some(KEY), Some(OTHER)] {
+        for known in [None, Some(KEY), Some(OTHER), Some(ECDSA)] {
+            let connect = connect_of(&remote_facts(Connecting {
+                trusted: trusted.map(|trusted| Pin {
+                    host_key: key(trusted),
+                    engine: crate::sshroute::EnginePin::Docker("ABCD".to_owned()),
+                }),
+                met: Some(Met {
+                    key: key(KEY),
+                    known: known.map(key),
+                    revoked: true,
+                    authority: false,
+                }),
+                ..routed("ssh://me@build-box")
+            }));
+            let said = &connect.findings[0];
+            assert!(said.contains("marks it as revoked"), "{said}");
+            assert!(
+                said.contains("something else may be answering in its place"),
+                "{said}"
+            );
+            assert_eq!(connect.machine.unwrap().known, Some(false));
+        }
+    }
+}
+
+/// **What Docker said of not answering is on a line of its own**, never inside purlis's sentence.
+#[test]
+fn a_docker_that_isnt_answering_yet_has_its_own_words_on_a_line_of_their_own() {
+    let silent = |said: &str| {
+        found(Finding::EngineSilent {
+            host: "build-box".to_owned(),
+            said: said.to_owned(),
+        })
+        .findings
+    };
+    let said = silent("docker version failed: Cannot connect to the Docker daemon");
+    let lines: Vec<&str> = said.iter().flat_map(|finding| finding.lines()).collect();
+    assert!(
+        lines[0].ends_with("start it, then check again."),
+        "{said:?}"
+    );
+    assert_eq!(
+        lines.last(),
+        Some(&"Docker said: Cannot connect to the Docker daemon"),
+        "{said:?}"
+    );
+    assert!(!silent("").concat().contains("said:"));
+}
+
+/// **An address's password is taken out before Docker's words are cut**, wherever the cut falls.
+#[test]
+fn no_part_of_a_password_is_left_where_dockers_words_are_cut() {
+    for before in 0..2 * crate::shown::DISPLAY_LIMIT {
+        let said = format!(
+            "docker pull failed: {} https://me:secret-word@registry/v2/ denied",
+            "x".repeat(before)
+        );
+        for shown in [super::docker_said(&said).unwrap(), super::shown(&said)] {
+            assert!(!shown.contains("me:"), "{shown}");
+        }
+        let info = serde_json::json!({ "ServerErrors": [said] }).to_string();
+        let why = crate::dockerpool::engine_id_in(&info).unwrap_err().0;
+        assert!(!why.contains("me:"), "{why}");
+    }
+}
+
+const ECDSA: &str = "ecdsa-sha2-nistp256 \
+    AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
 
 #[test]
 fn a_trusted_machine_is_done_with_its_key_and_pool_makes_its_runner_there() {
@@ -423,6 +538,24 @@ fn a_pool_on_another_machines_sign_ins_are_a_docker_pools() {
     assert_eq!(sign_ins.next.as_ref().unwrap().id, ActionId::ChooseProfiles);
 }
 
+/// **The check by hand names the file of the key the machine showed**, on Connect's own step.
+#[test]
+fn the_check_by_hand_names_the_file_of_the_key_the_machine_showed() {
+    const ECDSA: &str = "ecdsa-sha2-nistp256 \
+        AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=";
+    for (shown, file) in [
+        (KEY, "/etc/ssh/ssh_host_ed25519_key.pub"),
+        (ECDSA, "/etc/ssh/ssh_host_ecdsa_key.pub"),
+    ] {
+        let see = super::by_hand_of(Some("ssh://me@build-box"), Some(&key(shown)));
+        assert!(
+            see.text.starts_with(&format!("ssh-keygen -lf {file}\n")),
+            "{}",
+            see.text
+        );
+    }
+}
+
 #[test]
 fn connects_by_hand_print_the_key_on_the_machine_and_ask_docker_there_for_its_id() {
     let see = super::by_hand(Some("ssh://me@build-box"));
@@ -528,6 +661,49 @@ fn files() -> crate::tlsroute::Files {
         crate::tlsroute::KeyFrom::File("/home/me/.docker/key.pem".into()),
     )
     .unwrap()
+}
+
+/// **A pasted token is never kept as the name of the key's vault entry** (#3186): refused by its
+/// kind, pointing at the vault, and never said back.
+#[test]
+fn a_tls_key_names_a_vault_entry_and_never_a_pasted_secret() {
+    let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let config = tempfile::tempdir().unwrap();
+    choose_machine(config.path(), Some("tcp://build-box:2376"), None).unwrap();
+    let kept = |vault: &str, key: &str| {
+        crate::tlsroute::Files::new(
+            "/home/me/.docker/ca.pem".into(),
+            "/home/me/.docker/cert.pem".into(),
+            crate::tlsroute::KeyFrom::Vault {
+                plane: "/plane".into(),
+                vault: vault.to_owned(),
+                key: key.to_owned(),
+            },
+        )
+        .and_then(|files| {
+            choose_tls_files(config.path(), Some(files)).map_err(|why| why.to_string())
+        })
+    };
+    // The last is no name at all, refused before anything is kept.
+    for (vault, key) in [
+        ("docker-box", token.clone()),
+        (token.as_str(), "TLS_KEY".to_owned()),
+        ("docker-box", format!("{token}\n")),
+    ] {
+        let why = kept(vault, &key).unwrap_err();
+        assert!(why.contains("looks like a secret"), "{why}");
+        assert!(why.contains("vault"), "points at the vault: {why}");
+        assert!(!why.contains(&token), "never said back: {why}");
+    }
+    kept("docker-box", "TLS_KEY").unwrap();
+    // Nor where the key's file is asked for.
+    let why = crate::tlsroute::Files::new(
+        "/home/me/.docker/ca.pem".into(),
+        "/home/me/.docker/cert.pem".into(),
+        crate::tlsroute::KeyFrom::File(token.clone().into()),
+    )
+    .unwrap_err();
+    assert!(!why.contains(&token), "never said back: {why}");
 }
 
 fn ca() -> crate::tlsroute::Fingerprint {
@@ -961,6 +1137,18 @@ fn a_tls_context_picked_keeps_its_route_its_tls_files_and_its_name_through_the_t
     );
 }
 
+/// **An agent only the person's shell knows is named, with its way out**: an app started from the
+/// Dock isn't given the shell's `SSH_AUTH_SOCK`, so `ssh-add` there changes nothing for purlis.
+#[test]
+fn a_refused_sign_in_says_purlis_may_not_see_the_shells_agent() {
+    let words = said(&Finding::SignInRefused {
+        host: "build-box".into(),
+    });
+    assert!(words.contains("agent only your shell sets"), "{words}");
+    assert!(words.contains("IdentityAgent"), "{words}");
+    assert!(words.contains("~/.ssh/config"), "{words}");
+}
+
 /// A context on this machine's own socket is the local kind; one refused is refused in its own
 /// words, and keeps nothing.
 #[test]
@@ -1116,6 +1304,8 @@ fn a_machine_met_again_shows_the_key_it_shows_now_beside_the_one_trusted() {
         met: Some(Met {
             key: key(OTHER),
             known: None,
+            revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1139,6 +1329,8 @@ fn a_machine_met_again_with_the_key_trusted_says_its_engine_is_trusted_anew() {
         met: Some(Met {
             key: key(KEY),
             known: None,
+            revoked: false,
+            authority: false,
         }),
         ..routed("ssh://me@build-box")
     }));
@@ -1372,6 +1564,52 @@ mod trust_only_on_full_success {
             machine_kept(config.path()).is_some_and(|kept| kept.owned && kept.trusted.is_some())
         );
         assert!(read_choices(config.path()).unwrap().declined.is_none());
+    }
+}
+
+/// **A name that can't be used is refused before the machine is contacted** (Trust and create the
+/// pool): neither the trust nor a download runs for a pool that could never be made.
+#[test]
+fn a_name_that_cannot_be_used_is_refused_before_the_machine_is_contacted() {
+    use crate::runners::sshhost::tests::{a_desktop, a_pool, a_runner};
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    crate::runners::sshhost::keep_host_locked(
+        config.path(),
+        &a_pool("box"),
+        &a_runner("box"),
+        &a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    choose_machine(config.path(), Some("ssh://me@nowhere.invalid"), None).unwrap();
+    let chosen = read_choices(config.path()).unwrap().connect.unwrap();
+    // Settings this deep leave no room for a long name's socket beside them.
+    let deep = config.path().join("d".repeat(60)).join("docker-settings");
+    let docker = crate::dockerpool::Docker::at("/nonexistent/docker").with_settings_in(&deep);
+    let long = "a-name-of-forty-letters-which-is-a-lot-x";
+    for (name, says) in [("box", "named box is on this machine"), (long, "too long")] {
+        let asked = super::super::asked::Asked {
+            name: name.to_owned(),
+            image: format!("ghcr.io/purlis/purlis-runner@sha256:{}", "0".repeat(64)),
+            ..Default::default()
+        };
+        let answered = trust_and_create(
+            config.path(),
+            &docker,
+            &chosen,
+            "SHA256:abc",
+            false,
+            &asked,
+            &a_desktop(),
+        );
+        match answered {
+            Err(why) => assert!(why.to_string().contains(says), "{why}"),
+            Ok(found) => panic!("{name}: contacted: {found:?}"),
+        }
+        let kept = read_choices(config.path()).unwrap();
+        assert_eq!(kept.connect.as_ref(), Some(&chosen), "nothing is trusted");
+        assert!(kept.declined.is_none(), "no pool of the name was refused");
     }
 }
 

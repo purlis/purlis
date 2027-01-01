@@ -244,6 +244,7 @@ fn a_host_an_allow_kept_at_a_scope_policy_leaves_out_reaches_no_start() {
         level: level.to_owned(),
         at: 7,
         chat: None,
+        rest: Default::default(),
     };
     // The rule, on its own: only an Allow's host, only at the scope left out.
     let record = [

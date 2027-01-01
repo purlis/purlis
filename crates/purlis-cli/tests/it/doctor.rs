@@ -1138,3 +1138,181 @@ fn a_doctor_run_in_a_chats_sandbox_says_json_which_checks_it_did_not_run() {
         );
     }
 }
+
+// ---- the record of vouches (#10504) ---------------------------------------------------------
+
+/// A finished line of the record of vouches, as `docs/plane-format.md` gives it.
+const VOUCH: &str = r#"{"project_id":"01J0000000000000000000000A","host":"github.com","repo_id":7,"branch":"task/one","sha":"abcdef0123456789abcdef0123456789abcdef01","request":12,"base_ref":"main","chat":"01J9ZQ3V5N8X4T2K7M6P0R1S2A","verdict":"not ready","at":"2026-12-26T00:00:00+00:00"}"#;
+
+/// The config root of the machine whose home is `root`'s, with purlis's folder made in it, and
+/// where the record of vouches is kept there.
+fn vouches_in(root: &Path) -> (PathBuf, PathBuf) {
+    let config = root.join("home/.config");
+    std::fs::create_dir_all(config.join("purlis")).unwrap();
+    let file = purlis_core::forge::requestvouch::file_in(&config);
+    assert_eq!(file, config.join("purlis/vouches.jsonl"));
+    (config, file)
+}
+
+/// The chats whose vouches the record holds for [`VOUCH`]'s head, or that it can't be read.
+fn vouching(config: &Path) -> Result<Vec<String>, purlis_core::forge::requestvouch::Unread> {
+    purlis_core::forge::requestvouch::vouched(
+        config,
+        "01J0000000000000000000000A",
+        "github.com",
+        7,
+        "task/one",
+        "abcdef0123456789abcdef0123456789abcdef01",
+    )
+    .map(|found| found.into_iter().map(|vouch| vouch.chat).collect())
+}
+
+/// What setting the record aside costs, said before it is done.
+const ASIDE_COSTS: &str = "Setting it aside drops every recorded vouch, including every \"not \
+                           ready\". Merges that need one are refused until a chat vouches again.";
+
+#[test]
+fn a_record_of_vouches_that_does_not_read_is_named_with_its_line_and_what_setting_it_aside_costs() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let (_, file) = vouches_in(&root);
+    std::fs::write(&file, format!("{VOUCH}\n{{\"project_id\":\n{VOUCH}\n")).unwrap();
+
+    // What a chat's session start runs says it too: the hold is on every chat's merges.
+    for args in [&["--json"][..], &["--json", "--preflight"][..]] {
+        let found = rows(&doctor(&root, &root.join("home"), args));
+        let vouches = row(&found, "vouches");
+        assert_eq!(vouches["status"], "warn", "{vouches}");
+        assert_eq!(
+            vouches["detail"],
+            "purlis can't read `~/.config/purlis/vouches.jsonl` (line 2). Merges that need a \
+             vouch are held."
+        );
+        let hint = vouches["hint"].as_str().unwrap();
+        assert!(hint.starts_with(ASIDE_COSTS), "{hint}");
+        assert!(
+            hint.contains("`purlis doctor --fix set-vouches-aside`"),
+            "{hint}"
+        );
+        assert_eq!(vouches["fix"], "set-vouches-aside", "{vouches}");
+    }
+}
+
+#[test]
+fn a_record_of_vouches_that_does_not_open_is_named_with_no_line_and_can_be_set_aside() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let (config, file) = vouches_in(&root);
+    std::fs::create_dir(&file).unwrap();
+
+    let found = rows(&doctor(&root, &root.join("home"), &["--json"]));
+    let vouches = row(&found, "vouches");
+    assert_eq!(
+        vouches["detail"],
+        "purlis can't read `~/.config/purlis/vouches.jsonl`. Merges that need a vouch are held."
+    );
+    assert_eq!(vouches["fix"], "set-vouches-aside", "{vouches}");
+
+    let out = doctor(&root, &root.join("home"), &["--fix", "set-vouches-aside"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!file.exists(), "{said}");
+    assert_eq!(vouching(&config), Ok(vec![]));
+}
+
+#[test]
+fn a_record_of_vouches_that_reads_or_is_not_there_has_no_row() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let (_, file) = vouches_in(&root);
+    // No record, a whole one, and one whose last write did not finish, which reads.
+    let records = [
+        None,
+        Some(format!("{VOUCH}\n")),
+        Some(format!("{VOUCH}\n{{\"project")),
+    ];
+    for record in records {
+        if let Some(text) = &record {
+            std::fs::write(&file, text).unwrap();
+        }
+        let found = rows(&doctor(&root, &root.join("home"), &["--json"]));
+        assert!(
+            found.iter().all(|r| r["name"] != "vouches"),
+            "{record:?}: {found:?}"
+        );
+    }
+    // Asked for by name all the same, the fix moves nothing.
+    let before = std::fs::read(&file).unwrap();
+    let out = doctor(&root, &root.join("home"), &["--fix", "set-vouches-aside"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("nothing to do"), "{said}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}
+
+#[test]
+fn setting_the_record_of_vouches_aside_runs_only_by_name_and_keeps_each_file_it_moved() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let (config, file) = vouches_in(&root);
+    let first = format!("{VOUCH}\n[]\n");
+    std::fs::write(&file, &first).unwrap();
+
+    let bare = doctor(&root, &root.join("home"), &["--fix"]);
+    let said = String::from_utf8_lossy(&bare.stderr);
+    assert!(!said.contains("set-vouches-aside"), "{said}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), first, "{said}");
+
+    let out = doctor(
+        &root,
+        &root.join("home"),
+        &["--json", "--fix", "set-vouches-aside"],
+    );
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("fix set-vouches-aside:"), "{said}");
+    assert!(
+        said.contains("~/.config/purlis/vouches.jsonl.aside"),
+        "it says where the file is now: {said}"
+    );
+    assert_eq!(vouching(&config), Ok(vec![]), "the record starts again");
+    assert!(
+        rows(&out).iter().all(|r| r["name"] != "vouches"),
+        "nothing is left to say"
+    );
+
+    // A second one never replaces the first.
+    let second = "{}\n";
+    std::fs::write(&file, second).unwrap();
+    doctor(&root, &root.join("home"), &["--fix", "set-vouches-aside"]);
+    let kept = |name: &str| std::fs::read_to_string(config.join("purlis").join(name)).unwrap();
+    assert_eq!(kept("vouches.jsonl.aside"), first);
+    assert_eq!(kept("vouches.jsonl.aside-2"), second);
+}
+
+/// A *not ready* in the record holds a merge, so no chat may drop it. The sandbox denies a chat
+/// the folder too (`the_record_of_vouches_is_in_a_folder_the_floor_denies_a_chat_to_write`).
+#[test]
+fn a_chats_own_doctor_does_not_set_the_record_of_vouches_aside() {
+    purlis_core::unsteered!();
+    let (_d, root) = plane();
+    let (config, file) = vouches_in(&root);
+    let text = format!("{VOUCH}\n[]\n");
+    std::fs::write(&file, &text).unwrap();
+
+    for a_chats in [
+        ("PURLIS_CHAT", "7"),
+        ("PURLIS_SESSION_ID", "7"),
+        ("PURLIS_SANDBOXED", "1"),
+    ] {
+        let out = doctor_with(
+            &root,
+            &root.join("home"),
+            &["--fix", "set-vouches-aside"],
+            &[a_chats],
+        );
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("✗ refused: "), "{a_chats:?}: {said}");
+        assert!(said.contains("the person"), "{a_chats:?}: {said}");
+        assert_eq!(out.status.code(), Some(1), "{a_chats:?}: {said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "{a_chats:?}");
+        assert!(vouching(&config).is_err(), "{a_chats:?}: still unread");
+    }
+}

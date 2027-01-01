@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use purlis_client_protocol::pairing::Scanned;
+use purlis_client_protocol::pairing::{Scanned, line_kept};
 use purlis_session_protocol::hostlink::phone::{self as link, PairingCode, Purpose};
 use purlis_session_protocol::hostlink::{Identity, LinkRefused, Liveness, PublicKey};
 use purlis_session_protocol::phones::{RouteNow, RouteTrouble};
@@ -145,6 +145,11 @@ pub trait OnThisMachine: Send + Sync {
 
     /// `line` without the characters a reader would not see in it.
     fn unhidden(&self, line: &str) -> String;
+
+    /// **This computer's name, as the person named it there**: what its own settings show. The
+    /// route never advertises it, though a Linux machine's host name may be what the machine
+    /// itself gives its network. None where it has none it can read.
+    fn computer_name(&self) -> Option<String>;
 }
 
 /// What the route listens on now, or why it does not.
@@ -170,6 +175,43 @@ pub(crate) struct Route {
     /// Told as anything the route listens by may have changed.
     moved: Notify,
     throttle: Throttle,
+    /// This computer's name as a paired phone is told it (#10098, #10130).
+    home_name: HomeName,
+}
+
+/// **This computer's name as a paired phone is told it** (#10098, #10130), once a read of it
+/// came to something: kept until the host's next start, so a rename shows from then.
+#[derive(Debug, Default)]
+pub(crate) struct HomeName(Mutex<Option<Option<String>>>);
+
+impl HomeName {
+    /// The name `computer_name` reads now, kept with what `unhidden` leaves of it.
+    pub(crate) fn read_now(
+        computer_name: impl FnOnce() -> Option<String>,
+        unhidden: impl Fn(&str) -> String,
+    ) -> Self {
+        let name = Self::default();
+        name.read(computer_name, unhidden);
+        name
+    }
+
+    /// The name kept, or the one `computer_name` reads now where no read came to one: a read
+    /// that failed is tried again, not kept until the next start. A name of only what a reader
+    /// would not see is kept as none: nothing stands in for a computer's name.
+    pub(crate) fn read(
+        &self,
+        computer_name: impl FnOnce() -> Option<String>,
+        unhidden: impl Fn(&str) -> String,
+    ) -> Option<String> {
+        let mut kept = held(&self.0);
+        if let Some(name) = kept.as_ref() {
+            return name.clone();
+        }
+        let name = computer_name()?;
+        let name = line_kept(&name, unhidden);
+        *kept = Some(name.clone());
+        name
+    }
 }
 
 /// What the route should listen on.
@@ -203,7 +245,6 @@ impl Route {
         Self {
             folder: folder.to_path_buf(),
             phones,
-            here,
             networks,
             advertise,
             setting: Mutex::new(setting),
@@ -211,6 +252,8 @@ impl Route {
             pairing: Pairing::default(),
             moved: Notify::new(),
             throttle: Throttle::default(),
+            home_name: HomeName::read_now(|| here.computer_name(), |line| here.unhidden(line)),
+            here,
         }
     }
 
@@ -326,6 +369,16 @@ impl Route {
     /// `line` without what a reader would not see in it.
     pub(crate) fn unhidden(&self, line: &str) -> String {
         self.here.unhidden(line)
+    }
+
+    /// **This computer's name, as a paired phone is told it** (#10098): kept as a phone's own
+    /// name is, one line without what a reader would not see in it, and none where nothing is
+    /// left. Read as the route is built, and read again here where that read failed (#10130).
+    pub(crate) fn home_name(&self) -> Option<String> {
+        self.home_name.read(
+            || self.here.computer_name(),
+            |line| self.here.unhidden(line),
+        )
     }
 
     /// **Makes a pairing code** (#9760), and the text of its QR code once the route listens for
@@ -741,10 +794,11 @@ async fn let_in(hosting: &Hosting, route: &Route, peer: IpAddr, arrived: Arrived
     route.throttle.linked(peer);
     // It is a phone's now, and counts no more among those that have proved nothing.
     drop(permit);
-    let Ok(io) = link.admit(Liveness::default()).await else {
+    let Ok((io, heard)) = link.admit(Liveness::default()).await else {
         return;
     };
-    let _ = super::serving::serve(hosting.clone(), linked, io).await;
+    let pace = super::serving::Pace::default();
+    let _ = super::serving::serve(hosting.clone(), linked, io, heard, pace).await;
 }
 
 impl Hosting {

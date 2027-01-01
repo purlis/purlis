@@ -16,10 +16,11 @@
 use std::path::{Path, PathBuf};
 
 use purlis_core::clusterpool::Kubectl;
+use purlis_core::driver::{Driver as _, Here, OnACluster, Place, Starting};
 use purlis_core::runners::{ClusterKept, ClusterPool};
 
 use crate::dockerpools::PoolLink;
-use crate::runnerlinks::ToARunner;
+use crate::runnerlinks::{ToARunner, here_in};
 
 /// One cluster pool, as its row draws it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
@@ -155,7 +156,7 @@ pub fn contexts_with(kubectl: &Kubectl, kubeconfig: &Path) -> Result<ClusterCont
         .clone()
         .with_kubeconfig(kubeconfig)
         .contexts()
-        .map_err(|why| crate::devices::shown_safely(&why.to_string()))?;
+        .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))?;
     Ok(ClusterContexts {
         kubeconfig: kubeconfig.display().to_string(),
         contexts,
@@ -340,14 +341,35 @@ pub fn fresh_runner(
     let desktop = purlis_core::linkkey::desktop(config, &*keyring)
         .map_err(|why| why.to_string())?
         .pinned();
-    let within = purlis_core::runners::cluster_pools(config)
-        .map_err(|why| why.to_string())?
-        .iter()
-        .find(|one| one.name() == pool)
-        .map_or(purlis_core::pools::VOUCHED_WITHIN, ClusterPool::vouch_wait);
-    purlis_core::pools::claim_fresh(config, &kubectl(config)?, pool, chat, of, &desktop, within)
-        .map(|kept| kept.link_name())
+    let desktop = &desktop;
+    OnACluster::of(here_in(config), pool)
+        .start(&Starting::New { chat, of, desktop })
+        .map(|started| started.place.name())
         .map_err(|why| why.to_string())
+}
+
+/// This machine, its `kubectl` the one given.
+fn through(config: &Path, kubectl: &Kubectl) -> Here {
+    let kubectl = kubectl.clone();
+    Here {
+        kubectl: std::sync::Arc::new(move || Ok(kubectl.clone())),
+        ..here_in(config)
+    }
+}
+
+/// The fresh runner of the chat `chat` goes, with its claim ([`Driver::stop`]); nothing where it
+/// has none.
+///
+/// [`Driver::stop`]: purlis_core::driver::Driver::stop
+fn let_go_of(
+    config: &Path,
+    kubectl: &Kubectl,
+    chat: &str,
+) -> Result<(), purlis_core::runners::Refused> {
+    let Some((pool, kept)) = purlis_core::runners::fresh_runner_of(config, chat)? else {
+        return Ok(());
+    };
+    OnACluster::of(through(config, kubectl), pool.name()).stop(&Place::on_a_cluster(&kept))
 }
 
 /// **The fresh Claims of this desktop that a crash left with no record go** (#4569), off the
@@ -435,7 +457,7 @@ pub fn fresh_runner_ended(config: &Path, chat: &str, missing: &[String], proved:
             return kept;
         }
     }
-    match purlis_core::pools::release_fresh(config, &kubectl, chat) {
+    match let_go_of(config, &kubectl, chat) {
         Ok(()) => FreshEnd::Went,
         Err(why) => {
             tracing::warn!("purlis: a chat's fresh runner stays for now: {why}");
@@ -536,7 +558,7 @@ pub fn key_with(
     pool: &str,
     pasted: Option<&str>,
 ) -> Result<ClusterPoolKey, String> {
-    let pointed = kubectl.clone().pointed_at(kubeconfig, context);
+    let pointed = with_its_plugin(config, kubectl, kubeconfig, context, home().as_deref())?;
     let said =
         |why: purlis_core::clusterpool::Refused| crate::devices::shown_safely(&why.to_string());
     let pin = pointed.pool_pin(pool.trim()).map_err(said)?;
@@ -648,6 +670,310 @@ fn vouch_wait_of(adding: &ClusterPoolAdding) -> Result<std::time::Duration, Stri
         .ok_or_else(|| format!("{} is a length of time", limit.plain))
 }
 
+/// **`kubectl`, with the credential plugin `context` of `kubeconfig` signs in with** (#7192):
+/// found in a usual install folder, or in the one the person named in Pool setup, its folder alone
+/// joins the `PATH` of every run, and so of the plugin path the pool keeps. Refused, saying what
+/// puts it right, where someone else can change kubectl or the plugin (#11088), and where the
+/// person hasn't said yes to the plugin ([`sign_in_program`]).
+fn with_its_plugin(
+    config: &Path,
+    kubectl: &Kubectl,
+    kubeconfig: &Path,
+    context: &str,
+    home: Option<&Path>,
+) -> Result<Kubectl, String> {
+    let named = purlis_core::poolsetup::read_choices(config)
+        .ok()
+        .and_then(|choices| choices.plugin_dir);
+    let way = purlis_core::poolsetup::cluster::Way {
+        kubeconfig: Some(kubeconfig),
+        context: Some(context),
+        plugin_dir: named.as_deref(),
+    };
+    purlis_core::poolsetup::cluster::reaching(config, kubectl, way, home)
+        .on(context)
+        // Whole: the command that puts it right is its end.
+        .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
+}
+
+/// Text of a sign-in program, and what of it isn't sent.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramText {
+    pub text: String,
+    /// Whether a value follows that only [`sign_in_program_value`] answers.
+    pub hidden: bool,
+    /// Whether that value holds more than one word.
+    pub several: bool,
+    /// Whether a user name or password inside an address is left out of the text.
+    pub left_out: bool,
+    /// Whether the text is only the start of it, which [`sign_in_program_value`] answers whole.
+    pub cut: bool,
+}
+
+/// Where in a sign-in program's question a value is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SignInProgramPlace {
+    /// Among its arguments.
+    Argument,
+    /// Among its variables.
+    Variable,
+    /// Among the cluster details it is handed.
+    Detail,
+}
+
+impl From<&purlis_core::poolsetup::signin::Shown> for SignInProgramText {
+    fn from(shown: &purlis_core::poolsetup::signin::Shown) -> SignInProgramText {
+        SignInProgramText {
+            text: shown.text.clone(),
+            hidden: shown.hidden,
+            several: shown.several,
+            left_out: shown.left_out,
+            cut: shown.cut,
+        }
+    }
+}
+
+/// A variable a sign-in program is handed.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramVariable {
+    pub name: String,
+    pub value: SignInProgramText,
+}
+
+/// **The program a context signs in with, as the person is asked about it**: nothing runs on the
+/// context until they say yes. Values that may be a credential aren't in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgram {
+    /// Names exactly this question, for the yes to it.
+    pub id: String,
+    pub context: String,
+    /// The kubeconfig file it is in.
+    pub kubeconfig: String,
+    /// The program's whole path.
+    pub program: String,
+    pub arguments: Vec<SignInProgramText>,
+    pub variables: Vec<SignInProgramVariable>,
+    pub server: Option<SignInProgramText>,
+    pub proxy: Option<SignInProgramText>,
+    /// Whether the server is reached without encryption.
+    pub unencrypted: bool,
+    /// The file the server's certificate is checked against.
+    pub certificate_file: Option<String>,
+    /// The SHA-256 of that certificate, in hex.
+    pub certificate: Option<String>,
+    /// The name the server's certificate is checked for, where it isn't the server's own.
+    pub certificate_name: Option<String>,
+    /// Whether the server's certificate isn't checked.
+    pub unchecked: bool,
+    /// Whom the cluster is asked to take the person for, each as the kubeconfig names it.
+    pub acts_as: Vec<String>,
+    /// Whether the program may ask the person itself, as the kubeconfig says it.
+    pub interactive_mode: Option<String>,
+    /// What the program is handed about its cluster beyond how it is reached. Null where it is
+    /// handed nothing of its cluster.
+    pub cluster_details: Option<Vec<SignInProgramVariable>>,
+    /// What changed since the last yes: `kubeconfig`, `context`, `program`, `arguments`,
+    /// `variables`, `server`, `proxy`, `certificate-file`, `certificate`, `certificate-name`,
+    /// `certificate-check`, `acts-as`, `interactive-mode` or `cluster-details`. Empty where there
+    /// was none.
+    pub changed: Vec<String>,
+}
+
+/// What [`sign_in_program`] answers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct SignInProgramAsked {
+    /// None where there is nothing to ask.
+    pub asks: Option<SignInProgram>,
+}
+
+impl From<&purlis_core::poolsetup::signin::Question> for SignInProgram {
+    fn from(asked: &purlis_core::poolsetup::signin::Question) -> SignInProgram {
+        let named = |one: &purlis_core::poolsetup::signin::Variable| SignInProgramVariable {
+            name: one.name.clone(),
+            value: SignInProgramText::from(&one.value),
+        };
+        SignInProgram {
+            id: asked.id.clone(),
+            context: asked.context.clone(),
+            kubeconfig: asked.kubeconfig.clone(),
+            program: asked.program.clone(),
+            arguments: asked
+                .arguments
+                .iter()
+                .map(SignInProgramText::from)
+                .collect(),
+            variables: asked.variables.iter().map(named).collect(),
+            server: asked.server.as_ref().map(SignInProgramText::from),
+            proxy: asked.proxy.as_ref().map(SignInProgramText::from),
+            certificate_file: asked.certificate_file.clone(),
+            certificate: asked.certificate.clone(),
+            certificate_name: asked.certificate_name.clone(),
+            unchecked: asked.unchecked,
+            acts_as: asked.acts_as.clone(),
+            interactive_mode: asked.interactive_mode.clone(),
+            unencrypted: asked.unencrypted,
+            cluster_details: asked
+                .cluster_details
+                .as_ref()
+                .map(|details| details.iter().map(named).collect()),
+            changed: asked
+                .changed
+                .iter()
+                .filter_map(|part| serde_json::to_value(part).ok())
+                .filter_map(|part| part.as_str().map(str::to_owned))
+                .collect(),
+        }
+    }
+}
+
+/// The context a question is about: the pool `pool`'s own copy, else `context` of `kubeconfig`.
+fn asked_of(
+    config: &Path,
+    pool: Option<&str>,
+    kubeconfig: Option<&str>,
+    context: &str,
+) -> Result<purlis_core::poolsetup::Named, String> {
+    if pool.is_some() {
+        return purlis_core::poolsetup::Named::kept(config, pool).map_err(|why| why.to_string());
+    }
+    let file = kubeconfig_of(kubeconfig, home().as_deref())?;
+    purlis_core::poolsetup::Named::of(config, Some(file), context.trim())
+        .map_err(|why| why.to_string())
+}
+
+/// **The program a context signs in with, where the person hasn't said yes to it**: the cluster
+/// pool `pool`'s, else `context` of `kubeconfig`. It reads the kubeconfig, and runs nothing on the
+/// cluster.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+) -> Result<SignInProgramAsked, String> {
+    crate::answer(
+        "sign_in_program",
+        "reading how a context signs in",
+        move || {
+            let config = config_root()?;
+            let at = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            let asks = purlis_core::poolsetup::signs_in_asked(&config, &kubectl(&config)?, &at);
+            Ok(SignInProgramAsked {
+                asks: asks.as_ref().map(SignInProgram::from),
+            })
+        },
+    )
+    .await
+}
+
+/// **The person's yes to the program a context signs in with**, on their own press, to the
+/// question `id` they were shown. The window's alone (`ui::WINDOW_ONLY`): no chat says it for them.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program_confirm(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+    id: String,
+) -> Result<(), String> {
+    crate::answer(
+        "sign_in_program_confirm",
+        "keeping your answer",
+        move || {
+            let config = config_root()?;
+            let at = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            purlis_core::poolsetup::signs_in_confirmed(
+                &config,
+                &kubectl(&config)?,
+                &at,
+                purlis_core::poolsetup::signin::Yes::Shown(&id),
+            )
+            .map_err(|why| crate::devices::shown_safely_within(&why.to_string(), MOST_OF_A_REFUSAL))
+        },
+    )
+    .await
+}
+
+/// **One value the question `id` didn't show**, on the person's press of Show beside it: the
+/// one at `at` of its `place`. It is whole: only an address has its user name and password left
+/// out, and says so. The window's alone, and its answer is
+/// never logged or kept.
+#[tauri::command]
+#[specta::specta]
+pub async fn sign_in_program_value(
+    pool: Option<String>,
+    kubeconfig: Option<String>,
+    context: String,
+    id: String,
+    place: SignInProgramPlace,
+    at: u32,
+) -> Result<SignInProgramText, String> {
+    crate::answer(
+        "sign_in_program_value",
+        "reading one value of a kubeconfig",
+        move || {
+            use purlis_core::poolsetup::signin::Which;
+            let config = config_root()?;
+            let named = asked_of(&config, pool.as_deref(), kubeconfig.as_deref(), &context)?;
+            // One past counting is no value of the question's, which the core says.
+            let at = usize::try_from(at).unwrap_or(usize::MAX);
+            let which = match place {
+                SignInProgramPlace::Argument => Which::Argument(at),
+                SignInProgramPlace::Variable => Which::Variable(at),
+                SignInProgramPlace::Detail => Which::Detail(at),
+            };
+            purlis_core::poolsetup::signs_in_value(&config, &kubectl(&config)?, &named, &id, which)
+                .map(|shown| SignInProgramText::from(&shown))
+                .map_err(|why| why.to_string())
+        },
+    )
+    .await
+}
+
+/// The most of a refusal to run kubectl that the window is told.
+const MOST_OF_A_REFUSAL: usize = 1000;
+
+/// **The person gives the cluster pool `name` a changed kubeconfig, or another context of it**
+/// (#10265): kept only where it reaches the same Pool, in the cluster and under the operator key
+/// the pool pins ([`purlis_core::pools::reach_cluster_by`]). The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_cluster_pool_context(
+    app: tauri::AppHandle,
+    name: String,
+    kubeconfig: Option<String>,
+    context: String,
+) -> Result<(), String> {
+    crate::answer(
+        "set_cluster_pool_context",
+        "checking the cluster a pool signs in to",
+        move || {
+            let (config, home, context) = (config_root()?, home(), context.trim());
+            let kubeconfig = kubeconfig_of(kubeconfig.as_deref(), home.as_deref())?;
+            if !purlis_core::clusterpool::is_context(context) {
+                return Err(format!(
+                    "\"{context}\" is not a kubeconfig context purlis can name. Write one of the \
+                     kubeconfig's contexts."
+                ));
+            }
+            let kubectl = with_its_plugin(
+                &config,
+                &kubectl(&config)?,
+                &kubeconfig,
+                context,
+                home.as_deref(),
+            )?;
+            purlis_core::pools::reach_cluster_by(&config, &kubectl, &name, &kubeconfig, context)
+                .map_err(|why| crate::devices::shown_safely(&why.to_string()))
+        },
+    )
+    .await?;
+    // The programs it holds may be others: a chat started before holds none of them (#1750).
+    let _ = tauri::Emitter::emit(&app, CLUSTER_POOL_ADDED, ());
+    Ok(())
+}
+
 /// [`add_cluster_pool`], on `config` with `kubectl`, waiting at most `within` for the operator.
 pub fn add_on(
     config: &Path,
@@ -657,30 +983,7 @@ pub fn add_on(
     within: std::time::Duration,
 ) -> Result<ClusterPoolRow, String> {
     let kubeconfig = kubeconfig_of(adding.kubeconfig.as_deref(), home)?;
-    // The credential plugin the context signs in with (#7192): found in a usual install folder,
-    // or in the one the person named in Pool setup, its folder alone joins the `PATH` of every
-    // run of this add, and so of the plugin path the pool keeps.
-    let with_plugin = {
-        let base = kubectl
-            .clone()
-            .pointed_at(&kubeconfig, adding.context.trim());
-        let named = purlis_core::poolsetup::read_choices(config)
-            .ok()
-            .and_then(|choices| choices.plugin_dir);
-        match purlis_core::poolsetup::cluster::plugin_facts(
-            &base,
-            adding.context.trim(),
-            named.as_deref(),
-            home,
-        ) {
-            Some(purlis_core::poolsetup::cluster::PluginFacts {
-                found: Some(folder),
-                ..
-            }) => kubectl.clone().with_plugin_folder(&folder),
-            _ => kubectl.clone(),
-        }
-    };
-    let kubectl = &with_plugin;
+    let kubectl = &with_its_plugin(config, kubectl, &kubeconfig, adding.context.trim(), home)?;
     let pointed = kubectl
         .clone()
         .pointed_at(&kubeconfig, adding.context.trim());
@@ -710,26 +1013,29 @@ pub fn add_on(
     let desktop =
         purlis_core::linkkey::desktop(config, &*purlis_core::linkkey::this_builds_keyring(config))?
             .pinned();
-    purlis_core::pools::add_cluster(
-        config,
-        kubectl,
-        &pool,
+    OnACluster::adding(
+        through(config, kubectl),
+        pool.clone(),
         adding.pasted.as_deref(),
-        &desktop,
         within,
     )
+    .prepare(&desktop)
     .map_err(|why| add_refused(adding.name.trim(), within, &why))?;
     Ok(row(&pool))
 }
 
-/// What a refused add says: only one the wait itself ended offers to raise it (#4398), as this
-/// machine's own loop found it, never from the cluster's words.
+/// The most characters of a refused add's reason the window is shown (#11092): room for the
+/// operator's refusal with every label and annotation it names, which a row's cap would cut.
+const MOST_REFUSAL_SHOWN: usize = 2000;
+
+/// What a refused add says, whole up to [`MOST_REFUSAL_SHOWN`]: only one the wait itself ended
+/// offers to raise it (#4398), as this machine's own loop found it, never from the cluster's words.
 fn add_refused(
     name: &str,
     within: std::time::Duration,
     why: &purlis_core::runners::Refused,
 ) -> String {
-    let said = crate::dockerpools::refused_said(&why.to_string());
+    let said = crate::devices::shown_safely_within(&why.to_string(), MOST_REFUSAL_SHOWN);
     if matches!(why, purlis_core::runners::Refused::WaitRanOut(_)) {
         ran_out_vouching(name, within, &said)
     } else {

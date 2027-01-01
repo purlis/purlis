@@ -7,6 +7,7 @@ import { cleanup, render as renderBare, screen, waitFor, within } from "@testing
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "./App";
+import { questionSettles } from "./approvePlane.testkit";
 import { closeFromTheRail } from "./test-strips";
 import type { PlaneContribution } from "./bindings";
 import { aTabForEachChat } from "./laidOut.testkit";
@@ -190,7 +191,9 @@ describe("the welcome's way in by path and recents", () => {
 
     render(<App />);
     await openByPath("/home/dev/stranger");
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Open project" }));
+    const yes = await screen.findByRole("button", { name: "Open project" });
+    await questionSettles();
+    await userEvent.setup().click(yes);
 
     expect(asked.find((one) => one.cmd === "approve_plane")?.args).toEqual({
       path: "/home/dev/stranger",
@@ -879,9 +882,12 @@ describe("the welcome's doors (#1812)", () => {
     await person.type(within(dialog).getByLabelText("Token"), "pasted-for-the-welcome");
     await person.click(within(dialog).getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Signed in to gitlab.com as octocat.",
-    );
+    // By its words: the window also keeps an empty status of its own for a note to come (#10262).
+    expect(
+      await screen.findByText("Signed in to gitlab.com as octocat.", {
+        selector: '[role="status"]',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const sent = asked.find((one) => one.cmd === "forge_sign_in_with_token");
     expect(sent?.args).toMatchObject({ kind: "gitlab", host: "gitlab.com" });

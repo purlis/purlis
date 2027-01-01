@@ -1684,16 +1684,14 @@ fn is_conflict(error: &Error) -> bool {
 /// said before, but no statement, and `KeyPublished` saying why. A statement stays only while
 /// the operator can look at it again.
 pub fn status_withdrawn(previous: Option<&ClaimStatus>, why: &str) -> ClaimStatus {
-    let refused = Vouching::Refused(format!(
-        "what its claim asks for could not be applied ({why})"
-    ));
+    let not_applied = Vouching::NotApplied(why.to_owned());
     let mut conditions: Vec<_> = previous
         .map(|status| status.conditions.clone())
         .unwrap_or_default()
         .into_iter()
         .filter(|condition| condition.type_ != crate::resources::KEY_PUBLISHED)
         .collect();
-    conditions.push(refused.condition());
+    conditions.push(not_applied.condition());
     ClaimStatus {
         conditions,
         link_key: None,

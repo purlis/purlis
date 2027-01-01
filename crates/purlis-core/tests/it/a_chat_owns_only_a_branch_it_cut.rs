@@ -12,6 +12,7 @@ use crate::support::forge_listener::{ACME_APP_ID, Answer, PROJECT_ID, World, bas
 use std::path::Path;
 
 use purlis_core::forge::createdbranches::{self, CreatedBranch};
+use purlis_core::forge::requestvouch;
 use purlis_core::piececlaim::{self, Act, Live, Writer};
 use purlis_core::pieces::Who;
 use purlis_core::sandbox::{self, Compiled, Level, Machine, Os, grant};
@@ -266,23 +267,40 @@ fn a_line_forged_for_another_chats_id_is_not_own_for_this_chat() {
     assert_eq!(own(config.path(), OTHER), ["task/theirs", "task/forged"]);
 }
 
-#[test]
-fn the_record_file_is_in_a_folder_the_floor_denies_a_chat_to_write() {
-    purlis_core::unsteered!();
-    let config = tempfile::tempdir().unwrap();
+/// Whether the floor denies a sandboxed chat to write `path`, with `config` the config root.
+fn floor_denies_writing(config: &Path, path: std::path::PathBuf) -> bool {
     let project = tempfile::tempdir().unwrap();
     let machine = Machine {
-        env: purlis_core::secrets::Env::of(&[(
-            "XDG_CONFIG_HOME",
-            &config.path().display().to_string(),
-        )]),
+        env: purlis_core::secrets::Env::of(&[("XDG_CONFIG_HOME", &config.display().to_string())]),
         home: Some(std::path::PathBuf::from("/nonexistent-home/op")),
         os: Os::MacOs,
     };
     let compiled = Compiled::floor(project.path(), &machine, &grant::Grants::default());
     assert_eq!(compiled.level, Level::Floor);
-    let denied =
-        |path: std::path::PathBuf| sandbox::covering(&compiled.denied.paths, &[path]).is_some();
+    sandbox::covering(&compiled.denied.paths, &[path]).is_some()
+}
+
+#[test]
+fn the_record_of_vouches_is_in_a_folder_the_floor_denies_a_chat_to_write() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    assert!(floor_denies_writing(
+        config.path(),
+        requestvouch::file_in(config.path())
+    ));
+    // The floor is purlis's folder and not the whole config root, so the line above is about
+    // where the record is kept.
+    assert!(!floor_denies_writing(
+        config.path(),
+        config.path().join("vouches.jsonl")
+    ));
+}
+
+#[test]
+fn the_record_file_is_in_a_folder_the_floor_denies_a_chat_to_write() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let denied = |path| floor_denies_writing(config.path(), path);
 
     // Where the record is kept, and where it was kept in the first version of this change
     // (`<config>/forge-created-branches.jsonl`, beside purlis's folder and not in it).
@@ -1015,6 +1033,8 @@ struct Task {
     cut: &'static str,
     /// The branch the task's confirmed push recorded.
     pushed: &'static str,
+    /// The chat whose push it was.
+    pusher: &'static str,
     ended: bool,
     via: Option<createdbranches::Via>,
     /// Another persona was dispatched to.
@@ -1023,6 +1043,8 @@ struct Task {
     other_workspace: bool,
     /// The chat is the task's grandparent: a chat it asked for asked for the task.
     grandchild: bool,
+    /// The person dispatched it from the chat's tab.
+    by_person: bool,
     /// Who asked whom, `(asker, worker)`, in place of the chat asking for the task: each a task
     /// cut `cut`, ended where the task is.
     dispatches: Option<&'static [(&'static str, &'static str)]>,
@@ -1035,11 +1057,13 @@ impl Task {
         Self {
             cut: branch,
             pushed: branch,
+            pusher: "task-chat",
             ended: true,
             via: Some(createdbranches::Via::Route),
             other_persona: false,
             other_workspace: false,
             grandchild: false,
+            by_person: false,
             dispatches: None,
             protecting: &[],
         }
@@ -1079,6 +1103,7 @@ fn seed(config: &Path, project: &Path, task: &Task) -> std::path::PathBuf {
         asker: Asker {
             chat: chat(asker),
             workspace: Some("alpha".to_owned()),
+            by_person: task.by_person,
             ..Asker::default()
         },
         persona: Some(
@@ -1108,9 +1133,12 @@ fn seed(config: &Path, project: &Path, task: &Task) -> std::path::PathBuf {
                 repo: "app".to_owned(),
                 piece: "work".to_owned(),
                 branch: Some(task.cut.to_owned()),
+                there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
+            rest: Default::default(),
         },
         brief: "do it".to_owned(),
         report_owed: true,
@@ -1136,7 +1164,7 @@ fn seed(config: &Path, project: &Path, task: &Task) -> std::path::PathBuf {
     createdbranches::record_via(
         config,
         PROJECT,
-        "task-chat",
+        task.pusher,
         &[CreatedBranch {
             tip: "1".repeat(40),
             fast_forward_only: false,
@@ -1619,13 +1647,16 @@ fn lineage_never_reaches_a_delete() {
     assert_eq!(the_chat_pushes(&w, "task/work"), 200);
 }
 
-// ---- a merge that deletes the head, by lineage (#7848, the person's ruling of 2026-12-05) ----
+// ---- a merge of a head, by lineage (#7848, the person's ruling of 2026-12-05; #10651) ----
 
 /// Pull request 1 of `acme/app` (GitHub's node `PR_1`) is from `branch` at the task's recorded
-/// tip, in a repo whose forge deletes a head once merged.
-struct DeletingHead(&'static str);
+/// tip, in a repo whose forge deletes a head once merged, or keeps it.
+struct OneHead {
+    branch: &'static str,
+    deletes: bool,
+}
 
-impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
+impl purlis_core::forge::proxy::ObjectRepo for OneHead {
     fn repo_of(
         &self,
         _: purlis_core::forge::proxy::Kind,
@@ -1655,9 +1686,11 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
         }
         Some(purlis_core::forge::proxy::PullHead {
             repo: "acme/app".to_owned(),
-            branch: self.0.to_owned(),
+            branch: self.branch.to_owned(),
             oid: "1".repeat(40),
-            deletes_on_merge: Some(true),
+            deletes_on_merge: Some(self.deletes),
+            number: Some(1),
+            base_ref: Some("main".to_owned()),
         })
     }
 }
@@ -1679,13 +1712,36 @@ fn merge_is_carried(task: &Task) -> bool {
 
 /// [`merge_is_carried`], the merge made `by`.
 fn merge_by_is_carried(task: &Task, by: MergeBy) -> bool {
+    merge_under_is_carried(task, by, None)
+}
+
+/// [`merge_by_is_carried`], in a project whose settings are `policy`: the same whether the forge
+/// deletes the head once merged or keeps it (#10651).
+fn merge_under_is_carried(task: &Task, by: MergeBy, policy: Option<&str>) -> bool {
+    let [deleted, kept] = [true, false].map(|deletes| merge_is_sent(task, by, policy, deletes));
+    assert_eq!(
+        kept, deleted,
+        "a kept head is held to what a deleted one is, {by:?}"
+    );
+    deleted
+}
+
+/// Whether the route sends the merge [`merge_under_is_carried`] asks about to a forge that
+/// `deletes` the head once merged.
+fn merge_is_sent(task: &Task, by: MergeBy, policy: Option<&str>, deletes: bool) -> bool {
     use purlis_core::forge::proxy::{Inbound, Outcome, RequestHead};
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    if let Some(text) = policy {
+        std::fs::write(project.path().join("charter.toml"), text).unwrap();
+    }
     let project = seed(config.path(), project.path(), task);
     let w = World::merging_with_dispatches(
         config.path().to_owned(),
         project,
-        Box::new(DeletingHead(task.pushed)),
+        Box::new(OneHead {
+            branch: task.pushed,
+            deletes,
+        }),
     );
     let tip = "1".repeat(40);
     let (head, body) = match by {
@@ -1734,34 +1790,153 @@ fn a_chat_merges_the_head_of_a_task_it_dispatched_though_the_merge_deletes_it() 
     }
 }
 
+/// The person's ruling of 2026-12-25 (#9745): the direct parent merges, or enqueues, the head its
+/// still running task pushed. **The merge alone**: its push to that branch is refused as it was.
 #[test]
-fn an_enqueue_that_deletes_the_head_of_a_grandchild_or_a_running_child_is_held() {
+fn a_chat_merges_the_head_of_its_running_task_and_still_cannot_push_to_it() {
     purlis_core::unsteered!();
+    let running = Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        assert!(merge_by_is_carried(&running, by), "{by:?}");
+    }
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let w = a_world_with(config.path(), project.path(), &running);
+    assert_eq!(the_chat_pushes(&w, "task/work"), REFUSED);
+    assert!(w.fake.requests().is_empty(), "never sent");
+}
+
+#[test]
+fn a_project_that_denies_lineage_holds_a_merge_of_a_running_tasks_head() {
+    purlis_core::unsteered!();
+    let running = Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
+    for (policy, carried) in [
+        ("[policy]\nlineage = \"allow\"\n", true),
+        ("[policy]\nlineage = \"deny\"\n", false),
+    ] {
+        for by in [MergeBy::Rest, MergeBy::Enqueue] {
+            assert_eq!(
+                merge_under_is_carried(&running, by, Some(policy)),
+                carried,
+                "{policy} {by:?}"
+            );
+        }
+    }
+}
+
+/// A running task counts for its direct parent alone, and only by the rules an ended one does.
+#[test]
+fn a_merge_of_a_running_tasks_head_that_breaks_any_rule_of_lineage_is_held() {
+    purlis_core::unsteered!();
+    let running = || Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
     let cases = [
         (
             "a grandchild's",
             Task {
                 grandchild: true,
-                ..Task::good("task/work")
+                ..running()
             },
         ),
         (
-            "a running child's",
+            "a sibling's",
+            Task {
+                dispatches: Some(&[("boss", "chat-listener"), ("boss", "task-chat")]),
+                ..running()
+            },
+        ),
+        (
+            "its parent's",
+            Task {
+                dispatches: Some(&[("task-chat", "chat-listener")]),
+                ..running()
+            },
+        ),
+        (
+            "another persona's",
+            Task {
+                other_persona: true,
+                ..running()
+            },
+        ),
+        (
+            "another workspace's",
+            Task {
+                other_workspace: true,
+                ..running()
+            },
+        ),
+        (
+            "a branch other than the one cut for it",
+            Task {
+                cut: "task/cut",
+                ..running()
+            },
+        ),
+        (
+            "one it has by the person's Allow",
+            Task {
+                via: Some(createdbranches::Via::Allow),
+                ..running()
+            },
+        ),
+        (
+            "one recorded before lines said how",
+            Task {
+                via: None,
+                ..running()
+            },
+        ),
+        (
+            "one the person dispatched from the chat's tab",
+            Task {
+                by_person: true,
+                ..running()
+            },
+        ),
+        (
+            "one another chat dispatched too",
+            Task {
+                dispatches: Some(&[("chat-listener", "task-chat"), ("boss", "task-chat")]),
+                ..running()
+            },
+        ),
+        (
+            "a protected branch",
             Task {
                 ended: false,
-                ..Task::good("task/work")
+                ..Task::good("release/1.0")
             },
         ),
     ];
     for (why, task) in &cases {
-        assert!(!merge_by_is_carried(task, MergeBy::Enqueue), "{why}");
+        for by in [MergeBy::Rest, MergeBy::Enqueue] {
+            assert!(!merge_by_is_carried(task, by), "{why}, {by:?}");
+        }
     }
+}
+
+#[test]
+fn an_enqueue_that_deletes_the_head_of_a_grandchild_is_held() {
+    purlis_core::unsteered!();
+    let task = Task {
+        grandchild: true,
+        ..Task::good("task/work")
+    };
+    assert!(!merge_by_is_carried(&task, MergeBy::Enqueue));
 }
 
 #[test]
 fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is_held() {
     purlis_core::unsteered!();
-    let cases: [(&str, Task); 6] = [
+    let cases: [(&str, Task); 5] = [
         (
             "a sibling's: the chat and the task were both asked for by another chat",
             Task {
@@ -1784,13 +1959,6 @@ fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is
             },
         ),
         (
-            "a running child's",
-            Task {
-                ended: false,
-                ..Task::good("task/work")
-            },
-        ),
-        (
             "a grandchild's",
             Task {
                 grandchild: true,
@@ -1807,5 +1975,45 @@ fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is
     ];
     for (why, task) in &cases {
         assert!(!merge_is_carried(task), "{why}");
+    }
+}
+
+/// The ruling on B-01a: a task the person dispatched from the chat's tab is not that chat's, to
+/// merge or to take up once it has ended.
+#[test]
+fn a_task_the_person_dispatched_is_not_the_chats_to_merge_or_to_take_up() {
+    purlis_core::unsteered!();
+    let task = Task {
+        by_person: true,
+        ..Task::good("task/work")
+    };
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        assert!(!merge_by_is_carried(&task, by), "{by:?}");
+    }
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let w = a_world_with(config.path(), project.path(), &task);
+    assert_eq!(the_chat_pushes(&w, "task/work"), REFUSED);
+    assert!(w.fake.requests().is_empty(), "never sent");
+}
+
+/// `lineage = "deny"` leaves a chat its own heads and no other (R-046), a head its ended task
+/// pushed included.
+#[test]
+fn a_project_that_denies_lineage_carries_a_merge_of_the_chats_own_head_and_of_no_task() {
+    purlis_core::unsteered!();
+    let deny = Some("[policy]\nlineage = \"deny\"\n");
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        for ended in [true, false] {
+            let below = Task {
+                ended,
+                ..Task::good("task/work")
+            };
+            assert!(!merge_under_is_carried(&below, by, deny), "{by:?} {ended}");
+        }
+        let own = Task {
+            pusher: "chat-listener",
+            ..Task::good("task/work")
+        };
+        assert!(merge_under_is_carried(&own, by, deny), "its own, {by:?}");
     }
 }

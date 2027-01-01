@@ -232,6 +232,19 @@ pub fn bind_loopback() -> std::io::Result<TcpListener> {
     ))
 }
 
+/// **`listener`, bound by the session host before this one, is purlis's own here too** (#10269),
+/// until [`release`]: judged and marked as one bound here is. Refused where it does not listen
+/// on the loopback interface, or a chat here was given its port.
+pub fn take_over(listener: &TcpListener) -> std::io::Result<()> {
+    let at = listener.local_addr()?;
+    if !at.ip().is_loopback() || !ports().claim(at.port()) {
+        return Err(std::io::Error::other(
+            "a listener the last session host left is not one a chat's proxy may answer on",
+        ));
+    }
+    Ok(())
+}
+
 /// **`held` are ports a listener of purlis's in another process holds** (#1999): the session
 /// host's proxy for a chat. Marked purlis's own here too, so no chat here is allowed one,
 /// unless a chat here was given one, which is refused: judged and marked in one hold of the

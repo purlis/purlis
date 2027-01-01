@@ -73,7 +73,7 @@ use crate::grants::Power;
 use crate::link::{Acceptor, Link, LinkError, Opener};
 use crate::phones::{PairingText, PhonesNow};
 use crate::ui;
-use crate::version::{Speaks, Version};
+use crate::version::{Build, Speaks, Version};
 use crate::view::{Limits, Views};
 
 /// The session protocol's current version.
@@ -807,9 +807,313 @@ use crate::view::{Limits, Views};
 /// A host before 1.118 ignores the field and git refuses such a bundle there, so a window sends
 /// one the history whole ([`CUTS_SHALLOW`]). A host says it cuts only where its code records a
 /// cut ([`Ability::CutsShallow`]).
+///
+/// 1.119 has the window give its host what a paired phone's screens show of a project
+/// (#9913): names, finished work and the person's marks ([`Command::PhoneSummary`]). A phone's
+/// read of a chat's report or changes is pushed to a window's link of 1.119 or later
+/// that holds the chat's project ([`Pushed::ReadForAPhone`], [`READS_FOR_PHONES`]), which masks
+/// it and answers with [`Command::PhoneRead`].
+///
+/// 1.120 has a host tell the window whether a paired phone has the person at its screen
+/// (#9757): [`Pushed::AtAPhone`], to a link of 1.120 or later that reads the phones
+/// ([`TELLS_AT_A_PHONE`]), at once where a phone has them as it subscribes and then as that
+/// moves. The window counts the person away only where none of its windows has the keyboard and
+/// no phone has them; from a host before 1.120 it hears nothing, and goes by its windows alone.
+/// And it shares what was seen and snoozed: the window's summary names each ask snoozed and
+/// seen ([`crate::phones::PhoneSummary::snoozed`], [`crate::phones::PhoneSummary::seen`]), and a
+/// phone's mark of an ask is pushed to a window's link of 1.120 or later that holds its project
+/// ([`Pushed::MarkForAPhone`]), which keeps it in the project's records and answers with
+/// [`Command::PhoneMarked`]. A host with no such window refuses the phone's mark.
+///
+/// 1.121 has the window's summary say what a phone's Chats tab shows of each open chat
+/// (#10098, [`crate::phones::PhoneSummary::about`]): its workspace, the chat that started it,
+/// whether it is a task, its persona and harness, and, only where a phone may read the chat, its
+/// last line and its branch, each masked. A host before 1.121 reads the summary without it, and
+/// a window before it sends none, so its phones are told nothing of it.
+///
+/// 1.122 has a persona's Allow kept one tool line at a time (#10140, spec #10133):
+/// `start_program` may carry `tools_allowed_lines`, the digest of each tool line the person
+/// allowed on the desktop, and the runner arms each tool whose line, as it reads the persona,
+/// has a digest named, and no other. A desktop sends `tools_allowed`, the whole list's digest,
+/// only where every line and the hosts are allowed there, so a host before 1.122, which ignores
+/// the new field and reads `tools_allowed` alone, arms no tool of a persona allowed in part. A
+/// start that names the lines is held to them, whatever `tools_allowed` says; one from a desktop
+/// before 1.122 names `tools_allowed` alone, held as before. Named only by the window or its
+/// host's relay, as `tools_allowed` is.
+///
+/// 1.123 has a phone's read of a chat's conversation (#10104): the host pushes it, with the page
+/// asked for, to a window's link of 1.123 or later that holds the chat's project
+/// ([`crate::phones::PhoneReads::Conversation`], [`READS_CONVERSATIONS`]), which answers with the
+/// page masked. A window before 1.123 is never pushed one, and the phone is told to open the
+/// conversation on the computer.
+///
+/// 1.124 has a chat's terminal screen shown to a phone as masked text (#9918, ADR 0139): the host
+/// pushes the watch to a window's link of 1.124 or later that holds the chat's project
+/// ([`Pushed::WatchForAPhone`], [`SHOWS_SCREENS`]), which answers with a whole masked screen now
+/// and each time it moves ([`Command::PhoneScreen`]), and the host says when the phone watches no
+/// more ([`Pushed::UnwatchForAPhone`]). A page of the terminal's history is a read
+/// ([`crate::phones::PhoneReads::History`]). A window before 1.124 is pushed neither, and the
+/// phone is told to open the screen on the computer.
+///
+/// 1.125 has the branch folder a chat starts in say what its branch was cut from (#10313,
+/// [`BranchFolder::base`]), which the runner records for that branch, so `purlis worktree update`
+/// there fetches it. A runner before 1.125 ignores the field; from a desktop before 1.125 it
+/// hears of no base, and a fetch there asks the remote for its default branch.
+///
+/// 1.126 has the window start a chat a paired phone asks for (#9914, ADR 0135 §4): the host pushes
+/// the project and the first message to a window's link of 1.126 or later that holds the project
+/// ([`Pushed::StartForAPhone`], [`STARTS_FOR_PHONES`]). The window picks the persona, the harness
+/// and the folder, starts the chat by the gates its own starts pass, and answers with its number
+/// ([`Command::PhoneStarted`]), on its next link where the first ended. A host with no such window refuses the phone's start.
+///
+/// 1.127 has a chat's conversation followed for a phone (#10351, ADR 0135): the host pushes the
+/// follow, with the cursor the phone goes on from, to a window's link of 1.127 or later that holds
+/// the chat's project ([`Pushed::FollowForAPhone`], [`FOLLOWS_CONVERSATIONS`]), which sends one
+/// batch of masked entries at a time ([`Command::PhoneConversation`]), each answered once the
+/// phone's link took it, and the host says when the phone follows no more
+/// ([`Pushed::UnfollowForAPhone`]). A window that learns a value to mask says so
+/// ([`Command::ForgetPhoneConversations`]), and every phone lets go of the conversations it keeps. A
+/// message from a phone names its action ([`crate::phones::MessageToDeliver::action`]). A window
+/// before 1.127 is pushed no follow, and its phone reads by page.
+///
+/// 1.128 has a window that meets a host of another build ask it to stand down (#10478, ADR 0068
+/// §2): the host stops where it has no program and no project is held or saved in it, and refuses
+/// with [`IN_USE`] otherwise, ending nothing ([`Command::StandDown`]). Each end says its
+/// build as the version is agreed ([`crate::version::Build`]), beside this protocol's version and
+/// not by it: an end of any version may say one, and one that says none is older than the field.
+/// A host before 1.128 is never asked, and goes on until a quit.
+///
+/// 1.129 has a host say what each paired phone approves with (ADR 0136 as amended 2026-12-26):
+/// [`crate::phones::PairedPhone::approves`], and the new key that waits for the person's press
+/// ([`crate::phones::PairedPhone::waiting_key`]). The window alone settles it, by the key's hash
+/// ([`Command::SettlePhoneKey`]). A host before 1.129 says neither and refuses the command
+/// `unknown_command`; no phone gives such a host a new key.
+///
+/// 1.130 has the home answer its chats' quick questions itself (#10617, ADR 0134): the window tells
+/// the host the facts of its chats that the host cannot read for itself, as each changes
+/// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
+/// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
+/// not. A host before 1.130 is told nothing, and hands each question to the window as before.
+///
+/// 1.131 has a session host be the home of a project (#10618, ADR 0134): it opens it with no
+/// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
+/// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
+///
+/// 1.132 has a window say whose bytes it types into a chat ([`Command::Write`], [`Whose`],
+/// #10601), so the host can follow what the chat's prompt is known to hold. Bytes that do not say
+/// are typed all the same, and leave that not known; a host before 1.132 ignores the word.
+///
+/// 1.133 has the window give its own machine's home what it masks (#10619, ADR 0134), in parts
+/// ([`GivenMasks`], [`KNOWS_MASKS`]): digests and the keys they are made under, never a value. The
+/// home says in its answer whether it takes any. A host before it is given none, so on it a window
+/// alone allows a permission ask, as before.
+///
+/// 1.134 has the home settle what its chats say at their end while no window holds the project
+/// (#2226, ADR 0134): the window tells which chats' reports and session records are the home's to
+/// take, whose tab waits on a record and what the person stepped into (`settles_here`,
+/// `records_here`, `smart_closing` and `stepped_in` of a chat in [`Command::TellHome`]). The home
+/// says what it settled, which records it wrote and whether it writes one still (`settled`, `wrote`
+/// and `writing` in [`Answer::HomeHolds`]), until the window says it knows each (`knows`). Each is
+/// a field more in a frame of 1.130: a window before 1.134 says none, so nothing is settled or
+/// written for it, and a host before it does neither.
+///
+/// 1.135 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
+/// asks where the start's answer was lost. A host names itself anew each time it starts
+/// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
+/// answers is the one it asked before the start. A host before 1.135 refuses both
+/// `unknown_command`.
+///
+/// 1.136 has the home carry a stop out, once it is pressed in a window (#2226, ADR 0134): the window
+/// tells each press by an id (`presses` in [`Command::TellHome`]), and the home says what it makes
+/// of each and which stops are under way (`stops` in [`Answer::HomeHolds`]). It has the window ask
+/// as that moves ([`Pushed::HomeMoved`], [`HOME_STOPS`]). A host before 1.136 says no `stops`, and the
+/// window carries each stop out itself, as before; a window before it presses none here.
+///
+/// 1.137 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.137 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
+///
+/// 1.138 has a host say whether a chat's prompt is empty, and type a line only where it is
+/// (#10601, [`Command::PromptOf`], [`Command::TypeIfEmpty`], [`KNOWS_PROMPTS`]). The question and
+/// the line are two commands of their own, so a host before 1.138 refuses both `unknown_command`
+/// and types nothing.
+///
+/// 1.139 has the home give a window what it masks alone (#10619): what its chats read while no window
+/// was there. The home's answer names the list, and the window takes it part by part
+/// ([`Command::HomeMasks`], [`GIVES_MASKS`]). A window before it counts those chats as ones that may
+/// repeat what it does not know, as it did.
+///
+/// 1.140 has a runner's host make room before it takes a send of code or starts a chat (#10752,
+/// D-DISK-8): it says so to the link that asked while it does ([`Pushed::MakingRoom`],
+/// [`MAKES_ROOM`]), and a refusal for want of room names what holds the disk, by kind and size
+/// ([`RefusalData::holders`]). A start may be refused [`NO_ROOM`] too. A window before 1.140 reads
+/// that refusal as before and is pushed no word of it.
+///
+/// 1.141 has a window tell a runner which commit of an ended chat's branch it has fetched, so the
+/// runner may let that branch folder go (#10328, ADR 0078 as amended 2026-12-30,
+/// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
+/// why a folder stays. A host before 1.141 is never asked and keeps its folders; a window before
+/// it asks for none, so nothing goes.
+///
+/// 1.142 has a runner's host say how full its disk is and what holds it, when its window asks
+/// (#10756, D-DISK-13, [`Command::DiskHeld`], [`KNOWS_DISK_HELD`]), with the build outputs in its
+/// branch folders beside them ([`HolderKind::BuildOutputs`]). A host before it refuses the ask
+/// `unknown_command`, which the window reads as not known.
+///
+/// 1.143 has a window say of a chat's screen, a read of it or its conversation that it is kept from the
+/// phone only until the window knows what the chat may show (#10619, ADR 0138 as amended 2026-12-31):
+/// `waits` in [`crate::phones::PhoneScreen::OpenOnYourComputer`], in
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`] and in
+/// [`crate::phones::PhoneConversation::OpenOnYourComputer`]. An older end passes over it, and its phone is
+/// told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 118,
+    minor: 143,
+};
+
+/// The version that first lets a branch folder go once its desktop has fetched its work
+/// ([`Command::LetFolderGo`], #10328): a window asks nothing of a host before.
+pub const LETS_FOLDERS_GO: Version = Version {
+    major: 1,
+    minor: 141,
+};
+
+/// The version that first says whether a chat's prompt is empty (#10601).
+pub const KNOWS_PROMPTS: Version = Version {
+    major: 1,
+    minor: 138,
+};
+
+/// The version whose window is told that a project's home moved ([`Pushed::HomeMoved`], #2226).
+pub const HOME_STOPS: Version = Version {
+    major: 1,
+    minor: 136,
+};
+
+/// The version that first gives a window what the home alone masks ([`Command::HomeMasks`], #10619).
+pub const GIVES_MASKS: Version = Version {
+    major: 1,
+    minor: 139,
+};
+
+/// The version that first hears that a runner is making room ([`Pushed::MakingRoom`], #10752): a
+/// link before is pushed no word of it.
+pub const MAKES_ROOM: Version = Version {
+    major: 1,
+    minor: 140,
+};
+
+/// The version whose host first says how full its disk is and what holds it
+/// ([`Command::DiskHeld`], #10756).
+pub const KNOWS_DISK_HELD: Version = Version {
+    major: 1,
+    minor: 142,
+};
+
+/// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
+/// is given none.
+pub const KNOWS_MASKS: Version = Version {
+    major: 1,
+    minor: 133,
+};
+
+/// **One part of what a window masks, for its project's home, or of what that home alone masks, for the
+/// window** (#10619), as the core says it. Kept in memory alone: no `Debug` prints it, and it is wiped
+/// as it is let go of.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GivenMasks(String);
+
+impl GivenMasks {
+    pub fn new(part: String) -> Self {
+        Self(part)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for GivenMasks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GivenMasks(..)")
+    }
+}
+
+impl Drop for GivenMasks {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+/// The version that first stands down for a window of another build (#10478): none is asked of a
+/// host before.
+pub const KNOWS_STAND_DOWN: Version = Version {
+    major: 1,
+    minor: 128,
+};
+
+/// The version that first says what a start came to (#10845).
+pub const SAYS_WHAT_STARTED: Version = Version {
+    major: 1,
+    minor: 135,
+};
+
+/// The version whose host may be the home of a project (#10618).
+pub const HOMES: Version = Version {
+    major: 1,
+    minor: 131,
+};
+
+/// The version whose host answers its chats' quick questions itself (#10617).
+pub const DECIDES: Version = Version {
+    major: 1,
+    minor: 130,
+};
+
+/// The version whose window follows a chat's conversation for a phone (#10351).
+pub const FOLLOWS_CONVERSATIONS: Version = Version {
+    major: 1,
+    minor: 127,
+};
+
+/// The version whose window starts a chat a phone asks for (#9914).
+pub const STARTS_FOR_PHONES: Version = Version {
+    major: 1,
+    minor: 126,
+};
+
+/// The version whose window shows a phone a chat's terminal screen (#9918).
+pub const SHOWS_SCREENS: Version = Version {
+    major: 1,
+    minor: 124,
+};
+
+/// The version whose window answers a phone's read of a chat's conversation (#10104).
+pub const READS_CONVERSATIONS: Version = Version {
+    major: 1,
+    minor: 123,
+};
+
+/// The version whose host tells the window whether the person is at a phone (#9757).
+pub const TELLS_AT_A_PHONE: Version = Version {
+    major: 1,
+    minor: 120,
+};
+
+/// The version whose window keeps a phone's mark and names the asks snoozed and seen (#9757).
+pub const KEEPS_PHONE_MARKS: Version = Version {
+    major: 1,
+    minor: 120,
+};
+
+/// The version whose window answers a phone's read and gives what its screens show (#9913).
+pub const READS_FOR_PHONES: Version = Version {
+    major: 1,
+    minor: 119,
 };
 
 /// The version whose window delivers a message from a phone (#9764).
@@ -1337,6 +1641,10 @@ pub const NOT_ANSWERED: &str = "not_answered";
 /// more than its disk has free. Its data says how many bytes the send needs and how many are
 /// free ([`RefusalData::needs`], [`RefusalData::free`]), where it could measure them. Nothing was
 /// taken, and sending it again finds no more room.
+///
+/// From 1.140 a chat's start may be refused it too, with nothing started, and the runner has made
+/// what room it could first (#10752): its data then names what holds the disk
+/// ([`RefusalData::holders`]).
 pub const NO_ROOM: &str = "no_room";
 
 /// A send of code ended short of the length its client named (1.109, #9345,
@@ -1351,8 +1659,14 @@ pub const OUT_OF_TIME: &str = "out_of_time";
 /// A based send of code names a base the runner does not hold (1.109, #9345): a commit its
 /// bundle needs is not there, or one is and the objects under it are not
 /// ([`RefusalData::reason`], [`RefusalReason::Prerequisite`] or [`RefusalReason::Objects`]), told by
-/// the commits it names ([`RefusalData::oids`]). The one refusal a send made again whole mends.
+/// the commits it names ([`RefusalData::oids`]). So is a commit a ref names that no bundle carried,
+/// where the runner does not hold it with its history (#10463). The one refusal a send made again
+/// whole mends.
 pub const MISSING_BASE: &str = "missing_base";
+
+/// No phone watches the screen a window shows any more ([`Command::PhoneScreen`], 1.124, #9918),
+/// or follows the conversation it sends ([`Command::PhoneConversation`], 1.127, #10351).
+pub const NOT_WATCHED: &str = "not_watched";
 
 /// A relaying host's link to the other host is down, and it is linking again (1.109, #9345):
 /// nothing was sent on. A link that stopped is [`LINK_STOPPED`].
@@ -1381,6 +1695,10 @@ pub const OVER_SIZE: &str = "over_size";
 /// holds ([`RefusalData::bytes_held`], none of an id it does not hold). Said only to a link of
 /// [`KNOWS_RESUME`] or later.
 pub const WRONG_OFFSET: &str = "wrong_offset";
+
+/// The host does not stand down ([`Command::StandDown`], 1.128, #10478): something is in it that
+/// would end with it, and nothing was changed.
+pub const IN_USE: &str = "in_use";
 
 /// The codes of 1.109 that split [`NOT_STARTED`] ([`KNOWS_TYPED_REFUSALS`]): a link before is
 /// told [`NOT_STARTED`] in their place.
@@ -1426,7 +1744,43 @@ pub const REFUSALS: &[&str] = &[
     BUSY,
     OVER_SIZE,
     WRONG_OFFSET,
+    NOT_WATCHED,
+    IN_USE,
 ];
+
+/// **Whose bytes a [`Command::Write`] types into a chat** (#10601): what the host follows a
+/// chat's prompt by. It changes nothing of what is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Whose {
+    /// The person's keys or paste, from the chat's pane.
+    Person,
+    /// The person's too, kept while the chat could not take them and typed as it wakes.
+    PersonAsItWoke,
+    /// The terminal's own answer to its program, or a mouse report: no key at all.
+    Terminal,
+    /// A line purlis sends, or a key such as an interrupt.
+    Purlis,
+    /// Text purlis puts in the prompt, for the person to send.
+    PurlisPutThere,
+    /// A word of a later minor this one does not know: nobody's, as far as this end can say.
+    #[serde(other)]
+    Unknown,
+}
+
+/// **What a chat's prompt holds, as the host that types into it knows** (1.138, #10601): never the
+/// words, nor who typed them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptHolds {
+    /// Nothing: the host followed every key since the chat's program started.
+    Nothing,
+    /// Something that was not sent, for certain.
+    Something,
+    /// The host can't say. So is a word of a later minor.
+    #[serde(other)]
+    NotKnown,
+}
 
 /// A command, as the client sends it. Unknown fields are ignored, so a later minor may add
 /// some; those of an answer's `once` alone are refused ([`AnswerOnce`]).
@@ -1446,6 +1800,26 @@ pub enum Command {
         chat: String,
         #[serde(with = "base64_bytes")]
         bytes: Vec<u8>,
+        /// Whose they are, where the client says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whose: Option<Whose>,
+    },
+    /// **Whether chat `chat`'s prompt is empty** (1.138, #10601), as the host followed the keys
+    /// typed into it. Answered [`Answer::Prompt`]. The window's alone, of a chat in a project its
+    /// link holds ([`crate::grants::Power::Board`]), and never relayed.
+    PromptOf { project: String, chat: String },
+    /// **`bytes`, a line of purlis's, typed into chat `chat` only where its prompt is empty**
+    /// (1.138, #10601): asked and typed in one step, so no other link's key comes between.
+    /// `known_empty` says the window followed the chat's keys from its start and knows of nothing
+    /// there: the line is then kept out only where the host knows that something is
+    /// ([`PromptHolds::Something`]). Without it, it is typed only where the host knows that nothing
+    /// is. Answered [`Answer::TypedIfEmpty`]. The window's alone, as [`Command::PromptOf`] is.
+    TypeIfEmpty {
+        project: String,
+        chat: String,
+        #[serde(with = "base64_bytes")]
+        bytes: Vec<u8>,
+        known_empty: bool,
     },
     /// A chat's terminal has a new size.
     Resize { chat: String, cols: u16, rows: u16 },
@@ -1479,6 +1853,56 @@ pub enum Command {
     /// ([`Pushed::DeliverMessage`], 1.117, #9764): [`AskOutcome::Done`] once it is kept for the
     /// chat's next turn. Answered [`Answer::Done`], also where nobody waits for it any more.
     MessageDelivered { question: u64, outcome: AskOutcome },
+    /// **What a paired phone's screens show of `project`** (1.119, #9913), as the window has it
+    /// now: it replaces what was given before. The window's alone, on its own host. Answered
+    /// [`Answer::Done`].
+    PhoneSummary {
+        project: String,
+        summary: crate::phones::PhoneSummary,
+    },
+    /// **The window's answer to the phone's read the host handed it** as `question`
+    /// ([`Pushed::ReadForAPhone`], 1.119, #9913). Answered [`Answer::Done`], also where nobody
+    /// waits for it any more.
+    PhoneRead {
+        question: u64,
+        read: crate::phones::PhoneRead,
+    },
+    /// **The screen a phone watches, as the window shows it now** ([`Pushed::WatchForAPhone`],
+    /// 1.124, #9918): in place of the one before. Answered [`Answer::Done`], or refused with
+    /// [`NOT_WATCHED`] where no phone watches it any more, so the window shows it no longer.
+    PhoneScreen {
+        watch: u64,
+        screen: crate::phones::PhoneScreen,
+    },
+    /// **What moved in the conversation a phone follows** ([`Pushed::FollowForAPhone`], 1.127,
+    /// #10351), one batch at a time: answered [`Answer::Done`] once the phone's link has taken it or
+    /// another took its place, and at once where it says that nothing moved. Refused with
+    /// [`NOT_WATCHED`] where no phone follows it any more, so the window sends no more.
+    PhoneConversation {
+        follow: u64,
+        shown: crate::phones::PhoneConversation,
+    },
+    /// **This window learned a value to mask** (1.127, #10351): what phones were sent of
+    /// conversations before may show it, so each lets go of those it keeps. Answered
+    /// [`Answer::Done`].
+    ForgetPhoneConversations {},
+    /// **The window kept, or could not keep, the phone's mark the host handed it** as `question`
+    /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
+    /// records. Answered [`Answer::Done`], also where nobody waits for it any more.
+    PhoneMarked { question: u64, outcome: AskOutcome },
+    /// **The window started, or did not start, the chat the host handed it** as `question`
+    /// ([`Pushed::StartForAPhone`], 1.126, #9914): [`AskOutcome::Done`] once it runs, with its
+    /// number in its project. Answered [`Answer::Done`], also where nobody waits for it any more.
+    ///
+    /// It names the `action` it was handed, so a window whose link ended before it could say this
+    /// says it on its next one.
+    PhoneStarted {
+        question: u64,
+        action: String,
+        outcome: AskOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<u32>,
+    },
     /// **Follow the asks the host holds** (1.115, #9756), on a link that subscribed: the changes
     /// after the cursor `since`, or, without one or where the host cannot continue from it, a new
     /// snapshot, each pushed in order on the link's subscription ([`Pushed::Asks`],
@@ -1521,6 +1945,17 @@ pub enum Command {
     /// **End the live code, or the pairing that waits** (1.116, #9760). Answered [`Answer::Done`],
     /// also where there is none.
     CancelPairing,
+    /// **Settle the new key `key` that the phone `device` waits with** (1.129, ADR 0136 as amended
+    /// 2026-12-26): where `use_it`, the phone approves with it from now on and its old key is
+    /// refused, and otherwise it is dropped and the old one stands. `key` is its hash, as the list
+    /// had it. Answered [`Answer::Done`] once it is written durably, and refused [`NOT_STARTED`]
+    /// where that phone waits with no such key any more. The window's alone
+    /// ([`crate::grants::Power::LetPhonesIn`]).
+    SettlePhoneKey {
+        device: String,
+        key: String,
+        use_it: bool,
+    },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -1618,8 +2053,43 @@ pub enum Command {
         chat: u32,
         moved: serde_json::Value,
     },
+    /// **What the window knows of a held project's chats that its host answers them from** (1.130,
+    /// #10617): `facts` is what changed, as the core says it, in the order the window told it.
+    /// Answered [`Answer::HomeHolds`]. The window's alone, as the board is.
+    TellHome {
+        project: String,
+        facts: serde_json::Value,
+        /// One part of what the window masks ([`KNOWS_MASKS`]), taken after `facts`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        masks: Option<GivenMasks>,
+    },
+    /// **Part `at` of the list `list` of what a held project's home alone masks** (1.139, #10619), which
+    /// the home named in its answer to [`Self::TellHome`]. Answered [`Answer::HomeMasks`]. The window's
+    /// alone, and refused to one that has not given the home its own.
+    HomeMasks {
+        project: String,
+        list: String,
+        at: usize,
+    },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
+    /// **Open the project at `path` on the host's machine with this host as its home** (1.131,
+    /// #10618): held with no window, and opened again each time the host starts. Answered
+    /// [`Answer::AtHome`]. A project that must be approved first is not opened and stands
+    /// [`HomeStands::Asks`]: sent again with that ask's `digest` as `approving`, it is
+    /// approved as it was shown, and refused where it changed since. A device with full rights
+    /// alone ([`crate::grants::Power::Home`]).
+    OpenAtHome {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approving: Option<String>,
+    },
+    /// This host is the home of the project at `path` no more (1.131): it is not opened as the
+    /// host starts again. Its chats go on, and a window that holds it holds it still.
+    LeaveHome { path: String },
+    /// Each project this host is the home of, and how it stands (1.131): answered
+    /// [`Answer::HomeProjects`].
+    HomeProjects,
     /// Start a chat's confinement, its proxy and what runs beside it, from the window's plan
     /// (1.4): answered [`Answer::Confined`]. The window's alone ([`crate::grants::Power::Confine`]).
     /// A plan from a link other than this machine's window is refused [`NOT_ALLOWED`] unless it
@@ -1675,6 +2145,18 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
+    /// **Which host this is** (1.135, #10845): the name it gave itself as it started, another one
+    /// each time and kept in its memory alone, so a window can tell the host it is about to send a
+    /// start to from one that took its place. Answered [`Answer::ThisHost`]. The window's, as
+    /// `programs_of` is ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
+    WhichHost,
+    /// **What the start that was to begin `run` came to** (1.135, #10845), asked by the window that
+    /// sent it and had no answer. The answer names the host that gives it, for the window to hold
+    /// against the one it asked [`Command::WhichHost`] before the start; the question does not say
+    /// which that was. A host that says nothing started refuses that start if it comes after.
+    /// Answered [`Answer::StartCameTo`]. The window's, as `programs_of` is
+    /// ([`crate::grants::Power::ProgramsOf`]), and answered only of the window's own starts.
+    StartCameTo { project: String, run: String },
     /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
     /// that no client has closed, ended or not, with its chat's own id where its start named it,
     /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
@@ -1695,6 +2177,14 @@ pub enum Command {
     /// crash, after which the host keeps its programs for the grace period. The window's alone
     /// ([`crate::grants::Power::Quit`]).
     Quit,
+    /// **Stop, where nobody needs this host** (1.128, #10478): a window of another build asks, to
+    /// have a host of its own build in its place. The host decides and stops in one step, so no
+    /// program is ever ended by it: with any program in it (running, starting, or ended and still
+    /// kept for a window to read), a project held on any link or one being saved, it refuses
+    /// [`IN_USE`] and goes on. So does a host that a person runs (`purlis serve`), which no window
+    /// would start again. Answered [`Answer::Done`] as it stops. The window's alone, as a quit is
+    /// ([`crate::grants::Power::Quit`]).
+    StandDown,
     /// The desktop on this link is removing the runner (1.25, #2525, ADR 0078 §3): the runner's
     /// host takes it out of its peers, so no later link from it is admitted, and answers
     /// [`Answer::Done`]. Only a runner's host, on the link between hosts from the desktop it is
@@ -1969,6 +2459,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **How full the host's disk is, and what holds it** (1.142, #10756): answered
+    /// [`Answer::DiskHeld`] at once, with what is known now. `measure` has the host measure what
+    /// holds it, where it did not lately, for a later ask to be told; without it nothing is walked,
+    /// so what only asks how much is free costs nothing. The window's alone
+    /// ([`crate::grants::Power::Code`]), relayed for it.
+    DiskHeld {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        measure: bool,
+    },
     /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
     /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
     /// after it, and none where the host holds no such repository yet. Only of a project the host
@@ -1980,6 +2479,14 @@ pub enum Command {
         /// As [`Command::TakeCode`]'s `waits` (1.110, #9352).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         waits: bool,
+    },
+    /// **The window has fetched the work of a branch folder of `project`** (1.141, #10328): the
+    /// host removes that folder, and its branch, where nothing in it would be lost with it, as it
+    /// reads it then on its own disk. Answered [`Answer::FolderLetGo`]. Only of a project the host
+    /// keeps itself. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
+    LetFolderGo {
+        project: String,
+        fetched: FetchedFolder,
     },
     /// **Fetch proven commits from a forge into the runner's quarantine, then into a clone**
     /// (1.113, #9362, D6 of #9337): `address` is the confirmed forge repository's (https, a host
@@ -2846,6 +3353,42 @@ pub struct BranchFolder {
     /// The clone's `origin`, where it is an https address with nothing but a host and a path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The branch its branch was cut from, as the clone records it (`origin/main`; 1.125,
+    /// #10313).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+/// **A branch folder whose work a window has fetched** (1.141, #10328), as [`Command::LetFolderGo`]
+/// names it. No path: the host finds it among its own branch folders, by names alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchedFolder {
+    pub workspace: String,
+    pub repo: String,
+    /// The folder's name. Absent, the folder its branch is checked out in: what a start asks,
+    /// which knows the branch and not who had it before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// A folder that is not to go: the one the chat about to start will stand in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub but: Option<String>,
+    pub branch: String,
+    /// The commit the window holds of `branch`, by its whole name: the folder goes only where its
+    /// branch is at exactly this one.
+    pub commit: String,
+}
+
+/// **What became of a folder whose work was fetched** ([`Command::LetFolderGo`], 1.141).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderCameTo {
+    /// It is gone from the host, and its branch with it.
+    Gone { folder: String },
+    /// The host has no such folder.
+    NotThere {},
+    /// It stays as it is, and why, as a clause: "it holds uncommitted changes (`a.md`)". It names
+    /// files at most, and never what is in one.
+    Kept { folder: String, why: String },
 }
 
 /// What a [`Command::StartProgram`] asks for: the full start (1.2).
@@ -2881,6 +3424,12 @@ pub struct StartProgram {
     /// of the persona as it reads it. None where nothing is allowed there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools_allowed: Option<String>,
+    /// The digest of each tool line of that persona the person allowed on the desktop that
+    /// starts it on a runner (1.122, #10140): the runner arms each tool whose line, as it reads
+    /// the persona, has a digest named here, and no other. None where no line is allowed there,
+    /// and from a desktop before 1.122.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_allowed_lines: Option<Vec<String>>,
     /// Whether the plane's skills reach it, as the desktop that starts it on a runner read the
     /// Skill studio's flag (1.62, SK-20b #3084): the runner arms it with the project's skills by
     /// this word, not its own machine's. None where the starter does not say, and the host reads
@@ -3006,6 +3555,7 @@ impl StartProgram {
             first_message: None,
             without_sandbox: false,
             tools_allowed: None,
+            tools_allowed_lines: None,
             plane_skills: None,
             launch: None,
             reach: None,
@@ -3455,8 +4005,26 @@ pub enum Answer {
     Dealt { number: u32 },
     /// A held project's kept board, as the core says it: [`Command::Board`] (1.10).
     Board(serde_json::Value),
+    /// What the home holds of its chats that the window should too, as the core says it:
+    /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
+    HomeHolds(serde_json::Value),
+    /// One part of what the home alone masks: [`Command::HomeMasks`] (1.139).
+    HomeMasks(GivenMasks),
+    /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
+    AtHome(AtHome),
+    /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
+    HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
+    /// What a chat's prompt holds: [`Command::PromptOf`] (1.138).
+    Prompt { holds: PromptHolds },
+    /// Whether the line was typed, the prompt being empty: [`Command::TypeIfEmpty`] (1.138).
+    TypedIfEmpty { typed: bool },
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.135).
+    ThisHost { host: String },
+    /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
+    /// answers it: [`Command::StartCameTo`] (1.135).
+    StartCameTo { host: String, came_to: StartCameTo },
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
@@ -3496,6 +4064,8 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         abilities: Vec<Ability>,
     },
+    /// What became of a folder whose work the window fetched (1.141): [`Command::LetFolderGo`].
+    FolderLetGo { came_to: FolderCameTo },
     /// The wants a forge fetch left in the clone (1.113, #9362): [`Command::FetchForge`].
     ForgeFetched { held: Vec<ForgeWant> },
     /// What a host holds of a send that was cut off (1.114): [`Command::CodeResume`].
@@ -3524,6 +4094,8 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unread: Vec<String>,
     },
+    /// How full the host's disk is, and what holds it: [`Command::DiskHeld`] (1.142).
+    DiskHeld(DiskHeld),
     /// A turn's files are back: [`Command::UndoTurn`] (1.78). `edit` is the record of what was
     /// put back, the human edit the window keeps and tells the chat of, as the core writes it;
     /// `unmarked` why the turn could not be marked undone, if it could not.
@@ -3667,6 +4239,20 @@ pub struct OpenChat {
     /// Whether its program has ended: its tab is still open, and it holds no claim any more.
     #[serde(default)]
     pub ended: bool,
+}
+
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.135).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartCameTo {
+    /// It is still being started: ask again.
+    Starting {},
+    /// Its program ran, whether or not it still does, sandboxed so, as the host applied it.
+    Ran { sandbox: RunSandbox },
+    /// Nothing started, and nothing will: the host refuses that start if it comes now.
+    Nothing {},
+    /// This host cannot say: the start is not the asking window's, or it no longer knows.
+    NotKnown {},
 }
 
 /// One program a held project still has, as [`Command::ProgramsOf`] answers it (1.13): what a
@@ -3884,6 +4470,35 @@ pub struct Attached {
     pub older: Option<u32>,
 }
 
+/// A project a session host is the home of, or was asked to be (1.131, #10618).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtHome {
+    /// The id the host holds it by.
+    pub project: String,
+    /// Its folder on the host's machine, resolved.
+    pub path: String,
+    pub stands: HomeStands,
+}
+
+/// How a project stands at its home (1.131).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeStands {
+    /// Open.
+    Open,
+    /// Not opened: the person approves it first, having read what it contributes.
+    Asks {
+        /// What names exactly this contribution, for [`Command::OpenAtHome`]'s `approving`.
+        digest: String,
+        /// Whether it was never approved here, rather than having changed since it was.
+        first: bool,
+        /// What opening it would put in force, as the core says it.
+        contributes: serde_json::Value,
+    },
+    /// Not open, and why.
+    Closed { why: String },
+}
+
 /// Why the host refused a command: a code a program reads, and a sentence a person reads.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 #[error("{why} ({code})")]
@@ -3998,6 +4613,57 @@ pub struct RefusalData {
     /// How many bytes of the send the runner holds ([`WRONG_OFFSET`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bytes_held: Option<u64>,
+    /// **What holds the disk** ([`NO_ROOM`], 1.140, #10752): the largest first, at most
+    /// [`MOST_HOLDERS`], by kind and size alone. One that was not measured is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holders: Vec<Holder>,
+}
+
+/// How many holders of a disk a refusal names ([`RefusalData::holders`]).
+pub const MOST_HOLDERS: usize = 3;
+
+/// **One kind of what holds a runner's disk, and how much** (1.140, #10752): never a path, a
+/// folder, a branch or a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Holder {
+    pub kind: HolderKind,
+    pub bytes: u64,
+}
+
+/// **How full a host's disk is, and what holds it** (1.142, #10756), as [`Command::DiskHeld`]
+/// answers it: numbers and kinds, never a path, a folder, a branch or a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskHeld {
+    /// The bytes free on the disk its projects are on, where that could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<u64>,
+    /// That disk's size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// What holds it, as it was measured last: absent while it never was. **A kind that is left out
+    /// could not be measured**; one that holds nothing says 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holders: Option<Vec<Holder>>,
+}
+
+/// What holds a runner's disk, as a word ([`Holder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HolderKind {
+    /// The branch folders of its projects, with the build outputs in them.
+    BranchFolders,
+    /// The build outputs in its branch folders (1.142): part of [`HolderKind::BranchFolders`],
+    /// never beside it in a sum. Said only in answer to [`Command::DiskHeld`].
+    BuildOutputs,
+    /// The package and compile caches of its projects.
+    Caches,
+    /// The rest of its projects: their clones, and what they keep.
+    Repositories,
+    /// Its profiles: their sign-ins and conversations.
+    Profiles,
+    /// A kind of a later minor this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl RefusalData {
@@ -4018,7 +4684,7 @@ pub enum RefusalReason {
     HostKeyChanged,
     /// [`LINK_STOPPED`]: the runner's machine answers and refuses.
     Refused,
-    /// [`MISSING_BASE`]: a commit the bundle needs is not held.
+    /// [`MISSING_BASE`]: a commit the send needs is not held, or not with its history.
     Prerequisite,
     /// [`MISSING_BASE`]: the commits the bundle needs are held, the objects under them are not.
     Objects,
@@ -4136,6 +4802,14 @@ pub enum Pushed {
         project: String,
         workspace: String,
     },
+    /// **What the home of `project` holds moved** (1.136, #2226): the window asks for it with
+    /// [`Command::TellHome`]. It says nothing of what moved. Pushed a few times a second at most, to
+    /// the links that hold the project and tell its home ([`HOME_STOPS`]). One that a link has no
+    /// room for is passed over, and the link keeps its events: it costs a moment, as the window asks
+    /// again while a stop is under way.
+    HomeMoved {
+        project: String,
+    },
     /// The link a relaying host reaches the other host over is down, and why (1.17, #2496):
     /// what the client has there, its chats and browsers among them, is on that other host,
     /// which this host is linking to again. Until [`Pushed::LinkBack`] every command it would
@@ -4198,6 +4872,12 @@ pub enum Pushed {
         bytes: u64,
         phase: FetchPhase,
     },
+    /// **The runner is making room** for what this link asked, a send of code or a start, or has
+    /// stopped (1.140, #10752). Pushed only to the link that asked, of [`MAKES_ROOM`] or later, and
+    /// by a relaying host to the window alone.
+    MakingRoom {
+        going: bool,
+    },
     /// **A terminal asks this window for a grade** (1.63, SK-61, #3241): pushed to one `local-ui`
     /// link that holds `project` on this host, which answers with [`Command::AnswerGrade`].
     GradeAsked {
@@ -4223,10 +4903,49 @@ pub enum Pushed {
     /// ([`Command::MessageDelivered`]). This machine's own host's word alone, as
     /// [`Pushed::CarryAnswer`] is.
     DeliverMessage(crate::phones::MessageToDeliver),
+    /// **Read this for a phone** (1.119, #9913): pushed to a window's link that holds the chat's
+    /// project, which masks it and answers ([`Command::PhoneRead`]). This machine's own host's
+    /// word alone, as [`Pushed::CarryAnswer`] is.
+    ReadForAPhone(crate::phones::ReadForAPhone),
+    /// **Show a phone this chat's screen** (1.124, #9918): pushed to a window's link that holds
+    /// the chat's project, which masks it and sends it as it moves ([`Command::PhoneScreen`]).
+    /// This machine's own host's word alone, as [`Pushed::CarryAnswer`] is.
+    WatchForAPhone(crate::phones::WatchForAPhone),
+    /// **No phone watches `watch` any more** (1.124, #9918): pushed to the link the watch was. As
+    /// [`Pushed::WatchForAPhone`], this machine's own host's word alone.
+    UnwatchForAPhone {
+        watch: u64,
+    },
+    /// **Follow this chat's conversation for a phone** (1.127, #10351): pushed to a window's link
+    /// that holds the chat's project, which masks what moves and sends it
+    /// ([`Command::PhoneConversation`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    FollowForAPhone(crate::phones::FollowForAPhone),
+    /// **No phone follows `follow` any more** (1.127, #10351): pushed to the link the follow was. As
+    /// [`Pushed::FollowForAPhone`], this machine's own host's word alone.
+    UnfollowForAPhone {
+        follow: u64,
+    },
+    /// **Keep this mark a phone made** (1.120, #9757): pushed to a window's link that holds the
+    /// ask's project, which notes it in the project's seen or snooze record and says so
+    /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    MarkForAPhone(crate::phones::MarkForAPhone),
+    /// **Start this chat for a phone** (1.126, #9914): pushed to a window's link that holds its
+    /// project, which starts it and says how that ended ([`Command::PhoneStarted`]). This
+    /// machine's own host's word alone, as [`Pushed::CarryAnswer`] is.
+    StartForAPhone(crate::phones::StartForAPhone),
     /// **Something of the phones paired with this host changed** (1.116, M82): one was removed,
     /// linked or let go. A client asks again ([`Command::Phones`]). Pushed to a link that
     /// subscribed, whose scope reads them and which speaks 1.116.
     PhonesChanged {},
+    /// **Whether a paired phone has the person at its screen** (1.120, #9757): its app is in
+    /// front and its link follows. Pushed to a link that subscribed, whose scope reads the phones
+    /// and which speaks 1.120, as it subscribes where it is so and then as it moves. This
+    /// machine's own host's word alone, as [`Pushed::PhonesChanged`] is.
+    AtAPhone {
+        at: bool,
+    },
     /// **Stop this grade** (1.63): the link that asked for it has gone. Pushed to the link it was
     /// asked of.
     StopGrade {
@@ -4365,11 +5084,20 @@ wire_words!(Command {
     Attach => "attach",
     Detach => "detach",
     Write => "write",
+    PromptOf => "prompt_of",
+    TypeIfEmpty => "type_if_empty",
     Resize => "resize",
     Answer => "answer",
     HoldAsks => "hold_asks",
     AnswerCarried => "answer_carried",
     MessageDelivered => "message_delivered",
+    PhoneSummary => "phone_summary",
+    PhoneRead => "phone_read",
+    PhoneScreen => "phone_screen",
+    PhoneConversation => "phone_conversation",
+    ForgetPhoneConversations => "forget_phone_conversations",
+    PhoneMarked => "phone_marked",
+    PhoneStarted => "phone_started",
     FollowAsks => "follow_asks",
     Phones => "phones",
     RemovePhone => "remove_phone",
@@ -4377,6 +5105,7 @@ wire_words!(Command {
     PairPhone => "pair_phone",
     ConfirmPhone => "confirm_phone",
     CancelPairing => "cancel_pairing",
+    SettlePhoneKey => "settle_phone_key",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4392,6 +5121,11 @@ wire_words!(Command {
     DealtAlready => "dealt_already",
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
+    TellHome => "tell_home",
+    HomeMasks => "home_masks",
+    OpenAtHome => "open_at_home",
+    LeaveHome => "leave_home",
+    HomeProjects => "home_projects",
     Board => "board",
     Confine => "confine",
     LetGoOfConfinement => "let_go_of_confinement",
@@ -4407,9 +5141,12 @@ wire_words!(Command {
     Record => "record",
     Browse => "browse",
     ProgramsOf => "programs_of",
+    WhichHost => "which_host",
+    StartCameTo => "start_came_to",
     OpenChatsOf => "open_chats_of",
     BuildSlots => "build_slots",
     Quit => "quit",
+    StandDown => "stand_down",
     TakeOver => "take_over",
     HandBack => "hand_back",
     BrowserInput => "browser_input",
@@ -4439,7 +5176,9 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     HeadsHeld => "heads_held",
+    LetFolderGo => "let_folder_go",
     FetchForge => "fetch_forge",
     CodeResume => "code_resume",
     CodeDrop => "code_drop",
@@ -4473,12 +5212,20 @@ impl Command {
             Command::Answer { .. } => Power::Answer,
             Command::HoldAsks { .. }
             | Command::AnswerCarried { .. }
-            | Command::MessageDelivered { .. } => Power::HoldAsks,
+            | Command::MessageDelivered { .. }
+            | Command::PhoneSummary { .. }
+            | Command::PhoneRead { .. }
+            | Command::PhoneScreen { .. }
+            | Command::PhoneConversation { .. }
+            | Command::ForgetPhoneConversations {}
+            | Command::PhoneMarked { .. }
+            | Command::PhoneStarted { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
             Command::SetRoute { .. }
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
-            | Command::CancelPairing => Power::LetPhonesIn,
+            | Command::CancelPairing
+            | Command::SettlePhoneKey { .. } => Power::LetPhonesIn,
             Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
@@ -4492,7 +5239,15 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } => Power::Board,
+            Command::BoardMoved { .. }
+            | Command::Board { .. }
+            | Command::PromptOf { .. }
+            | Command::TypeIfEmpty { .. }
+            | Command::TellHome { .. }
+            | Command::HomeMasks { .. } => Power::Board,
+            Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
+                Power::Home
+            }
             Command::Confine(_)
             | Command::LetGoOfConfinement { .. }
             | Command::ChangeReach { .. }
@@ -4507,14 +5262,16 @@ impl Command {
             | Command::CancelEngineDownload { .. } => Power::Browser,
             Command::LogIn { .. } | Command::FillSecret { .. } => Power::LogIn,
             Command::Inspect { .. } | Command::InspectorInput { .. } => Power::Inspect,
-            Command::ProgramsOf { .. } | Command::OpenChatsOf { .. } | Command::BuildSlots => {
-                Power::ProgramsOf
-            }
+            Command::ProgramsOf { .. }
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
+            | Command::OpenChatsOf { .. }
+            | Command::BuildSlots => Power::ProgramsOf,
             Command::NoteProgram { .. }
             | Command::NoteStrays { .. }
             | Command::Hold { .. }
             | Command::Hibernate { .. } => Power::Reattach,
-            Command::Quit => Power::Quit,
+            Command::Quit | Command::StandDown => Power::Quit,
             Command::TakeBack { .. } => Power::TakeBack,
             Command::NameWindow { .. } => Power::NameWindow,
             Command::LinkNow => Power::LinkNow,
@@ -4536,7 +5293,9 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
+            | Command::LetFolderGo { .. }
             | Command::FetchForge { .. }
             | Command::CodeResume { .. }
             | Command::CodeDrop { .. }
@@ -4582,13 +5341,22 @@ impl Pushed {
             Pushed::Heard { .. } => Some(Power::Heard),
             Pushed::NotHeld { .. } => Some(Power::Hold),
             Pushed::Saving { .. } | Pushed::WhoIsMidTurn { .. } => Some(Power::Save),
+            Pushed::HomeMoved { .. } => Some(Power::Board),
             Pushed::Sandbox { .. } => Some(Power::Confine),
             Pushed::GradeAsked { .. } | Pushed::StopGrade { .. } => Some(Power::RunGrade),
             Pushed::GradeStep { .. } => Some(Power::AskGrade),
             Pushed::Asks(_) | Pushed::AskChanged(_) => Some(Power::FollowAsks),
-            Pushed::CarryAnswer(_) | Pushed::DeliverMessage(_) => Some(Power::HoldAsks),
-            Pushed::PhonesChanged {} => Some(Power::Phones),
-            Pushed::CodeFetchProgress { .. } => Some(Power::Code),
+            Pushed::CarryAnswer(_)
+            | Pushed::DeliverMessage(_)
+            | Pushed::ReadForAPhone(_)
+            | Pushed::WatchForAPhone(_)
+            | Pushed::UnwatchForAPhone { .. }
+            | Pushed::FollowForAPhone(_)
+            | Pushed::UnfollowForAPhone { .. }
+            | Pushed::MarkForAPhone(_)
+            | Pushed::StartForAPhone(_) => Some(Power::HoldAsks),
+            Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
+            Pushed::CodeFetchProgress { .. } | Pushed::MakingRoom { .. } => Some(Power::Code),
             Pushed::Event(_)
             | Pushed::EngineDownload { .. }
             | Pushed::Missed { .. }
@@ -4608,7 +5376,15 @@ wire_words!(Answer {
     Readiness => "readiness",
     Dealt => "dealt",
     Board => "board",
+    HomeHolds => "home_holds",
+    HomeMasks => "home_masks",
+    AtHome => "at_home",
+    HomeProjects => "home_projects",
     Programs => "programs",
+    Prompt => "prompt",
+    TypedIfEmpty => "typed_if_empty",
+    ThisHost => "this_host",
+    StartCameTo => "start_came_to",
     OpenChats => "open_chats",
     Confined => "confined",
     ReachChanged => "reach_changed",
@@ -4618,11 +5394,13 @@ wire_words!(Answer {
     Driving => "driving",
     TakenBack => "taken_back",
     Code => "code",
+    FolderLetGo => "folder_let_go",
     ForgeFetched => "forge_fetched",
     Resume => "resume",
     Conversation => "conversation",
     Clones => "clones",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     TurnUndone => "turn_undone",
     File => "file",
     UndoWaits => "undo_waits",
@@ -4664,11 +5442,13 @@ wire_words!(Pushed {
     Sandbox => "sandbox",
     Saving => "saving",
     WhoIsMidTurn => "who_is_mid_turn",
+    HomeMoved => "home_moved",
     LinkDown => "link_down",
     LinkBack => "link_back",
     NotHeld => "not_held",
     EngineDownload => "engine_download",
     CodeFetchProgress => "code_fetch_progress",
+    MakingRoom => "making_room",
     GradeAsked => "grade_asked",
     StopGrade => "stop_grade",
     GradeStep => "grade_step",
@@ -4676,7 +5456,15 @@ wire_words!(Pushed {
     AskChanged => "ask_changed",
     CarryAnswer => "carry_answer",
     DeliverMessage => "deliver_message",
+    ReadForAPhone => "read_for_a_phone",
+    WatchForAPhone => "watch_for_a_phone",
+    UnwatchForAPhone => "unwatch_for_a_phone",
+    FollowForAPhone => "follow_for_a_phone",
+    UnfollowForAPhone => "unfollow_for_a_phone",
+    MarkForAPhone => "mark_for_a_phone",
+    StartForAPhone => "start_for_a_phone",
     PhonesChanged => "phones_changed",
+    AtAPhone => "at_a_phone",
 });
 
 /// One event, in ADR 0066's envelope.
@@ -5105,11 +5893,27 @@ impl Lane {
             | Command::MidTurn { .. }
             // A read of what the host already holds, which waits for no move (H1.1).
             | Command::OpenChatsOf { .. }
+            // Nor a start still on its way: it is closed off as the host says it never came.
+            | Command::WhichHost
+            | Command::StartCameTo { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Each reads the project's folder, and the host's list keeps their order (1.131).
+            | Command::OpenAtHome { .. }
+            | Command::LeaveHome { .. }
+            | Command::HomeProjects
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }
+            // Nor the read a phone waits on (1.119), nor its mark (1.120), nor its start (1.126).
+            | Command::PhoneRead { .. }
+            | Command::PhoneMarked { .. }
+            | Command::PhoneStarted { .. }
+            // Nor the screen a phone watches (1.124).
+            | Command::PhoneScreen { .. }
+            // Nor a batch a phone's link has not taken, which holds up nothing else (1.127).
+            | Command::PhoneConversation { .. }
+            | Command::ForgetPhoneConversations {}
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5117,7 +5921,9 @@ impl Lane {
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
             | Command::CancelPairing
+            | Command::SettlePhoneKey { .. }
             | Command::Quit
+            | Command::StandDown
             | Command::TakeBack { .. }
             | Command::NameWindow { .. }
             | Command::LinkNow
@@ -5138,7 +5944,9 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
+            | Command::LetFolderGo { .. }
             // Waits on the forge; and a drop is never behind the fetch it ends.
             | Command::FetchForge { .. }
             // Ends a send that is still coming, so never behind it.
@@ -5158,6 +5966,9 @@ impl Lane {
             | Command::AttachView { program, .. }
             | Command::DetachView { program, .. }
             | Command::Write { chat: program, .. }
+            // In the order it was asked among what is typed.
+            | Command::PromptOf { chat: program, .. }
+            | Command::TypeIfEmpty { chat: program, .. }
             | Command::Resize { chat: program, .. }
             | Command::Answer { chat: program, .. }
             | Command::Stop { chat: program }
@@ -5182,7 +5993,9 @@ impl Lane {
             | Command::LogEnd
             | Command::FollowAsks { .. } => Some(Lane::Subscription),
             // The later list of a project's asks is never overtaken by the one before it.
-            Command::HoldAsks { project, .. } => Some(Lane::Asks(project.clone())),
+            Command::HoldAsks { project, .. } | Command::PhoneSummary { project, .. } => {
+                Some(Lane::Asks(project.clone()))
+            }
             // The replies to one line keep their order: a command's frames, one after another.
             Command::ReplyHeard { heard, .. } => Some(Lane::Heard(*heard)),
             // A grade's answer and its steps keep their order: its end comes last.
@@ -5198,6 +6011,8 @@ impl Lane {
             // follows every move sent before it.
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
+            | Command::TellHome { project, .. }
+            | Command::HomeMasks { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.
@@ -5411,7 +6226,7 @@ async fn refused<H: Host>(command: &Command, peer: &Peer, host: &H) -> Option<Re
         });
     }
     if let Command::StartProgram(start) = command
-        && start.tools_allowed.is_some()
+        && (start.tools_allowed.is_some() || start.tools_allowed_lines.is_some())
         && !scope.may(Power::Confine)
     {
         return Some(Refusal {
@@ -5567,6 +6382,7 @@ pub(crate) enum Ask {
 pub struct Client {
     asks: mpsc::UnboundedSender<Ask>,
     version: Version,
+    build: Option<Build>,
     scope: Scope,
 }
 
@@ -5619,6 +6435,7 @@ impl Client {
         let client = Client {
             asks,
             version: link.version(),
+            build: link.build().cloned(),
             scope: link.scope(),
         };
         tokio::spawn(drive(link, asked, pushed));
@@ -5628,6 +6445,11 @@ impl Client {
     /// The version the link agreed on.
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    /// **The build the host says it is** ([`Link::build`], #10478).
+    pub fn build(&self) -> Option<&Build> {
+        self.build.as_ref()
     }
 
     /// The scope the link was admitted as.
@@ -5678,6 +6500,7 @@ impl Client {
         self.done(Command::Write {
             chat: chat.into(),
             bytes: bytes.to_vec(),
+            whose: None,
         })
         .await
     }
@@ -5764,6 +6587,78 @@ impl Client {
             .await
     }
 
+    /// **Says what a paired phone's screens show of `project`** (1.119, #9913).
+    pub async fn phone_summary(
+        &self,
+        project: &str,
+        summary: crate::phones::PhoneSummary,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneSummary {
+            project: project.to_owned(),
+            summary,
+        })
+        .await
+    }
+
+    /// **Answers the phone's read the host handed this window** as `question` (1.119, #9913).
+    pub async fn phone_read(
+        &self,
+        question: u64,
+        read: crate::phones::PhoneRead,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneRead { question, read }).await
+    }
+
+    /// **Shows the phone that watches `watch` its chat's screen**, as it is now (1.124, #9918).
+    pub async fn phone_screen(
+        &self,
+        watch: u64,
+        screen: crate::phones::PhoneScreen,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneScreen { watch, screen }).await
+    }
+
+    /// **Sends the phone that follows `follow` what moved** (1.127, #10351): answered once its link
+    /// took it, so the next is made then.
+    pub async fn phone_conversation(
+        &self,
+        follow: u64,
+        shown: crate::phones::PhoneConversation,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneConversation { follow, shown })
+            .await
+    }
+
+    /// **Has every phone let go of the conversations it keeps** (1.127, #10351): this window learned
+    /// a value to mask.
+    pub async fn forget_phone_conversations(&self) -> Result<(), CallError> {
+        self.done(Command::ForgetPhoneConversations {}).await
+    }
+
+    /// **Says how the phone's mark the host handed this window ended** as `question` (1.120,
+    /// #9757).
+    pub async fn phone_marked(&self, question: u64, outcome: AskOutcome) -> Result<(), CallError> {
+        self.done(Command::PhoneMarked { question, outcome }).await
+    }
+
+    /// **Says how the start for a phone the host handed this window ended** as `question` (1.126,
+    /// #9914), with the number of the chat it started.
+    pub async fn phone_started(
+        &self,
+        question: u64,
+        action: &str,
+        outcome: AskOutcome,
+        chat: Option<u32>,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneStarted {
+            question,
+            action: action.to_owned(),
+            outcome,
+            chat,
+        })
+        .await
+    }
+
     /// **The phones paired with the host** (1.116, #9758).
     pub async fn phones(&self) -> Result<PhonesNow, CallError> {
         match self.call(Command::Phones).await? {
@@ -5809,6 +6704,21 @@ impl Client {
     /// **Ends the live code, or the pairing that waits** (1.116, #9760).
     pub async fn cancel_pairing(&self) -> Result<(), CallError> {
         self.done(Command::CancelPairing).await
+    }
+
+    /// **Settles the new key `key` that the phone `device` waits with** (1.129).
+    pub async fn settle_phone_key(
+        &self,
+        device: &str,
+        key: &str,
+        use_it: bool,
+    ) -> Result<(), CallError> {
+        self.done(Command::SettlePhoneKey {
+            device: device.into(),
+            key: key.into(),
+            use_it,
+        })
+        .await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {
@@ -6022,6 +6932,12 @@ impl Client {
     /// The window is quitting: the host ends every program as a quit and stops (1.13).
     pub async fn quit(&self) -> Result<(), CallError> {
         self.done(Command::Quit).await
+    }
+
+    /// Asks the host to stop where nobody needs it (1.128, #10478): refused [`IN_USE`] while
+    /// anything is in it.
+    pub async fn stand_down(&self) -> Result<(), CallError> {
+        self.done(Command::StandDown).await
     }
 
     /// Take this link's desktop out of the runner's peers (1.25, #2525): no later link from it
@@ -6362,6 +7278,25 @@ impl Client {
         }
     }
 
+    /// **Say that the work of a branch folder of `project` is fetched** (1.141, #10328), so the
+    /// host may let it go. Answers what became of it.
+    pub async fn let_folder_go(
+        &self,
+        project: &str,
+        fetched: FetchedFolder,
+    ) -> Result<FolderCameTo, CallError> {
+        match self
+            .call(Command::LetFolderGo {
+                project: project.to_owned(),
+                fetched,
+            })
+            .await?
+        {
+            Answer::FolderLetGo { came_to } => Ok(came_to),
+            other => Err(unexpected(&other)),
+        }
+    }
+
     /// **Fetch from a forge into the runner's quarantine, then into a clone** (1.113, #9362):
     /// `fetch` is a [`Command::FetchForge`]. Answers the wants the clone holds after it.
     pub async fn fetch_forge(&self, fetch: Command) -> Result<Vec<ForgeWant>, CallError> {
@@ -6437,6 +7372,15 @@ impl Client {
     pub async fn repos_held(&self) -> Result<(Vec<RepoHeld>, Vec<String>), CallError> {
         match self.call(Command::ReposHeld).await? {
             Answer::ReposHeld { repos, unread } => Ok((repos, unread)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **How full the host's disk is, and what holds it** (1.142, #10756), measured anew where
+    /// `measure` says so and it was not lately.
+    pub async fn disk_held(&self, measure: bool) -> Result<DiskHeld, CallError> {
+        match self.call(Command::DiskHeld { measure }).await? {
+            Answer::DiskHeld(said) => Ok(said),
             other => Err(unexpected(&other)),
         }
     }
@@ -6939,11 +7883,13 @@ impl Subscribed {
                 | Pushed::Sandbox { .. }
                 | Pushed::Saving { .. }
                 | Pushed::WhoIsMidTurn { .. }
+                | Pushed::HomeMoved { .. }
                 | Pushed::LinkDown { .. }
                 | Pushed::LinkBack {}
                 | Pushed::NotHeld { .. }
                 | Pushed::EngineDownload { .. }
                 | Pushed::CodeFetchProgress { .. }
+                | Pushed::MakingRoom { .. }
                 | Pushed::GradeAsked { .. }
                 | Pushed::StopGrade { .. }
                 | Pushed::GradeStep { .. }
@@ -6952,7 +7898,15 @@ impl Subscribed {
                 | Pushed::AskChanged(_)
                 | Pushed::CarryAnswer(_)
                 | Pushed::DeliverMessage(_)
-                | Pushed::PhonesChanged {} => {}
+                | Pushed::ReadForAPhone(_)
+                | Pushed::WatchForAPhone(_)
+                | Pushed::UnwatchForAPhone { .. }
+                | Pushed::FollowForAPhone(_)
+                | Pushed::UnfollowForAPhone { .. }
+                | Pushed::MarkForAPhone(_)
+                | Pushed::StartForAPhone(_)
+                | Pushed::PhonesChanged {}
+                | Pushed::AtAPhone { .. } => {}
             };
             let _ = self.queue.try_send(Told::Pushed(pushed));
             return false;

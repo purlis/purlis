@@ -98,6 +98,8 @@ export function FirstRun({
   /** Why purlis could not look at this machine, in the core's words: said, not swallowed. */
   const [unread, setUnread] = useState<string>();
   const [typed, setTyped] = useState("");
+  /** Which way in was pressed last: the one that shows the work while a project opens. */
+  const [pressed, setPressed] = useState<"name" | "pick" | "path">();
   const [template, setTemplate] = useState(FITS);
   // **The Protection row** (T1-24): one for the page, which every act that makes a project sends,
   // bounded by the core (Q241). A repo opened into the local project already there sends none:
@@ -160,14 +162,17 @@ export function FirstRun({
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
       .then((answer) => {
         if (answer.status === "error") pickFailed(answer.error);
-        else if (answer.data) onOpenRepo(answer.data, choiceOf(template), forTheRepo);
+        else if (answer.data) {
+          setPressed("pick");
+          onOpenRepo(answer.data, choiceOf(template), forTheRepo);
+        }
       });
   }, [onOpenRepo, template, forTheRepo, pickFailed, started]);
   const openRepoSaid =
     forTheRepo === undefined ? "Open repo" : withTheMove("Open repo", forTheRepo, noSandbox);
 
   return (
-    <DoorPage title="Create a project" className="first-run" onBack={onBack}>
+    <DoorPage title="Create a project" className="first-run" screen="setup" onBack={onBack}>
       {/* **One Protection row** for every act below, wherever the project lives (T1-24; Q115,
           Q241). */}
       <ProtectionRow
@@ -184,8 +189,12 @@ export function FirstRun({
         <>
           {/* Nothing but a name is needed: a project with no repo yet, on this Mac (#1810 story 8). */}
           <OnThisMac
-            onMake={(folder, chosen) => onMake(folder, chosen, protection)}
+            onMake={(folder, chosen) => {
+              setPressed("name");
+              onMake(folder, chosen, protection);
+            }}
             making={opening}
+            pressed={pressed === "name"}
             templates={found?.templates}
           />
 
@@ -238,7 +247,12 @@ export function FirstRun({
           {/* One leading row of the two ways in (#1719), and the path form's own below it.
           `tabIndex={0}` on every button, per `docs/ui-primitives.md` (charter-app#189). */}
           <SettingActions>
-            <Button isDisabled={opening || repoRefused} onPress={pick}>
+            <Button
+              pending={opening && pressed === "pick"}
+              unavailable={opening}
+              isDisabled={repoRefused}
+              onPress={pick}
+            >
               Open a repo…
             </Button>
           </SettingActions>
@@ -248,8 +262,10 @@ export function FirstRun({
             onSubmit={(event) => {
               event.preventDefault();
               started();
-              if (typed.trim() && !opening && !repoRefused)
+              if (typed.trim() && !opening && !repoRefused) {
+                setPressed("path");
                 onOpenRepo(typed.trim(), choiceOf(template), forTheRepo);
+              }
             }}
           >
             <SettingRow
@@ -267,7 +283,12 @@ export function FirstRun({
             />
             <SettingActions>
               {/* The same act as New project's, in the same words (`docs/ui-copy.md`, #630). */}
-              <Button type="submit" isDisabled={!typed.trim() || opening || repoRefused}>
+              <Button
+                type="submit"
+                pending={opening && pressed === "path"}
+                unavailable={opening}
+                isDisabled={!typed.trim() || repoRefused}
+              >
                 {openRepoSaid}
               </Button>
             </SettingActions>
@@ -309,10 +330,13 @@ function fitsSays(fits: string | null | undefined, templates: TemplateRow[]): st
 function OnThisMac({
   onMake,
   making,
+  pressed,
   templates,
 }: {
   onMake: (folder: string, template: string | null) => void;
+  /** Whether a project is being made or opened, and whether from here. */
   making: boolean;
+  pressed: boolean;
   /** The templates this purlis ships, once the machine has been read. */
   templates: readonly TemplateRow[] | undefined;
 }) {
@@ -360,12 +384,11 @@ function OnThisMac({
   }, []);
 
   const folder = here?.folder;
-  const ready = folder !== undefined && !making;
   return (
     <Form
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) onMake(folder, template === NONE ? null : template);
+        if (folder !== undefined && !making) onMake(folder, template === NONE ? null : template);
       }}
     >
       <SettingRow
@@ -408,10 +431,16 @@ function OnThisMac({
         <p className="get-project-folder ui-text-secondary">
           Goes into <code className="where">{folder ?? parent ?? "—"}</code>
         </p>
-        <Button variant="ghost" isDisabled={making} onPress={choose}>
+        <Button variant="ghost" unavailable={making} onPress={choose}>
           Choose a folder…
         </Button>
-        <Button variant={ready ? "primary" : "secondary"} type="submit" isDisabled={!ready}>
+        <Button
+          variant={folder === undefined ? "secondary" : "primary"}
+          type="submit"
+          pending={making && pressed}
+          unavailable={making}
+          isDisabled={folder === undefined}
+        >
           Create project
         </Button>
       </div>

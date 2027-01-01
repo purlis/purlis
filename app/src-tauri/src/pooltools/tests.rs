@@ -432,8 +432,7 @@ fn a_value_sent_for_a_run_on_a_runner_masks_its_chat_s_kept_screen() {
     );
 
     assert_eq!(
-        purlis_core::secrets::handedto::masked_for(a_project(), 6, RUNNER_CHAT, "got v-kubeconfig")
-            .as_deref(),
+        purlis_core::secrets::handedto::masked_for(a_project(), 6, "got v-kubeconfig").as_deref(),
         Some("got ‹secret: kubeconfig›")
     );
 }
@@ -583,6 +582,7 @@ fn a_run_answered_already_or_of_another_chat_is_not_answered_again() {
         vault: "team".into(),
         declared: "d".into(),
         line: "kubectl".into(),
+        caution: None,
         changed: None,
         since: 1,
         waited: false,

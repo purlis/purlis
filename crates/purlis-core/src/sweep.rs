@@ -60,12 +60,48 @@ pub struct Asked<'a> {
     /// machine's (Linux's mount table; elsewhere the manifest walk's device comparison). A test
     /// passes a fake.
     pub mounts: Option<&'a (dyn mounts::Mounts + Sync)>,
+    /// **What the person agreed to of each folder** (R-191, R-314): where it is given, a folder
+    /// it does not name, or one on another branch than it says, is kept, and a branch it says
+    /// is kept is kept whatever `branches` would do. `None` for a run nobody chose a list for.
+    pub agreed: Option<&'a Agreed>,
     /// **The trash path** (A3b.2, design §3.4 steps 10 and 11, §3.5): where it is given, a
     /// folder is moved into a trash place, checked there against M0, and deleted through the
     /// `Deleter` seam. `None` keeps today's guarded removal (`remove_as`): every caller in
     /// production passes `None` until A4.2's switch, so nothing fills a trash that nothing
     /// empties (B-12, D24.7); the trash path runs in tests.
     pub trash: Option<&'a TrashPath<'a>>,
+}
+
+/// **What the person agreed to of one folder of their list** (R-191, R-314): the branch it was
+/// shown on, `None` for no branch, and what they were told becomes of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgreedTo {
+    pub branch: Option<String>,
+    pub fate: BranchFate,
+}
+
+/// Each folder the person agreed to remove, and what they saw of it.
+pub type Agreed = std::collections::BTreeMap<Folder, AgreedTo>;
+
+impl Asked<'_> {
+    /// Which policy `folder`'s own branch goes by: every branch the person was not told is
+    /// deleted is kept.
+    fn branches_of(&self, folder: &Folder) -> BranchPolicy {
+        match self.agreed.map(|agreed| agreed.get(folder)) {
+            None => self.branches,
+            Some(Some(to)) if to.fate == BranchFate::Deleted => self.branches,
+            Some(_) => BranchPolicy::KeepAll,
+        }
+    }
+
+    /// Whether a folder found on `branch` is as the person agreed to it.
+    fn is_as_agreed(&self, folder: &Folder, branch: Option<&str>) -> bool {
+        self.agreed.is_none_or(|agreed| {
+            agreed
+                .get(folder)
+                .is_some_and(|to| to.branch.as_deref() == branch)
+        })
+    }
 }
 
 /// **What the trash path moves and deletes with** (A3b.2): the two trash places, the rename
@@ -143,6 +179,8 @@ pub enum Trigger {
     Prune,
     FirstSweep,
     SettingChanged,
+    /// A task began to wait for disk (#8208).
+    DiskWait,
 }
 
 impl Trigger {
@@ -157,6 +195,7 @@ impl Trigger {
             Self::Prune => "prune",
             Self::FirstSweep => "first_sweep",
             Self::SettingChanged => "setting_changed",
+            Self::DiskWait => "disk_wait",
         }
     }
 
@@ -184,6 +223,7 @@ impl Trigger {
             "prune" => Self::Prune,
             "first_sweep" => Self::FirstSweep,
             "setting_changed" => Self::SettingChanged,
+            "disk_wait" => Self::DiskWait,
             unknown => return Err(format!("an unknown trigger: {unknown}")),
         };
         match request {
@@ -209,6 +249,9 @@ pub enum Mode {
         keep_branches: bool,
         repo: Option<String>,
     },
+    /// **A runner's folder whose work its desktop has** (#10328): it goes only where its branch
+    /// is at `commit`, and nothing else in it would go with it (the `fetched` module).
+    Fetched { commit: String },
 }
 
 /// What the person's act judges a folder by.
@@ -324,7 +367,10 @@ pub fn its_branch(commits: finished::Commits, policy: BranchPolicy) -> ItsBranch
         (Commits::InHistory, _) => BranchKept::InHistory,
         (Commits::InClosedRequestOnOrigin(number), _) => BranchKept::ClosedUnmerged(number),
         (Commits::InRequestMergedElsewhere(number), _) => BranchKept::MergedElsewhere(number),
-        (Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_), _) => {
+        (
+            Commits::OnBase | Commits::Carried | Commits::InMergedRequest(_) | Commits::Fetched,
+            _,
+        ) => {
             return commits
                 .why_its_branch_goes()
                 .map_or(ItsBranch::Kept(BranchKept::InHistory), ItsBranch::Deleted);
@@ -349,6 +395,33 @@ pub struct Swept {
     /// ([`crate::measure::outputs`]) and so starts no git of its own. Only a folder that is
     /// there and that git answered for is in it.
     pub ignored: std::collections::BTreeMap<Folder, Vec<String>>,
+    /// **Each folder whose build outputs may be judged for clearing** (D4.2, #8207): one the run
+    /// judged and left, whose commits were read, in a workspace whose links were. A folder with
+    /// git's own lock is kept from every cleanup, and is not in it.
+    pub clearable: Vec<Clearable>,
+}
+
+/// **Whether a folder's commits reached its base** (R-234), as a run read them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachedBase {
+    No,
+    /// `Carried` or `InMergedRequest`: commits of its own did.
+    Yes,
+    /// `OnBase`: every commit of its branch is on its base, as those of a branch just cut are
+    /// too. It counts once a commit was made on the branch, which only a clearing asks.
+    IfCommitted,
+}
+
+/// **A folder whose build outputs may be judged for clearing**, as a run read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clearable {
+    pub folder: Folder,
+    pub reached_base: ReachedBase,
+    /// The branch it is on, and the commit that was at, where they were read.
+    pub branch: Option<String>,
+    pub tip: Option<String>,
+    /// Where the links of the workspace's other folders point in it, resolved (R-239).
+    pub linked_into: Vec<std::path::PathBuf>,
 }
 
 impl Swept {
@@ -474,9 +547,33 @@ pub trait Later: Sync {
     fn later(&self, mark: ulid::Ulid);
 }
 
-/// What `clear` cleared of build outputs (phase 4's D4).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Cleared {}
+/// **Why a folder's build outputs were cleared** (design §5.1, D14.5), as its Removed line and its
+/// mark write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ClearedBecause {
+    /// Its disk was low.
+    Pressure,
+    /// Its commits reached its base, and something keeps the folder.
+    ReachedBase,
+    /// Every chat known to have worked in the folder ended (#10748).
+    ChatEnded,
+    /// The person's **Clear build outputs**.
+    You,
+}
+
+/// The kind of the event log's line for a clearing a runner did by itself (#10748): its folder,
+/// why, and the bytes that went.
+pub const CLEARED_KIND: &str = "build_outputs.cleared";
+
+/// The kind of the event log's line for an idle project's caches cleared while the disk stayed low
+/// (#10751): the project, when a chat of it last started, and the bytes that went.
+pub const CACHES_CLEARED_KIND: &str = "caches.cleared";
+
+/// The kind of the event log's line for a branch folder a runner removed once its desktop had
+/// fetched its work (#10328): its folder, its branch, and the commit that was at.
+pub const FOLDER_GONE_KIND: &str = "branch_folder.removed";
 
 /// **Why a folder stays** (design §2.1, C43). Serialized only into the kept readings
 /// ([`kept`]), never to the window.
@@ -683,6 +780,37 @@ pub enum Because {
     NewerVersion,
 }
 
+impl Because {
+    /// **Why a run over `records` proposes** (R-190): the one reading of it, which a run, the
+    /// Repos view's proposal and `purlis doctor` share.
+    pub fn of_records(records: &dyn Records) -> Self {
+        match (records.unrecorded(), records.newer_version()) {
+            (Some(Unrecorded::NoDataHome), _) => Self::NoDataFolder,
+            (Some(Unrecorded::NoApp), _) => Self::NotChosenYet,
+            (None, Ok(true)) => Self::NewerVersion,
+            (None, Ok(false)) => Self::NotChosenYet,
+            (None, Err(why)) => Self::StateUnwritable(why.to_string()),
+        }
+    }
+
+    /// **Whether it stops the person's own Remove too**: purlis cannot record a removal here, or
+    /// another purlis manages these folders. The rest only stop purlis removing by itself.
+    pub fn stops_the_person(&self) -> bool {
+        match self {
+            Self::AnotherWindowSweeps
+            | Self::NoDataFolder
+            | Self::StateUnwritable(_)
+            | Self::DiskFull
+            | Self::NewerVersion => true,
+            Self::NotChosenYet
+            | Self::Listed
+            | Self::TurnedOff { .. }
+            | Self::SettingsUnreadable
+            | Self::SettingUnsaved(_) => false,
+        }
+    }
+}
+
 /// Why an entry purlis stopped working on was set aside (design §3.4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -879,15 +1007,28 @@ pub enum Step {
     ForwardFailed { ts: String, why: FailWhy },
     /// The person's **Delete it…**.
     DeleteAsked { ts: String },
-    /// A clearing of build outputs begins (§5.1): its mark's first line.
+    /// A clearing of build outputs begins (§5.1): its mark's first line. `line` is what its
+    /// Removed line needs, so recovery can write it from the mark alone.
     Clearing {
         ts: String,
         ws: String,
         repo: String,
         piece: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<Box<ClearingLine>>,
     },
-    /// One build output, by its identity, before its rename.
-    ClearingEntry { path: String, dev: u64, ino: u64 },
+    /// One build output, by its identity and its path in the folder, before its rename. `bytes`
+    /// is its size as last measured, where it was. `in_place` where nothing renames it: it is on
+    /// another disk, and the deleting child deletes it where it stands (R-637).
+    ClearingEntry {
+        path: String,
+        dev: u64,
+        ino: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        in_place: bool,
+    },
     /// The clearing is done.
     Cleared { ts: String, bytes: u64 },
 }
@@ -949,6 +1090,24 @@ pub struct Marked {
     pub by: String,
     /// The writer, for `purlis doctor` only: no liveness is read from it (R-108).
     pub writer: Writer,
+}
+
+/// **What a clearing's Removed line says of its folder** (R-241), kept on the mark's `clearing`
+/// line: everything but the bytes, which its entries' lines hold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClearingLine {
+    pub because: ClearedBecause,
+    /// The folder's branch, `""` where it is on none.
+    pub branch: String,
+    pub base: String,
+    /// The owning task's or chat's title, where one exists.
+    pub title: Option<String>,
+    pub last_commit: LastCommit,
+    /// [`Trigger::spelled`].
+    pub trigger: String,
+    /// [`Trigger::request`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_request: Option<u64>,
 }
 
 /// The process that wrote a mark, for `purlis doctor` only.
@@ -1183,6 +1342,40 @@ impl Place {
         ))
     }
 
+    /// **Whether this place is gone for certain** (R-166, R-169), its root being `root`: the folder
+    /// that directly held it was reached by a held walk, and has no such name. In a trash, where
+    /// that folder is `trash/<mark>`, purlis's own for the one removal, the trash that was reached
+    /// and has no such folder says so too: a person emptied it. A root or a trash that is not there
+    /// (a disk not mounted now), a folder above it renamed, and anything that cannot be read leave
+    /// it unknown: `false`. What purlis deletes for good because a folder is gone asks this.
+    #[cfg(unix)]
+    pub(crate) fn surely_gone(&self, root: &std::path::Path) -> bool {
+        let lacks = |place: &Place| {
+            place.open_held_parent(root).is_ok_and(|(held, name)| {
+                matches!(held.stat(&name), Err(why) if why.kind() == std::io::ErrorKind::NotFound)
+            })
+        };
+        lacks(self) || self.mark_folder().is_some_and(|folder| lacks(&folder))
+    }
+
+    /// The folder `trash/<mark>` of a place in a trash; `None` for one on the plane, and for any
+    /// path of another shape.
+    #[cfg(unix)]
+    fn mark_folder(&self) -> Option<Place> {
+        if self.at == PlaceRoot::Plane {
+            return None;
+        }
+        let parts: Vec<&str> = self.path.split('/').collect();
+        let [trash::DIR, mark, _] = parts.as_slice() else {
+            return None;
+        };
+        mark.parse::<ulid::Ulid>().ok()?;
+        Some(Place {
+            at: self.at,
+            path: format!("{}/{mark}", trash::DIR),
+        })
+    }
+
     /// **The root this place is relative to, among `places`** (A4.1).
     #[cfg(unix)]
     pub fn root_in<'p>(&self, places: &trash::Places<'p>) -> &'p std::path::Path {
@@ -1370,6 +1563,12 @@ pub enum RemovedWhy {
         chat: u32,
     },
     FromTerminal,
+    /// A runner removed it once its desktop had fetched its work (#10328).
+    Fetched,
+    /// Its build outputs were cleared, and the folder stayed (R-241): a line with no Restore.
+    BuildOutputsCleared {
+        because: ClearedBecause,
+    },
 }
 
 /// [`RemovedLine`] as it is written: its trigger as a word, and a merge seen's request beside
@@ -1759,6 +1958,38 @@ pub mod said {
     /// place's disk, which the sweep leaves for the person.
     pub const OTHER_DISK: &str = "It is on another disk, so purlis does not remove it by itself.";
 
+    /// [`super::clearing::NotCleared::OtherDisk`] (R-637, J-8): a folder on neither trash place's
+    /// disk, whose build outputs the sweep leaves for the person.
+    pub const OUTPUTS_ON_ANOTHER_DISK: &str =
+        "It is on another disk, so purlis does not clear its build outputs by itself.";
+
+    /// **A clearing's sentence on its Removed line** (R-241, design §3.6): why, then `bytes`, the
+    /// cleared outputs' size as last measured, where every one of them was.
+    pub fn build_outputs_cleared(
+        because: super::ClearedBecause,
+        base: &str,
+        bytes: Option<u64>,
+    ) -> String {
+        use super::ClearedBecause as B;
+        let why = match because {
+            B::Pressure => "Build outputs cleared · disk was low".to_owned(),
+            B::ReachedBase => format!("Build outputs cleared · its commits are on {base}"),
+            B::ChatEnded => "Build outputs cleared · its chat ended".to_owned(),
+            B::You => "You cleared its build outputs".to_owned(),
+        };
+        match bytes {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bytes as the window's f64, exact below 2^53"
+            )]
+            Some(bytes) => format!(
+                "{why} · {}",
+                crate::reposmodel::words::gb_said(bytes as f64)
+            ),
+            None => why,
+        }
+    }
+
     /// What a mark ends `released` with where its folder changed while it was in the trash, and
     /// was put back (R-116, step 11).
     pub const CHANGED_WHILE_REMOVING: &str = "it changed while purlis was removing it";
@@ -1957,6 +2188,57 @@ pub mod mounted {
     }
 }
 
+/// **Whether a task a chat dispatches waits for disk below the floor** (R-631, D5, #8208): false
+/// until #8217 draws the waiting row and its Start anyway, so no task is held where the person
+/// cannot let it go. While it is false a task below the floor is cut as one above it is, and
+/// nothing waits. A test sets it through [`tasks_wait_for_a_test`]; a release build cannot.
+pub fn tasks_wait_for_disk() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        tasks_wait::SET.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        TASKS_WAIT_AS_SHIPPED
+    }
+}
+
+/// What a release build answers [`tasks_wait_for_disk`] with, and a test that sets nothing: #8217
+/// turns it on.
+pub const TASKS_WAIT_AS_SHIPPED: bool = false;
+
+/// **[`tasks_wait_for_disk`] answers `wait` until the guard is dropped**, then as shipped, held
+/// by one test at a time as [`view_mounted_for_a_test`]'s guard is.
+#[cfg(any(test, feature = "test-support"))]
+pub fn tasks_wait_for_a_test(wait: bool) -> tasks_wait::Guard {
+    let held = tasks_wait::ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    tasks_wait::SET.store(wait, std::sync::atomic::Ordering::SeqCst);
+    tasks_wait::Guard { _held: held }
+}
+
+/// What [`tasks_wait_for_a_test`] holds.
+#[cfg(any(test, feature = "test-support"))]
+pub mod tasks_wait {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard};
+
+    pub(super) static SET: AtomicBool = AtomicBool::new(super::TASKS_WAIT_AS_SHIPPED);
+    pub(super) static ONE: Mutex<()> = Mutex::new(());
+
+    /// While held, [`super::tasks_wait_for_disk`] answers what the test set.
+    pub struct Guard {
+        pub(super) _held: MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            SET.store(super::TASKS_WAIT_AS_SHIPPED, Ordering::SeqCst);
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 mod open_read;
 #[cfg(any(test, feature = "test-support"))]
@@ -1977,6 +2259,9 @@ pub enum Heard {
     Read {
         ws: String,
         answers: Vec<(Folder, Result<Removal, Kept>)>,
+        /// What becomes of the branch of each finished one, if its folder is removed
+        /// ([`its_branch`], R-314).
+        fates: Vec<(Folder, BranchFate)>,
     },
     /// A workspace's open removal marks, as the intent record reads them now (F1.2's
     /// `view_marks`; #8803, R-033): each folder a removal has marked, and how the Repos view
@@ -2152,21 +2437,8 @@ impl Counting {
 /// from here (R-395).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    /// Free space under which pressure turns on, in bytes (`Pressure::next`, design §5.4).
-    pub pressure_free: u64,
-    /// The part of the disk under which pressure turns on, as the whole divided by this: 10 is a
-    /// tenth, the design's 10% (`Pressure::next`, design §5.4). Kept as a divisor, so no unit of
-    /// its own is written outside this struct.
-    pub pressure_part: u64,
-    /// The floor, in bytes: pressure's lowest step, and the admission wait (design §5.4, §5.5).
-    pub floor: u64,
-    /// **The 5 GB step**, in bytes: one number with five uses, which move together (H-12):
-    /// pressure turns off at its threshold plus this (`Pressure::next`, design §5.4); clearing
-    /// build outputs stops once free space plus the trash's bytes reaches the threshold plus
-    /// this (design §5.1); the floor clearing before the yes stops at `floor` plus this; a task
-    /// waiting for disk resumes at `floor` plus this (design §5.5); and a dismissed disk notice
-    /// comes back once free space falls a further step (design §5.4).
-    pub hysteresis: u64,
+    /// The numbers of low disk, read only for a disk's size, by [`Limits::on_disk`].
+    pub disk: DiskRule,
     /// How long untouched before a folder is dormant (design §6.1).
     pub dormant_after: Duration,
     /// How long after its cut a folder is young (`Schedule`, design §3.3).
@@ -2208,6 +2480,18 @@ pub struct Limits {
     pub mergeability_retry_cap: Duration,
     /// How often free space is read (design §5.4).
     pub free_space_every: Duration,
+    /// How far the wall and the monotonic clock may part before the clock is said to have moved
+    /// (design §3.6, R-529).
+    pub clocks_apart: Duration,
+    /// How far the wall clock may be from the one `clock.json` last saw before everything kept
+    /// waits for [`Limits::observed_after_gap`] (design §3.6, R-167).
+    pub clock_gap: Duration,
+    /// How long purlis must have run since such a gap, by the monotonic clock, before anything
+    /// kept expires.
+    pub observed_after_gap: Duration,
+    /// How often what is kept expires (R-166): a pass drops only what was already older than
+    /// [`Limits::keep_for`] less this at the pass before.
+    pub expire_every: Duration,
     /// The longest a git call inside a mark runs (design §3.4).
     pub git_timeout: Duration,
     /// Under pressure the measure queue measures a folder at most this often (design §5.2).
@@ -2227,6 +2511,9 @@ pub struct Limits {
     /// The longest the sweeper waits for the session host to say who is open (H1.1, R-630):
     /// its answer is a local read it already holds. Past it, who is open is not known.
     pub host_answer_within: Duration,
+    /// The longest a desktop's request for a folder waits for a runner's look under way (#10328):
+    /// past it the folder is kept, and the desktop asks again another time.
+    pub folder_waits: Duration,
     /// The reserve kept on each volume the records are written to, in bytes: spent to finish
     /// the mark in hand on a full disk (R-134, design §3.4).
     pub reserve: u64,
@@ -2253,7 +2540,7 @@ pub struct Limits {
     pub reason_names_at_most: usize,
     /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
     pub deleters: usize,
-    /// How many run at once where the entries' disk is under [`Limits::floor`] (R-142).
+    /// How many run at once where the entries' disk is under its [`DiskLimits::floor`] (R-142).
     pub deleters_at_floor: usize,
     /// How long a mark whose lock another held waits before its child is started again, on
     /// T1's clock; doubled at each lock held again (A4.1, D28.34).
@@ -2285,12 +2572,64 @@ pub struct Limits {
     pub last_commit_chain: u32,
 }
 
+/// **What [`Limits::on_disk`] works a disk's limits out from** (D-DISK-7, `docs/disk.md`). Its
+/// fields are private, so no other code reads one of these numbers without the disk's size. A
+/// part is a divisor, the whole divided by it, so no unit of its own is written outside
+/// [`Limits`]' defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskRule {
+    /// The most `low` is, in bytes, unless its least part is more.
+    low_most: u64,
+    /// The part of a small disk `low` is.
+    low_part: u64,
+    /// The part of the disk `low` is never under.
+    low_least_part: u64,
+    /// The most `floor` is, in bytes.
+    floor_most: u64,
+    /// The part of a small disk `floor` is.
+    floor_part: u64,
+    /// The most `step` is, in bytes.
+    step_most: u64,
+    /// The part of a small disk `step` is.
+    step_part: u64,
+}
+
+/// **The limits of one disk**, in bytes, as [`Limits::on_disk`] works them out from its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskLimits {
+    /// Free space under which pressure turns on (`Pressure::next`, design §5.4).
+    pub low: u64,
+    /// Pressure's lowest step, and the admission wait (design §5.4, §5.5).
+    pub floor: u64,
+    /// **The step**: one number with four uses, which move together (H-12): pressure turns off
+    /// at `low` plus this (`Pressure::next`, design §5.4); clearing build outputs stops once
+    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); a task waiting for
+    /// disk resumes at [`DiskLimits::resume`] (design §5.5); and a dismissed disk notice comes back
+    /// once free space falls a further step (design §5.4).
+    pub step: u64,
+}
+
+impl DiskLimits {
+    /// **Where a task waiting for disk resumes** (design §5.5): the floor plus a step.
+    pub fn resume(&self) -> u64 {
+        self.floor.saturating_add(self.step)
+    }
+}
+
 impl Limits {
-    /// **The pressure threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): the
-    /// larger of [`Limits::pressure_free`] and the [`Limits::pressure_part`] of it.
-    pub fn pressure_threshold(&self, size: u64) -> u64 {
-        self.pressure_free
-            .max(size.checked_div(self.pressure_part).unwrap_or(size))
+    /// **The limits of a disk of `size` bytes** (D-DISK-7, R-255, C31), the one place they are
+    /// worked out.
+    pub fn on_disk(&self, size: u64) -> DiskLimits {
+        let rule = &self.disk;
+        let part = |of: u64| size.checked_div(of).unwrap_or(size);
+        DiskLimits {
+            low: rule
+                .low_most
+                .min(part(rule.low_part))
+                .max(part(rule.low_least_part)),
+            floor: rule.floor_most.min(part(rule.floor_part)),
+            step: rule.step_most.min(part(rule.step_part)),
+        }
     }
 }
 
@@ -2301,10 +2640,15 @@ impl Default for Limits {
         const HOUR: Duration = Duration::from_secs(60 * 60);
         const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         Self {
-            pressure_free: 50 * GB,
-            pressure_part: 10,
-            floor: 15 * GB,
-            hysteresis: 5 * GB,
+            disk: DiskRule {
+                low_most: 50 * GB,
+                low_part: 4,
+                low_least_part: 10,
+                floor_most: 15 * GB,
+                floor_part: 10,
+                step_most: 5 * GB,
+                step_part: 20,
+            },
             dormant_after: DAY.saturating_mul(7),
             grace: DAY,
             unused_after: HOUR,
@@ -2322,6 +2666,10 @@ impl Default for Limits {
             mergeability_retry: MINUTE,
             mergeability_retry_cap: MINUTE.saturating_mul(15),
             free_space_every: MINUTE,
+            clocks_apart: MINUTE,
+            clock_gap: DAY.saturating_mul(30),
+            observed_after_gap: DAY,
+            expire_every: DAY,
             git_timeout: MINUTE.saturating_mul(2),
             measure_at_most_every: MINUTE.saturating_mul(2),
             measure_closed_every: MINUTE.saturating_mul(10),
@@ -2330,6 +2678,7 @@ impl Default for Limits {
             working_tree_reread: MINUTE.saturating_mul(10),
             readers: 8,
             host_answer_within: Duration::from_secs(2),
+            folder_waits: Duration::from_secs(20),
             reserve: 1 << 20,
             index_lock_left_after: MINUTE.saturating_mul(10),
             manifest_depth: 64,
@@ -2357,9 +2706,19 @@ impl Default for Limits {
 pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
+pub mod caches;
+#[cfg(unix)]
 pub mod child;
 #[cfg(unix)]
+pub mod clearing;
+mod clocks;
+#[cfg(unix)]
 pub mod deleter;
+#[cfg(unix)]
+pub mod ended;
+#[cfg(unix)]
+pub mod expiry;
+mod fetched;
 pub mod here;
 #[cfg(unix)]
 pub mod intent;
@@ -2370,6 +2729,7 @@ pub mod manifest;
 mod memory;
 pub mod merges;
 pub mod mounts;
+pub mod order;
 #[cfg(unix)]
 pub mod queue;
 mod reading;
@@ -2378,6 +2738,8 @@ pub mod removed;
 mod removing;
 #[cfg(unix)]
 pub mod restore;
+#[cfg(unix)]
+pub mod runner;
 mod schedule;
 #[cfg(unix)]
 pub mod small;
@@ -2385,6 +2747,11 @@ pub mod sweeper;
 #[cfg(unix)]
 pub mod trash;
 
+#[cfg(unix)]
+pub use clearing::{Cleared, clear, may_clear};
+#[cfg(unix)]
+pub use clocks::Expiring;
+pub use clocks::Steady;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::Memory;
 #[cfg(unix)]

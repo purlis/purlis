@@ -73,6 +73,7 @@ impl PoolGrant {
             workspace: self.workspace.clone(),
             pool: self.pool.clone(),
             seen,
+            rest: Default::default(),
         }
     }
 }

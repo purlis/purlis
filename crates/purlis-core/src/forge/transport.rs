@@ -317,10 +317,35 @@ impl Reply {
     }
 
     /// **Whether this refusal may pass by itself** (#9491): the rate limit, a timeout the forge
-    /// said (408, 429), or a failure on the forge's own side (a 5xx).
+    /// said (408, 429), or a failure on the forge's own side (a 5xx). Through `gh` or `glab`,
+    /// which keep no status in the reply, the status is the one the CLI said the forge answered
+    /// a failed call with (#10062): a 502 is the same failure over either transport.
     pub fn passing(&self) -> bool {
-        matches!(self.status, Some(408 | 429 | 500..=599))
+        matches!(self.refused_with(), Some(408 | 429 | 500..=599))
             || matches!(self.failure(), Failure::RateLimited { .. })
+    }
+
+    /// The HTTP status of a refusal: the one the transport saw, else, through `gh` or `glab`,
+    /// the one the CLI said last on its line ([`super::cli::status_said`]), never a status its
+    /// message quotes.
+    pub(super) fn refused_with(&self) -> Option<u16> {
+        self.status.or_else(|| {
+            (!self.ok())
+                .then(|| super::cli::status_said(&self.err))
+                .flatten()
+        })
+    }
+
+    /// **The status the forge itself refused with** (#10346), for a reader that takes a refusal
+    /// as an answer ("not there", "not queued") rather than a failure: [`Self::refused_with`],
+    /// less the bare `glab: HTTP 404`. The CLI says that of an answer that names no message, a
+    /// proxy's page, so it is a failure ([`super::cli::status_said_after_words`]).
+    pub(super) fn refused_in_words(&self) -> Option<u16> {
+        self.status.or_else(|| {
+            (!self.ok())
+                .then(|| super::cli::status_said_after_words(&self.err))
+                .flatten()
+        })
     }
 
     /// Whether the forge answered the request, rather than refusing it.
@@ -353,11 +378,13 @@ impl Reply {
 pub enum NoAnswer {
     /// The deadline passed. Carries Python's `ProcTimeout` sentence.
     Timeout(String),
-    /// No answer came: the CLI is missing, nothing recorded this request, or, over HTTPS, the
-    /// request failed before any status came back (a timeout, a reset, a DNS or TLS error).
+    /// No answer came: the CLI started but could not be waited for, nothing recorded this
+    /// request, or, over HTTPS, the request failed before any status came back (a timeout, a
+    /// reset, a DNS or TLS error).
     Missing(String),
     /// Nothing was sent: the request failed before it reached the network (its token could not
-    /// be read, or it could not be built). It says nothing of the forge's host.
+    /// be read, it could not be built, or the CLI is missing or could not be started). It says
+    /// nothing of the forge's host.
     Unsent(String),
     /// The caller may not ask at all: [`super::route`] refused it any forge credential.
     Refused(String),

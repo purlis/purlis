@@ -63,11 +63,22 @@ pub struct Hosted {
     planned: Planned,
 }
 
+/// What a confinement a host's chats may outlive that host in is started with (#10269).
+#[derive(Default)]
+pub struct Outliving {
+    /// Where its proxy answers.
+    pub stands: Option<egress::Stands>,
+    /// What the person kept blocked in the one it takes the place of ([`Hosted::blocked`]).
+    pub blocked: Vec<String>,
+}
+
 /// **Starts the confinement `confine` plans, in the project at `project_path`**, its proxy
 /// telling `tell` what it does, and holding a connection while the person is asked only while
 /// `askable` says so; a host already allowed in the project's files is found as the window's
 /// board finds one. Or why it was not started, in a sentence. `alone` is what the window allowed
 /// a chat the host composes for it alone ([`Planned::Composed`]); nothing, for any other.
+/// `outliving` is for a host whose chats outlive it: what was kept blocked before is refused
+/// from the first connection, and where that cannot be, nothing is started.
 pub fn start(
     project_path: &Path,
     confine: &session::Confine,
@@ -75,6 +86,7 @@ pub fn start(
     alone: &[u16],
     tell: Tell,
     askable: Askable,
+    outliving: Outliving,
 ) -> Result<Hosted, String> {
     let planned_as = Plan::from_wire(&confine.plan)?;
     let (plan, left_out) = started_here(planned, planned_as, alone, project_path);
@@ -112,6 +124,16 @@ pub fn start(
         }
         .board()
     });
+    match &board {
+        Some(board) => board.keep_blocked_as_before(&outliving.blocked)?,
+        None if outliving.blocked.is_empty() => {}
+        None => {
+            return Err(
+                "this chat's proxy asks nobody now, so it cannot keep blocked what you blocked"
+                    .into(),
+            );
+        }
+    }
     let network = lifted(
         &confine.lifted,
         crate::enforcement::Family::Network,
@@ -156,6 +178,7 @@ pub fn start(
         )),
         asks: board.clone(),
         network,
+        stands: outliving.stands,
     };
     let confinement = match planned {
         Planned::Here => plan.start(telling),
@@ -466,6 +489,14 @@ impl Hosted {
     /// carried again as the plan gave it** (#2625): its window took the chat back.
     pub fn give_back_port(&self, port: u16) -> Result<(), String> {
         self.confinement.give_back_port(port)
+    }
+
+    /// What the person kept blocked on its board ([`Asks::blocked`]).
+    pub fn blocked(&self) -> Vec<String> {
+        self.board
+            .as_ref()
+            .map(|board| board.blocked())
+            .unwrap_or_default()
     }
 
     /// What its board of live asks holds now.

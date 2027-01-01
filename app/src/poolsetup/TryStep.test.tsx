@@ -82,6 +82,14 @@ afterEach(() => {
   clearMocks();
 });
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("TryStep", () => {
   it("starts a real chat only on its own button", async () => {
     const calls = core({
@@ -126,7 +134,7 @@ describe("TryStep", () => {
     expect(
       lines.getByText(/You're signed in to your forge/).closest("li")?.textContent,
     ).not.toMatch(/Running/);
-    const busy = screen.getByRole("button", { name: "Starting a test chat" });
+    const busy = await screen.findByRole("button", { name: "Starting a test chat" });
     expect(busy.hasAttribute("disabled") || busy.getAttribute("aria-disabled") === "true").toBe(
       true,
     );
@@ -327,7 +335,7 @@ describe("TryStep", () => {
 });
 
 describe("TryStep's proof, in Pools (#9925)", () => {
-  it("has Pools read again once the try passes, so the pool's row offers no Finish setup", async () => {
+  it("has Pools read again once the try passes, so the pool's row knows a chat has started there", async () => {
     const calls = core({ docker_pools: () => ({ pools: [] }) });
     draw(PASSED);
     await waitFor(() => expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true));
@@ -473,5 +481,25 @@ describe("TryStep's measure of this workspace's code (#9925)", () => {
     expect(await screen.findByText("purlis is over dev-box's code limit")).toBeTruthy();
     expect(screen.getByText(/more than this limit can be/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Raise the limit/ })).toBeNull();
+  });
+});
+
+describe("Raise the limit (#10789)", () => {
+  it("keeps the keyboard while it works, and shows it", async () => {
+    core({
+      pool_setup_code_size: () => ({
+        workspace: "web",
+        clone: "web",
+        mib: 300,
+        limit_mib: 256,
+        over: { key: "code_mib", raise_to: 512, said: "" },
+      }),
+      pool_limit_set: () => new Promise(() => {}),
+    });
+    draw(READY, "web");
+    const raise = await screen.findByRole("button", { name: "Raise the limit to 512 MiB" });
+    await userEvent.click(raise);
+    await atWork("Raise the limit to 512 MiB");
+    expect(raise).toHaveFocus();
   });
 });
