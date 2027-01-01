@@ -2181,7 +2181,7 @@ export function NoticePaneRow({
       </NoticeStack>
       {said !== undefined && (
         <p className="inbox-refused" role="status">
-          {said}
+          <span key={said.nth}>{said.words}</span>
         </p>
       )}
     </NoticeRow>

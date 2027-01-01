@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { PlaneId, Shown } from "./bindings";
 import { answerTaken, asksMoved } from "./asks";
 import { Notice, type NoticeAction } from "./Notice";
@@ -17,6 +17,10 @@ import {
 } from "./mergeHold";
 import { WorkingFor } from "./WorkingFor";
 import { NOTICE_MOVED_JUST_NOW, SETTLE_MS } from "./noticeSettle";
+import { pressBegan } from "./pressBegan";
+
+/** The time now: when a question asked once more is drawn. */
+const drawnAt = () => performance.now();
 
 /**
  * **A held merge on its chat's pane** (T1-39; R-114, Q239): the merge its chat's hook held,
@@ -93,14 +97,12 @@ function OneHold({
   const running = performingOf(hold);
   /** Merge and Don't merge send nothing: a press of this notice's, or of the ask's, is out. */
   const away = busy || running !== undefined;
-  /** The question asked once more has been in sight long enough for its Merge to act. */
-  const [settledFor, setSettledFor] = useState<string>();
-  const settled = confirming && settledFor === question;
-  useEffect(() => {
-    if (!confirming) return;
-    const after = setTimeout(() => setSettledFor(question), SETTLE_MS);
-    return () => clearTimeout(after);
-  }, [confirming, question]);
+  /** The question asked once more, and when it was drawn, taken in the render that draws it: its
+   *  Merge acts once it has stood from then. One asked anew stands anew, though it was asked and
+   *  taken back before. */
+  const sure = confirming ? question : undefined;
+  const [drawn, setDrawn] = useState(() => ({ sure, at: drawnAt() }));
+  if (drawn.sure !== sure) setDrawn({ sure, at: drawnAt() });
 
   /** Merge's first press: the request read again, and the question asked of what it says. */
   const askAgain = () => {
@@ -113,8 +115,6 @@ function OneHold({
       .then((read) => {
         if (read.refused !== undefined) setRefused(read.refused);
         else if (read.question !== undefined) {
-          // A question asked anew settles anew, though it was asked and taken back before.
-          setSettledFor(undefined);
           setAsked(read.question);
         }
       })
@@ -156,8 +156,8 @@ function OneHold({
     // once the question has settled.
     onPress: () => {
       if (!confirming) askAgain();
-      else if (settled) send(merge.id, merge.label);
-      else setRefused(NOTICE_MOVED_JUST_NOW);
+      else if (pressBegan() - drawn.at < SETTLE_MS) setRefused(NOTICE_MOVED_JUST_NOW);
+      else send(merge.id, merge.label);
     },
   };
   const dontWay: NoticeAction = {

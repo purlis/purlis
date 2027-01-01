@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { PressSaid } from "./noticeSettle";
 import { pressBegan } from "./pressBegan";
 import { SETTLE_MS } from "./TaskBlocksNotice";
 import { useWayPlaces } from "./wayPlaces";
@@ -83,10 +84,10 @@ export function useSettledPlace<T extends HTMLElement>(
  * **What a press that did nothing says, where it was pressed** (#1693, #1695): an answer on an
  * update, or a way out of a granting Notice, pressed on something drawn or moved just now.
  */
-export function NothingDone({ said }: { said: string | undefined }) {
+export function NothingDone({ said }: { said: string | PressSaid | undefined }) {
   return said === undefined ? null : (
     <p className="inbox-refused" role="status">
-      {said}
+      {typeof said === "string" ? said : <span key={said.nth}>{said.words}</span>}
     </p>
   );
 }
