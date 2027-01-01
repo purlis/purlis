@@ -153,7 +153,7 @@ export function FinishedWork({ id }: { id: string }) {
   const up = (file: string, hunk: Hunk, line: number) => (event: PointerEvent) => { const start = drag.current; drag.current = null; if (!start || start.hunk !== hunk.id || (event.target as Element).closest("button, textarea")) return; open(file, hunk, start.from, line); };
   /** Everything sent since the person last said "Read", each with what became of it, as far as purlis saw it. */
   const BECAME = { sent: "Nothing seen yet", changed: "Changed", same: "Not changed", gone: "Its line is gone" };
-  const asked = [...(fin.asks ?? []).map((one, at_) => ({ id: `a${at_}`, says: one.says, is: one.done ? "Answered" : "Nothing seen yet", show: false })), ...fin.sent.map((one) => ({ id: one.id, says: `${one.file.split("/").at(-1)}: ${one.says}`, is: BECAME[one.is ?? "sent"], show: one.is === "changed" && back }))];
+  const asked = [...(fin.asks ?? []).map((one, at_) => ({ id: `a${at_}`, says: one.says, is: one.done ? "Answered" : "Nothing seen yet", show: false, went: one.went })), ...fin.sent.map((one) => ({ id: one.id, says: `${one.file.split("/").at(-1)}: ${one.says}`, is: BECAME[one.is ?? "sent"], show: one.is === "changed" && back, went: one.went ?? 0 }))].sort((a, b) => a.went - b.went);
   const isMarked = (hunk: Hunk, line: number) => (marked?.hunk === hunk.id && line >= Math.min(marked.from, marked.to) && line <= Math.max(marked.from, marked.to)) || (field?.hunk === hunk.id && line >= field.from && line <= field.to);
   const same = fin.sent.filter((one) => one.is === "same").length;
   // It stands in every view while something is not in main. What would surely be refused is said here, before any question.

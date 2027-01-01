@@ -290,6 +290,6 @@ html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-col
 .n-alike mark { background: var(--step-2); color: var(--text-primary); font-weight: var(--w6); text-decoration: underline; text-underline-offset: 3px; }
 .n-draft { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
 /* The words themselves give way at their own end, whatever way they are read. */
-.n-said { display: flex !important; gap: var(--d4); }
-.n-said > span:first-child { flex: none; }
-.n-said > span + span { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.n-gave { display: flex !important; gap: var(--d4); }
+.n-gave > span:first-child { flex: none; }
+.n-gave > span + span { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

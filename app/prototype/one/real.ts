@@ -1,7 +1,7 @@
 // PROTOTYPE (#10909), throwaway: never merged. A dialog speaks of what was pressed (177 M1): its names and numbers come from the chat,
 // the branch, the workspace or the project it was opened on, never from the sample its words were written with.
 import { saveSays, standOf } from "./stands";
-import { aheadOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
+import { aheadOf, commitsOf, cannotMerge, doubtsOf, keptSays, looseSays, pieceOn, truthOf } from "../whole/finished";
 import { isFolder } from "../whole/folder";
 import type { Answer, Listed, Modal } from "./mends";
 import { CLOSES, headOf, isNothing, lossLists, lossOf, QUEUES, unreadSays } from "./loss";
@@ -31,7 +31,7 @@ function branchIn(name: string) {
   const repo = Object.keys(BRANCHES).find((one) => BRANCHES[one].some((each) => each.name === name)) ?? chat?.at?.repo ?? s.first?.repo ?? (chat && worksOn(chat)?.[0]) ?? wsOf(s);
   /* What lies outside its folder is on no branch: no merge takes it. */ const files = changedIn(name, s.discarded).filter((one) => one.hard?.is !== "outside").map((one) => one.file), sample = branchNamed(name);
   const made = chat?.edited !== undefined, piece = pieceOn(name);
-  if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: t.merged === "all" ? 0 : 1 + Number(chat!.committed === true), pushed: s.fin[chat!.id]?.out === true }; }
+  if (piece) { const t = truthOf(s, chat!.id, changedIn(name, s.discarded)), all = t.merged === "some" ? t.later : [...files, ...(piece.rest ?? [])]; return { name, chat, repo: t.repo, files: all, loose: t.loose, piece, t, commits: commitsOf(s, chat!.id), pushed: s.fin[chat!.id]?.out === true }; }
   // "3 changed" in Repos is what is not committed there, by the chat that works on it or by nobody.
   const loose = made ? (chat!.committed ? [] : files) : sample?.changed ? files : [], t = chat && !isFolder(s) ? { ...truthOf(s, chat.id, changedIn(name, s.discarded)), loose } : undefined;
   return { name, chat, repo, files: sample && sample.changed === 0 ? [] : files, loose, piece, t, commits: made ? Number(chat!.committed === true) : sample?.changed ? 1 + (sample.changed % 3) + Number(chat?.committed === true) : 0, pushed: sample?.pushed !== undefined || (chat !== undefined && s.fin[chat.id]?.out === true) };

@@ -96,10 +96,9 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   } else {
     // What the person opened keeps its ×: a title that wraps again would move what is under it.
     const mine = (id: string) => all.turned[id] === true && was.some((one) => idOf(one) === id && !one.open);
-    // Somebody scrolled and reads here: what comes in above folds none of the cards (attack 39, 6).
-    const reads = (id: string) => (box.current?.scrollTop ?? 0) > 0 && was.some((one) => idOf(one) === id && one.open && !one.gone);
-    const stood = (id: string) => ((box.current?.scrollTop ?? 0) > 0 ? was.find((one) => idOf(one) === id && !one.gone)?.open : undefined);
-    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: stood(ask.id) ?? (!mine(ask.id) && (reads(ask.id) || urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask))))) }));
+    // A card in sight stays a card, whatever comes in: it lost its button as ten asks came at once (attack 55). Scrolled, all of it is held.
+    const stays = (id: string) => was.some((one) => idOf(one) === id && one.open && !one.gone);
+    asks.forEach((ask, at) => next.push({ ask, twins: twin(ask), open: !mine(ask.id) && (stays(ask.id) || urgent(ask) || (switches.rest === "all" ? !folds(ask) : at === 0 || (at < few && !folds(ask)))) }));
     if (headed) for (const [at, one] of next.entries()) if (at === 0 || groupOf(one.ask) !== groupOf(next[at - 1].ask)) one.head = groupOf(one.ask);
     // Every answer leaves the same receipt where its ask stood, also one that was given on the page of its changes (attack 23).
     if (close.current) for (const one of all.ended) if (Date.now() - one.at > SEEN) read.current.add(one.ask.id);
@@ -314,7 +313,7 @@ function Over({ slot: { ask, gone, high }, who }: { slot: Slot; who?: string }) 
   return (
     <div className="n-ghost" data-over={how === "over" || undefined} data-ghost={ask.id} data-rest="" tabIndex={-1} role="group" aria-label={`${ask.short}: ${says.replaceAll("`", "")}`} style={high ? { blockSize: high } : undefined}>
       {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
-      <span><b>{answered ? says.startsWith("Answered: ") ? <span className="n-said"><span>Answered:</span><span dir="auto"><Rich text={says.slice(10)} /></span></span> : <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}{gone!.draft && ". Your draft is kept in Log"}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
+      <span><b>{answered ? says.startsWith("Answered: ") ? <span className="n-gave"><span>Answered:</span><span dir="auto"><Rich text={says.slice(10)} /></span></span> : <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}{gone!.draft && ". Your draft is kept in Log"}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
       {who !== undefined && refused(gone!) && wroteThen.current === wroteNow && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={(event) => { const inList = event.target.closest('[data-view="asks"]') !== null; hold(); dismiss(ask.id); goBack(true, inList); }} />}
     </div>

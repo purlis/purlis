@@ -16,11 +16,11 @@ export type Piece = {
   /** Files not committed, who else made it, and what main says to a merge. */
   loose?: string[]; by?: string[]; clash?: boolean; /** Commits main has and its branch has not. */ newer?: number; /** Another chat that changes the same lines. */ beside?: string; /** No repo: no earlier version. */ bare?: boolean;
 };
-export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "sent" | "changed" | "same" | "gone" };
+export type Comment = { id: string; file: string; hunk: string; from: number; to: number; line: string; says: string; is?: "sent" | "changed" | "same" | "gone"; /** With which message it went, counted. */ went?: number };
 /** A field that is open: its words are kept with the others from the first letter on. */
 export type Writing = Omit<Comment, "id" | "is"> & { id?: string };
 export type Fin = {
-  writing?: Writing; /** Words sent since the person last said "Read", and whether a turn has ended after them. */ asks?: { says: string; done: boolean }[];
+  writing?: Writing; /** Words sent since the person last said "Read", and whether a turn has ended after them. */ asks?: { says: string; done: boolean; went: number }[];
   on?: "changes" | "terminal"; read?: string; comments: Comment[]; sent: Comment[]; since?: Changed[]; /** What changed while the person reads and the chat works: one line says so. */ newer?: Changed[]; says?: string; /** What was sent last, in short. */ asked?: string; all?: boolean;
   /** Written while it works: they go when its turn ends. */ held?: boolean; words?: string; clash?: boolean; merged?: boolean; shown?: boolean;
   /** What the last run says, once one came after the first. */ proof?: Proof; output?: string[]; /** Never in sight when the words were sent: they stay in the list. */ left?: string[];
@@ -239,8 +239,10 @@ export function rowSays(s: S, chat: Chat): { says: string; warn?: boolean } | un
 }
 /** Finished, with something on its branch that is in no main. */
 export const notMerged = (s: S) => s.order.filter((id) => { const chat = s.chats[id]; if (!chat || chat.project !== s.project || chat.state !== "ended" || chat.from !== undefined || id.startsWith("page:")) return false; const t = truthOf(s, id); return t.branch !== undefined && t.merged !== "all" && t.piece.files.length > 0; });
+/** The commits of a piece that main does not have: one source for the Merge question and for Repos. Its chat may have committed what was loose. */
+export const commitsOf = (s: S, id: string) => (truthOf(s, id).merged === "all" ? 0 : 1 + Number(s.chats[id].committed === true && (FIVE[id]?.loose?.length ?? 0) > 0));
 /** The branches of the pieces that stand ready, as Repos says them. */
-export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost" : t.discarded ? "discarded" : t.loose.length ? `${t.loose.length} new` : t.merged === "some" ? `${t.later.length} ahead` : t.merged === "all" ? "in main" : "1 ahead" }; });
+export const pieceBranches = (s: S) => Object.keys(FIVE).filter((id) => s.chats[id] && s.chats[id].project === s.project && branchOf(s.chats[id])).map((id) => { const t = truthOf(s, id); return { name: t.branch!, fact: t.gone === "only" ? "lost" : t.discarded ? "discarded" : t.loose.length ? `${t.loose.length} new` : t.merged === "some" ? `${t.later.length} ahead` : t.merged === "all" ? "in main" : `${commitsOf(s, id)} ahead` }; });
 /** Read from its row, without going on. */
 export function readHere(id: string) {
   const s = get(), t = truthOf(s, id);
@@ -325,14 +327,15 @@ export function send(id: string, changed?: Changed[]) {
   if (t.plant === "sent") for (const one of t.unseen) seenOf(id).add(one);
   const left = t.plant === "sent" ? [] : t.unseen;
   const files = piece.files, sent = fin.comments.map((one) => onItsLine(files, one)), message = messageOf(fin);
+  const wents = Math.max(0, ...fin.sent.map((one) => one.went ?? 0), ...(fin.asks ?? []).map((one) => one.went)) + 1;
   // Since the person last said "Read": an earlier message stays in sight, with what became of it (attack 50).
   const earlier = fin.read || PLANT === "wipes" ? [] : fin.sent, asks_ = fin.read || PLANT === "wipes" ? [] : fin.asks ?? [], said_ = fin.words?.trim();
   if (s.result?.undo) set({ result: null });
-  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], writing: undefined, sent: [...earlier, ...sent.map((one): Comment => ({ ...one, is: "sent" }))], asks: [...asks_, ...(said_ ? [{ says: said_, done: false }] : [])], words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
+  putFin(id, { asked: [fin.words?.trim(), sent.length ? some(sent.length, "comment") : ""].filter(Boolean).join(", and "), comments: [], writing: undefined, sent: [...earlier, ...sent.map((one): Comment => ({ ...one, is: "sent", went: wents }))], asks: [...asks_, ...(said_ ? [{ says: said_, done: false, went: wents }] : [])], words: "", held: false, read: undefined, clash: false, since: undefined, newer: undefined, left, seen: clock(), on: "changes" });
   wrote(id, message, true);
   // The change that is read stands still: what comes meanwhile is one line in the bar.
   // The last of three commented lines stays as it was: purlis says so, and never "solved".
-  const kept = sent.length > 1 ? sent.length - 1 : sent.length, mine_ = sent.map((one, at): Comment => ({ ...one, is: one.line[0] === "-" ? "gone" : at < kept ? "changed" : "same" }));
+  const kept = sent.length > 1 ? sent.length - 1 : sent.length, mine_ = sent.map((one, at): Comment => ({ ...one, went: wents, is: one.line[0] === "-" ? "gone" : at < kept ? "changed" : "same" }));
   setTimeout(() => { if (sent.length > 0 && get().chats[id]?.state === "working") putFin(id, { newer: sinceOf(files, [...earlier, ...mine_]) }); }, 3000);
   setTimeout(() => {
     const now = finOf(get(), id);

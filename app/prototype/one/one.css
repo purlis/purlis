@@ -1252,4 +1252,4 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 
 /* All that was sent since the last "Read", each with what became of it (attack 50). */
 .fw-asked { display: grid; gap: var(--d4); margin: 0; padding: 0; list-style: none; }
-.fw-asked small { color: var(--text-secondary); font-size: var(--t12); white-space: nowrap; }
+.fw-asked small { margin-inline-start: var(--d8); color: var(--text-muted); font-size: var(--t12); white-space: nowrap; }
