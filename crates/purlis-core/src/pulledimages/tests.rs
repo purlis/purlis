@@ -24,6 +24,7 @@ for last in "$@"; do :; done
 digest=${last##*@sha256:}
 case "$1 $2" in
   'info --format') cat '@AT@/engine' ;;
+  'system df') cat '@AT@/df' ;;
   'version --format') echo '[{"Name":"Engine"}]' ;;
   'pull '*) touch "@AT@/image-$digest" ;;
   'image inspect') [ -f "@AT@/image-$digest" ] || { echo 'No such image' >&2; exit 1; }
@@ -405,4 +406,108 @@ fn a_rewrite_keeps_what_a_newer_build_wrote() {
     assert_eq!(after["later"], newer["later"]);
     assert_eq!(after["images"][0], newer["images"][0]);
     assert_eq!(after["images"].as_array().unwrap().len(), 2);
+}
+
+/// What `docker system df --verbose` prints for `volumes`, each a name and its size.
+fn volumes_table(volumes: &[(&str, &str)]) -> String {
+    let mut table = "Images space usage:\n\nREPOSITORY   TAG   IMAGE ID   CREATED   SIZE\n\n\
+                     Local Volumes space usage:\n\nVOLUME NAME   LINKS   SIZE\n"
+        .to_owned();
+    for (name, size) in volumes {
+        table.push_str(&format!("{name}   1   {size}\n"));
+    }
+    table
+}
+
+/// **What a pool's engine says of its disk** (#10756): the older runners' homes and the runner
+/// images purlis knows of, never the current runner's home, which its own host measures.
+#[test]
+fn an_engine_says_what_a_pools_older_runners_and_the_runner_images_hold() {
+    use crate::pooldisk::{EnginesPart, engines_part};
+    let (config, engine) = (tempfile::tempdir().unwrap(), Engine::called("engine-a"));
+    let (config, docker) = (config.path(), engine.recording(config.path()));
+    docker.declared(&image(OLD)).unwrap();
+    a_pool(config, OLD, Some("engine-a"));
+    docker.declared(&image(NEW)).unwrap();
+    engine.set(
+        "df",
+        &volumes_table(&[("purlis-runner-first-home", "120GB")]),
+    );
+    assert_eq!(
+        engines_part(config, &docker, "first"),
+        EnginesPart::Read {
+            older: Some(0),
+            images: Some(1_060_000_000)
+        },
+        "it has no older runner, and its own home is not one"
+    );
+
+    moved_to(config, NEW, Some("engine-a"));
+    engine.set(
+        "df",
+        &volumes_table(&[
+            ("purlis-runner-first-home", "120GB"),
+            ("purlis-runner-first-next-home", "3GB"),
+            ("somebody-elses", "400GB"),
+        ]),
+    );
+    assert_eq!(
+        engines_part(config, &docker, "first"),
+        EnginesPart::Read {
+            older: Some(120_000_000_000),
+            images: Some(1_060_000_000)
+        }
+    );
+}
+
+/// **A size the engine did not say is not read**, and is never counted as nothing.
+#[test]
+fn an_older_runners_home_or_an_image_with_no_size_is_not_read() {
+    use crate::pooldisk::{EnginesPart, engines_part};
+    let (config, engine) = (tempfile::tempdir().unwrap(), Engine::called("engine-a"));
+    let (config, docker) = (config.path(), engine.recording(config.path()));
+    docker.declared(&image(OLD)).unwrap();
+    a_pool(config, OLD, Some("engine-a"));
+    docker.declared(&image(NEW)).unwrap();
+    moved_to(config, NEW, Some("engine-a"));
+    let older = |table: &str| {
+        engine.set("df", table);
+        match engines_part(config, &docker, "first") {
+            EnginesPart::Read { older, images } => {
+                assert_eq!(images, Some(1_060_000_000));
+                older
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        older(&volumes_table(&[("purlis-runner-first-home", "N/A")])),
+        None
+    );
+    assert_eq!(older(&volumes_table(&[("somebody-elses", "1GB")])), None);
+    assert_eq!(older("no table at all\n"), None);
+
+    engine.unset(&format!("image-{}", image(OLD).digest()));
+    engine.set("ls-fails", "");
+    engine.set("df", &volumes_table(&[("purlis-runner-first-home", "2GB")]));
+    assert_eq!(
+        engines_part(config, &docker, "first"),
+        EnginesPart::Read {
+            older: Some(2_000_000_000),
+            images: None
+        }
+    );
+}
+
+/// **Two pools on one engine are on one disk**, which this machine's own records say: no engine is
+/// asked, so one that does not answer changes nothing of it.
+#[test]
+fn a_pools_disk_is_its_engines_as_this_machine_keeps_it() {
+    use crate::pooldisk::disk_of;
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    assert_eq!(disk_of(config, "first"), "pool:first");
+    a_pool(config, OLD, Some("engine-a"));
+    assert_eq!(disk_of(config, "first"), "engine:engine-a");
+    assert_eq!(disk_of(config, "second"), "pool:second");
 }

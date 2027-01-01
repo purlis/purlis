@@ -320,7 +320,10 @@ remove`. It refuses a piece with uncommitted changes, commits no other ref reach
 state that only the piece's folder keeps (a ref under `refs/worktree/`, `refs/bisect/` or
 `refs/rewritten/`, or its own `config.worktree`), and it names them, until `--force` says to
 discard them. A commit that was amended, reset or rebased away, which only the folder's
-history of HEAD still reaches, does not stop it. Where git would not say, it refuses too. `purlis workspace remove` refuses over the same things in each of the workspace's pieces.
+history of HEAD still reaches, does not stop it. Where git would not say, it refuses too.
+`purlis workspace remove` refuses over the same things in each of the workspace's pieces, and over
+any commit no remote branch in the clone has, though another local branch reaches it: that branch
+goes too.
 
 **Committing in a piece from a sandboxed chat.** A worktree keeps its index and its objects
 in its clone's `.git`, which a sandboxed chat may not write, so `git add` and `git commit`
@@ -471,8 +474,13 @@ both.
 - **A clone whose worktrees git cannot list is named.** When `.git/worktrees` cannot be read,
   or git fails to answer, none of those worktrees gets the layer, and `reinit` and `clone`
   name the clone.
-- **`purlis workspace remove`** checks every piece for commits that exist nowhere else
-  before it deletes anything, and takes purlis's files out of every piece. It is refused,
+- **`purlis workspace remove`** checks every clone and every piece before it deletes anything.
+  It refuses over uncommitted changes, stashes, and commits that no remote branch in the clone
+  has, on any branch or on none, and names each. It reads the workspace's clones and
+  any repository beside the repo of its name in `repos/`, and names one it could not read. A
+  repository in a folder whose name starts with a dot, a bare one, and one whose `.git` is a file
+  are not read. `--force` removes the workspace anyway and says what went.
+  It also takes purlis's files out of every piece. It is refused,
   `--force` or not, while a chat is running in the workspace, as a rename is.
 
 The local file is written for the same reason a clone gets one, and one reading of it is not

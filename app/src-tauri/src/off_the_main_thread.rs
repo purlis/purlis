@@ -555,6 +555,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "pool_setup_trust_and_create",
             "pool_setup_try",
             "pool_setup_wake",
+            "pools_disk",
             "pools_minting_without_asking",
             "pools_no_room",
             "pools_sign_in_again",

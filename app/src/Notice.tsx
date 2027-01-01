@@ -208,6 +208,10 @@ type WayOut =
   | (Ways & { copy: string })
   | (Ways & { onDismiss: () => void });
 
+/** **A quiet copy on the page its way out leads to** (#10756): what fixes it is in sight there, so
+ *  it may have no button that would move nothing. The Notice it copies has its way out. */
+type InSight = Ways & { quiet: true };
+
 /** What every Notice says: what it is about, its tone, its sentence and what a way out opened. */
 type Said = {
   /** What the line is about, stably: what a dismissal will be keyed by. */
@@ -227,7 +231,7 @@ type Said = {
 };
 
 /** **A line Notice**: in a pane's row, the Inbox's list or alone on a page. */
-type LineProps = WayOut &
+type LineProps = (WayOut | InSight) &
   Said & {
     at?: "inbox" | "pane";
     /** The accessible name, where the sentence alone would not make a good one. */
@@ -249,7 +253,9 @@ type LineProps = WayOut &
      *  terminal. */
     mark?: "prompt";
     title?: never;
-    quiet?: never;
+    /** **Not a live region**: a copy, on a page, of a Notice that stands in the window's Notices
+     *  too, which said it already (#10756). */
+    quiet?: boolean;
     from?: never;
   };
 
@@ -510,7 +516,7 @@ export function Notice(props: NoticeProps) {
   const line = (
     <ButtonRow
       size="sm"
-      role="status"
+      role={quiet === true ? "group" : "status"}
       aria-label={of === null || label === undefined ? label : `${of.whose}: ${label}`}
       data-cause={cause}
     >

@@ -6917,19 +6917,19 @@ export const PlaneView = memo(function PlaneView({
    * Deletes it — **through `workspace_remove` and through nothing else**.
    *
    * There is one path from this window to a deleted workspace and the core's guard is inside
-   * it (`wscmd::remove`, which runs `wscmd::work_at_risk` before `remove_dir_all`). `force` is
-   * never passed on the operator's behalf: it arrives here only from the second button, which
-   * does not exist until a refusal does and which names what it will discard.
+   * it (`wscmd::remove`, which runs `wscmd::work_at_risk` before `remove_dir_all`). `discard`,
+   * the lines the person agreed to lose, is never passed on their behalf: it arrives here only
+   * from the second button, which does not exist until a refusal does and which names them.
    *
    * **And what it names comes back with the refusal** (charter-app#182). `workspace_remove`
    * answers with the at-risk list the core refused on, so the button and the sentence above it
    * are two readings of one moment rather than one reading and a memory.
    */
   const deleteWorkspace = useCallback(
-    async (workspace: string, force: boolean) => {
+    async (workspace: string, discard: string[] | null) => {
       setRemoving((now) => (now?.workspace === workspace ? { ...now, busy: true } : now));
       const answer = await commands
-        .workspaceRemove(plane, workspace, force)
+        .workspaceRemove(plane, workspace, discard)
         // A command that never reached the core said nothing about what is at risk, and an
         // empty list is the truthful shape for that: there is no refusal here to force past.
         .catch((err: unknown) => ({
@@ -13722,7 +13722,7 @@ export const PlaneView = memo(function PlaneView({
                     unreadable={removing.unreadable}
                     refusal={removing.refusal}
                     deleting={removing.busy}
-                    onDelete={(force) => void deleteWorkspace(removing.workspace, force)}
+                    onDelete={(discard) => void deleteWorkspace(removing.workspace, discard)}
                     onCancel={() => setRemoving(undefined)}
                   />
                 )}

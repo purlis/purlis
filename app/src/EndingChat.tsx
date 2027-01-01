@@ -163,6 +163,7 @@ export function EndingChat({
         onClose={leave}
         title={`${offer.title}?`}
         description={<p className="honest mid-turn">{ENDS_IT}</p>}
+        alsoDescribedBy={[fromALink && FROM_A_LINK_ID]}
         initialFocus="cancel"
         cancel={{ ref: cancel, unavailable: ending }}
         main={{
@@ -172,7 +173,11 @@ export function EndingChat({
           onPress: end,
         }}
       >
-        {fromALink && <p className="honest">{FROM_A_LINK_SAYS}</p>}
+        {fromALink && (
+          <p className="honest" id={FROM_A_LINK_ID}>
+            {FROM_A_LINK_SAYS}
+          </p>
+        )}
         {said}
       </AlertDialog>
     );
@@ -187,6 +192,13 @@ export function EndingChat({
           {ENDS_IT} {smart?.available ? SMART_CLOSE_SAYS : null}
         </p>
       }
+      // What else goes with it, which a screen reader says as the question opens (#11105).
+      alsoDescribedBy={[
+        fromALink && FROM_A_LINK_ID,
+        ownTabs > 0 && "ending-own-tabs",
+        closing.length > 0 && "ending-closes",
+        waitingEnds > 0 && "ending-waiting",
+      ]}
       // **The focus is put on the default answer** (`firstAnswer`): Smart close for a chat with
       // turns behind it, Close for one with at most one (the operator's ruling, ADR 0064), and
       // Cancel wherever charter cannot say — so a stray Return never ends a chat charter knows
@@ -218,17 +230,33 @@ export function EndingChat({
         className: "smart-close",
       }}
     >
-      {fromALink && <p className="honest">{FROM_A_LINK_SAYS}</p>}
+      {fromALink && (
+        <p className="honest" id={FROM_A_LINK_ID}>
+          {FROM_A_LINK_SAYS}
+        </p>
+      )}
       {smart?.why && (
         <p className="honest" id="smart-close-why">
           {smart.why}
         </p>
       )}
       {/* Its tasks in tabs of their own: no tab of theirs outlives the session's (#1489). */}
-      {ownTabs > 0 && <p className="honest">{OWN_TABS_SAYS(ownTabs)}</p>}
+      {ownTabs > 0 && (
+        <p className="honest" id="ending-own-tabs">
+          {OWN_TABS_SAYS(ownTabs)}
+        </p>
+      )}
       {/* What else this close closes, said before it is answered. */}
-      {closing.length > 0 && <p className="honest">{CLOSING_SAYS(closing)}</p>}
-      {waitingEnds > 0 && <p className="honest">{WAITING_SAYS(waitingEnds)}</p>}
+      {closing.length > 0 && (
+        <p className="honest" id="ending-closes">
+          {CLOSING_SAYS(closing)}
+        </p>
+      )}
+      {waitingEnds > 0 && (
+        <p className="honest" id="ending-waiting">
+          {WAITING_SAYS(waitingEnds)}
+        </p>
+      )}
       {/* **Asked once, here, with both answers** (`RUNNING_SAYS`): the chats this one asked for
           are not ended by its close unless the person says so. */}
       {running.length > 0 && (
@@ -275,6 +303,9 @@ export function EndingChat({
     </AlertDialog>
   );
 }
+
+/** The id of what the dialog says of a close a link asked for. */
+const FROM_A_LINK_ID = "ending-from-a-link";
 
 /** What the dialog says of a close a link asked for (#2761). */
 export const FROM_A_LINK_SAYS =

@@ -15,7 +15,7 @@ import {
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
-import { commands, type PlaneId } from "./bindings";
+import { commands, POOL_DISK, type PlaneId } from "./bindings";
 import { LANES } from "./commandOrder";
 import { listen, untilStopped } from "./here";
 import { followPlaneChanged, SETTINGS, SIDEBAR, type Interest } from "./planeChanged";
@@ -298,6 +298,12 @@ export const READS = {
    * (a focus, a switch between projects) asks it.
    */
   buildSlots: readOf("buildSlots", "whileInFlight", [], { followed: true }),
+  /**
+   * Each pool's disk as the core looked at it last (#10756): the Notice of a low one, its page and
+   * its line in the list draw one answer, asked again as the core says it looked. It reaches no
+   * runner.
+   */
+  poolsDisk: readOf("poolsDisk", "whileInFlight", [{ event: POOL_DISK }], { followed: true }),
 } as const;
 
 /** The options of one of {@link READS}, as its factory makes them: its key carries its type. */
