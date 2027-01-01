@@ -421,7 +421,7 @@ describe("a chat's one list (#4753)", () => {
     it("say the table's words: the chat's name in the palette, the verb alone under Branch", () => {
       const { offers, palette } = world();
       const titles = new Map(palette.map((offer) => [offer.id, offer.title]));
-      expect(titles.get("chat.branch.merge:3")).toBe("Merge chat 3's branch into its clone");
+      expect(titles.get("chat.branch.merge:3")).toBe("Merge chat 3's branch into its clone…");
       expect(titles.get("chat.branch.remove:3")).toBe("Remove chat 3's branch folder");
 
       const branch = menuOf({ on: "chat", session: 3 }, offers)
@@ -429,7 +429,7 @@ describe("a chat's one list (#4753)", () => {
         .find((entry): entry is SubDrawn => entry.kind === "sub" && entry.key === "branch");
       expect(branch?.said).toBe("Branch");
       expect(branch === undefined ? [] : rowsOf(branch).map((row) => row.said)).toEqual([
-        "Merge its branch",
+        "Merge its branch…",
         "Remove its branch folder",
       ]);
     });

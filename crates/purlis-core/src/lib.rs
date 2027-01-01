@@ -335,6 +335,8 @@ pub mod scanallow;
 pub mod secretfill;
 pub mod secrets;
 pub mod secretshape;
+#[cfg(unix)]
+pub mod separate;
 /// A program in its own pseudo-terminal, from the crate that holds it without the rest of the
 /// core (#1995).
 pub use purlis_terminal::session;

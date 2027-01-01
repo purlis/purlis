@@ -60,7 +60,7 @@ use crate::mergeholds::journey::OverTheFake;
 
 /// A merge carried without the person always gets its ending (#10664).
 mod completion;
-/// Journeys L1 to L3, and the base another chat holds on GitLab (#10665).
+/// Journeys L1 to L4, and the base another chat holds on GitLab (#10665, #10671).
 mod landing;
 
 /// The Updates the app kept, oldest first.
@@ -379,13 +379,18 @@ impl Lineage {
 
     /// The steward dispatches a task named `name` on a branch of its own, and it is at work.
     fn dispatches(&self, name: &str) -> u32 {
+        self.dispatches_from(self.steward, name)
+    }
+
+    /// [`Self::dispatches`], by chat `asking`.
+    fn dispatches_from(&self, asking: u32, name: &str) -> u32 {
         let (said, _) = dispatch_in(
             &self.held,
             &self.id,
             &Tickets::default(),
-            self.steward,
+            asking,
             (None, name),
-            "worktree",
+            &format!("worktree:{CLONE}"),
         );
         let Answer::Dispatched { chat, .. } = said else {
             panic!("dispatched, not {said:?}")

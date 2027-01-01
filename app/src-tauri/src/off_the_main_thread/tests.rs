@@ -613,6 +613,7 @@ fn app_running_git(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
             crate::worktrees::worktree_states,
             crate::worktrees::worktree_remove,
             crate::worktrees::worktree_done,
+            crate::worktrees::worktree_merge_question,
             crate::worktrees::worktree_merge,
             crate::worktrees::worktree_add,
             crate::workspaces::workspace_at_risk,
@@ -630,6 +631,22 @@ fn app_running_git(root: &Path) -> (tauri::App<MockRuntime>, PlaneId) {
         .build()
         .expect("the main window");
     (app, plane)
+}
+
+/// `worktree_merge`'s arguments for the branch folder `piece` names: with what the person was
+/// shown, which no branch of this project holds.
+fn a_merge_of(mut piece: Value) -> Value {
+    piece["seen"] = json!({
+        "task": null,
+        "repo": "thing",
+        "branch": "piece",
+        "into": "main",
+        "tip": "1111111111111111111111111111111111111111",
+        "ahead": 1,
+        "behind": 0,
+        "uncommitted": [],
+    });
+    piece
 }
 
 /// What the commands that run git, or read a branch's files, are asked with, in a project
@@ -674,7 +691,8 @@ fn the_git_commands(plane: &PlaneId, root: &Path) -> Vec<(&'static str, Value)> 
         ),
         ("worktree_remove", remove),
         ("worktree_done", piece.clone()),
-        ("worktree_merge", piece),
+        ("worktree_merge_question", piece.clone()),
+        ("worktree_merge", a_merge_of(piece)),
         (
             "worktree_add",
             json!({ "plane": plane, "workspace": "alpha", "repo": "thing", "branch": null }),
@@ -823,7 +841,8 @@ fn how_long_the_commands_that_run_git_hold_the_thread_that_asked() {
                 json!({ "plane": plane, "workspace": "alpha", "repo": "thing" }),
             ),
             ("worktree_done", piece.clone()),
-            ("worktree_merge", piece),
+            ("worktree_merge_question", piece.clone()),
+            ("worktree_merge", a_merge_of(piece)),
             (
                 "workspace_at_risk",
                 json!({ "plane": plane, "workspace": "alpha" }),

@@ -242,7 +242,7 @@ describe("the palette reaching what the window can do", () => {
         "Close steward 1",
         "End chat steward 1…",
         "Focus workspace beta",
-        "Merge steward 1's branch into its clone",
+        "Merge steward 1's branch into its clone…",
         "Remove steward 1's branch folder",
         "Quit purlis",
       ]),
@@ -377,23 +377,40 @@ describe("the palette reaching what the window can do", () => {
   });
 
   it("merges a chat's worktree, and says what landed", async () => {
-    const { asked } = core((cmd) =>
-      cmd === "worktree_merge"
-        ? { branch: "charter/fix-it", was: "abc1234", now: "def5678" }
-        : undefined,
-    );
+    const seen = {
+      task: null,
+      repo: "svc",
+      branch: "charter/fix-it",
+      into: "main",
+      tip: "1111111111111111111111111111111111111111",
+      ahead: 2,
+      behind: 0,
+      uncommitted: [],
+    };
+    const { asked } = core((cmd) => {
+      if (cmd === "worktree_merge_question") return seen;
+      if (cmd === "worktree_merge")
+        return { branch: "charter/fix-it", was: "abc1234", now: "def5678" };
+      return undefined;
+    });
     render(<App />);
     await openAChat();
 
     await runFromPalette("branch into its clone");
+    // The palette's row asks too (#11264).
+    const asking = await screen.findByRole("alertdialog", { name: "Merge this branch?" });
+    expect(asking).toHaveTextContent("steward 1 is still open in this branch's folder.");
+    expect(asked.filter(({ cmd }) => cmd === "worktree_merge")).toEqual([]);
+    await userEvent.click(within(asking).getByRole("button", { name: "Merge branch" }));
 
     // Said on the status bar's card (#3653), wherever that stands among the window's statuses.
-    expect(await findResult("charter/fix-it landed: abc1234 → def5678")).toBeInTheDocument();
+    expect(await findResult("“charter/fix-it” is merged: abc1234 → def5678")).toBeInTheDocument();
     expect(asked.find(({ cmd }) => cmd === "worktree_merge")?.args).toMatchObject({
       plane: "/home/dev/plane",
       workspace: "alpha",
       repo: "svc",
       piece: "fix-it",
+      seen,
     });
   });
 

@@ -111,7 +111,7 @@ export const SAID = {
   removeFolder: "Remove folder",
   discardAnyway: "Discard that work and remove anyway",
   // A chat's Branch ▸ (#4851): the words of `command-table.md` rows 24 and 25.
-  mergeItsBranch: "Merge its branch",
+  mergeItsBranch: "Merge its branch…",
   removeItsBranchFolder: "Remove its branch folder",
   clone: "Clone",
   dropFromWorkspace: "Remove from workspace…",

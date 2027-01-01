@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { AlertDialog } from "./ui/dialog/Dialog";
 import type { UsageDataScreen } from "./ui/gettingStuck";
 
@@ -21,6 +21,7 @@ export function ChatAsk({
   answer,
   warns,
   trouble,
+  reread,
   busy,
   onAnswer,
   onCancel,
@@ -42,6 +43,9 @@ export function ChatAsk({
   warns?: string;
   /** The core's refusal of the last answer. */
   trouble?: string;
+  /** Counts the times what is asked about has changed under the question: each puts the keyboard
+   *  back on Cancel, so the next yes is a deliberate one. */
+  reread?: number;
   /** Whether the answer is being carried out, so it cannot be given twice. */
   busy: boolean;
   onAnswer: () => void;
@@ -51,6 +55,14 @@ export function ChatAsk({
   /** Its place on Usage data's list of screens (`ui/gettingStuck.ts`): none tells nothing. */
   screen?: UsageDataScreen;
 }) {
+  const refusal = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!reread) return;
+    refusal.current
+      ?.closest('[data-scope="dialog"][data-part="root"]')
+      ?.querySelector<HTMLElement>('[data-dialog-action="cancel"]')
+      ?.focus();
+  }, [reread]);
   return (
     <AlertDialog
       onClose={() => {
@@ -82,7 +94,7 @@ export function ChatAsk({
       }}
     >
       {trouble && (
-        <p className="trouble" role="alert">
+        <p ref={refusal} className="trouble" role="alert">
           {trouble}
         </p>
       )}
