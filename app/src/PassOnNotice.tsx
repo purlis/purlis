@@ -6,6 +6,7 @@ import { commands, type PassOnShown, type PlaneId, type WaitingShown } from "./b
 import { Notice, type NoticeAction } from "./Notice";
 import { inertly } from "./sandboxBlocks";
 import { NoticeWayGuard, SETTLE_MS } from "./noticeSettle";
+import { pressBegan } from "./pressBegan";
 import { Button, ButtonRow } from "./ui/button/Button";
 import { READS, useHeld } from "./reads";
 
@@ -14,8 +15,6 @@ export const WAITS_MINUTES = 10;
 
 /** The time a list is drawn at, read in the render that draws a changed list. */
 const drawnAt = () => performance.now();
-/** The time a press lands at. */
-const pressedAt = () => performance.now();
 
 /** Whether root `one` has a question for the person to answer: asked, or asked and lapsed. */
 export function asksThePerson(one: PassOnShown): boolean {
@@ -215,7 +214,7 @@ export function PassOnNotice({
   }
   if (!asksThePerson(root)) return null;
   const tooSoon = () => {
-    if (pressedAt() - drawn.at < SETTLE_MS) {
+    if (pressBegan() - drawn.at < SETTLE_MS) {
       setSaid(
         "This question was drawn or changed just now, so nothing was answered. Read the tasks " +
           "it lists and answer again.",
