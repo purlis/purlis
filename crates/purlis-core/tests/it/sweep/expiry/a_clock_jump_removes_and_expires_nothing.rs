@@ -78,9 +78,3 @@ fn a_clock_jump_removes_and_expires_nothing() {
     assert!(!b.has(&refs[1]), "what is truly old goes");
     assert!(b.has(&refs[0]), "and what is not stays");
 }
-
-#[test]
-fn broken_jump_a_clock_jump_removes_and_expires_nothing() {
-    purlis_core::sweep::broken::now("jump");
-    a_clock_jump_removes_and_expires_nothing();
-}

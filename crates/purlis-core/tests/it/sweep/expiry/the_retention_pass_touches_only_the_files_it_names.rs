@@ -70,9 +70,3 @@ fn the_retention_pass_touches_only_the_files_it_names() {
         assert!(after.contains_key(file), "{} went", file.display());
     }
 }
-
-#[test]
-fn broken_unnamed_the_retention_pass_touches_only_the_files_it_names() {
-    purlis_core::sweep::broken::now("unnamed");
-    the_retention_pass_touches_only_the_files_it_names();
-}

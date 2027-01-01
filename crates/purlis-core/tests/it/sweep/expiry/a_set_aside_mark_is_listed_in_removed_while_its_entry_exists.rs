@@ -141,15 +141,3 @@ fn a_set_aside_mark_is_listed_in_removed_while_its_entry_exists() {
     assert_eq!(now[0].set_aside, None);
     assert_eq!(files_in(removed.folder()), months, "no month file moved");
 }
-
-#[test]
-fn broken_not_rebuilt_a_set_aside_mark_is_listed_in_removed_while_its_entry_exists() {
-    purlis_core::sweep::broken::now("not rebuilt");
-    a_set_aside_mark_is_listed_in_removed_while_its_entry_exists();
-}
-
-#[test]
-fn broken_listed_for_ever_a_set_aside_mark_is_listed_in_removed_while_its_entry_exists() {
-    purlis_core::sweep::broken::now("listed for ever");
-    a_set_aside_mark_is_listed_in_removed_while_its_entry_exists();
-}

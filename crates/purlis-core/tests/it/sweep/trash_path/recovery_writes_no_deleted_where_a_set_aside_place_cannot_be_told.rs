@@ -69,16 +69,3 @@ fn recovery_ends_a_set_aside_mark_whose_entry_was_removed_from_the_trash() {
     );
     assert_eq!(did.settled, [mark.id.to_string()]);
 }
-
-#[test]
-fn broken_recovery_believes_recovery_writes_no_deleted_where_a_set_aside_place_cannot_be_told() {
-    purlis_core::sweep::broken::now("recovery believes");
-    recovery_writes_no_deleted_where_a_set_aside_place_cannot_be_told();
-}
-
-#[test]
-fn broken_recovery_ends_none_recovery_ends_a_set_aside_mark_whose_entry_was_removed_from_the_trash()
-{
-    purlis_core::sweep::broken::now("recovery ends none");
-    recovery_ends_a_set_aside_mark_whose_entry_was_removed_from_the_trash();
-}

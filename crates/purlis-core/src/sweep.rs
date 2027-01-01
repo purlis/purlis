@@ -2683,8 +2683,6 @@ impl Default for Limits {
 pub const TRASH: &str = "trash";
 
 #[cfg(unix)]
-pub mod broken;
-#[cfg(unix)]
 pub mod caches;
 #[cfg(unix)]
 pub mod child;
@@ -2695,6 +2693,7 @@ mod clocks;
 pub mod deleter;
 #[cfg(unix)]
 pub mod ended;
+#[cfg(unix)]
 pub mod expiry;
 mod fetched;
 pub mod here;

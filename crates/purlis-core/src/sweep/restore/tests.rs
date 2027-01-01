@@ -1295,10 +1295,3 @@ fn recovery_that_cannot_read_the_place_never_says_nothing_was_changed() {
     assert!(!why.contains("nothing was changed"), "{why}");
     assert!(why.starts_with("Restore stopped partway"), "{why}");
 }
-
-#[test]
-fn broken_not_rebuilt_a_restore_of_a_removal_set_aside_over_thirty_days_ago_says_to_delete_it_first()
- {
-    crate::sweep::broken::now("not rebuilt");
-    a_restore_of_a_removal_set_aside_over_thirty_days_ago_says_to_delete_it_first();
-}

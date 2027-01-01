@@ -2156,9 +2156,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
             if let Some(steps) = &steps
                 && held.standing() == Standing::Sweeps
             {
-                if !crate::sweep::broken::is("thread") {
-                    counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
-                }
+                counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
             }
             if let Some(data) = &built.data {
                 keep(shared, data, &built.plane, &mut kept);
@@ -2261,9 +2259,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 clocks_agree = steady.agree(time, &built.limits);
                 let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
                 #[cfg(unix)]
-                if !crate::sweep::broken::is("thread") {
-                    steps.expire(&mut expiring, &mut steady, &stopped);
-                }
+                steps.expire(&mut expiring, &mut steady, &stopped);
                 (swept, again)
             });
             let ended = Timestamp::read(time);
