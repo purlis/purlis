@@ -95,7 +95,7 @@ async function hands(page) {
     await page.evaluate((id) => window.whole.open(id), ID); await put(fin); await page.waitForTimeout(1700);
     const one = page.locator(`[data-pane="${ID}"] .fw-foot button`, { hasText: says }).first(); if (!(await one.count())) { no.push(`no button ${says}`); continue; }
     const at = await one.boundingBox(), x = at.x + at.width / 2, y = at.y + at.height / 2, state = () => page.evaluate(() => { const s = window.whole.get(); return JSON.stringify([s.fin, s.dialog, s.front, s.tabs]); });
-    await page.mouse.click(x, y); await page.waitForTimeout(says === "Send" ? 1250 : 700); const was = await state(), under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.innerText ?? "", [x, y]);
+    await page.mouse.click(x, y); if (says === "Send") await page.waitForFunction(([x, y]) => !/^Send/.test(document.elementFromPoint(x, y)?.closest("button")?.innerText ?? ""), [x, y], { polling: 50, timeout: 6000 }).catch(() => {}); else await page.waitForTimeout(700); const was = await state(), under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.innerText ?? "", [x, y]);
     if (under !== "" && !under.startsWith(says)) { await page.mouse.click(x, y); await page.waitForTimeout(150); if (await state() !== was) no.push(`after ${says}, ${under} stands there and acts`); }
     await page.keyboard.press("Escape"); await page.waitForTimeout(100);
   }

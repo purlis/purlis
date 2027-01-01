@@ -38,9 +38,9 @@ await step("lines that change while one reads", async () => {
   await show("0:9102"); const lines = fw.locator("[data-line]");
   await lines.nth(1).click(); await wait(200); await page.keyboard.type("Why not here"); await page.keyboard.press("Enter"); await wait(200);
   await lines.nth(3).click(); await wait(200); await page.keyboard.type("Say why"); await page.keyboard.press("Enter"); await wait(200);
-  await fw.locator("[data-main]").click(); await fw.getByText(/1 file changed since/).waitFor({ timeout: 6000 }).catch(() => {}); await shot("2-changed-since");
+  await fw.locator("[data-main]").click(); await fw.getByText(/1 file changed since/).waitFor({ timeout: 6000 }).catch(() => {});
   const says = await fw.locator(".fw-bar").innerText(); ok("while it works one line says what changed since", /1 file changed since\./.test(says) && /7 files/.test(says), says);
-  await fw.getByRole("button", { name: "Show", exact: true }).click(); await wait(300);
+  await fw.getByRole("button", { name: "Show", exact: true }).click(); await wait(300); await shot("2-changed-since");
   ok("Show shows it", (await fw.getByText("Since you looked", { exact: true }).count()) === 1);
   await wait(3200); await shot("3-line-gone"); ok("a comment on a line that went says so", /The line is gone/.test(await fw.innerText()), (await fw.innerText()).slice(0, 400));
 });
