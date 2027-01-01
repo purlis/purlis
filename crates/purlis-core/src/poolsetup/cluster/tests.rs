@@ -1630,6 +1630,7 @@ case "$*" in
       echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
       exit 1
     fi
+    if [ -e lands ]; then mv lands pool; echo 'the answer was lost' >&2; exit 1; fi
     if [ -e refuses ]; then cat refuses >&2; exit 1; fi ;;
   "get pools.runners.purlis.dev team --ignore-not-found --output json") [ -e pool ] && cat pool ;;
   *) echo "unexpected: $*" >&2; exit 3 ;;
@@ -1671,6 +1672,7 @@ fn a_pool_that_is_there_is_never_changed_and_is_said_with_whose_it_is() {
     let said = refused(&[]);
     assert!(said.contains("has a pool named team already"), "{said}");
     assert!(said.contains("registry.example.com/runner"), "{said}");
+    assert!(!dir.path().join("handed").exists(), "nothing was asked for");
     assert!(
         refused(&[pool_of(CLUSTER)]).contains("Your pool mine on this machine uses it"),
         "{said}"
@@ -1692,4 +1694,20 @@ fn a_pool_that_is_there_is_never_changed_and_is_said_with_whose_it_is() {
         .unwrap_err()
         .to_string();
     assert!(said.contains("a policy says no"), "{said}");
+}
+
+/// A create that failed here and was taken there isn't said to have made nothing.
+#[cfg(unix)]
+#[test]
+fn a_pool_the_cluster_took_without_an_answer_is_said_to_be_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    std::fs::write(dir.path().join("lands"), r#"{"kind": "Pool"}"#).unwrap();
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("the answer was lost"), "{said}");
+    assert!(said.contains("has a pool named team now"), "{said}");
+    assert!(!said.contains("nothing was made"), "{said}");
 }

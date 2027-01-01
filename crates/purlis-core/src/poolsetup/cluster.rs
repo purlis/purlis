@@ -1865,21 +1865,29 @@ pub fn create_pool(
             "nothing was made: name the runner image by its digest, <repository>@sha256:…".into(),
         ));
     }
-    let answer = kubectl
-        .asked(&["create", "-f", "-"], Some(&pool_definition(name, image)))
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    if !answer.ok {
-        return Err(Refused::Other(pool_there(kubectl, name).map_or_else(
-            || {
-                format!(
-                    "the cluster didn't take the pool: {}",
-                    crate::shown::short(&answer.said)
-                )
-            },
-            |there| taken(name, &there, kept),
-        )));
+    // Looked for first, so "nothing was made" is said only where nothing was asked to be.
+    if let Some(there) = pool_there(kubectl, name) {
+        return Err(Refused::Other(taken(name, &there, kept)));
     }
-    Ok(())
+    let why = match kubectl.asked(&["create", "-f", "-"], Some(&pool_definition(name, image))) {
+        Ok(answer) if answer.ok => return Ok(()),
+        Ok(answer) => format!(
+            "the cluster didn't take the pool: {}",
+            crate::shown::short(&answer.said)
+        ),
+        Err(why) => why.to_string(),
+    };
+    // A create whose answer was lost, or that was ended, may have been taken all the same.
+    let kubectl = kubectl.clone().finishing();
+    Err(Refused::Other(if pool_there(&kubectl, name).is_some() {
+        format!(
+            "{}. The cluster has a pool named {name} now, which this may have made. Look at it \
+             before you use it or choose another name.",
+            why.trim_end_matches('.')
+        )
+    } else {
+        why
+    }))
 }
 
 /// The cluster's Pool `name`, where there is one and it may be read.
