@@ -33,27 +33,36 @@ impl Told {
     }
 }
 
-/// Set in the child [`an_ask_answered_in_the_window_is_the_persons_act`] runs in.
+/// Set in the child [`ran_in_a_data_home_of_its_own`] runs.
 const HAS_A_DATA_HOME: &str = "PURLIS_TEST_ASK_ANSWERED_HAS_A_DATA_HOME";
+
+/// An answered ask is noted in this machine's record, so a test that answers one runs in a child
+/// whose data home is a folder of its own: nothing is written to the record of whoever runs the
+/// tests. True in the parent, once the calling test (named by its thread, as libtest names it)
+/// has passed in that child; false in the child, where the test goes on.
+fn ran_in_a_data_home_of_its_own() -> bool {
+    if std::env::var_os(HAS_A_DATA_HOME).is_some() {
+        return false;
+    }
+    let test = std::thread::current()
+        .name()
+        .expect("libtest names a test's thread")
+        .to_owned();
+    let home = tempfile::tempdir().expect("a folder for the data home");
+    purlis_core::testrun::rerun_steered(
+        &[&test],
+        &[
+            (purlis_core::datahome::HOME_VAR, home.path().as_os_str()),
+            (HAS_A_DATA_HOME, std::ffi::OsStr::new("1")),
+        ],
+    );
+    true
+}
 
 #[test]
 fn an_ask_answered_in_the_window_is_the_persons_act() {
     use tauri::Manager as _;
-    // The command notes the answer in this machine's record, so it runs in a child whose data
-    // home is a folder of its own: nothing is written to the record of whoever runs the tests.
-    if std::env::var_os(HAS_A_DATA_HOME).is_none() {
-        let test = std::thread::current()
-            .name()
-            .expect("libtest names a test's thread")
-            .to_owned();
-        let home = tempfile::tempdir().expect("a folder for the data home");
-        purlis_core::testrun::rerun_steered(
-            &[&test],
-            &[
-                (purlis_core::datahome::HOME_VAR, home.path().as_os_str()),
-                (HAS_A_DATA_HOME, std::ffi::OsStr::new("1")),
-            ],
-        );
+    if ran_in_a_data_home_of_its_own() {
         return;
     }
     let dir = tempfile::tempdir().expect("a directory");
@@ -88,6 +97,9 @@ fn asks_of(held: &Arc<Held>) -> super::super::AsksOf {
 
 #[test]
 fn an_ask_answered_on_a_phone_is_the_persons_use_of_it_and_a_refused_answer_tells_nothing() {
+    if ran_in_a_data_home_of_its_own() {
+        return;
+    }
     let dir = tempfile::tempdir().expect("a directory");
     let told = Told::default();
     let host = Pretend::default();
@@ -98,11 +110,12 @@ fn an_ask_answered_on_a_phone_is_the_persons_use_of_it_and_a_refused_answer_tell
         .asks()
         .raise(
             &session.to_string(),
-            purlis_core::harness::hooked::Source::ClaudeCode,
+            purlis_core::harness::hooked::Source::Codex,
             &serde_json::json!({
-                "hook_event_name": "PermissionRequest",
-                "tool_name": "Bash",
-                "tool_input": {"command": "npm test"},
+                "session_id": "s", "turn_id": "t", "cwd": "/w", "model": "m",
+                "transcript_path": null, "hook_event_name": "PermissionRequest",
+                "permission_mode": "default",
+                "tool_name": "Bash", "tool_input": {"command": "npm test"},
             }),
             std::time::Instant::now(),
         )
