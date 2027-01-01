@@ -56,6 +56,17 @@ export function tell(says: string, x: number, y: number, on?: Element, go?: () =
     return;
   }
   silent();
+  // In a menu it stands in that menu, in place of the pressed row's second line (59.8).
+  const second = on?.closest('[role="menuitem"]')?.querySelector<HTMLElement>(".n-way > small");
+  if (second) {
+    const at = second.getBoundingClientRect(), menu = second.closest('[role="menu"]')!.getBoundingClientRect();
+    second.dataset.told = "";
+    word.removeAttribute("data-beside"); word.toggleAttribute("data-inside", true);
+    Object.assign(word.style, { insetInlineStart: `${at.left}px`, insetBlockStart: `${at.top}px`, inlineSize: `${menu.right - at.left - 8}px` });
+    clearTimeout(hush);
+    hush = window.setTimeout(() => { word!.textContent = ""; silent(); }, 2500);
+    return;
+  }
   word.style.inlineSize = "";
   const about = on?.closest(READ)?.getBoundingClientRect();
   word.toggleAttribute("data-beside", about !== undefined);

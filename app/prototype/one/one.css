@@ -1289,10 +1289,11 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 ::highlight(changed) { background: color-mix(in srgb, var(--terminal-ansi-yellow) 34%, transparent); text-decoration: underline; }
 /* How long a wider yes holds (59.6). */
 .n-way { display: flex; flex-direction: column; }
+.n-way > small[data-told] { visibility: hidden; }
 .n-way > small, .n-way-on { color: var(--text-muted); font-size: var(--t12); font-weight: 400; line-height: var(--l16); }
 /* Who asks is the last to be cut: the workspace gives way first, then the age (59.7). */
 .w-window .n-asker.n-asker > .n-asker-ws { flex: 0 1000 auto; min-inline-size: 0; }
 .w-window .n-asker.n-asker > .n-asker-time { flex: 0 20 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-window .n-asker.n-asker > .n-asker-name { flex: 0 1 auto; }
 /* A host moves to the next line whole, and breaks only when it is longer than a line (59.9). */
-.n-ask:is([data-kind="reach"], [data-kind="login"]) :is(h3, .n-grave) code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: bottom; }
+.n-ask:is([data-kind="reach"], [data-kind="login"]) :is(h3, .n-grave) code { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: baseline; }

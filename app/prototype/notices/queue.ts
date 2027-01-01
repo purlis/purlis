@@ -174,6 +174,8 @@ const WEIGHT: Record<string, number> = { runner: 0, save: 0, stopped: 1 };
 const titleOf = (ask: Ask) => { const face = faceOf(ask); return `${face.code && face.what ? face.title : face.line}`; };
 export const twin = (ask: Ask) => { const own = titleOf(ask); return ask.chat !== null && state.asks.some((one) => one.id !== ask.id && one.project === ask.project && one.chat !== ask.chat && titleOf(one) === own); };
 export const inOrder = (asks: readonly Ask[]) => [...asks].sort((a, b) => Number(urgent(b)) - Number(urgent(a)) || (urgent(a) ? 0 : Number(grave(b)) - Number(grave(a))) || (a.until ?? Infinity) - (b.until ?? Infinity) || (WEIGHT[a.kind] ?? 2) - (WEIGHT[b.kind] ?? 2) || holds(b) - holds(a) || a.since - b.since);
+/** What a chat's terminal asks: its own question first, else the heaviest that waits. The ONE source for the terminal, and for the line over its pane (59.5). */
+export const askedIn = (id: string): Ask | undefined => { const mine = inOrder(state.asks.filter((one) => one.chat === id && one.kind !== "stopped")); return mine.find((one) => one.inTerminal) ?? mine[0]; };
 /** The heading an ask stands under when many wait: the order, said. */
 export const groupOf = (ask: Ask) => urgent(ask) ? "Runs out soon" : grave(ask) ? "Cannot be undone" : ask.until !== undefined ? "Runs out" : (WEIGHT[ask.kind] ?? 2) < 2 ? "Not working" : holds(ask) > 0 ? "Holds a chat" : "The rest";
 export const belongs = (ask: Ask, s: S, scope: Scope) => {

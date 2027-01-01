@@ -36,7 +36,7 @@ await part("menu", async ({ page, wait }) => {
   const square = page.locator(".w-project-now").first();
   await square.click({ button: "right" }); await wait(400); ok(want.every((one) => rows && true) && JSON.stringify((await rows()).map((one) => one.trim())) === JSON.stringify(want), "the second button on the project's square opens its menu", await rows());
   await page.keyboard.press("Escape"); await wait(300); await square.click(); await wait(400); const dots = page.locator(".w-project-menu button"); ok((await dots.boundingBox())?.width >= 24, "its dots stand there while the projects are open", await dots.boundingBox());
-  await dots.click(); await wait(400); ok((await rows()).length === 5, "and open the same menu", await rows()); await page.keyboard.press("Escape"); await wait(200);
+  await dots.click(); await wait(400); ok((await rows()).length === want.length, "and open the same menu", await rows()); await page.keyboard.press("Escape"); await wait(200);
   await page.keyboard.press("Meta+k"); await wait(300); await page.keyboard.type("close the project"); await wait(300); ok(await page.getByText("Close the project…").first().isVisible(), "Command K has Close the project");
 });
 const look = (page) => page.evaluate(() => ({

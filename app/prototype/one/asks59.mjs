@@ -77,10 +77,22 @@ await part("small", async ({ page, wait, alone, card }) => {
   await wait(1600); await card("host").getByRole("button", { name: /^Allow for…$/ }).click(); await wait(300);
   const rows = await page.getByRole("menuitem").allInnerTexts();
   ok(rows.length > 1 && rows.every((one) => /until (you take it back in Settings|the task ends)/.test(one)), "59.6 the menu says how long each holds", rows);
+  // A menu that came just now takes no press either, and says so in itself.
+  const told = await page.evaluate(() => { const row = document.querySelector('[role="menu"] [role="menuitem"]:last-child') ?? [...document.querySelectorAll('[role="menuitem"]')].at(-1), at = row.getBoundingClientRect(); row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: at.left + 20, clientY: at.top + 8, button: 0 })); const word = document.querySelector(".n-told"), is = word?.getBoundingClientRect(), menu = row.closest('[role="menu"]').getBoundingClientRect(); return { says: word?.textContent, inside: !!is && is.left >= menu.left && is.right <= menu.right + 1 && is.top >= menu.top && is.bottom <= menu.bottom + 1, is, menu }; });
+  ok(/Too soon|Not counted/.test(told.says ?? "") && told.inside, "59.8 too soon in a menu is said in that menu", told);
   await page.keyboard.press("Escape"); await wait(300);
   await page.evaluate(() => { const one = window.notices.q().asks[0]; window.notices.put({ asks: [{ ...one, id: "long", q: "Reach `packages.eu-north-1.example-registry.com`?", short: "Reach packages.eu-north-1.example-registry.com" }], turned: { long: true } }); }); await wait(500);
   const lines = await card("long").locator("h3 code").first().evaluate((one) => Math.round(one.getBoundingClientRect().height / parseFloat(getComputedStyle(one).lineHeight || "18")));
   ok(lines <= 1 || await card("long").locator("h3 code").first().evaluate((one) => one.scrollWidth >= one.parentElement.clientWidth - 2), "59.9 a host is whole on its line", lines);
+  // The line over a pane and its terminal: one command (59.5).
+  const said = () => page.evaluate(() => { const pane = document.querySelector('[data-pane="0:1"]'); return { line: pane?.querySelector(".n-line-says")?.textContent ?? "", term: pane?.querySelector(".xterm-rows")?.textContent?.replaceAll("\u00a0", " ") ?? "", any: !!pane }; });
+  await page.evaluate(() => { const one = { ...window.notices.make("permission", "0:1"), id: "t1", until: undefined, command: "npm run zebra" , short: "Run npm run zebra" }, two = { ...window.notices.make("question", "0:1"), id: "t2", until: undefined }; window.notices.put({ asks: [one, two], ended: [] }); window.whole.open("0:1"); }); await wait(900);
+  const now = await said();
+  ok(now.any && /npm run zebra/.test(now.term), "59.5 the terminal asks for the command its ask names", now);
+  ok(now.line === "" || /npm run zebra/.test(now.line), "59.5 and the line over it names that one too", now);
+  await page.evaluate(() => window.notices.put((s) => ({ asks: s.asks.map((one) => (one.id === "t1" ? { ...one, command: "npm run tiger", short: "Run npm run tiger" } : one)) }))); await wait(400);
+  const then = await said();
+  ok(/npm run tiger/.test(then.term) && !/zebra/.test(then.term + then.line), "59.5 and both follow when it changes", then);
   await alone("secret", "key"); await wait(1700); await card("key").locator("input").click(); await page.keyboard.press("Enter"); await wait(250);
   ok(/Paste the key first/.test(await card("key").innerText()), "59.10 Return in the empty field says what is missing", await card("key").innerText());
 });

@@ -29,7 +29,7 @@ import { Busy, usePhase, useSign } from "./Act";
 import { AskList } from "./AskList";
 import { Breaks, Left, Rich } from "./Card";
 import { goBack, hold, keyTo } from "./place";
-import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work } from "./queue";
+import { dismiss, inOrder, put, q, undoes, urgent, useQ, type Ask, type Work, askedIn } from "./queue";
 import { switches } from "./switches";
 import { finders, Term, terms, type Program } from "./Term";
 
@@ -94,6 +94,8 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   // "Open chat" was pressed in this one: its line is here, also when the terminal stands at another (attack 52).
   const came = all.askedFrom?.chat === id ? told.find((one) => one.id === all.askedFrom!.ask) : undefined;
   const first = told.find((one) => one.id === kept?.id) ?? came ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
+  /** Its terminal stands at another question than this line: the line says so. */
+  const inIt = askedIn(id), other = inIt?.inTerminal && first && inIt.id !== first.id ? inIt : undefined;
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
   // A new chat's terminal draws no question of its own: with Asks folded this line is its only way to answer (the first hour, S2).
   const alone = first !== undefined && /:new\d+$/.test(id) && !(s.right.top === "asks" && !s.shut.right && document.querySelector('[data-view="asks"]') !== null);
@@ -205,7 +207,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           onPointerEnter={() => setKept(first ? { id: first.id, more: told.length - 1 } : null)} onPointerLeave={() => setKept(null)}
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (first) put({ folded: [...q().folded, first.id] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >
-          {first ? <LineSays ask={first} work={work} trouble={trouble} other={came === first ? mine.find((one) => one.inTerminal && one.id !== came?.id && one.since <= (came?.since ?? 0)) : undefined} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
+          {first ? <LineSays ask={first} work={work} trouble={trouble} other={other} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
           <span className="n-line-acts">
             {first && <Count ask={first} work={work} more={kept?.id === first.id ? kept.more : told.length - 1} />}
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target.closest(".n-line")!)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}

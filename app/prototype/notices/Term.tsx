@@ -10,7 +10,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
 import { terminalFont, xtermLook, xtermTheme, type Theme } from "../../src/theme/theme";
 import { ours } from "./place";
-import { listen, q, typed } from "./queue";
+import { plain } from "./raw";
+import { askedIn, listen, q, typed } from "./queue";
 import { screenFor } from "../whole/data";
 import { frontOf, get, set, wsOf } from "../whole/store";
 import { lines, sent, shown, tell, told } from "./told";
@@ -50,7 +51,7 @@ const ruled = (cols: number) => dim("─".repeat(cols));
 
 export type Program = "editor" | "diff" | "prompt" | "fresh" | "shell" | "talk";
 /** The whole screen for this size, and where the cursor is left. */
-function page(program: Program, cols: number, rows: number): string {
+function page(program: Program, cols: number, rows: number, id: string): string {
   const cut = (text: string) => (text.length > cols ? `${text.slice(0, cols - 1)}…` : text);
   if (program === "editor") {
     const body = CODE.slice(0, rows - 2).map((one, at) => `${dim(String(at + 1).padStart(3))} ${one.slice(0, cols - 4)}`);
@@ -61,7 +62,8 @@ function page(program: Program, cols: number, rows: number): string {
   if (program === "diff") return `${E}?1049h${E}2J${E}H${DIFF.slice(0, rows - 1).map((one) => clip(one, cols)).join("\r\n")}${E}${rows};1H:`;
   if (program === "fresh") return `${dim(cut(`Claude Code, in ${wsOf(get())}. Say what to do.`))}\r\n\r\n> `;
   if (program === "shell") return `${ink(32, "web-shop")} $ npm test\r\n\r\n ${ink(32, "✓")} ${clip(`src/login/session.test.ts ${dim("(3 tests)")}`, cols - 3)}\r\n ${ink(32, "✓")} src/login/keep.test.ts ${dim("(5 tests)")}\r\n\r\n 8 passed\r\n\r\n${ink(32, "web-shop")} $ `;
-  const asks = [ruled(cols), `${E}1mRun this command?${E}0m`, "", "  npm test -- --coverage", "", `${ink(36, "❯ 1. Yes")}`, "  2. Yes, and don't ask again for npm test", "  3. No, and say what to do instead"];
+  const command = askedIn(id)?.command ?? "npm test -- --coverage";
+  const asks = [ruled(cols), `${E}1m${asksIn(id) || "Run this command?"}${E}0m`, "", ...byWords(`  ${command}`, cols).split("\r\n"), "", `${ink(36, "❯ 1. Yes")}`, `  2. Yes, and don't ask again for ${command.split(" ").slice(0, 2).join(" ")}`, "  3. No, and say what to do instead"];
   return `${[...TALK, ...asks].map((one) => clip(one, cols)).join("\r\n")} `;
 }
 /** Cuts a coloured line at so many letters. */
@@ -107,8 +109,10 @@ const clear = (theme: Theme) => {
   return { ...own, background: `${(own.background ?? "#000000").slice(0, 7)}00`, overviewRulerBorder: "#00000000" };
 };
 
-/** The first thing this chat asks, in the words its ask has. */
-const asksIn = (id: string) => q().asks.find((one) => one.chat === id && one.kind !== "stopped")?.q.replaceAll("`", "") ?? "";
+/** What this chat asks, in the words its ask has. */
+const asksIn = (id: string) => askedIn(id)?.q.replaceAll("`", "") ?? "";
+/** Its question and, when it is about a command, that command under it: what the card names stands in the terminal too (59.5). */
+const asksWith = (id: string) => { const one = askedIn(id); return one?.command ? `${asksIn(id)}\r\n\r\n  ${plain(one.command)}` : asksIn(id); };
 
 export function Term({ id, name, program, theme, front }: { id: string; name: string; program: Program; theme: Theme; front: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -137,7 +141,7 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (!file || at < 0) return give(undefined);
       return give([{ range: { start: { x: at + 1, y }, end: { x: at + file.length, y } }, text: file, activate: () => { const branch = branchOf(chat)?.name; if (chat.here || chat.state === "ended") putFin(id, { on: "changes", seen: clock() }); else if (branch) openPage("diff", branch); } }]);
     } });
-    let drawn = "";
+    let drawn = "", asked = askedIn(id);
     const draw = () => {
       if (box.current === null || box.current.clientHeight < 20) return;
       fit.fit();
@@ -145,13 +149,17 @@ export function Term({ id, name, program, theme, front }: { id: string; name: st
       if (now === drawn) return;
       drawn = now;
       // In the stream, not `reset()`: a page still being read would be drawn after that.
-      drawNow(pane, `\x1bc${program === "talk" ? byWords(`${screenFor(get().chats[id], asksIn(id))}${told.get(id) ?? ""}`, pane.cols) : `${page(program, pane.cols, pane.rows)}${told.get(id) ?? ""}`}`);
+      drawNow(pane, `\x1bc${program === "talk" ? byWords(`${screenFor(get().chats[id], asksWith(id))}${told.get(id) ?? ""}`, pane.cols) : `${page(program, pane.cols, pane.rows, id)}${told.get(id) ?? ""}`}`);
       box.current.dispatchEvent(new CustomEvent("sized", { bubbles: true }));
     };
     draw();
     // Answered: the terminal goes on with the answer, as its program would.
     const heard = new Set(q().ended.map((one) => one.ask.id));
     const deaf = listen(() => {
+      // Its question has other words now: the terminal and the line over it say the same ones.
+      const now = askedIn(id), other = now?.id === asked?.id && (now?.command !== asked?.command || now?.q !== asked?.q);
+      asked = now;
+      if (other) { drawn = ""; draw(); }
       for (const one of q().ended) {
         if (heard.has(one.ask.id)) continue;
         heard.add(one.ask.id);
