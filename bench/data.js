@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798778925315,
+  "lastUpdate": 1798782890960,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95508,6 +95508,48 @@ window.BENCHMARK_DATA = {
             "value": 101.77775650000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.437, 100.531, 101.778, 102.470, 102.621 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c3680c947bb2ff82f9f23b03664742f2c60ef564",
+          "message": "Removing a clone names every commit that was never pushed (#11201) (#11208)\n\n* Red: removing a clone deletes commits that were never pushed without naming them (#11201)\n\nEach way of removing a clone against each kind of work, with real git, and the harmless clones that must stay silent. Tests only: today's guard reads the checked-out branch against its upstream and nothing else.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Name every commit that would cease to exist before a clone is deleted (#11201)\n\nThe guard asked git status about the checked-out branch and called work unpushed only where that branch had an upstream. Commits on another branch, on a branch with no upstream, on a detached HEAD and in the stash went without a word.\n\nOne rule now answers for a clone and the branch folders cut from it: every commit no remote-tracking ref reaches, from every local branch and every HEAD on none, and the stash, in the clone and in its submodules. Removing a workspace, taking a repo out of one, and replacing an unfinished clone all ask it. What cannot be read is named and never taken for nothing.\n\nA branch squash-merged on the remote, or sent there as one commit, stays silent where the fetched refs prove it. A repository with no remote is named, since its commits exist only here.\n\nThe window sends back the list the person was shown, so work made after the question refuses again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Count only a remote as holding a commit, and read each clone by its own .git (#11201)\n\nWhat the two reviews found. A branch that came back from a runner is kept as a remote-tracking ref though no remote has it, so it is named. A broken .git was answered by the repository above it; the clone is now named to git outright. A branch below a squash-merged one answers for itself. A branch git skips over its name is unread, not absent, while a remote's dangling HEAD stops nothing. Changes a paused rebase or merge set aside count as stashes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Leave the list of known mutation survivors as it was (#11201)\n\nIt is a CI file, and its two stale lines do no harm.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Read every repository in a workspace before it is deleted (#11201)\n\nA repository beside the repo of its name in repos/ is no clone of the workspace's, and was deleted with its work unnamed. So was one in repos/ under a name purlis keeps. Both are read by their own path, and a folder that cannot be looked in is named.\n\nA remote inside the folder being deleted counts as none. The lines say that no remote branch here has the commits, which is what was asked. A branch once shown to be on a remote stays shown, so a slow machine cannot refuse the second press for ever.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n* Answer a press from the proofs its question was made with (#11201)\n\nEach reading looked for 50 more merged branches, so with many of them the list changed at every press and Delete it anyway was refused over nothing new. A press now makes no new proofs: a branch is held to be on a remote only if an earlier reading showed it, and one committed to since is named. A proof holds while its commit is in a remote's history, so a fetch in between changes nothing.\n\nThe docs say which repositories in a workspace's folder are not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB6Y2VXB3M9NDCGWP51929PW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T04:55:39Z",
+          "tree_id": "88bc435c40b9c7b5b1a9a1d2135b0dd681af4dbe",
+          "url": "https://github.com/purlis/purlis/commit/c3680c947bb2ff82f9f23b03664742f2c60ef564"
+        },
+        "date": 1798782863325,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.375691,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.365, 0.375, 0.376, 0.376, 0.398 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.460521999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.245, 16.343, 16.461, 16.474, 16.654 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9391795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.167, 101.706, 101.939, 102.407, 102.716 ms"
           }
         ]
       }
