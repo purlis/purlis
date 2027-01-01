@@ -148,7 +148,7 @@ pub fn run_stoppable(
     stop: &Stop,
 ) -> Result<Ran, Unanswered> {
     if stop.asked() {
-        return Err(stopped());
+        return Err(stopped("it was stopped before it started"));
     }
     run_until_giving(
         command,
@@ -160,11 +160,8 @@ pub fn run_stoppable(
     )
 }
 
-fn stopped() -> Unanswered {
-    Unanswered::NotFinished(std::io::Error::new(
-        std::io::ErrorKind::Interrupted,
-        "it was stopped",
-    ))
+fn stopped(how: &str) -> Unanswered {
+    Unanswered::NotFinished(std::io::Error::new(std::io::ErrorKind::Interrupted, how))
 }
 
 /// [`run`], and **ended once `within` is up** where it is given one: a command still running
@@ -303,7 +300,9 @@ fn run_until_giving(
             }
             if stop.is_some_and(Stop::asked) {
                 ended_with_its_group(&mut child);
-                return Err(stopped());
+                return Err(stopped(
+                    "it was stopped before it finished, and what it was doing may be done",
+                ));
             }
             if let (Some(within), Some(deadline)) = (within, deadline)
                 && within.is_up(child.id(), deadline)

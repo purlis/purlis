@@ -195,8 +195,9 @@ fn a_run_is_ended_with_what_it_started_once_it_is_asked_to_stop() {
     let ran = run_stoppable(&mut sh(&script), None, 1024, 1024, None, &stop);
     person.join().unwrap();
     assert!(
-        matches!(&ran, Err(Unanswered::NotFinished(why)) if why.kind() == std::io::ErrorKind::Interrupted),
-        "it is ended for the Stop"
+        matches!(&ran, Err(Unanswered::NotFinished(why)) if why.kind() == std::io::ErrorKind::Interrupted
+            && why.to_string().contains("may be done")),
+        "it is ended for the Stop, and says that what it was doing may be done"
     );
     assert!(started.elapsed() < Duration::from_secs(15));
     let helper = rustix::process::Pid::from_raw(
@@ -233,7 +234,8 @@ fn a_run_asked_to_stop_before_it_starts_is_not_started() {
         &stop,
     );
     assert!(
-        matches!(&ran, Err(Unanswered::NotFinished(why)) if why.kind() == std::io::ErrorKind::Interrupted)
+        matches!(&ran, Err(Unanswered::NotFinished(why)) if why.kind() == std::io::ErrorKind::Interrupted
+            && why.to_string().ends_with("before it started"))
     );
     assert!(!started.exists(), "nothing ran");
 }
