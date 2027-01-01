@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798808753130,
+  "lastUpdate": 1798810228726,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -96222,6 +96222,48 @@ window.BENCHMARK_DATA = {
             "value": 102.30688599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.672, 102.096, 102.307, 103.029, 103.333 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e0090549bcd56ac1a692d24bc979b35a4c55fd85",
+          "message": "Clear build outputs lists what goes, then clears it, when the person asks (#10750) (#11211)\n\n* Clear build outputs lists what goes, then clears it, when the person asks (#10750)\n\nA list says which action it is for, so a clear list never removes a folder and\na remove list never clears one. The list keeps what the clearing's own rules\nkeep: a chat or a build there, a use within the hour, a clock no age can be told\non, another folder's link, another disk. The act judges each folder again and\nclears through sweep::clear, because: You.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The app compiles: its own name for the chats' turns, and the outputs' new type (#10750)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A clearing with no folder left to clear is not started (#10750)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An act reads the outputs again without holding what was seen, and stops when asked (#10750)\n\nA link from a folder nobody chose keeps the output it resolves into: shown by test.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The lock test waits by turns, not by the real clock (#10750)\n\nR-606 bans a timed wait in the sweep's tests. It yields a bounded number of times, so it\npasses at once and still ends on its own assertion where the lock is held.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, round 1 (#10750)\n\nOne break per rule, code only, to read each test's red. Reverted in the next commits.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations, round 2 (#10750)\n\nRound 1's breaks are undone; these are the second set, one per rule. Reverted next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Undo the breaks of both rounds (#10750)\n\nThe tree is that of 8d86eb4fe again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T10:01:35Z",
+          "tree_id": "2159e250932e248995563d73959d1c5d40079762",
+          "url": "https://github.com/purlis/purlis/commit/e0090549bcd56ac1a692d24bc979b35a4c55fd85"
+        },
+        "date": 1798810210332,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.369539,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.353, 0.356, 0.370, 0.372, 0.378 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2779645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.084, 16.268, 16.278, 16.359, 16.466 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0462835,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.910, 101.042, 101.046, 101.589, 102.231 ms"
           }
         ]
       }
