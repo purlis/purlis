@@ -20,8 +20,8 @@ use std::time::{Duration, Instant, SystemTime};
 use purlis_core::decider::alone::{self, Took};
 use purlis_core::decider::gives::{Gives, Here, Known, SAID_AGAIN_EVERY};
 use purlis_core::decider::{
-    self, ChatFacts, HomeHolds, ProjectFacts, Record, Settled, Stands, StopUnderWay, StopsHere,
-    Telling, WroteRecord,
+    self, ChatFacts, HomeHolds, NotKnown, ProjectFacts, Record, Settled, Stands, StopUnderWay,
+    StopsHere, Telling, WroteRecord,
 };
 use purlis_core::dispatchrecord::{ChatRef, Record as Dispatched};
 use purlis_core::hookwire::{Answer, Ask};
@@ -354,6 +354,11 @@ struct Tells {
     /// What the home of a teller last said of the stops it carries out (#2226), and that teller's
     /// number; none of one that carries out none.
     stops: Option<(u64, StopsHere)>,
+    /// What the home of a teller last said that nobody knows ([`HomeHolds::not_known`]), and that teller's
+    /// number.
+    not_known: Option<(u64, NotKnown)>,
+    /// What of that the person went on from, until that home has it.
+    goes_on: Option<(u64, NotKnown)>,
     /// The last teller whose home answered.
     heard: Option<u64>,
     /// How many tellings in a row have failed, since the last press or the last new home.
@@ -619,8 +624,22 @@ impl HomeTold {
     }
 
     /// Whether there is a home that this window has not heard from yet.
+    #[cfg(test)]
     pub(crate) fn is_not_heard_from(&self) -> bool {
         self.state().is_not_heard_from()
+    }
+
+    /// How the home stands, for the stops it was asked for (#11122).
+    pub(crate) fn stands(&self) -> purlis_core::stops::asked::Home {
+        use purlis_core::stops::asked::Home;
+        let state = self.state();
+        if state.is_not_heard_from() {
+            Home::NotHeard
+        } else if state.home.is_none() && state.next > 0 {
+            Home::Gone
+        } else {
+            Home::Answers
+        }
     }
 
     /// Every chat the home of now said it is stopping, as it last said.
@@ -630,6 +649,29 @@ impl HomeTold {
         stops
             .map(|stops| stops.under_way.clone())
             .unwrap_or_default()
+    }
+
+    /// **What the home of now relies on no masks for, until the person goes on**, as it last said; none once
+    /// they did ([`Self::goes_on`]), though it may not have heard so yet.
+    pub(crate) fn not_known(&self) -> Option<NotKnown> {
+        let state = self.state();
+        let is_of_now = |one: &(u64, NotKnown)| one.0 == state.next;
+        let said = state.not_known.filter(is_of_now)?;
+        (state.goes_on != Some(said)).then_some(said.1)
+    }
+
+    /// **The person goes on from `from`**, as [`Self::not_known`] said it: the home is told so until it has it.
+    /// Nothing where it says something else by now.
+    pub(crate) fn goes_on(&self, from: NotKnown) {
+        {
+            let mut state = self.state();
+            let said = (state.next, from);
+            if state.not_known != Some(said) {
+                return;
+            }
+            state.goes_on = Some(said);
+        }
+        self.changed();
     }
 
     /// The person pressed Accept in this window: the key an acceptance is sealed with may be new.
@@ -740,7 +782,7 @@ impl HomeTold {
     fn tell_once(&self, held: &Held, said: &mut Said, unknown: &mut Unknown) -> Option<bool> {
         held.chats().ends_waits_of(crate::chats::JUDGED_WITHIN);
         held.chats().asks_its_home();
-        let (home, accepted, moved, knows, stops_at) = {
+        let (home, accepted, moved, knows, stops_at, goes_on) = {
             let mut state = self.state();
             let Some(home) = state.home.clone() else {
                 let has_none = state.has_none;
@@ -759,7 +801,9 @@ impl HomeTold {
             let accepted = std::mem::take(&mut state.accepted);
             // Taken before it is asked: one that moves meanwhile is asked again.
             let moved = std::mem::take(&mut state.moved);
-            (home, accepted, moved, knows, stops_at)
+            let is_its = |one: &(u64, NotKnown)| one.0 == home.number;
+            let goes_on = state.goes_on.filter(is_its).map(|(_, from)| from);
+            (home, accepted, moved, knows, stops_at, goes_on)
         };
         let of = home.number;
         if said.of != Some(of) {
@@ -786,6 +830,7 @@ impl HomeTold {
         let mut facts = Telling {
             knows: knows.clone(),
             presses: presses.clone(),
+            goes_on,
             ..said
                 .unsaid(of, &chats, &project, accepted)
                 .unwrap_or_default()
@@ -808,6 +853,10 @@ impl HomeTold {
                     let stops = holds.stops.as_ref();
                     let mut state = self.state();
                     state.stops = stops.map(|stops| (of, stops.clone()));
+                    state.not_known = holds.not_known.map(|not_known| (of, not_known));
+                    if state.goes_on != state.not_known {
+                        state.goes_on = None;
+                    }
                     state.heard = Some(of);
                 }
                 (said.took, said.marked) = (None, Vec::new());

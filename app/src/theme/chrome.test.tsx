@@ -144,6 +144,7 @@ import { UndoTurn } from "../editor/UndoTurn";
 import { forgetThisLaunch } from "../regions";
 import { complaints } from "./complaints.testkit";
 import { MoveIntoReposConfirm } from "../MoveIntoReposConfirm";
+import { ShowPhonesAgain } from "../settings/ShowPhonesAgain";
 import { BUILT_IN, DEFAULT_THEME, drawIn, drawTint, inForce, tinted } from "./theme";
 import { themeInForce } from "./inForce.testkit";
 import { aTabForEachChat } from "../laidOut.testkit";
@@ -1153,6 +1154,25 @@ const DIALOGS: Opened[] = [
     file: "ChangeActions.tsx",
     open: async () =>
       render(<PushAsk plane={P} workspace="alpha" change="tokens" onClose={nothing} />),
+  },
+  {
+    name: "Show phones again",
+    file: "settings/ShowPhonesAgain.tsx",
+    open: async () =>
+      render(
+        <ShowPhonesAgain
+          held={{
+            read: "",
+            from_before: true,
+            chats: [{ name: "Docs", project: "website", asks_only: false }],
+            projects: [],
+            not_open: 0,
+            another_app: false,
+          }}
+          onCancel={nothing}
+          onShow={nothing}
+        />,
+      ),
   },
   {
     name: "Move into repos/",

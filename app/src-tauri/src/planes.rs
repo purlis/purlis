@@ -8531,7 +8531,7 @@ impl Planes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(id.clone())
-                .or_default(),
+                .or_insert_with(|| Arc::new(crate::vaults::NotKnown::of(&root))),
         );
         chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());

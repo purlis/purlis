@@ -102,7 +102,7 @@ fn a_mark_is_on_the_disk_at_once_and_no_other_chat_has_one() {
 
 #[test]
 fn a_file_that_cannot_be_read_marks_every_chat_but_those_that_begin_after() {
-    let another = serde_json::json!({ "v": V + 1, "chats": [] }).to_string();
+    let another = serde_json::json!({ "v": V_REFUSED_IN + 1, "chats": [] }).to_string();
     for bad in ["", "{", "[]", another.as_str()] {
         let dir = tempfile::tempdir().unwrap();
         started(dir.path()).marks(&id(1));
@@ -785,4 +785,188 @@ fn a_write_that_fails_leaves_a_file_the_next_start_cannot_read() {
     may_change(0o700);
     let marks = started(dir.path());
     assert!(marks.has(&id(1)) && marks.has(&id(2)));
+}
+
+/// The person, at `at`.
+fn a_person(at: u64) -> GoneOn {
+    GoneOn {
+        at,
+        by: Some("sam".to_owned()),
+    }
+}
+
+fn number(kept: &Kept) -> u64 {
+    let marks = kept.held();
+    marks.what_is_in_doubt().expect("some is in doubt").number
+}
+
+/// The app, as one of those there may be at once.
+fn an_app(dir: &Path) -> Kept {
+    let kept = Kept::default();
+    kept.starts(Some(dir.to_path_buf()));
+    kept
+}
+
+/// A folder of what the app remembers in one of its own, as the app has it.
+fn a_folder() -> (tempfile::TempDir, PathBuf) {
+    let above = tempfile::tempdir().unwrap();
+    let dir = above.path().join("remembered");
+    std::fs::create_dir(&dir).unwrap();
+    (above, dir)
+}
+
+#[test]
+fn a_project_whose_value_was_refused_is_known_after_a_restart_until_the_person_goes_on() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    kept.with(|marks| marks.is_refused_in("one"));
+    drop(kept);
+
+    let kept = started(&dir);
+    let in_doubt = kept.held().what_is_in_doubt().expect("it is kept");
+    assert_eq!(in_doubt.projects, BTreeSet::from(["one".to_owned()]));
+    assert!(!in_doubt.every_project && !in_doubt.chats);
+    // No chat is kept from a phone by it.
+    assert!(!kept.has(&id(1)));
+
+    assert_eq!(kept.goes_on(Some(in_doubt.number), a_person(5)), Ok(()));
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    drop(kept);
+    let kept = started(&dir);
+    assert_eq!(kept.held().what_is_in_doubt(), None);
+    assert_eq!(kept.held().file.gone_on, [a_person(5)]);
+}
+
+#[test]
+fn the_person_goes_on_and_a_chat_marked_by_its_id_stays_so() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    kept.with(Marks::some_are_missing);
+    assert!(kept.has(&id(2)));
+    // Which of them the press is for is known before it.
+    kept.with(|marks| assert!(marks.has_by_id(&id(1)) && !marks.has_by_id(&id(2))));
+
+    assert_eq!(kept.goes_on(Some(number(&kept)), a_person(5)), Ok(()));
+
+    assert!(!kept.has(&id(2)));
+    assert!(kept.has(&id(1)));
+    drop(kept);
+    let kept = started(&dir);
+    assert!(kept.has(&id(1)) && !kept.has(&id(2)));
+}
+
+#[test]
+fn a_press_for_what_was_unknown_before_ends_nothing_that_became_so_since() {
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.with(Marks::some_are_missing);
+    let shown = number(&kept);
+    kept.with(|marks| marks.is_refused_in("one"));
+
+    assert_eq!(
+        kept.goes_on(Some(shown), a_person(5)),
+        Err(NotGoneOn::IsAnotherOne)
+    );
+    assert!(kept.has(&id(2)));
+    assert_eq!(kept.goes_on(Some(number(&kept)), a_person(6)), Ok(()));
+    // Nothing is in doubt any more, so nothing is written of a press.
+    assert_eq!(
+        kept.goes_on(Some(shown), a_person(7)),
+        Err(NotGoneOn::IsAnotherOne)
+    );
+    assert_eq!(kept.held().file.gone_on, [a_person(6)]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_leaves_every_project_in_doubt_too() {
+    let (_above, dir) = a_folder();
+    std::fs::write(dir.join(FILE), "no json").unwrap();
+
+    let kept = started(&dir);
+
+    let in_doubt = kept.held().what_is_in_doubt().expect("nothing is known");
+    assert!(in_doubt.every_project && in_doubt.chats);
+}
+
+/// An app from before `refused_in` takes the file as another version's, and says so in what it writes.
+#[test]
+fn an_app_that_does_not_know_a_refused_project_reads_none_of_its_file() {
+    let (_above, dir) = a_folder();
+    let v = |dir: &Path| {
+        let text = std::fs::read(dir.join(FILE)).unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        file["v"].clone()
+    };
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    assert_eq!(v(&dir), 1);
+    kept.with(|marks| marks.is_refused_in("one"));
+    assert_eq!(v(&dir), 2);
+    assert_eq!(kept.goes_on(Some(number(&kept)), a_person(5)), Ok(()));
+    assert_eq!(v(&dir), 1);
+}
+
+/// Only where a file's rights hold for whoever runs this.
+#[cfg(unix)]
+#[test]
+fn what_can_be_neither_written_nor_emptied_is_told_of_beside_its_folder() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (_above, dir) = a_folder();
+    let kept = started(&dir);
+    kept.marks(&id(1));
+    let may = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    may(&dir.join(FILE), 0o400);
+    may(&dir, 0o500);
+    if std::fs::write(dir.join("a-file"), "").is_ok() {
+        may(&dir, 0o700);
+        return;
+    }
+
+    kept.marks(&id(2));
+    drop(kept);
+    may(&dir, 0o700);
+    may(&dir.join(FILE), 0o600);
+
+    assert!(lost_in(&dir).exists());
+    let kept = started(&dir);
+    assert!(kept.has(&id(2)) && kept.has(&id(3)));
+    // The file says so itself from now on.
+    assert!(!lost_in(&dir).exists());
+    drop(kept);
+    assert!(started(&dir).has(&id(3)));
+}
+
+#[test]
+fn an_app_that_finds_another_at_the_file_writes_nothing_and_knows_no_mark() {
+    let (_above, dir) = a_folder();
+    let first = an_app(&dir);
+    first.marks(&id(1));
+    let before = std::fs::read(dir.join(FILE)).unwrap();
+
+    let second = an_app(&dir);
+
+    assert!(second.has(&id(2)));
+    second.marks(&id(3));
+    assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+    assert_eq!(
+        second.goes_on(Some(number(&second)), a_person(5)),
+        Err(NotGoneOn::IsAnotherS)
+    );
+    assert!(second.has(&id(2)));
+    // The first goes on as before.
+    first.marks(&id(4));
+    drop((first, second));
+    let next = an_app(&dir);
+    assert!(next.has(&id(4)) && !next.has(&id(3)));
+}
+
+#[test]
+fn what_is_held_from_chats_is_the_file_beside_the_folder_the_app_remembers_in() {
+    let data = Path::new("a-data-home");
+    let beside = lost_in(&data.join(super::super::DIR));
+    assert_eq!(beside, data.join(LOST_BESIDE));
 }

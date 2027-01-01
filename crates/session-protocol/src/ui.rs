@@ -226,6 +226,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
     "chats_from_before",
     "show_chat_on_phones",
+    // What phones are shown less for, and the person's press that goes on from it (#10619): theirs at this
+    // machine alone, as a value from before may then be shown.
+    "phones_held_back",
+    "show_phones_again",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.

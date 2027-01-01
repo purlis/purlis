@@ -51,7 +51,7 @@ mod settles;
 #[cfg(unix)]
 mod stops;
 pub mod word;
-pub use home::{Decides, Home, HomeHolds, StopUnderWay, StopsHere, Telling};
+pub use home::{Decides, Home, HomeHolds, NotKnown, StopUnderWay, StopsHere, Telling};
 use settles::ToldSettled;
 pub use settles::{Settled, WroteRecord};
 

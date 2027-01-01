@@ -1204,6 +1204,12 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["show_chat_on_phones"],
     ),
     (
+        "notknown.rs",
+        "the person's yes to phones being shown as much as before, kept for this machine with when it was: a \
+         consent, not a setting",
+        &["show_phones_again"],
+    ),
+    (
         "piecefiles.rs",
         "files and branches",
         &[

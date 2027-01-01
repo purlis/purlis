@@ -11,7 +11,7 @@ use std::sync::Arc;
 use purlis_host::Decider as _;
 
 use super::super::word::{Lines, Said};
-use super::super::{ChatFacts, Home, HomeHolds, Telling};
+use super::super::{ChatFacts, Home, HomeHolds, NotKnown, Telling};
 use super::*;
 use crate::secrets::seen;
 use crate::secrets::seen::given::{Given, window};
@@ -706,4 +706,135 @@ fn nothing_of_what_a_home_knows_alone_is_printed() {
         assert!(!printed.contains(secret));
         assert!(!serde_json::to_string(&telling).unwrap().contains(secret));
     }
+}
+
+/// The person goes on from `from`, in the window on `link`.
+fn goes_on(home: &Home, link: u64, from: NotKnown) -> HomeHolds {
+    let telling = Telling {
+        goes_on: Some(from),
+        ..Telling::default()
+    };
+    home.keep(link, telling).expect("it is there")
+}
+
+#[test]
+fn what_a_host_that_ended_knew_alone_is_gone_on_from_by_the_person_alone() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    assert_eq!(comes(&home, WINDOW).not_known, None);
+    home.no_window_took_the_value(CHAT, "alone-until-the-person-goes-on-Kk1");
+    drop(home);
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let holds = comes(&home, WINDOW);
+    let from = holds.not_known.expect("the last host's is known to none");
+    assert_eq!(from, NotKnown { gone: 1, lost: 0 });
+
+    let holds = goes_on(&home, WINDOW, from);
+
+    assert_eq!((holds.not_known, holds.one_is_gone), (None, false));
+    assert!(!is_marked(dir.path()));
+    comes(&home, WINDOW);
+    assert!(relies(&home));
+    // Nor is it so for the next host.
+    drop(home);
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    assert_eq!(comes(&home, WINDOW).not_known, None);
+}
+
+#[test]
+fn what_became_unknown_since_the_person_was_told_is_not_gone_on_from() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(dir.path().join(FILE), "").unwrap();
+    let lines = a_process(dir.path());
+    let home = Home::of_the_app(root.path(), Arc::clone(&lines));
+    let from = comes(&home, WINDOW).not_known.expect("it was there");
+    // Another project's home ends with one meanwhile.
+    let other = tempfile::tempdir().unwrap();
+    let others = Home::of_the_app(other.path(), lines);
+    others.no_window_took_the_value(CHAT, "alone-as-the-person-pressed-Kk2");
+    drop(others);
+
+    let holds = goes_on(&home, WINDOW, from);
+
+    assert_eq!(holds.not_known, Some(NotKnown { gone: 2, lost: 0 }));
+    assert!(is_marked(dir.path()) && !relies(&home));
+}
+
+/// The value is there for a window to take, so the mark stands for it still.
+#[test]
+fn a_mark_that_stands_for_a_value_there_is_stays_as_the_person_goes_on() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(dir.path().join(FILE), "").unwrap();
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let from = comes(&home, WINDOW).not_known.expect("it was there");
+    home.no_window_took_the_value(CHAT, "alone-and-still-to-take-Kk3");
+
+    assert_eq!(goes_on(&home, WINDOW, from).not_known, None);
+
+    assert!(is_marked(dir.path()));
+}
+
+#[test]
+fn a_window_that_gave_no_masks_goes_on_from_nothing() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(dir.path().join(FILE), "").unwrap();
+    let home = Home::of_the_app(root.path(), a_process(dir.path()));
+    let from = comes(&home, WINDOW).not_known.expect("it was there");
+    home.held_by(WINDOW + 1);
+
+    let telling = Telling {
+        goes_on: Some(from),
+        ..Telling::default()
+    };
+    let holds = asks(&home, WINDOW + 1, telling);
+
+    assert_eq!(holds.not_known, Some(from));
+    assert!(is_marked(dir.path()));
+}
+
+#[test]
+fn what_a_project_lost_is_gone_on_from_for_that_one_and_for_what_was_told() {
+    let (root, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let other = tempfile::tempdir().unwrap();
+    let lines = a_process(dir.path());
+    let home = Home::of_the_app(root.path(), Arc::clone(&lines));
+    let others = Home::of_the_app(other.path(), Arc::clone(&lines));
+    let loses_one = |root: &Path| lines.word_of(root).one_was_lost();
+    loses_one(root.path());
+    loses_one(other.path());
+    let from = comes(&home, WINDOW).not_known.expect("one was lost");
+    assert_eq!(from, NotKnown { gone: 0, lost: 1 });
+    loses_one(root.path());
+    let again = goes_on(&home, WINDOW, from).not_known;
+    assert_eq!(again, Some(NotKnown { gone: 0, lost: 2 }));
+
+    assert_eq!(goes_on(&home, WINDOW, again.unwrap()).not_known, None);
+
+    comes(&home, WINDOW);
+    assert!(relies(&home));
+    comes(&others, WINDOW);
+    assert!(!relies(&others));
+}
+
+/// An older end passes over both, and says neither.
+#[test]
+fn what_is_not_known_is_said_only_where_it_is_so() {
+    let says_nothing = |value: serde_json::Value| {
+        let text = value.to_string();
+        !text.contains("not_known") && !text.contains("goes_on")
+    };
+    assert!(says_nothing(
+        serde_json::to_value(HomeHolds::default()).unwrap()
+    ));
+    assert!(says_nothing(
+        serde_json::to_value(Telling::default()).unwrap()
+    ));
+    let holds = HomeHolds {
+        not_known: Some(NotKnown { gone: 1, lost: 0 }),
+        ..HomeHolds::default()
+    };
+    let said = serde_json::to_value(&holds).unwrap();
+    assert_eq!(said["not_known"], serde_json::json!({"gone": 1}));
+    let read: HomeHolds = serde_json::from_value(said).unwrap();
+    assert_eq!(read, holds);
 }

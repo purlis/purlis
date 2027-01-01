@@ -811,7 +811,7 @@ fn unknown_before() -> Option<u64> {
 
 /// **Whether a phone reads chat `chat` at all**: where a harness runs in it. A shell tab's words are
 /// told to no phone, by a read, a screen or a summary alike (ADR 0139 §2).
-fn is_read(chats: &crate::chats::Chats, chat: u32) -> bool {
+pub(crate) fn is_read(chats: &crate::chats::Chats, chat: u32) -> bool {
     chats.harness(chat).is_some()
 }
 

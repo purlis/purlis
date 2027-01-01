@@ -63,6 +63,8 @@ on either side.
   person is told that the stop has not been taken yet, and that pressing again ends the chat now, and
   the chat is drawn as stopping no more until a home says that it is, or the window goes on with the
   stop. The next stop of it is an end now, a task's too, and each question says so.
+- **So it is of a stop whose home took it and went** (#11122), where no home has answered 10 seconds after its
+  link ended. One that comes later says how the stop stands, and the chat is drawn by that.
 - **A home that cannot be told is tried again after a growing time**, a minute at most, as each try tells
   it every chat. A new press is told at once, and it and a new home are tried again soon.
 - **"Now" waits 2 seconds at most for an answer.** The home ends each chat, so that its word is said

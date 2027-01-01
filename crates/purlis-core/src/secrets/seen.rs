@@ -63,13 +63,16 @@ pub use kept::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use kept::{keep_in_for_tests, more_becomes_unknown_for_tests};
+pub(crate) use marked::LOST_BESIDE;
 #[cfg(any(test, feature = "test-support"))]
 pub use marked::starts_again_for_tests;
 pub use marked::{
-    a_list_may_reach_more, any_is_marked, gives_words_unwritten, handed_one_not_masked,
-    handed_one_unwritten, handed_one_with_no_id_unwritten, have_no_record, is_closed,
-    is_judged_unwritten, is_marked, is_open, marked_from_the_next_start_unwritten,
-    marks_are_written, names_any, some_marks_are_missing, waits_unwritten, would_give_words,
+    GoneOn, InDoubt, NotGoneOn, a_list_may_reach_more, any_is_marked, any_is_marked_by_its_id,
+    gives_words_unwritten, handed_one_not_masked, handed_one_unwritten,
+    handed_one_with_no_id_unwritten, have_no_record, in_doubt, is_closed, is_judged_unwritten,
+    is_marked, is_marked_by_its_id, is_open, is_refused_in, key_of_project,
+    marked_from_the_next_start_unwritten, marks_are_written, names_any, refused_in,
+    some_marks_are_missing, the_person_goes_on, waits_unwritten, would_give_words,
 };
 
 /// The shortest value remembered, in bytes.

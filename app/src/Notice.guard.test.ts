@@ -969,6 +969,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "under the switch and beside the network and port that change it; and that a phone's new " +
       "key changed before the press (ADR 0136), beside the buttons to press again",
   },
+  "settings/heldBack.tsx": {
+    count: 1,
+    why: "what the press on what phones aren't shown just did (#10619), a polite line under that press",
+  },
   "settings/olderChats.tsx": {
     count: 1,
     why: "what a press on an older chat just did (#10585), a polite line under the list it is in",

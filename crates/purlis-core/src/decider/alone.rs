@@ -16,7 +16,8 @@
 //!
 //! **A mark on the disk says that a home has either** ([`Mark`]): an empty file, there before the line
 //! that told the value is answered, until a window took the list or marked the chat. A host that starts
-//! and finds it relies on no masks, as no process knows what the last one did.
+//! and finds it relies on no masks, as no process knows what the last one did. The person alone ends that
+//! ([`Mark::goes_on`]).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -272,14 +273,21 @@ struct Marked {
     kept: Kept,
     /// How many values the homes there are have for a window to take.
     alone: usize,
-    /// It was there as this process started, or a home ended with such a value: nothing here knows it.
-    is_of_one_gone: bool,
+    /// How many times it was there as this process started, or a home ended with such a value: nothing here
+    /// knows it.
+    gone: u64,
+    /// How many of those the person went on from.
+    gone_on: u64,
 }
 
 impl Marked {
     /// Whether the file is to be there.
     fn is_needed(&self) -> bool {
-        self.alone > 0 || self.is_of_one_gone
+        self.alone > 0 || self.is_of_one_gone()
+    }
+
+    fn is_of_one_gone(&self) -> bool {
+        self.gone > self.gone_on
     }
 }
 
@@ -312,7 +320,7 @@ impl Mark {
                 // One that cannot be looked for may be there.
                 let found = std::fs::symlink_metadata(dir.join(FILE));
                 let none = found.is_err_and(|why| why.kind() == std::io::ErrorKind::NotFound);
-                state.is_of_one_gone |= !none;
+                state.gone += u64::from(!none);
                 Kept::In(dir)
             }
             None => Kept::Nowhere,
@@ -347,9 +355,14 @@ impl Mark {
         {
             let mut state = self.state();
             state.alone = state.alone.saturating_sub(marks);
-            if state.is_needed() {
-                return;
-            }
+        }
+        self.goes_where_none_is_needed();
+    }
+
+    /// The file goes, where nothing needs it any more. Called with nothing held.
+    fn goes_where_none_is_needed(&self) {
+        if self.state().is_needed() {
+            return;
         }
         let _one_at_a_time = self.changes_the_disk();
         let dir = {
@@ -369,13 +382,35 @@ impl Mark {
         if marks > 0 {
             let mut state = self.state();
             state.alone = state.alone.saturating_sub(marks);
-            state.is_of_one_gone = true;
+            state.gone += 1;
         }
     }
 
     /// Whether a value may be known to no process there is.
     pub(super) fn is_of_one_gone(&self) -> bool {
-        self.state().is_of_one_gone
+        self.state().is_of_one_gone()
+    }
+
+    /// How many times that became so, where it is.
+    pub(super) fn gone(&self) -> u64 {
+        let state = self.state();
+        if state.is_of_one_gone() {
+            state.gone
+        } else {
+            0
+        }
+    }
+
+    /// The person goes on from the first `gone` of them. Called with nothing held.
+    pub(super) fn goes_on(&self, gone: u64) {
+        if gone == 0 {
+            return;
+        }
+        {
+            let mut state = self.state();
+            state.gone_on = state.gone_on.max(gone.min(state.gone));
+        }
+        self.goes_where_none_is_needed();
     }
 }
 
