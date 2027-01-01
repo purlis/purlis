@@ -3102,6 +3102,10 @@ fn refusal_words(refusal: Refusal) -> &'static str {
             "the branch was last seen in a merge queue and the forge does not say whether it is \
              still there, so it is not moved from a chat"
         }
+        Refusal::HeadPressed => {
+            "the person's press is merging the branch's request at the forge now, so it is not \
+             moved from a chat"
+        }
         Refusal::QueueListUnread => {
             "purlis can't read its list of requests in a merge queue, and the branch has an open \
              request or may have one, so it is not moved from a chat"

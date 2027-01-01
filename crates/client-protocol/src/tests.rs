@@ -556,8 +556,14 @@ fn an_entry_of_a_kind_a_client_does_not_know_is_left_out_and_the_rest_still_read
 #[test]
 fn what_is_on_the_computer_for_another_reason_is_written_as_it_was() {
     let bare = json!({"open_on_your_computer": {}});
-    let read = Reading::OpenOnYourComputer { from_before: false };
-    let screen = ScreenShown::OpenOnYourComputer { from_before: false };
+    let read = Reading::OpenOnYourComputer {
+        from_before: false,
+        waits: false,
+    };
+    let screen = ScreenShown::OpenOnYourComputer {
+        from_before: false,
+        waits: false,
+    };
 
     assert_eq!(serde_json::to_value(&read).unwrap(), bare);
     assert_eq!(serde_json::to_value(&screen).unwrap(), bare);
@@ -566,6 +572,27 @@ fn what_is_on_the_computer_for_another_reason_is_written_as_it_was() {
         read
     );
     assert_eq!(serde_json::from_value::<ScreenShown>(bare).unwrap(), screen);
+}
+
+/// #10619: that it may be shown soon is one more field too, which an older client reads past.
+#[test]
+fn what_is_not_sent_says_that_it_waits_only_where_it_does() {
+    let read = |waits| Reading::OpenOnYourComputer {
+        from_before: false,
+        waits,
+    };
+    let screen = |waits| ScreenShown::OpenOnYourComputer {
+        from_before: false,
+        waits,
+    };
+    for (waits, says) in [(false, json!({})), (true, json!({"waits": true}))] {
+        let expected = json!({"open_on_your_computer": says});
+        let batch = Followed::OpenOnYourComputer { waits };
+        assert_eq!(serde_json::to_value(read(waits)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(screen(waits)).unwrap(), expected);
+        assert_eq!(serde_json::to_value(&batch).unwrap(), expected);
+        assert_eq!(serde_json::from_value::<Followed>(expected).unwrap(), batch);
+    }
 }
 
 /// A page is sent to a client of 1.5 whole, and nothing of it to one before.
@@ -579,7 +606,10 @@ fn a_client_before_1_5_is_sent_nothing_of_a_conversation() {
         at_1_4,
         Some(FromHome::ReadAnswer {
             id: 13,
-            read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
+            read: Box::new(Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }),
         })
     );
     assert_eq!(page.clone().known_at(5), Some(page));
@@ -618,7 +648,10 @@ fn a_client_before_1_6_is_sent_nothing_of_a_screen() {
         history.clone().known_at(5),
         Some(FromHome::ReadAnswer {
             id: 17,
-            read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
+            read: Box::new(Reading::OpenOnYourComputer {
+                from_before: false,
+                waits: false
+            }),
         })
     );
     assert_eq!(screen.clone().known_at(6), Some(screen));

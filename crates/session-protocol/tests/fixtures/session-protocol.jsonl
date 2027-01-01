@@ -515,3 +515,10 @@
 {"reply":{"re":322,"ok":{"folder_let_go":{"came_to":{"kept":{"folder":"fix-login-1a2b","why":"it holds uncommitted changes (`src/login.ts`)"}}}}}}
 {"call":{"id":323,"command":"let_folder_go","project":"01J9PRJCT00000000000000000","fetched":{"workspace":"app","repo":"web","folder":"gone-already","branch":"gone-already","commit":"5f0c1d2e3b4a59687f6e5d4c3b2a19080f1e2d3c"}}}
 {"reply":{"re":323,"ok":{"folder_let_go":{"came_to":{"not_there":{}}}}}}
+{"call":{"id":324,"command":"disk_held","measure":true}}
+{"reply":{"re":324,"ok":{"disk_held":{"free":21000000000,"size":387000000000,"holders":[{"kind":"branch_folders","bytes":310000000000},{"kind":"build_outputs","bytes":168000000000},{"kind":"caches","bytes":12000000000}]}}}}
+{"call":{"id":325,"command":"disk_held"}}
+{"reply":{"re":325,"ok":{"disk_held":{}}}}
+{"call":{"id":326,"command":"phone_read","question":6,"read":{"open_on_your_computer":{"waits":true}}}}
+{"call":{"id":327,"command":"phone_screen","watch":2,"screen":{"open_on_your_computer":{"waits":true}}}}
+{"call":{"id":328,"command":"phone_conversation","follow":2,"shown":{"open_on_your_computer":{"waits":true}}}}

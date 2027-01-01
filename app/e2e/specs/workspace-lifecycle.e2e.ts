@@ -10,7 +10,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { $, browser, expect } from "@wdio/globals";
 import { menuNames, ROW } from "../menus.js";
 import { anEmptyRecord, cloneTheFixtureRepos, copyFixturePlane } from "../harness.js";
@@ -344,10 +344,11 @@ describe("making a workspace and deleting one", function () {
     await stripBecomes(["alpha", "beta", "gamma"]);
   });
 
-  it("deletes it once the work is committed, with no force anywhere in it", async () => {
-    // The repair the refusal named, taken: commit the file. The guard then has nothing to
-    // say, and the same button — the one that passes `force: false` — goes through.
+  it("deletes it once the work is committed and pushed, with no force anywhere in it", async () => {
+    // The repair the refusal named, taken: commit the file and push. The guard then has nothing
+    // to say, and the same button — the one that discards nothing — goes through.
     commit(join(mine, "workspaces", "alpha", "tool"));
+    for (const repo of ["svc", "tool"]) push(join(mine, "workspaces", "alpha", repo));
 
     await runRow("Delete workspace alpha", "Delete workspace alpha");
     const dialog = await $('[role="alertdialog"]');
@@ -412,6 +413,15 @@ function aRepoWithWorkInIt(at: string): void {
 function commit(at: string): void {
   git(at, ["add", "-A"]);
   git(at, ["commit", "-q", "-m", "the repair the refusal named"]);
+}
+
+/** Sends every branch of `at` to a new bare remote beside the project, as a push would. */
+function push(at: string): void {
+  const remote = `${mine}-${basename(at)}.git`;
+  mkdirSync(remote);
+  git(remote, ["init", "-q", "--bare", "."]);
+  git(at, ["remote", "add", "pushed", remote]);
+  git(at, ["push", "-q", "--all", "pushed"]);
 }
 
 /** git, with this run's identity and none of the machine's own configuration — `harness.ts`

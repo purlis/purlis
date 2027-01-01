@@ -7,6 +7,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { PrivacyNotice, PrivacyNoticeDialog } from "./PrivacyNotice";
+import { isTheBody, layOut } from "./ui/dialog/dialog.testkit";
 
 /**
  * **The privacy notice, in the app** (#10707): the repository's one text file, `PRIVACY.md`, drawn
@@ -18,6 +19,7 @@ const FILE = readFileSync("../PRIVACY.md", "utf8");
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.restoreAllMocks();
 });
 
 describe("the privacy notice", () => {
@@ -50,13 +52,16 @@ describe("the privacy notice", () => {
 
   it("opens over a page as a dialog of its own, and closes", async () => {
     const onClose = vi.fn();
+    layOut(isTheBody);
     render(<PrivacyNoticeDialog onClose={onClose} />);
 
     const dialog = screen.getByRole("dialog", { name: "Privacy notice" });
     expect(within(dialog).getByText(/This is a draft/)).toBeInTheDocument();
     // It is longer than a dialog may be: a stop of the keyboard's, so the arrows scroll it.
     await userEvent.tab();
+    // One stop, and one group of that name: the text, in the body's place.
     expect(within(dialog).getByRole("group", { name: "Privacy notice" })).toHaveFocus();
+    expect(document.activeElement).toHaveClass("reading-pane");
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledOnce();
   });

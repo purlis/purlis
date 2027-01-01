@@ -957,9 +957,21 @@ use crate::view::{Limits, Views};
 /// [`Command::LetFolderGo`], [`LETS_FOLDERS_GO`]). The runner decides on its own disk, and says
 /// why a folder stays. A host before 1.141 is never asked and keeps its folders; a window before
 /// it asks for none, so nothing goes.
+///
+/// 1.142 has a runner's host say how full its disk is and what holds it, when its window asks
+/// (#10756, D-DISK-13, [`Command::DiskHeld`], [`KNOWS_DISK_HELD`]), with the build outputs in its
+/// branch folders beside them ([`HolderKind::BuildOutputs`]). A host before it refuses the ask
+/// `unknown_command`, which the window reads as not known.
+///
+/// 1.143 has a window say of a chat's screen, a read of it or its conversation that it is kept from the
+/// phone only until the window knows what the chat may show (#10619, ADR 0138 as amended 2026-12-31):
+/// `waits` in [`crate::phones::PhoneScreen::OpenOnYourComputer`], in
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`] and in
+/// [`crate::phones::PhoneConversation::OpenOnYourComputer`]. An older end passes over it, and its phone is
+/// told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 141,
+    minor: 143,
 };
 
 /// The version that first lets a branch folder go once its desktop has fetched its work
@@ -992,6 +1004,13 @@ pub const GIVES_MASKS: Version = Version {
 pub const MAKES_ROOM: Version = Version {
     major: 1,
     minor: 140,
+};
+
+/// The version whose host first says how full its disk is and what holds it
+/// ([`Command::DiskHeld`], #10756).
+pub const KNOWS_DISK_HELD: Version = Version {
+    major: 1,
+    minor: 142,
 };
 
 /// The version that first takes what a window masks ([`Command::TellHome`], #10619): a host before
@@ -2440,6 +2459,15 @@ pub enum Command {
     /// **Every repository in the projects the host keeps** (1.69, #4569): answered
     /// [`Answer::ReposHeld`]. The window's alone ([`crate::grants::Power::Code`]), relayed for it.
     ReposHeld,
+    /// **How full the host's disk is, and what holds it** (1.142, #10756): answered
+    /// [`Answer::DiskHeld`] at once, with what is known now. `measure` has the host measure what
+    /// holds it, where it did not lately, for a later ask to be told; without it nothing is walked,
+    /// so what only asks how much is free costs nothing. The window's alone
+    /// ([`crate::grants::Power::Code`]), relayed for it.
+    DiskHeld {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        measure: bool,
+    },
     /// **The branches and snapshots the host holds of repository `repo` of `project`** (1.100,
     /// #7866): answered [`Answer::Code`], with what a [`Command::TakeCode`] there would answer
     /// after it, and none where the host holds no such repository yet. Only of a project the host
@@ -4066,6 +4094,8 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         unread: Vec<String>,
     },
+    /// How full the host's disk is, and what holds it: [`Command::DiskHeld`] (1.142).
+    DiskHeld(DiskHeld),
     /// A turn's files are back: [`Command::UndoTurn`] (1.78). `edit` is the record of what was
     /// put back, the human edit the window keeps and tells the chat of, as the core writes it;
     /// `unmarked` why the turn could not be marked undone, if it could not.
@@ -4600,12 +4630,31 @@ pub struct Holder {
     pub bytes: u64,
 }
 
+/// **How full a host's disk is, and what holds it** (1.142, #10756), as [`Command::DiskHeld`]
+/// answers it: numbers and kinds, never a path, a folder, a branch or a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskHeld {
+    /// The bytes free on the disk its projects are on, where that could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<u64>,
+    /// That disk's size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// What holds it, as it was measured last: absent while it never was. **A kind that is left out
+    /// could not be measured**; one that holds nothing says 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holders: Option<Vec<Holder>>,
+}
+
 /// What holds a runner's disk, as a word ([`Holder`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HolderKind {
     /// The branch folders of its projects, with the build outputs in them.
     BranchFolders,
+    /// The build outputs in its branch folders (1.142): part of [`HolderKind::BranchFolders`],
+    /// never beside it in a sum. Said only in answer to [`Command::DiskHeld`].
+    BuildOutputs,
     /// The package and compile caches of its projects.
     Caches,
     /// The rest of its projects: their clones, and what they keep.
@@ -5127,6 +5176,7 @@ wire_words!(Command {
     GiveConversation => "give_conversation",
     ClonesOf => "clones_of",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     HeadsHeld => "heads_held",
     LetFolderGo => "let_folder_go",
     FetchForge => "fetch_forge",
@@ -5243,6 +5293,7 @@ impl Command {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
             | Command::LetFolderGo { .. }
             | Command::FetchForge { .. }
@@ -5349,6 +5400,7 @@ wire_words!(Answer {
     Conversation => "conversation",
     Clones => "clones",
     ReposHeld => "repos_held",
+    DiskHeld => "disk_held",
     TurnUndone => "turn_undone",
     File => "file",
     UndoWaits => "undo_waits",
@@ -5892,6 +5944,7 @@ impl Lane {
             | Command::GiveConversation { .. }
             | Command::ClonesOf { .. }
             | Command::ReposHeld
+            | Command::DiskHeld { .. }
             | Command::HeadsHeld { .. }
             | Command::LetFolderGo { .. }
             // Waits on the forge; and a drop is never behind the fetch it ends.
@@ -7322,6 +7375,15 @@ impl Client {
     pub async fn repos_held(&self) -> Result<(Vec<RepoHeld>, Vec<String>), CallError> {
         match self.call(Command::ReposHeld).await? {
             Answer::ReposHeld { repos, unread } => Ok((repos, unread)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// **How full the host's disk is, and what holds it** (1.142, #10756), measured anew where
+    /// `measure` says so and it was not lately.
+    pub async fn disk_held(&self, measure: bool) -> Result<DiskHeld, CallError> {
+        match self.call(Command::DiskHeld { measure }).await? {
+            Answer::DiskHeld(said) => Ok(said),
             other => Err(unexpected(&other)),
         }
     }

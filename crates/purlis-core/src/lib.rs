@@ -247,6 +247,8 @@ pub mod plugin_install;
 #[cfg(unix)]
 pub mod poolcode;
 #[cfg(unix)]
+pub mod pooldisk;
+#[cfg(unix)]
 pub mod poollimits;
 pub mod poollogins;
 #[cfg(unix)]

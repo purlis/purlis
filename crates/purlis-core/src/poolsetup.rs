@@ -189,6 +189,8 @@ pub enum ActionId {
     InstallOperator,
     /// The operator's image, by its digest, is named under Options first.
     ChooseOperatorImage,
+    /// Another operator runs than this purlis installs: go to Install, which can update it.
+    OpenInstall,
     /// Makes a Pool in the cluster, of purlis's runner image (#4494).
     CreateClusterPool,
     /// Claims this person's runner of a Pool in the cluster and pairs it here (#4494).
@@ -1381,7 +1383,9 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
             } else {
                 None
             },
-            also: if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
+            also: if id == StepId::Pool && says {
+                cluster::to_the_update(facts, choices)
+            } else if id == StepId::Where && state != StepState::Done && facts.pool.is_none() {
                 cluster::also(kind, facts)
             } else if words.is_some() && state == StepState::Waiting {
                 action(
@@ -2846,25 +2850,28 @@ pub fn install_part(
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let reaching = cluster::reaching(kubectl, choices.way(), home.as_deref());
     let on = reaching.on(context)?.within(reaching.within());
-    let made = install::apply(&on, part, choices.operator_image.as_deref())?;
-    // The signing key this setup made (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Where the cluster can't be told, nothing is kept, and a paste is
-    // asked for as on every other path.
-    let Some(key) = made else {
-        return Ok(());
+    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
+    // in this cluster only. Kept before the key is made, and left there where making it fails: the
+    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
+    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
+    // its write after it.
+    let keep = |key: &crate::clusterpool::OperatorKey| {
+        let cluster = on.cluster_uid().map_err(|why| {
+            Refused::Other(format!(
+                "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+            ))
+        })?;
+        let _locked = runners::lock(config);
+        let mut choices = read_choices(config)?;
+        choices.made = Some(MadeKey {
+            context: context.to_owned(),
+            cluster,
+            key: key.spelled(),
+        });
+        write_choices(config, choices)
     };
-    let Ok(cluster) = on.cluster_uid() else {
-        return Ok(());
-    };
-    let context = context.to_owned();
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    choices.made = Some(MadeKey {
-        context,
-        cluster,
-        key: key.spelled(),
-    });
-    write_choices(config, choices)
+    let image = install::image_for(choices.operator_image.as_deref());
+    install::apply(&on, part, image, &keep)
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
@@ -2972,6 +2979,9 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
             "name the operator's image by its digest, {}@sha256: and 64 hex digits",
             install::OPERATOR_REPOSITORY
         )));
+    }
+    if let Some(why) = image.and_then(install::operator::another_than_released) {
+        return Err(Refused::Other(why));
     }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
