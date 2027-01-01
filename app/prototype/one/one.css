@@ -1163,4 +1163,4 @@ html body [data-scope="button"][data-part="root"][data-size="sm"]:not([data-icon
 .fw-rest { padding-inline: var(--d16) 0; }
 .fw-rest .pg-file { margin: 0; }
 /* One inset round a list with a page beside it: as far under the pane's edge as from its sides. */
-.w-window .lp > .lp-list.dp-body { padding-block-start: var(--d8); }
+.w-window .lp-list.lp-list { padding-block-start: var(--d8) !important; }

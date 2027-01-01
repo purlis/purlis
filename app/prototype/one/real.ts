@@ -59,9 +59,9 @@ export function real(one: Modal, of: Of): Modal {
     } } : {}) };
   }
   if (one.row === 17) {
-    const mine = people(), places = [...new Set(mine.map((each) => each.ws))], n = mine.length;
+    const mine = people(), places = [...new Set(mine.map((each) => each.ws))], n = mine.length, open = s.asks.filter((each) => each.project === s.project).length;
     if (n === 0) return { ...one, title: `Close project ${project}?`, lines: ["No chat is open in it. Nothing of it on disk goes."], lists: [], answers: last(one, "Close project") };
-    return { ...one, title: `Close project ${project} and end ${many(n, "chat")}?`, lines: [`${many(n, "chat ends", "chats end")} in ${list(places)}. Ending a chat ends the program it runs. There is no undo. Nothing of the project on disk goes.`], lists: [{ label: n === 1 ? "The chat that ends" : `The ${n} chats that end`, rows: mine.map(row) }], answers: last(one, `Close and end ${many(n, "chat")}`) };
+    return { ...one, title: `Close project ${project} and end ${many(n, "chat")}?`, lines: [`${many(n, "chat ends", "chats end")} in ${list(places)}. Ending a chat ends the program it runs. There is no undo. Nothing of the project on disk goes.`, ...(open > 0 ? [`${many(open, "ask")} ${open === 1 ? "goes" : "go"} unanswered.`] : [])], lists: [{ label: n === 1 ? "The chat that ends" : `The ${n} chats that end`, rows: mine.map(row) }], answers: last(one, `Close and end ${many(n, "chat")}`) };
   }
   if ([70, 71, 73, 74].includes(one.row)) {
     const name = of.name && ((of.name === "main" && one.row === 73) || branchNamed(of.name) || people().some((each) => branchOf(each)?.name === of.name)) ? of.name : chat && branchOf(chat)?.name;

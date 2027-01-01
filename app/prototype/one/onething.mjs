@@ -40,7 +40,7 @@ await page.mouse.move(2, 890); await wait(1900); const late = await ground(); ok
 // 8: nothing leaves its column.
 const out = () => run(() => [...document.querySelectorAll(".sf-row .sf-control")].flatMap((one) => { const edge = one.getBoundingClientRect().right; return [...one.querySelectorAll("button")].filter((two) => two.getBoundingClientRect().right > edge + 1).map((two) => two.textContent); }));
 ok((await out()).length === 0, "nothing leaves its column", await out());
-ok((await css(".sf-control .r2-pair { flex-wrap: nowrap !important; }", out)).length > 0, "  planted: a pair too wide is seen");
+ok((await css(".sf-control .r2-pair { flex-wrap: nowrap !important; } .sf-control .r2-pair button { min-inline-size: 180px !important; }", out)).length > 0, "  planted: a pair too wide is seen");
 await allow.click(); await wait(700); ok(await run(() => window.settings.now().expects) === "allowed", "and after its time it counts");
 
 // 4: words 8 px from the plate, in the lists of pages too.
