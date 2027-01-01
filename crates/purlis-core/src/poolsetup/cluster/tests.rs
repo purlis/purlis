@@ -1219,15 +1219,18 @@ fn every_step(config: &Path, kubectl: &Kubectl) -> Vec<(&'static str, String)> {
         .find(|step| step.state == Attention)
         .map(|step| step.findings.join(" "))
         .unwrap_or_default();
-    let install = install_part(config, kubectl, install::PartId::Upstream);
+    // The operator's part is its update too, where another one runs.
+    let install = install::PartId::ALL
+        .map(|part| (part.name(), install_part(config, kubectl, part)))
+        .map(|(part, pressed)| (part, pressed.unwrap_err().to_string()));
     let made = create_cluster_pool(config, kubectl, "team", &image);
     admin::asked(config, None, 1).unwrap();
     assert!(!admin::recheck(config, Ok(kubectl), 2).unwrap());
-    vec![
+    let others = [
         ("the read", said),
-        ("Install", install.unwrap_err().to_string()),
         ("making the pool", made.unwrap_err().to_string()),
-    ]
+    ];
+    others.into_iter().chain(install).collect()
 }
 
 /// kubectl is checked before its first run, in every step (#11088).
