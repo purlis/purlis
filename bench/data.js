@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798782890960,
+  "lastUpdate": 1798784876369,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95550,6 +95550,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9391795,
             "unit": "ms",
             "extra": "median of 5 runs: 101.167, 101.706, 101.939, 102.407, 102.716 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "dd71d2f65669cebd8052d1cb07308eab0df9d1bd",
+          "message": "A repo added from a folder on this machine becomes a full copy of its own (#11203)\n\n* A repo added from a folder on this machine becomes a full copy of its own\n\nThe copy keeps no file in common with the folder it came from, and has the\ncommits that folder borrows from another one itself. It is given 30 minutes,\nas it reads and writes the repo's whole history.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6YE167TPQEY4AZ4R8M2Q4X\nPurlis-Persona: steward\n\n* The longer-deadline git call's note names the full copy too\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB6YE167TPQEY4AZ4R8M2Q4X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T04:57:30Z",
+          "tree_id": "8dee69c9efbeafe95610e7816df1bd962b05c559",
+          "url": "https://github.com/purlis/purlis/commit/dd71d2f65669cebd8052d1cb07308eab0df9d1bd"
+        },
+        "date": 1798784857805,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.534884,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.516, 0.527, 0.535, 0.537, 0.543 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.211556,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.141, 16.172, 16.212, 16.237, 16.272 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8119605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.068, 101.183, 101.812, 102.574, 102.924 ms"
           }
         ]
       }
