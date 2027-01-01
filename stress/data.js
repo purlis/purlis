@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798717390098,
+  "lastUpdate": 1798804273701,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "stress (macos-latest)": [
@@ -9472,6 +9472,40 @@ window.BENCHMARK_DATA = {
             "value": 382.7,
             "unit": "MB",
             "extra": "median of 6 samples: 405.1, 432.5, 434, 356.7, 360.2, 245.5 MB; window 269.3 MB, session host 105.5 MB"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide",
+            "email": "aaron.yor@gmail.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "0faf162e7f05a2951832c81b49e5d1d160da3d7f",
+          "message": "A retry of the Docker pool scenario starts clean (#11228)\n\n* A retry of the Docker pool scenario starts clean\n\nConnect lists the person's machines after its page is drawn. The walk took a\npage with no list yet for one that never has any, picked nothing, and waited\n20 s for an address box the list had since hidden. It now chooses Another\nmachine and types the address until the page has kept it, and a walk to a\nnamed machine waits for it to be listed.\n\nThe next walk began under the Settings the failed one left, so the strip's own\nEmpty tab, drawn as Settings went, counted as a tab it added. A walk now leaves\nSettings first. Each try of the spec names its own pools, since the retry finds\nthe first try's still there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The other Docker and Podman pool specs name a pool per try too\n\nA retry of any of them met the pool its first try made, as the SSH walk's did.\nThe cluster spec keeps its name: its retry stops earlier, at the install its\nfirst try finished.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T08:05:38Z",
+          "url": "https://github.com/purlis/purlis/commit/0faf162e7f05a2951832c81b49e5d1d160da3d7f"
+        },
+        "date": 1798804243789,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "M2 web content at fifty hot chats, fresh app (footprint peak)",
+            "value": 1004,
+            "unit": "MB",
+            "extra": "median of 3 samples: 767, 1004, 1496 MB"
+          },
+          {
+            "name": "M3 native side with no chats, fresh app (window + session host, resident)",
+            "value": 419.4,
+            "unit": "MB",
+            "extra": "median of 6 samples: 409.6, 425, 474.5, 418.2, 420.5, 259.4 MB; window 297.7 MB, session host 125.1 MB"
           }
         ]
       }
