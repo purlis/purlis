@@ -3747,6 +3747,93 @@ mod cluster {
         }
     }
 
+    /// A pool whose program the person was never asked about goes on linking, and its runner isn't
+    /// had to try the network: nothing but the kubeconfig is read until they say yes.
+    #[test]
+    fn a_try_starts_no_sign_in_program_the_person_has_not_said_yes_to() {
+        use crate::networktry::{self, Answer};
+        let (config, cluster) = a_pool_that_tries();
+        let plugin = cluster.kubectl().program().display().to_string();
+        let context = serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+            "command": plugin
+        }}}]})
+        .to_string();
+        cluster.write("minify.json", &signing_in("ada", &context));
+        let kubectl = cluster.kubectl();
+        let before = cluster.calls().lines().count();
+
+        let pressed = networktry::again(config.path(), &kubectl, "team").unwrap_err();
+        assert!(pressed.contains("haven't said purlis may run"), "{pressed}");
+        let linked = networktry::at_a_link(config.path(), &kubectl, "team").unwrap_err();
+        assert!(linked.contains("haven't said purlis may run"), "{linked}");
+        let calls = cluster.calls();
+        assert!(
+            calls
+                .lines()
+                .skip(before)
+                .all(|run| run.contains("config view")),
+            "{calls}"
+        );
+        // Why is said, and a read of the Pool leaves it: it is about no operator pod.
+        let unasked = || {
+            let said = network(config.path());
+            assert_eq!(said.answer, Answer::NotChecked);
+            assert!(
+                said.more.contains("haven't said purlis may run"),
+                "{said:?}"
+            );
+        };
+        unasked();
+        pin_now(config.path(), &kubectl, "team", runners::now());
+        unasked();
+        // And no yes is kept for them.
+        assert!(
+            !crate::machine::dir(config.path())
+                .join(crate::poolsetup::signin::FILE)
+                .exists()
+        );
+        // An answer that counts stays as it is.
+        let ours = reached(config.path());
+        answered(config.path(), "enforced", runners::now(), &ours);
+        networktry::at_a_link(config.path(), &kubectl, "team").unwrap_err();
+        assert_eq!(network(config.path()).answer, Answer::Enforced);
+        answered(config.path(), "unasked", runners::now(), &ours);
+
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        say_yes_in(config.path(), &cluster, &copy);
+        networktry::at_a_link(config.path(), &kubectl, "team").unwrap();
+        assert_eq!(network(config.path()).answer, Answer::Enforced);
+    }
+
+    /// The yes given as a pool is made holds for the pool's own copy, so its runner tries at its
+    /// link with nobody asked again.
+    #[test]
+    fn a_pool_made_after_a_yes_tries_at_its_link() {
+        let (config, cluster) = (tempfile::tempdir().unwrap(), FakeCluster::new());
+        let plugin = cluster.kubectl().program().display().to_string();
+        let context = serde_json::json!({"users": [{"name": "ada", "user": {"exec": {
+            "command": plugin
+        }}}]})
+        .to_string();
+        cluster.write("context.yaml", &context);
+        cluster.write("minify.json", &signing_in("ada", &context));
+        say_yes(config.path(), &cluster);
+        added(config.path(), &cluster);
+        let copy = runners::kubeconfig_kept_at(config.path(), "team");
+        let copy = std::fs::read_to_string(copy).unwrap();
+        cluster.write("minify.json", &signing_in("ada", &copy));
+        answers_a_try(&cluster, "pod-a", Some("10.244.0.7"));
+        cluster.write("tried.txt", ENFORCED);
+
+        crate::networktry::at_a_link(config.path(), &cluster.kubectl(), "team").unwrap();
+
+        assert_eq!(tries(&cluster), 1);
+        assert_eq!(
+            network(config.path()).answer,
+            crate::networktry::Answer::Enforced
+        );
+    }
+
     const ONE_ROUND: &str = "{\"rounds\":[[true,false,true]]}\n";
     const ENFORCED: &str = "{\"rounds\":[[true,false,true],[true,false,true]]}\n";
 

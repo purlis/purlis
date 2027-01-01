@@ -2936,6 +2936,30 @@ pub fn signs_in_asked(
     at.reaching(config, kubectl).asks(&at.context)
 }
 
+/// Why nothing may run on a pool's context, and whether the person's yes to its program is all that
+/// is missing.
+pub(crate) struct HeldBack {
+    pub unasked: bool,
+    pub why: Refused,
+}
+
+/// **Whether a run may sign in as the cluster pool `name` does** ([`cluster::Reaching::on`]): held
+/// back until the person said yes to the program it signs in with. It asks nobody, and nothing runs
+/// on the cluster.
+pub(crate) fn pool_may_sign_in(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+) -> Result<(), HeldBack> {
+    let held = |unasked, why| HeldBack { unasked, why };
+    let at = Named::kept(config, Some(name)).map_err(|why| held(false, why))?;
+    let reaching = at.reaching(config, kubectl);
+    reaching
+        .on(&at.context)
+        .map(drop)
+        .map_err(|why| held(reaching.unasked(&at.context).is_some(), why))
+}
+
 /// **Keeps the person's yes to the program `at` signs in with**, as they were shown it or as they
 /// named it. Refused where that isn't what the kubeconfig says now.
 pub fn signs_in_confirmed(

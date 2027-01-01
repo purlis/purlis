@@ -1102,8 +1102,9 @@ pub async fn check_cluster_pool_network(name: String) -> Result<(), String> {
         "checking network policies",
         move || {
             let config = config_root()?;
+            // Whole: what puts it right is its end.
             purlis_core::networktry::again(&config, &kubectl(&config)?, &name)
-                .map_err(|why| crate::devices::shown_safely(&why))
+                .map_err(|why| crate::devices::shown_safely_within(&why, MOST_OF_A_REFUSAL))
         },
     )
     .await

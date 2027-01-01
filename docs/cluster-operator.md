@@ -822,6 +822,9 @@ it finds with the runner's network policies. It says enforced or not enforced on
 in a row agree. Anything else is shown as not checked, and is tried again by the next runner, or
 when this one links again after ten minutes.
 
+Where the pool's context signs in with a program, purlis makes this check only once you have said
+yes to that program, in Pool setup or in the pool's settings.
+
 The answer is kept for 24 hours, for that cluster and that operator pod. It only informs: the pool
 works the same either way. If yours says they aren't enforced, ask whoever runs the cluster whether
 its network plugin can enforce NetworkPolicy, or which one can.
@@ -838,7 +841,8 @@ its address. The address is left out where it isn't in a private range (`10.0.0.
 `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`), and the check then says it can't use it.
 
 If purlis still says the operator or its definitions are older than this check once you have
-upgraded the chart, apply `operator/deploy/crds.yaml` too: Helm never upgrades definitions. Where
+upgraded the chart, apply `operator/deploy/crds.yaml` too: Helm never upgrades definitions.
+**Update the operator** in Pool setup brings both. Where
 the cluster refuses `purlis-network-try`, the operator logs it and serves claims as before, and the
 check says not checked.
 

@@ -256,6 +256,11 @@ fn each_answer_has_its_words() {
             Found::Address,
             "The operator's address on this cluster is one this check can't use.",
         ),
+        (
+            Found::Unasked,
+            "This pool signs in with a program you haven't said purlis may run. Look at it in \
+             Pool setup or in the pool's settings. Once you say yes, press Check again.",
+        ),
     ] {
         assert_eq!(
             words(found, 10),

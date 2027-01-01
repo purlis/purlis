@@ -14,7 +14,9 @@
 //!
 //! It runs at a link to a runner not tried yet, or once the answer kept no longer counts
 //! ([`at_a_link`]), and on Check again ([`again`]). A try that told nothing is made again at the
-//! next runner's link, or at this one's after a while ([`TOLD_NOTHING_FOR`]).
+//! next runner's link, or at this one's after a while ([`TOLD_NOTHING_FOR`]). A link goes on where
+//! the person was never asked about the program the pool signs in with
+//! ([`crate::poolsetup::signin`]); a try waits for their yes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, TcpStream};
@@ -186,6 +188,8 @@ enum Found {
     OlderOperator,
     /// The operator's address is one a try tells nothing at.
     Address,
+    /// Nothing ran: the person hasn't said yes to the program the pool signs in with.
+    Unasked,
     /// The Pool has since named another cluster or operator pod.
     Replaced,
 }
@@ -319,7 +323,7 @@ pub(crate) fn seen(config_root: &Path, name: &str, seen: &PoolSeen) {
     };
     let same = seen.cluster.as_deref() == Some(answer.cluster.as_str())
         && operator_of(seen) == answer.operator;
-    if same || answer.found == Found::Replaced {
+    if same || matches!(answer.found, Found::Replaced | Found::Unasked) {
         return;
     }
     let replaced = Kept {
@@ -341,6 +345,7 @@ fn operator_of(seen: &PoolSeen) -> &str {
 /// **Tries from the pool `name`'s runner at a link**, where its answer doesn't count any more or
 /// this runner hasn't tried. For the runner a link's own check just passed; off the link's way.
 pub(crate) fn at_a_link(config_root: &Path, kubectl: &Kubectl, name: &str) -> Result<(), String> {
+    said_yes(config_root, kubectl, name)?;
     look(config_root, kubectl, name, false)
 }
 
@@ -353,10 +358,36 @@ pub fn again(config_root: &Path, kubectl: &Kubectl, name: &str) -> Result<(), St
     if !has_a_runner {
         return Ok(());
     }
+    said_yes(config_root, kubectl, name)?;
     let checked = kubectl.clone().within(READ_WITHIN);
     crate::pools::before_cluster_link(config_root, &checked, name, runners::now())
         .map_err(|why| why.to_string())?;
     look(config_root, kubectl, name, true)
+}
+
+/// Refused, with what to do, until the person said yes to the program the pool `name` signs in with.
+/// It raises no question: the reason is kept as the pool's answer, unless it has one that counts.
+fn said_yes(config_root: &Path, kubectl: &Kubectl, name: &str) -> Result<(), String> {
+    let Err(held) = crate::poolsetup::pool_may_sign_in(config_root, kubectl, name) else {
+        return Ok(());
+    };
+    if held.unasked
+        && let Ok(Some((pool, runner))) = runners::cluster_runner_for(config_root, name)
+        && let Ok(pin) = pool.pin()
+        && !kept(config_root)
+            .get(pool.name())
+            .is_some_and(|last| last.counts(Some(&pin.cluster), runners::now()))
+    {
+        let unasked = Kept {
+            found: Found::Unasked,
+            at: runners::now(),
+            cluster: pin.cluster,
+            operator: String::new(),
+            runner: runner.reached(),
+        };
+        keep(config_root, pool.name(), unasked)?;
+    }
+    Err(held.why.to_string())
 }
 
 /// The runners tried since this process started, each with the operator pod it tried: a pool with
@@ -401,6 +432,7 @@ fn look(config_root: &Path, kubectl: &Kubectl, name: &str, pressed: bool) -> Res
     let due = match &last {
         // Also one from a clock since set back, which would otherwise look newer than any press.
         Some(last) if !last.counts(Some(&cluster), now) => true,
+        Some(last) if last.found == Found::Unasked => true,
         // One made while this press waited its turn is the answer it asked for.
         Some(last) if pressed => last.at < asked_at,
         Some(last) => {
@@ -546,6 +578,10 @@ fn said(last: &Kept, cluster: Option<&str>, now: u64) -> Said {
         Found::OlderRunner => not_checked(
             "The pool's runner is older than this check. Ask whoever runs the cluster to update \
              the runner image its Pool names. The next runner then checks by itself.",
+        ),
+        Found::Unasked => not_checked(
+            "This pool signs in with a program you haven't said purlis may run. Look at it in Pool \
+             setup or in the pool's settings. Once you say yes, press Check again.",
         ),
         Found::Address => {
             not_checked("The operator's address on this cluster is one this check can't use.")
