@@ -5,7 +5,7 @@ import { useMemo, useRef, type CSSProperties, type ReactElement, type ReactNode 
 import { Ellipsis, Repeat } from "lucide-react";
 import { Button, IconButton } from "../../src/ui/button/Button";
 import { RowLabel, RowLead, RowTrail } from "../../src/ui/list/Row";
-import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
+import { Menu, MenuItem, MenuSection, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Tree, TreeRow, type Key } from "../../src/ui/tree/Tree";
 import { initialsOf } from "../../src/PersonaMark";
 import type { Theme } from "../../src/theme/theme";
@@ -156,7 +156,8 @@ export function CalmTree({
                 <MenuTrigger>
                   <IconButton size="sm" variant="ghost" excludeFromTabOrder aria-label={`More for ${node.name}`} icon={<Ellipsis aria-hidden="true" />} />
                   <Menu aria-label={`More for ${node.name}`} onAction={(key) => latest.current.onAct?.(String(key), node.id)}>
-                    {listed!.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}
+                    {/* It says whose it is (63.1). */}
+                    <MenuSection title={node.name} aria-label={node.name}>{listed!.map((one) => <MenuItem key={one} id={one}>{one}</MenuItem>)}</MenuSection>
                   </Menu>
                 </MenuTrigger>
               </span>

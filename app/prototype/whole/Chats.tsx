@@ -1,6 +1,6 @@
 // PROTOTYPE (#10905), throwaway: never merged. Chats: its head in three versions, and the tree.
 import { sized } from "../one/still";
-import { useWaits } from "../one/waits";
+import { useHeldRows } from "../one/waits";
 import { hasBoth, isFive, markOf, openFinished, readHere, rowSays } from "./finished";
 import { doneByKey } from "./Brought";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -172,9 +172,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   const withPlace = (id: string, list: string[] | undefined) => id.startsWith("for:") ? [...(order.includes(id.slice(4)) ? ["Go to the chat that asked"] : []), open.has(id) ? "Fold" : "Unfold"]
     : chats[id] !== undefined && chats[id].ws !== ws ? [`Open in ${chats[id].ws}`, ...(list ?? [...(asking ? ["Details"] : []), "Open in a new tab", "Open beside", "Stop", "Hibernate", "Close"])] : list;
   // While the hand is here, a chat that comes in waits outside (attack 45). Only what would be a row: under a fold nothing moves.
-  const rows = useMemo(() => { const out: string[] = [], walk = (list: readonly Node[]) => { for (const one of list) { out.push(one.id); if (open.has(one.id) && one.under) walk(one.under); } }; walk(every); return out; }, [every, open]);
-  const waits = useWaits(`${place} ${asked} ${only} ${these === null}`, rows), { away } = waits;
-  const nodes = useMemo(() => { const keep = (list: readonly Node[]): Node[] => list.filter((one) => !away.has(one.id)).map((one) => (one.under ? { ...one, under: keep(one.under) } : one)); return away.size ? keep(every) : every; }, [every, away]);
+  const waits = useHeldRows(`${place} ${asked} ${only} ${these === null}`, every, open, false), nodes = waits.rows as Node[];
   // Every row that is unfolded, drawn or not, and how many wait at it.
   const flat = useMemo(() => {
     const out: { id: string; waits: number }[] = [];

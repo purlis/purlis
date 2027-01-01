@@ -15,6 +15,9 @@ async function part(name, run) {
   ok(errors.length === 0, `${name}: no error`, errors[0]); await browser.close();
 }
 const SAYS = "Keep the old sum too.";
+await part("return", async ({ page, wait, foot, is, fin, went }) => {
+  await is("working"); await foot.click(); await page.keyboard.type("And the docs"); await page.keyboard.press("Enter"); await page.waitForFunction((id) => window.whole.get().fin[id].held === true, ID); await wait(300); await is("ended"); await page.waitForFunction((id) => (window.whole.get().fin[id].asks ?? []).length === 1, ID, { timeout: 4000 }).catch(() => undefined); ok(await went() === 1, "61.1 Return said they are done: they go when the turn ends, though the cursor still stands there", await fin());
+});
 await part("foot", async ({ page, wait, foot, under, is, fin, went }) => {
   await is("working"); await foot.click(); await page.keyboard.type("First. "); await page.keyboard.press("Enter"); await page.waitForFunction((id) => window.whole.get().fin[id].held === true, ID); ok(/Goes when its turn ends/.test(await under()), "61.1 words wait for the turn", await under());
   let text = await foot.inputValue(); const lost = [];

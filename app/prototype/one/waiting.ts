@@ -9,8 +9,12 @@ export function waitsNow(was: Waits | undefined, what: "ended" | "stopped" | "do
   if (what === "ended") return writing ? "hand" : "go";
   return was === "hand" && !writing ? "go" : was;
 }
-/** The cursor is in a field in there. Another app in front takes it from nobody: the field is still the one that is written in. */
-export const writesIn = (box: Element | null | undefined) => { const on = document.activeElement; return !!on && !!box?.contains(on) && on.matches("textarea, input, [contenteditable]"); };
+/** Return said that these words are done, though the cursor still stands there. The next key or press in the field takes that back. */
+const done_ = new WeakSet<Element>();
+export const saidDone = (field: Element) => { done_.add(field); };
+for (const one of ["input", "keydown", "pointerdown"]) addEventListener(one, (event) => { if (event.target instanceof Element && !["Shift", "Meta", "Control", "Alt"].includes((event as KeyboardEvent).key)) done_.delete(event.target); }, true);
+/** The cursor is in a field in there, and the person has not said that its words are done. Another app in front takes it from nobody: the field is still the one that is written in. */
+export const writesIn = (box: Element | null | undefined) => { const on = document.activeElement; return !!on && !!box?.contains(on) && on.matches("textarea, input, [contenteditable]") && !done_.has(on); };
 /** Tells once the person is done: out of every field in there for as long as it takes to go from one to the next. Gives back how to stop asking. */
 export function whenDone(box: () => Element | null | undefined, done: () => void, after = 600) {
   let out = 0;

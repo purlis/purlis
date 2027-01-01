@@ -7,7 +7,7 @@ import { Act, wait } from "../notices/Act";
 import { Check, ChevronRight, MessageSquare, Minus, TriangleAlert } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { askFor, startWith } from "./dialogs";
-import { WAITS_SAYS } from "../one/waiting";
+import { saidDone, WAITS_SAYS } from "../one/waiting";
 import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
@@ -135,7 +135,7 @@ export function FinishedWork({ id }: { id: string }) {
   // ---- Keys: a line, several, the file before and after
   const key = (event: KeyboardEvent) => {
     const on = event.target as HTMLElement;
-    if (event.metaKey && event.key === "Enter") { event.preventDefault(); const is = finOf(get(), id); if (readyOf(is).length === 0 && !is.words?.trim()) return; if (is.gone || t.discarded) setTimeout(() => againNow.current()); else sendIt(); return; }
+    if (event.metaKey && event.key === "Enter") { event.preventDefault(); const is = finOf(get(), id); if (readyOf(is).length === 0 && !is.words?.trim()) return; if (on.matches("textarea")) saidDone(on); if (is.gone || t.discarded) setTimeout(() => againNow.current()); else sendIt(); return; }
     if (on.closest("textarea")) return;
     const lines = [...box.current!.querySelectorAll<HTMLElement>("[data-line]")], here = on.closest<HTMLElement>("[data-line]"), by = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (by !== 0 && !event.metaKey && !event.ctrlKey) {
@@ -271,7 +271,7 @@ export function FinishedWork({ id }: { id: string }) {
       </div>
       <footer className="fw-foot">
         <textarea rows={1} aria-label="Say what is not right, or what comes next" placeholder="Say what is not right, or what comes next" value={fin.words ?? ""} spellCheck={false} onChange={(event) => putFin(id, { words: event.target.value })}
-          onKeyDown={(event) => { if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.nativeEvent.isComposing) return; /* Words to a chat: Return sends, Shift-Return makes a line (60.6). */ event.preventDefault(); event.stopPropagation(); if (words) void go(sends[1]); }} />
+          onKeyDown={(event) => { if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.nativeEvent.isComposing) return; /* Words to a chat: Return sends, Shift-Return makes a line (60.6). */ event.preventDefault(); event.stopPropagation(); if (!words) return; saidDone(event.currentTarget); void go(sends[1]); }} />
         {unsent && (!fin.held || waits_ === "stopped") && <Act variant="primary" data-send="" counts={false} says={sends[0]} working={fin.gone || t.discarded ? sends[0] : "Sending"} icon={undefined} work={() => go(sends[1], sends[0])} />}
         <span className="fw-acts" data-tips="below">
           {state === "read" && fin.read && !t.discarded && <Button variant="ghost" onPress={() => { set((now_) => ({ chats: { ...now_.chats, [id]: { ...now_.chats[id], news: true } }, result: null })); putFin(id, { read: undefined }); }}>Not read</Button>}

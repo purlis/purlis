@@ -32,7 +32,7 @@ import { Icon, More, useAll, useLook, useSlot, type Group, Parts } from "./ui";
 import { manyOn, openPage } from "./pages";
 import { Nothing } from "./rests";
 import { EVENTS, leftBy, way } from "../one/ways";
-import { useWaits } from "../one/waits";
+import { useHeldRows, useWaits } from "../one/waits";
 
 export type View = { id: string; name: string; side: Side; icon: ReactNode; more?: boolean };
 const i = (Drawn: typeof Archive) => <Drawn aria-hidden="true" />;
@@ -492,9 +492,10 @@ function Explorer({ groups }: Props) {
     basket?.under?.push(...own.made.map((id): Node => ({ id, name: id.split("/").at(-1)!.trim(), icon: <FileText aria-hidden="true" />, fact: id.endsWith(" ") ? undefined : "new" })));
     return all;
   }, [s.branch, own, s.first, s.chats, s.hidden]));
+  const held = useHeldRows(`files ${s.project} ${s.branch}`, nodes, open);
   const at = shown ?? chosen, tree = useMemo(() => (
         <CalmTree
-          files label="Files" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={at}
+          files label="Files" theme={theme} nodes={held.rows as Node[]} open={open} onFold={setOpen} chosen={at}
           acts={menuFor("file", "")} actsFor={(id) => (id === "src/basket/keep.ts" && !get().first ? menuFor("busyFile", id) : id.includes(".") ? undefined : ["New file"])}
           onAct={(says, id) => { menuAct(id === "src/basket/keep.ts" && !get().first ? "busyFile" : "file", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
@@ -504,17 +505,17 @@ function Explorer({ groups }: Props) {
           }}
         />
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [nodes, open, at, theme]);
+  ), [held.rows, open, at, theme]);
   return (
     <>
-      <Head name="Explorer" groups={[{ rows: [{ id: "new", says: "New file", act: () => setTimeout(newFile, 200) }] }, ...groups]} />
+      <Head name="Explorer" groups={[{ rows: [{ id: "new", says: "New file", act: () => setTimeout(newFile, 200) }] }, ...groups]}>{held.says}</Head>
       {s.branch !== null && <div className="w-line"><Button onPress={() => openPage("diff", s.branch!)}>See its changes</Button></div>}
       {s.branch !== null && (
         <button type="button" className="w-back" onClick={() => { set({ branch: null, ...(below || ends.on ? {} : { left: { ...s.left, top: "repos" } }) }); if (ends.on) showEnd("left", "repos"); }}>
           <ArrowLeft aria-hidden="true" /><span>{below ? "All files" : "Repos"}</span><b>{s.branch}</b>
         </button>
       )}
-      <div className="w-scroll">
+      <div className="w-scroll" ref={held.box}>
         {tree}
       </div>
     </>
@@ -529,9 +530,10 @@ function Repos({ groups, low }: Props) {
     id: repo, name: repo, icon: <Book aria-hidden="true" />, fact: repo === "storefront" && !noRemote(s) ? mainSays(s) : undefined,
     under: [...(repo === "storefront" && !isMade(s) ? pieceBranches(s).filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.fact })) : []), ...[...madeIn(repo, chats), ...(isMade(s) ? [] : branches)].filter((one) => !hidden.includes(one.name)).map((one) => ({ id: `${repo}/${one.name}`, name: one.name, icon: <GitBranch aria-hidden="true" />, fact: one.stale ? "stale" : one.changed && manyOn(one.name, discarded) ? `${manyOn(one.name, discarded)} changed` : undefined }))],
   })));
+  const held = useHeldRows(`repos ${s.project} ${wsOf(s)}`, nodes, open);
   const pinned = low, tree = useMemo(() => (
         <CalmTree
-          files label="Repos" theme={theme} nodes={nodes} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
+          files label="Repos" theme={theme} nodes={held.rows as Node[]} open={open} onFold={setOpen} chosen={choices.pick === "was" ? undefined : chosen}
           acts={menuFor("repo", "")} actsFor={(id) => menuFor(id.includes("/") ? "branch" : "repo", id)}
           onAct={(says, id) => { menuAct(id.includes("/") ? "branch" : "repo", says, id, { id, name: id.split("/").at(-1) }); }}
           onOpen={(id) => {
@@ -539,12 +541,12 @@ function Repos({ groups, low }: Props) {
             return set((s) => ({ branch: id.split("/")[1], left: pinned ? { top: "explorer", low: "repos" } : { ...s.left, top: "explorer" } }));
           }}
         />
-  ), [nodes, open, chosen, theme, choices.pick, pinned]);
+  ), [held.rows, open, chosen, theme, choices.pick, pinned]);
   return (
     <>
-      <Head name="Repos" groups={[{ rows: [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }, { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]} />
+      <Head name="Repos" groups={[{ rows: [{ id: "add", says: "Add a repo…", act: () => askFor({ is: "repo" }) }, { id: "save", says: "Save all…", act: () => askFor({ is: "modal", row: 76 }) }] }, ...groups]}>{held.says}</Head>
       {s.bad?.how === "offline" && <p className="w-offline" role="status"><CloudOff aria-hidden="true" /><span>No network. This is how it was last read. purlis tries again by itself.</span></p>}
-      <div className="w-scroll">
+      <div className="w-scroll" ref={held.box}>
         {tree}
       </div>
     </>
@@ -554,20 +556,22 @@ const HITS = [
   ["src/basket/keep.ts", "const kept = read(device);"], ["src/basket/keep.ts", "if (kept.version < VERSION)"],
   ["src/basket/keep.test.ts", "keeps a basket kept on this device"], ["docs/basket.md", "A basket is kept for 30 days"],
 ];
+const NONE_OPEN: ReadonlySet<string> = new Set();
 function Find({ groups }: Props) {
   const real = useAll(), folder = isFolder(real), [asked, setAsked] = useState(real.first ? "" : "kept");
   const lines = folder ? Object.entries(real.texts).flatMap(([file, text]) => text.split("\n").filter((line) => line.trim()).map((line) => [file, line])) : HITS;
   const { choices } = useLook();
-  const [last, setLast] = useState<string[] | null>(null);
+  const [last, setLast] = useState<string | null>(null);
   const hits = asked.trim() === "" ? [] : lines.filter((one) => one.join(" ").toLowerCase().includes(asked.toLowerCase()));
+  const found = hits.map((one) => one.join(":")), held = useHeldRows(`found ${real.project} ${asked}`, useSame(hits.map(([file, line], at) => ({ id: `${found[at]}:${found.slice(0, at).filter((one) => one === found[at]).length}`, file, line }))), NONE_OPEN);
   return (
     <>
-      <Head name="Search" groups={groups} />
+      <Head name="Search" groups={groups}>{held.says}</Head>
       <div className="w-line" ref={(line) => { /* Opened by a press on its icon: one types at once (60.9). */ if (line && !line.dataset.met) { line.dataset.met = "1"; if (document.activeElement?.closest("[data-view-icon]") || document.activeElement === document.body) requestAnimationFrame(() => line.querySelector("input")?.focus()); } }}><TextField aria-label="Search files" placeholder="Search files" icon={<Search aria-hidden="true" />} value={asked} onChange={setAsked} /></div>
-      <div className="w-scroll">
-        {hits.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
-          <List aria-label="Found" onAction={(id) => { setLast(hits[Number(id)]); openPage("file", hits[Number(id)][0]); }}>
-            {hits.map(([file, line], at) => <ListRow key={at} id={String(at)} textValue={line} current={choices.pick !== "was" && last === hits[at]} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
+      <div className="w-scroll" ref={held.box}>
+        {held.rows.length === 0 ? <div className="w-empty"><p>{asked ? "Nothing matches." : "Type what to look for."}</p></div> : (
+          <List aria-label="Found" onAction={(id) => { const one = held.rows.find((two) => two.id === id)!; setLast(one.id); openPage("file", one.file); }}>
+            {held.rows.map(({ id, file, line }) => <ListRow key={id} id={id} textValue={line} current={choices.pick !== "was" && last === id} data-two=""><Two first={<span className="calm-mono">{line}</span>} second={file} /></ListRow>)}
           </List>
         )}
       </div>

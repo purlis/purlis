@@ -7,6 +7,7 @@ import { leaveFor, wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
 import { back, frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
 import { isDrawn, standAt } from "./wayback";
+import { ownAct } from "./waits";
 import { goTo, put as putSettings } from "../settings/state";
 import { naming } from "../whole/things";
 import { MODALS } from "./mends";
@@ -101,8 +102,9 @@ naming.file = (name) => { const on = [...document.querySelectorAll<HTMLElement>(
 const NEW = "src/basket/ ";
 /** A new row comes in the folder, and its name is typed there; no name, no row. */
 export function newFile() {
+  ownAct();
   putFiles({ made: [...files.made, NEW] });
-  const drop = () => putFiles({ made: files.made.filter((one) => one !== NEW) });
+  const drop = () => (ownAct(), putFiles({ made: files.made.filter((one) => one !== NEW) }));
   setTimeout(() => type({
     css: row(NEW), label: "File name", value: "", taken: ["keep.ts", "keep.test.ts", "price.ts", "BasketLine.tsx", ...files.made.map((one) => one.split("/").at(-1)!)],
     done: (to) => { standAt("explorer", `src/basket/${to}`); putFiles({ made: files.made.map((one) => (one === NEW ? `src/basket/${to}` : one)) }); say(`Made ${to} in src/basket`, undefined, "explorer"); },
