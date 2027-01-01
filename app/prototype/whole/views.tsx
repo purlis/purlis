@@ -273,12 +273,12 @@ function Updates({ groups }: Props) {
         {log && <Away />}
         {gone || (rows.length === 0 && answers.length === 0 && s.past.length === 0) ? <div className="w-empty"><p>{log ? "No chat has finished anything yet." : "Nothing new from your chats."}</p></div> : (
           <List aria-label={viewOf("updates").name} onAction={(id) => { setLast(String(id)); setRead(new Set([...read, String(id)])); openChat(rows.find((one) => one.id === id)?.chat ?? answers.find((one) => `answer/${one.ask.id}` === id)?.ask.chat ?? s.past.find((one) => `past/${one.at}${one.says}` === id)?.chat ?? ""); }}>
-            {answers.map(({ ask, says, how, at, result }) => (
+            {answers.map(({ ask, says, how, at, result, draft }) => (
               <ListRow key={ask.id} id={`answer/${ask.id}`} textValue={`${ask.short}: ${says}`} data-two="" data-answered="">
                 <RowLead>{ask.chat && s.chats[ask.chat] ? <Mark who={s.chats[ask.chat].who} state={result?.wrong ? "failed" : undefined} theme={theme} /> : <span className="w-log-tick"><Check aria-hidden="true" /></span>}</RowLead>
                 {how === "over" ? <Two first={`Ran out: ${ask.short}`} second={`The chat was told no, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} /> : ask.kind === "permission" && /^Allow/.test(says)
                   ? <Two first={`You allowed ${ask.command ?? ask.short}`} second={`${result?.says ?? "It runs"}, ${s.chats[ask.chat ?? ""]?.name ?? "this project"}`} />
-                  : <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”`} />}
+                  : <Two first={s.chats[ask.chat ?? ""]?.name ?? "This project"} second={`You: ${says.replaceAll("`", "")}, to “${ask.short}”${draft ? `. Your draft, not sent: ${draft}` : ""}`} />}
                 <RowTrail>
                   {new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
                   {ask.chat && s.chats[ask.chat]?.state === "working" && <span className="one-log-more"><More label={`More for this answer to ${s.chats[ask.chat].name}`} groups={[{ rows: [{ id: "stop", says: "Stop this chat", act: () => stopChat(ask.chat!) }, { id: "go", says: "Go to the chat", act: () => openChat(ask.chat!) }] }]} /></span>}

@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../src/ui/button/Button";
 import { openAsks } from "../notices/Hand";
-import { Warn } from "../notices/Card";
+import { Answers, Warn } from "../notices/Card";
 import { keyTo } from "../notices/place";
 import { grave, inOrder, lasting, put, q, useQ, type Ask, type Ended } from "../notices/queue";
 import { askedOf, frontOf, get, openChat, say, set, showEnd, wentWrong, type S } from "../whole/store";
@@ -129,6 +129,24 @@ const HOSTS = ["api.example.com", "shop.example.com", "status.example.com"];
 /** Known is the very same command. */
 const COMMANDS = ["npm test", "npm run test", "npm test -- --coverage"];
 const apart = (a: string, b: string) => (a.length !== b.length ? 9 : [...a].filter((one, at) => one !== b[at]).length);
+/** The known host this one looks like: one letter is another. */
+export const likeOf = (ask: Ask) => { const host = ask.kind === "reach" ? ask.q.split("`")[1] ?? "" : ""; return host === "" || HOSTS.includes(host) ? undefined : HOSTS.find((one) => apart(one, host) === 1); };
+const Letters = ({ host, other }: { host: string; other: string }) => <code>{[...host].map((one, at) => (one === other[at] ? one : <mark key={at}>{one}</mark>))}</code>;
+/** It opens for the whole project, so it is asked again, with both names one under the other (attack 52, S4). */
+export function Alike({ ask, says, cancel }: { ask: Ask; says: string; cancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null), host = ask.q.split("`")[1] ?? "", like = likeOf(ask) ?? "";
+  useLayoutEffect(() => { box.current?.querySelector<HTMLElement>("[data-cancel]")?.focus(); }, []);
+  return (
+    <div ref={box} className="n-once">
+      <p className="n-again" data-heard="" role="status">Open this host for everyone in the project? It is not the one you know.</p>
+      <dl className="n-alike" data-heard=""><div><dt>This one</dt><dd><Letters host={host} other={like} /></dd></div><div><dt>You know</dt><dd><Letters host={like} other={host} /></dd></div></dl>
+      <Answers ask={ask}>
+        <Button data-yes="" onPress={() => void lasting(ask, says)}>Allow for everyone</Button>
+        <Button data-cancel="" onPress={cancel}>Cancel</Button>
+      </Answers>
+    </div>
+  );
+}
 /** The same card for a test and for a deploy looks harmless twice: what was never allowed here says so. */
 export function New({ ask }: { ask: Ask }) {
   const { ended } = useQ();

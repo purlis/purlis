@@ -279,3 +279,17 @@ html[data-contrast="more"] [data-scope="tooltip"][data-part="root"] { border-col
    finds grows each time it is placed, and its rows move under the pointer. */
 .ds-popover.dp-root:has(> .dp-list[aria-label="Other answers"]) { inline-size: max-content; max-inline-size: calc(100vw - 16px); }
 .dp-list[aria-label="Other answers"] [role="menuitem"] { white-space: nowrap; }
+
+/* The ask one came from, and below it what the terminal asks first (attack 52). */
+.n-line-other { display: block; color: var(--text-secondary); font-size: var(--t12); line-height: var(--l16); white-space: normal; }
+.n-noundo { align-self: center; color: var(--text-secondary); font-size: var(--t12); white-space: nowrap; }
+.n-alike { display: grid; gap: var(--d4); margin: 0; }
+.n-alike > div { display: grid; grid-template-columns: 72px 1fr; }
+.n-alike dt { color: var(--text-secondary); }
+.n-alike dd { margin: 0; }
+.n-alike mark { background: var(--step-2); color: var(--text-primary); font-weight: var(--w6); text-decoration: underline; text-underline-offset: 3px; }
+.n-draft { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+/* The words themselves give way at their own end, whatever way they are read. */
+.n-said { display: flex !important; gap: var(--d4); }
+.n-said > span:first-child { flex: none; }
+.n-said > span + span { flex: 1 1 0; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

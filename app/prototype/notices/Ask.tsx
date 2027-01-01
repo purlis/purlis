@@ -11,7 +11,7 @@ import { Menu, MenuItem, MenuTrigger } from "../../src/ui/menu/Menu";
 import { Mark } from "../calm/parts";
 import { Select } from "../../src/ui/select/Select";
 import { TextField } from "../../src/ui/field/Field";
-import { openChat } from "../whole/store";
+import { keyTo as goOn, openChat } from "../whole/store";
 import { Icon, useAll, useLook } from "../whole/ui";
 import { AskAct } from "./Act";
 import { AfterStop, NotYet, Answers, Breaks, Command, Files, LastCard, Left, Lines, OnceMore, Rich, Trouble, useHeard, useKept, useWhy, Warn, weight, type CardProps, raw } from "./Card";
@@ -19,7 +19,7 @@ import { faceOf, isSmall, liesIn, riskOf, withheldOf } from "./face";
 import { plain } from "./raw";
 import { keyOf, useSeen } from "./sight";
 import { byKey, hold, keyTo, STEP } from "./place";
-import { New, Often } from "../one/leaders";
+import { Alike, likeOf, New, Often } from "../one/leaders";
 import { act, readAgain, holds, waited, lasting, no as answerNo, opened as wasOpened, openView, put, readFirst, unread, unsure, useQ, wait, q, yes as answerYes, type Ask, isHeld } from "./queue";
 import { switches } from "./switches";
 
@@ -163,6 +163,8 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
   const all = useQ();
   const box = useRef<HTMLElement>(null);
   const [sure, setSure] = useState(false);
+  /** A lasting answer that is asked again first: a look-alike host for everyone. */
+  const [wide, setWide] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   useKept(box);
   useHeard(box, "h3");
@@ -248,15 +250,15 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
       <div className="n-foot" data-reading={reading || undefined}>
         {reading && <p className="n-by n-elsewhere">You are reading it. Answer there.</p>}
         <div className="n-foot-in" inert={reading}>
-          {sure && working?.act !== "yes" ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : never && !ask.choices ? (
+          {wide !== null ? <Alike ask={ask} says={wide} cancel={() => { hold(); setWide(null); }} /> : sure && working?.act !== "yes" ? <OnceMore ask={ask} cancel={cancel} /> : ask.kind === "secret" ? <Secret ask={ask} /> : never && !ask.choices ? (
             <Answers ask={ask}>
-              {ask.chat && <Button data-reads="" onPress={() => openChat(ask.chat!)}>Open chat</Button>}
+              {ask.chat && <Button data-reads="" onPress={() => { put({ askedFrom: { chat: ask.chat!, ask: ask.id } }); openChat(ask.chat!); goOn(() => document.querySelector<HTMLElement>(`[data-pane="${ask.chat}"] :is(.n-line, .n-asked-head) button`)); }}>Open chat</Button>}
               {no && <AskAct ask={ask} name="no" data-no="" says={no.says} press={() => answerNo(ask)} />}
             </Answers>
           ) : all.writing[ask.id] ? <Reply ask={ask} take={take} back={() => write(false)} /> : (
             <Answers ask={ask} data-choices={ask.choices && ""}>
               {ask.choices?.map((one) => <AskAct key={one} ask={ask} name={one} says={plain(one)} done={`Answered: ${one}`} />)}
-              {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>Write…</Button>}
+              {ask.choices && <Button variant="ghost" data-write="" aria-label="Write an answer…" onPress={() => write(true)}>{all.drafts[ask.id]?.trim() ? <><b>Draft</b>&nbsp;<span className="n-draft" dir="auto">{all.drafts[ask.id]}</span></> : "Write…"}</Button>}
               {ask.leads && <Button data-reads="" data-leads="" onPress={ask.leads.act}>{ask.leads.says}</Button>}
               {ask.signIn ? <AskAct ask={ask} name="signin" variant="primary" says="Allow CI files" working="Opening it" press={() => act(ask, "signin", "Opening it", null, async () => { await wait(1200); put((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, signIn: false } : one)) })); })} />
                 : waits && face.first !== undefined && read ? <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes!.variant)} says={yes!.says} unavailable press={() => undefined} />
@@ -268,12 +270,14 @@ function Calm({ ask, from, close, last, look }: CardProps & { look: string }) {
                   ? <Button data-yes="" variant={weight(yes.variant)} unavailable={working !== undefined || unsure(ask.id) || lie === "hidden"} onPress={() => { hold(undefined, "Not counted. Move the pointer away, then press", STEP); put((was) => ({ presses: was.presses + 1 })); setSure(true); }}>{`${yes.says}…`}</Button>
                   : <AskAct ask={ask} name="yes" data-yes="" variant={weight(yes.variant)} says={yes.says} working={yes.working} unavailable={unsure(ask.id) || lie === "hidden"} press={() => (ask.settings ? put({ settings: "row" }) : answerYes(ask))} />)}
               {no && <AskAct ask={ask} name="no" data-no="" data-waits={READ_AGAIN.includes(ask.kind) ? "" : undefined} says={no.says} press={() => answerNo(ask)} />}
-              {!four && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
+              {(!four || ask.kind === "push") && views && (!waits || ask.signIn) && <AskAct ask={ask} name="view" data-reads="" variant="ghost" says={ask.brief ? "Read" : ask.kind === "push" ? "View changes" : "View"} aria-label={ask.brief ? "Read the brief" : "View changes"} press={() => view()} />}
+              {ask.kind === "push" && !waits && <span className="n-noundo">No undo</span>}
               {ask.go && <Button data-reads="" variant="ghost" aria-label={ask.go.says} onPress={ask.go.act}>Settings</Button>}
-              {ask.more && riskOf(ask) === undefined && (
+              {ask.more?.length === 1 && riskOf(ask) === undefined && <Button data-yes="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)} onPress={() => void lasting(ask, ask.more![0], alsoOf(ask.more![0]))}>{ask.more[0]}{alsoOf(ask.more[0]).length > 0 && `, and ${alsoOf(ask.more[0]).length} waiting`}</Button>}
+              {ask.more && ask.more.length > 1 && riskOf(ask) === undefined && (
                 <MenuTrigger onOpenChange={(on) => { setAlso(on ? same : null); }}>
                   <Button data-reads="" variant="ghost" unavailable={waits || unsure(ask.id) || lie === "hidden" || isHeld(ask)}>{some ? "Allow for…" : "Always…"}</Button>
-                  <Menu aria-label="Other answers" onAction={(key) => void lasting(ask, String(key), alsoOf(String(key)))}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
+                  <Menu aria-label="Other answers" onAction={(key) => { if (/everyone/i.test(String(key)) && likeOf(ask)) { hold(); setWide(String(key)); } else void lasting(ask, String(key), alsoOf(String(key))); }}>{ask.more.map((one) => { const n = alsoOf(one).length; const all = n > 0 ? `, and ${n} waiting now` : "", short = one.replace(/^Allow for /, ""); return <MenuItem key={one} id={one} aria-label={`${one}${all}`} textValue={one}>{`${some ? short.charAt(0).toUpperCase() + short.slice(1) : one}${all}`}</MenuItem>; })}</Menu>
                 </MenuTrigger>
               )}
             </Answers>

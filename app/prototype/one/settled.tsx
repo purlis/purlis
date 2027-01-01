@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef } from "react";
 import { SETTLE_MS } from "../../src/noticeSettle";
 import { useWayPlaces } from "../../src/wayPlaces";
 import { inWindow, viewOf } from "../notices/sight";
-import { JUST, watchPlaces } from "../notices/place";
+import { watchPlaces } from "../notices/place";
 
 /** Every answer that lets something run, by what its button says of itself: the one part that draws a yes writes `grants`,
  *  `danger` or `data-grants` (an ask's answer, what leaves this Mac), wherever it stands. No place is named, so none is left out. */
@@ -16,6 +16,17 @@ export const GRANTS = [
   ".w-answers button:not([data-no], [data-cancel], [data-write], [data-reads])", ".one-often button",
   '[role="menu"][aria-label="Other answers"] [role="menuitem"]', '[data-variant="grants"]', "[data-discard]", "[data-grants]", "[data-no][data-waits]", '[data-variant="danger"]:not([data-asks])',
 ].join(", ");
+/** A No, and a Dismiss, are answers too (attack 52): they need no reading, but none counts within 500 ms of its coming or moving, for the press was meant
+ *  for what stood there. */
+export const NOS = ".w-answers button:is([data-no], [data-dismiss]):not([data-waits])";
+const MOVED = 500;
+const stands = new WeakMap<Element, { x: number; y: number; at: number }>();
+const stood = (way: Element, now: number) => {
+  const { left: x, top: y } = way.getBoundingClientRect(), was = stands.get(way);
+  if (was && Math.abs(was.x - x) < 2 && Math.abs(was.y - y) < 2) return now - was.at >= MOVED;
+  stands.set(way, { x, y, at: now });
+  return false;
+};
 const SCROLLED = 300;
 /** Nobody looked for this long (the timers slept, the machine was asleep): what stood there counts as not seen. */
 const APART = 1200;
@@ -103,7 +114,7 @@ function typed(way: Element, now: number): boolean {
 const writes = (way: Element) => way.hasAttribute("data-typed") && way.closest("form")?.contains(document.activeElement) === true;
 type Seen = { words: string; since: number; /** When it was first looked at. */ born: number; /** Its words were others before. */ changed?: boolean; /** Where it stands in what holds it, and since when. */ spot: string; stood: number };
 const spotOf = (way: Element) => { const box = way.closest(".n-asks, .w-view, .w-pane, [role='dialog'], .wi-main") ?? document.body, a = way.getBoundingClientRect(), b = box.getBoundingClientRect(); return `${Math.round(a.left - b.left)},${Math.round(a.top - b.top + box.scrollTop)}`; };
-const AGAIN = "Press again";
+const AGAIN = "Press again", TOO_SOON = `Too soon. ${AGAIN}`;
 export function Settled() {
   const body = useRef<HTMLElement>(document.body);
   /** What was off and can be pressed now came just now, too. */
@@ -148,6 +159,7 @@ export function Settled() {
       scrolled = scrolled.filter((one) => now - one.at < SCROLLED);
       // It is drawn quieter while it does not count, and comes up as it starts to.
       // One that is off is looked at too: what is read while it is off is read.
+      for (const no of document.querySelectorAll(NOS)) stood(no, now);
       for (const way of ways(document.body)) { const is = counts(way, now, true); way.toggleAttribute("data-early", !off(way) && !is); }
     };
     let frame = 0;
@@ -165,6 +177,8 @@ export function Settled() {
     watchPlaces({
       may: (on) => {
         if (on.closest(STOPPED)) return false;
+        const no = on.closest(NOS);
+        if (no && !off(no)) return stood(no, performance.now());
         const way = on.closest(GRANTS);
         if (!way || off(way)) return true;
         const now = performance.now();
@@ -174,10 +188,10 @@ export function Settled() {
 why: (on) => {
         if (on.closest(STOPPED)) return { says: "Chats are stopped. Let them start first" };
         const way = on.closest(GRANTS), card = way?.closest<HTMLElement>("[data-ask]"), now = performance.now();
-        if (!way) return { says: JUST };
+        if (!way) return { says: TOO_SOON };
         const gap = card ? gaps.get(card) : undefined;
         if (card && gap?.over) return { says: `Not counted. Something lies over ${gap.part === "middle" ? "some of its lines" : `its ${gap.part} lines`}` };
-        if (card && gap && now - (seen.get(way)?.born ?? 0) < SETTLE_MS) return { says: `Not counted. It came just now. ${AGAIN}` };
+        if (card && gap && now - (seen.get(way)?.born ?? 0) < SETTLE_MS) return { says: `Not counted. Too soon. ${AGAIN}` };
         if (card && gap) return { says: `Not counted. ${gap.part === "middle" ? "Some" : gap.part === "first" ? "First" : "Last"} lines not seen.`, go: () => {
           const list = card.closest<HTMLElement>(".n-asks");
           if (list && card.offsetHeight > list.clientHeight - 8) list.scrollBy({ top: card.getBoundingClientRect().top + gap.top - list.getBoundingClientRect().top - 24 });
@@ -187,11 +201,11 @@ why: (on) => {
         if (writes(way)) return { says: `Not counted. The question came just now. ${AGAIN}` };
         const at = moved.current(way), box = way.getBoundingClientRect();
         if (!hits(way, box.left + box.width / 2, box.top + box.height / 2)) return { says: "Not counted. The button is out of sight", go: () => way.scrollIntoView({ block: "center" }) };
-        if (now - at < SETTLE_MS && at - (seen.get(way)?.born ?? at) > 200) return { says: `Not counted. It moved just now. ${AGAIN}` };
+        if (now - at < SETTLE_MS && at - (seen.get(way)?.born ?? at) > 200) return { says: `Not counted. It moved. ${AGAIN}` };
         // It was there, below the edge or under something, and nobody could read it: it did not come (attack 34).
         const is = seen.get(way);
         if (is && !is.changed && is.since !== Infinity && is.since - is.born > 200) return { says: `Not counted. It was not in view yet. ${AGAIN}` };
-        return { says: `Not counted. ${is?.changed ? "Its words changed" : "It came"} just now. ${AGAIN}` };
+        return { says: is?.changed ? `Not counted. Its words changed. ${AGAIN}` : TOO_SOON };
       },
       sends: (field) => { const way = (field.closest("form") ?? field.closest("[data-ask], .n-view"))?.querySelector(GRANTS); return way && way.closest("[data-ask], .n-view") ? way : null; },
       words: (on) => { const way = on.closest(GRANTS); return way === null || off(way) ? undefined : wordsOf(way); },

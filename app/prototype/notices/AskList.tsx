@@ -18,7 +18,7 @@ import { Alone, AskCard } from "./Ask";
 import { Breaks, Command, holdsSays, Left, raw, Rich } from "./Card";
 import { harmOf, onOneLine, isSmall, riskOf } from "./face";
 import { byKey, goBack, hold, keyTo, pointerAt } from "./place";
-import { dismiss, groupOf, holds, put, q, soonAway, takeBack, twin, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
+import { dismiss, groupOf, holds, put, q, soonAway, twin, urgent, useQ, waited, type Ask, type Ended, type Work, refused } from "./queue";
 import { tellWhy } from "../one/leaders";
 import { switches } from "./switches";
 
@@ -275,7 +275,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
         onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented && from === "asks") { event.stopPropagation(); focused.current = null; goBack(); } }}
       >
         {next.length === 0 && from === "asks" && !(rest === 0 && backs.length > 0) && <NoAsk every={rest} />}
-        {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} lasts={one.gone.lasts} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
+        {next.map((one, at) => <Fragment key={idOf(one)}>{one.head && <h3 className="n-head">{one.head}</h3>}{one.gone ? <Over slot={slim.current.has(idOf(one)) ? { ...one, high: undefined } : one} who={from === "asks" ? s.chats[one.ask.chat ?? ""]?.name : undefined} />
           : isOpen(one) ? <AskCard ask={one.ask} from={from} last={shut !== undefined && at === 0} close={shut && at === 0 ? shut : !one.open || (at > 0 && from === "pane") ? () => turn(idOf(one), false) : undefined} />
           : <Alone instead={<AskCard ask={{ ...one.ask, lost: true }} from={from} />}><Row ask={one.ask} twins={one.twins} work={all.works[idOf(one)]} trouble={all.troubles[idOf(one)] ?? all.stops[idOf(one)]?.says} here={from === "pane"} open={() => turn(idOf(one), true)} /></Alone>}</Fragment>)}
         {backs.map((one) => <button key={one.id} type="button" className="w-rest" data-back={one.id} onClick={() => { hold(); openChat(one.id); toTerminal(); }}><Shape state="needs" alone /> {one.name}: {one.doing}<span aria-hidden="true">›</span></button>)}
@@ -291,7 +291,7 @@ export function AskList({ asks, overs, label = "Asks", from, few = 3, rest = 0, 
   );
 }
 /** Where an ask stood: its whole room while somebody is there, with what became of it. */
-function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: string; lasts?: boolean }) {
+function Over({ slot: { ask, gone, high }, who }: { slot: Slot; who?: string }) {
   const all_ = useAll(), far = ask.project !== all_.project;
   // Told why already: the way to tell it goes.
   const wroteNow = all_.wrote[ask.chat ?? ""], wroteThen = useRef(wroteNow);
@@ -301,8 +301,7 @@ function Over({ slot: { ask, gone, high }, who, lasts }: { slot: Slot; who?: str
   return (
     <div className="n-ghost" data-over={how === "over" || undefined} data-ghost={ask.id} data-rest="" tabIndex={-1} role="group" aria-label={`${ask.short}: ${says.replaceAll("`", "")}`} style={high ? { blockSize: high } : undefined}>
       {how === "over" ? <Clock aria-hidden="true" /> : sign ? <Busy /> : answered ? <Check aria-hidden="true" /> : <Undo2 aria-hidden="true" />}
-      <span><b>{answered ? <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
-      {lasts && <Button size="sm" onPress={() => { hold(); takeBack(ask.id); }}>Undo</Button>}
+      <span><b>{answered ? says.startsWith("Answered: ") ? <span className="n-said"><span>Answered:</span><span dir="auto"><Rich text={says.slice(10)} /></span></span> : <Rich text={says} /> : <Breaks text={raw(ask.short)} />}</b>{answered ? <span>{["push", "merge", "tag", "release"].includes(ask.kind) ? who ?? ask.where : <><Breaks text={raw(ask.short)} />{who && `, ${who}`}</>}{gone!.draft && ". Your draft is kept in Log"}</span> : <span>{far && `In ${PROJECTS[ask.project]}. `}{says}</span>}</span>
       {who !== undefined && refused(gone!) && wroteThen.current === wroteNow && <Button size="sm" variant="ghost" onPress={() => { hold(); tellWhy(ask.chat!); }}>Tell it why</Button>}
       {how === "over" && <Icon size="sm" aria-label={`Dismiss: ${ask.short}`} icon={<X aria-hidden="true" />} onPress={(event) => { const inList = event.target.closest('[data-view="asks"]') !== null; hold(); dismiss(ask.id); goBack(true, inList); }} />}
     </div>
@@ -316,13 +315,14 @@ function Row({ ask, twins, work, trouble, open, here }: { ask: Ask; twins?: bool
   const sign = useSign(ask.id);
   const chat = ask.chat === null ? undefined : s.chats[ask.chat];
   const alike = !here && twins === true, who = here || alike ? "" : chat?.name ?? (ask.chat === null ? "This project" : "Its chat is gone");
+  const draft = useQ().drafts[ask.id]?.trim();
   const held = holds(ask), harm = harmOf(ask)?.replace(": ", " ");
   return (
     <button type="button" className="w-row n-row" data-ask={ask.id} aria-expanded="false" onClick={open}>
       <span className="n-row-mark">{phase === "marked" || sign ? <Busy /> : trouble ? <Shape state="failed" alone /> : here ? <Shape state="needs" alone /> : chat ? <Mark who={chat.who} state="needs" theme={theme} /> : <TriangleAlert aria-hidden="true" />}</span>
       <span className="w-two">
         <span className="w-first">{alike && `${chat?.name ?? "A chat that is gone"}: `}{ask.command ? <Command text={raw(onOneLine(ask))} /> : <Breaks text={raw(ask.short)} />}</span>
-        {(work || trouble || ask.heavy || harm || who || held > 0) && <span className="w-second n-row-who"><span>{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>{!here && chat && placeOf(s, chat) && <span className="n-row-ws">in {chat.ws}</span>}</span>}
+        {(work || trouble || ask.heavy || harm || who || draft || held > 0) && <span className="w-second n-row-who"><span>{work ? `${work.working}…` : trouble ? <Rich text={trouble} /> : <>{[(ask.heavy || harm) && <b key="heavy" className="n-row-harm">{plain((ask.heavy ?? harm!).replaceAll("`", "")).replaceAll("\uE000", "`")}</b>, draft && <b key="draft">Draft</b>, held > 0 && holdsSays(held), who].filter(Boolean).map((one, at) => <Fragment key={at}>{at > 0 && ", "}{one}</Fragment>)}</>}</span>{!here && chat && placeOf(s, chat) && <span className="n-row-ws">in {chat.ws}</span>}</span>}
       </span>
       <span className="w-fact">{ask.until ? <Left until={ask.until} /> : ask.late ? "Timed out" : waited(ask.since)}</span>
     </button>

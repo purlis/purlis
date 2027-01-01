@@ -20,7 +20,7 @@ export type SideHas = { top: string | null; low: string | null };
 export type Scope = "chat" | "workspace" | "project";
 /** `on`: the list it was done in. It speaks there, or on the window's foot, never in the head of a chat that had no part in it. */
 export type Place = "repos" | "explorer" | "skills" | "foot";
-export type Result = { says: string; undo?: Partial<S>; at: number; of?: string; on?: Place };
+export type Result = { says: string; undo?: Partial<S>; at: number; of?: string; on?: Place; /** The chat an answer went to (attack 52): in its own pane, else at the foot, by its name. */ to?: string };
 /** A line of Log: what was done here, once the next act has come, or a chat that finished in another workspace. */
 export type Past = { says: string; second?: string; at: number; chat?: string; project: number };
 /** What an answer did, said in Asks with its chat's name. */
@@ -203,11 +203,19 @@ export function listOf(s: S, result: Result | null): Place | null {
   if (!on || on === "foot" || s.covered || s.shut.left) return null;
   return s.left.top === on || (s.left.low === on && lowOpen(s, "left")) ? on : null;
 }
+/** One function says every line about an answer, and it takes the chat that asked, never "the chat in front". */
+export const saidTo = (s: S, { says, to }: Result) => {
+  const name = to === undefined || to === frontOf(s) || PLANT_FRONT ? undefined : s.chats[to]?.name;
+  return name === undefined ? says : /\b(this|the) chat\b/i.test(says) ? says.replace(/\b(this|the) chat\b/i, name) : `${says}: ${name}`;
+};
+/** The old way, for one/asks52.mjs: the chat in front is said to have got it. */
+const PLANT_FRONT = new URLSearchParams(location.search).get("plant") === "front";
 /** The window's foot has room for a whole line; a pane's head and a tab have not. */
 const HEAD_HOLDS = 26;
 export const onFoot = (s: S, result: Result | null) => {
   if (result === null || listOf(s, result) !== null) return false;
   const tab = tabOf(s);
+  if (result.to !== undefined && result.to !== frontOf(s)) return true;
   return result.on !== undefined || result.says.length > HEAD_HOLDS || tab === undefined || (result.undo !== undefined && panesOf(tab.tree).length === 1);
 };
 /** What could be undone, or was said of a list, goes into Log when the next act takes its place. */
@@ -216,11 +224,11 @@ const passed = (next: string): Past[] => {
   return was && was.says !== next && (was.undo || was.on) ? [{ says: was.says, at: was.at > 0 ? was.at : Date.now(), project: state.project }, ...state.past].slice(0, 60) : state.past;
 };
 const UNDO_FOR = 60_000, SAID_FOR = 8000;
-export function say(says: string, undo?: Partial<S>, on?: Place) {
+export function say(says: string, undo?: Partial<S>, on?: Place, to?: string) {
   const at = Date.now();
-  set({ result: { says, undo, at, on }, past: passed(says) });
+  set({ result: { says, undo, at, on, to }, past: passed(says) });
   // It is said in the pane it was done in: another one has done nothing. What is said may bring a pane to the front itself.
-  setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: frontOf(state) } }));
+  setTimeout(() => state.result?.at === at && set({ result: { ...state.result, of: to ?? frontOf(state) } }));
   // With an Undo it stands for a minute, or until the next act, wherever the person goes: as long as it can be undone. Without
   // one it stands for 8 s, and goes at once when the person goes to another page (151). Then it is a line in Log.
   const over = () => { if (state.result?.at === at) set({ result: null, past: passed("") }); };

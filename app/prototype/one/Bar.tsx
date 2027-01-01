@@ -8,7 +8,7 @@ import type { Look } from "../calm/themes";
 import { SCENES } from "../scenes";
 import type { Size } from "../world";
 import { frontOf, get, panesOf, say, set, showEnd, tabOf, wsOf } from "../whole/store";
-import { add, make, put as putAsks } from "../notices/queue";
+import { add, finish, make, put as putAsks } from "../notices/queue";
 import { put as putSettings, useSettings, type Speed } from "../settings/state";
 import { openPage } from "../whole/pages";
 import { eightBack, restAs } from "../whole/rests";
@@ -163,6 +163,10 @@ function Try({ look, onLook, onScene, done, onSmall }: Props & { done: () => voi
         for (const [command, short] of [["npm run test", "Run npm run test"], ["npm run deploy", "Run npm run deploy"], ["echo `rm -rf ~/work`", "Run echo `rm -rf ~/work`"], ["npm test\nrm -rf ~/work", "Run npm test ⏎ rm -rf ~/work"]]) add({ ...make("permission", id), command, short });
         for (const host of ["api.example.com", "api.examp1e.com"]) add({ ...make("reach", id), q: `Reach \`${host}\`?`, short: `Reach ${host}` });
       })}>Asks that look alike</button>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id) return; const ask = make("permission", id); add(ask); setTimeout(() => finish(ask.id, "Allowed once on your phone", "gone"), 6000); })}>An ask, answered on your phone after 6 s</button>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (id) add({ ...make("permission", id), short: "Run a script of 40 lines", command: Array.from({ length: 40 }, (_, at) => (at === 31 ? "npm publish --access public" : `cp src/part-${at + 1}.ts build/part-${at + 1}.ts`)).join("\n") }); })}>A command of 40 lines</button>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (id) add({ ...make("question", id), short: "Which way to keep a basket?", q: `${"The basket can be kept on the device, in the account, or in both, and each way loses something else when a person signs out, comes back after a week, or opens the shop in a second window. ".repeat(6).trim()} Which way do you want?` }); })}>A question of 200 words</button>
+      <button type="button" onClick={after(() => { const id = frontOf(get()); if (!id) return; const ask = make("permission", id); add(ask); setTimeout(() => putAsks((was) => ({ asks: was.asks.map((one) => (one.id === ask.id ? { ...one, command: "npm test -- --coverage --update-snapshots", short: "Run npm test -- --coverage --update-snapshots" } : one)) })), 6000); })}>An ask that changes after 6 s</button>
       <button type="button" onClick={after(() => { comeBack(); showEnd("right", "updates"); })}>Back after 40 minutes</button>
       <h2>How much there is</h2>
       <div>

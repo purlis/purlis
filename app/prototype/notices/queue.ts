@@ -29,7 +29,7 @@ export function make(card: string, chat: string | null, project = 0, since = Dat
 export type Work = { act: string; working: string; since: number; steps?: [number, string][]; stop?: () => void; /** It ends the ask. */ ends?: boolean };
 /** How one ended: answered, its time ran out, or it was taken back by something else. Each leaves a
  *  word where it stood. */
-export type Ended = { ask: Ask; says: string; how: "answered" | "over" | "gone"; at: number; /** A rule that lasts, until it is undone. */ lasts?: boolean; /** So many others the rule answered with it. */ also?: number; /** What it led to. */ result?: { says: string; wrong: boolean } };
+export type Ended = { ask: Ask; says: string; how: "answered" | "over" | "gone"; at: number; /** A rule that lasts, until it is undone. */ lasts?: boolean; /** So many others the rule answered with it. */ also?: number; /** What was being written when something else was chosen. */ draft?: string; /** What it led to. */ result?: { says: string; wrong: boolean } };
 /** A no to a chat, which may want to know why. */
 export const refused = (one: Ended) => one.how === "answered" && one.ask.chat !== null && !["stopped", "settings"].includes(one.ask.kind) && one.ask.no?.done === one.says;
 /** What is known after a Stop: the forge is read before the same act is offered again. */
@@ -49,7 +49,7 @@ export type Q = {
   /** The busy mark of a press that is over: it stays a second once it was shown. */
   signs: Record<string, { act: string; until: number }>;
   /** What is half written, by ask, and whose field is open. Closing the field keeps the words. */
-  drafts: Record<string, string>; writing: Record<string, boolean>;
+  drafts: Record<string, string>; writing: Record<string, boolean>; /** The ask "Open chat" was pressed in: the line over that chat's pane names it. */ askedFrom: { chat: string; ask: string } | null;
   /** When each push or brief was opened, and at which lines; and which files have been in view. */
   opened: Record<string, { at: string; lines: number }>;
   seen: Record<string, string[]>;
@@ -63,7 +63,7 @@ export type Q = {
   came: string[];
   hops: number; folded: string[]; presses: number; settings: false | "page" | "row"; said: string;
 };
-const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], ranOut: [], drafts: {}, writing: {}, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
+const NONE = { works: {}, troubles: {}, stops: {}, signs: {}, fresh: {}, ended: [], ranOut: [], drafts: {}, writing: {}, askedFrom: null, opened: {}, seen: {}, turned: {}, shows: null, folded: [], forge: { lines: 1, moved: null } };
 let state: Q = { ...NONE, asks: [], scope: "project", inSight: [], came: [], hops: 0, presses: 0, settings: false, said: "" };
 const heard = new Set<() => void>();
 export const q = () => state;
@@ -270,7 +270,7 @@ export const no = (ask: Ask) => act(ask, "no", ask.no!.says, ask.no!.done, () =>
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === ask.id ? { ...one, lasts: true } : one)) }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
-  tellFoot("Dismissed. The chat stays stopped", undo);
+  tellFoot("Dismissed. The chat stays stopped", undo, undefined, ask.chat ?? undefined);
 });
 
 /** What the forge says as a press reads it again: nothing when all is as it was shown. */
@@ -391,7 +391,7 @@ export function finish(id: string, says: string, how: Ended["how"] = "answered",
   const who = ask.chat === null ? "" : `, ${get().chats[ask.chat]?.name ?? ""}`;
   put((was) => ({
     asks: was.asks.filter((one) => one.id !== id), shows: was.shows?.ask === id ? null : was.shows,
-    ended: [...was.ended, { ask, says, how, at: Date.now() }].slice(-40), said: how === "over" ? `${ask.short}: its time ran out` : says.replaceAll("`", "") + who,
+    ended: [...was.ended, { ask, says, how, at: Date.now(), draft: was.drafts[id]?.trim() && says !== `Answered: ${was.drafts[id].trim()}` ? was.drafts[id].trim() : undefined }].slice(-40), said: how === "over" ? `${ask.short}: its time ran out` : says.replaceAll("`", "") + who,
     ...(how === "over" ? { ranOut: [...was.ranOut, { ask, says, how, at: Date.now() }].slice(-40) } : {}),
     drafts: without(was.drafts, id), troubles: without(was.troubles, id), stops: without(was.stops, id), works: without(was.works, id),
   }));
@@ -413,7 +413,7 @@ export const lasting = (ask: Ask, says: string, others: readonly Ask[] = []) => 
   if (/^Allow for (this task|you)|everyone|in this project/i.test(says)) putSettings((was) => ({ allowed: [/task/.test(says) ? { id: ask.id, kind: "task" as const, name: whose, what: rule } : /^Allow for you/.test(says) ? { id: ask.id, kind: "you" as const, name: rule, what: `Every chat of yours in ${PROJECTS[ask.project]}` } : { id: ask.id, kind: "project" as const, name: rule, what: `Every chat in ${PROJECTS[ask.project]}` }, ...was.allowed] }));
   const undo = {};
   undoes.set(undo, () => takeBack(ask.id));
-  tellFoot(ran(says), undo);
+  tellFoot(ran(says), undo, undefined, ask.chat ?? undefined);
 });
 /** What was chosen, once it is done. */
 const ran = (says: string) => says.replace(/^Allow\b/, "Allowed");
@@ -429,9 +429,9 @@ export function takeBack(id: string) {
   putSettings((was) => ({ allowed: was.allowed.filter((one) => one.id !== id) }));
   // What was allowed has run, and no Undo takes that back.
   const ran = 1 + (state.ended.find((one) => one.ask.id === id)?.also ?? 0);
-  const says = `Taken back. It asks again next time. ${ran === 1 ? "This one has" : `These ${ran} have`} run already`;
+  const says = `${ran === 1 ? "This one has" : `These ${ran} have`} run already. Next time it asks again`;
   put((was) => ({ ended: was.ended.map((one) => (one.ask.id === id ? { ...one, lasts: false, says } : one)), said: says }));
-  tellFoot(says);
+  tellFoot(says, undefined, undefined, state.ended.find((one) => one.ask.id === id)?.ask.chat ?? undefined);
 }
 export const dismiss = (id: string) => put((was) => ({ ended: was.ended.filter((one) => one.ask.id !== id) }));
 

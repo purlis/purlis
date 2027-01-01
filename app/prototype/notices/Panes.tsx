@@ -9,7 +9,7 @@ import { Clock, Hand, ShieldOff, X } from "lucide-react";
 import { Mark } from "../calm/parts";
 import { SAID, Shape } from "../calm/Shape";
 import { Button } from "../../src/ui/button/Button";
-import { back, saidIn, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
+import { back, saidIn, saidTo, focusPane, frontOf, say, set, tabOf, toTerminal } from "../whole/store";
 import { PaneButtons, RefusedSplit } from "../whole/Work";
 import { NoSandbox } from "../whole/two";
 import { details } from "../whole/quiet";
@@ -91,11 +91,13 @@ export function Pane({ id, program }: { id: string; program: Program }) {
     : showsChanges(s, id) ? mine.filter((one) => !["push", "merge", "tag", "release"].includes(one.kind)) : mine;
   // Under the pointer the line keeps its ask: another one may be longer, and would move Answer.
   const [kept, setKept] = useState<{ id: string; more: number } | null>(null);
-  const first = told.find((one) => one.id === kept?.id) ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
+  // "Open chat" was pressed in this one: its line is here, also when the terminal stands at another (attack 52).
+  const came = all.askedFrom?.chat === id ? told.find((one) => one.id === all.askedFrom!.ask) : undefined;
+  const first = told.find((one) => one.id === kept?.id) ?? came ?? told.find((one) => opensLine(one, back) && !all.folded.includes(one.id)) ?? told[0];
   const over = [...all.ended].reverse().find((one) => one.how === "over" && one.ask.chat === id && !all.folded.includes(one.ask.id));
   // A new chat's terminal draws no question of its own: with Asks folded this line is its only way to answer (the first hour, S2).
   const alone = first !== undefined && /:new\d+$/.test(id) && !(s.right.top === "asks" && !s.shut.right && document.querySelector('[data-view="asks"]') !== null);
-  const lined = first !== undefined && (alone || opensLine(first, back)) && !all.folded.includes(first.id);
+  const lined = first !== undefined && (alone || came === first || opensLine(first, back)) && !all.folded.includes(first.id);
   const shown = lined || (first === undefined && over !== undefined && !(s.right.top === "asks" || s.right.low === "asks"));
   const place = document.documentElement.dataset.question === "line" ? "high" : slim ? (spot === "head" ? "high" : spot) : low ? "head" : spot;
   const which = first?.id ?? over?.ask.id;
@@ -203,7 +205,7 @@ export function Pane({ id, program }: { id: string; program: Program }) {
           onPointerEnter={() => setKept(first ? { id: first.id, more: told.length - 1 } : null)} onPointerLeave={() => setKept(null)}
           onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); if (first) put({ folded: [...q().folded, first.id] }); else if (over) dismiss(over.ask.id); goBack(); } }}
         >
-          {first ? <LineSays ask={first} work={work} trouble={trouble} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
+          {first ? <LineSays ask={first} work={work} trouble={trouble} other={came === first ? mine.find((one) => one.inTerminal && one.id !== came?.id && one.since <= (came?.since ?? 0)) : undefined} /> : <span className="n-line-what"><Clock aria-hidden="true" /><span className="n-line-says">Ran out: <Breaks text={over!.ask.short} /></span></span>}
           <span className="n-line-acts">
             {first && <Count ask={first} work={work} more={kept?.id === first.id ? kept.more : told.length - 1} />}
             {first && <Button size="sm" data-opens="" onPress={(event) => show(event.target.closest(".n-line")!)}>{work ? "Show" : trouble ? "See why" : "Answer"}</Button>}
@@ -222,13 +224,13 @@ export function Pane({ id, program }: { id: string; program: Program }) {
   );
 }
 /** What it asks, whole. At work, or refused, it says that. */
-function LineSays({ ask, work, trouble }: { ask: Ask; work?: Work; trouble?: string }) {
+function LineSays({ ask, work, trouble, other }: { ask: Ask; work?: Work; trouble?: string; /** What its terminal asks first. */ other?: Ask }) {
   const phase = usePhase(work?.since);
   const sign = useSign(ask.id), chat = useAll().chats[ask.chat ?? ""], { theme } = useLook();
   return (
     <span className="n-line-what">
       {phase === "marked" || sign ? <Busy /> : trouble || !chat ? <Shape state={trouble ? "failed" : "needs"} alone /> : <Mark who={chat.who} state="needs" theme={theme} />}
-      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <Breaks text={ask.short} />}</span>
+      <span className="n-line-says">{work ? `${work.working}: ${ask.short}` : trouble ? <Rich text={trouble} /> : <Breaks text={ask.short} />}{other && !work && <small className="n-line-other">Its terminal asks about something else first: <Breaks text={other.command ?? other.short} /></small>}</span>
     </span>
   );
 }
@@ -240,13 +242,13 @@ export function UndoIt() {
   return result?.undo ? <Button size="sm" onPress={() => { const undo = undoes.get(result.undo!); set({ ...result.undo, result: null }); undo?.(); back(); }}>Undo</Button> : null;
 }
 export function Result() {
-  const { result } = useAll();
+  const all = useAll(), { result } = all;
   if (!result) return null;
   const stay = () => set({ result: { ...result, at: -1 } });
-  const go = () => say(result.says, result.undo, result.on);
+  const go = () => say(result.says, result.undo, result.on, result.to);
   return (
     <span className="w-result" role="status" onPointerEnter={stay} onPointerLeave={go} onFocus={stay} onBlur={go}>
-      <span>{result.says}</span>
+      <span>{saidTo(all, result)}</span>
       {result.undo && <UndoIt />}
     </span>
   );

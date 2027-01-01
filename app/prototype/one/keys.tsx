@@ -183,7 +183,9 @@ export function useStops() {
       let to: HTMLElement | undefined;
       const by = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1;
       const across = event.key === "ArrowLeft" || event.key === "ArrowRight";
-      if (list && !across) {
+      const column = across ? null : on.closest<HTMLElement>(".w-answers[data-choices]"), steps = column ? $$("button", column).filter(drawn) : [], next = steps[steps.indexOf(on.closest("button")!) + by];
+      if (column && event.key.startsWith("Arrow") && next) to = next;
+      else if (list && !across) {
         // Up and down go from ask to ask, onto the ask itself.
         const asks = all.filter((one) => one.matches("[data-ask], [data-ghost], .w-rest, .n-below button"));
         const mine = asks.findIndex((one) => one.contains(on));
