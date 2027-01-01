@@ -758,7 +758,7 @@ impl Mode {
 /// persona reaches past the default's — until the person allows its own on its tab. `persona` is
 /// the grants it runs with meanwhile: the asking chat's as that chat ran, from the app's own
 /// record and never from a request, or the default persona's. `None` is no persona's grants.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HeldGrants {
     pub persona: Option<String>,
 }
