@@ -12,7 +12,8 @@ import {
   within,
 } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { REGION_CHROME, RegionFrame, stepRegions } from "./RegionFrame";
+import { nowStore } from "./nowStore";
+import { REGION_CHROME, RegionFrame, stepRegions, type Bounce } from "./RegionFrame";
 import { PanelSection } from "./PanelSection";
 import { ActivityCount } from "./ActivityBar";
 import { drawnWith } from "./cascade.testkit";
@@ -269,6 +270,7 @@ function WithViews({
   bounce?: ViewId;
   onBounced?: () => void;
 }) {
+  const [hand] = useState(() => nowStore<Bounce>({ view: bounce, onBounced }));
   const [arrangement, setArrangement] = useState(from);
   return (
     <>
@@ -279,8 +281,7 @@ function WithViews({
         views={VIEWS}
         panels={panels}
         previews={previews}
-        bounce={bounce}
-        onBounced={onBounced}
+        bounce={hand}
         badges={badges ?? { chats: badge }}
         onPick={onPick}
         centre={<div data-testid="centre">centre</div>}

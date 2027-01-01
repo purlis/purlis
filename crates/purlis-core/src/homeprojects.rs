@@ -316,18 +316,33 @@ impl Homes {
         Self::running_elsewhere_in(config, roots).map(|running| !running.is_empty())
     }
 
+    /// Whether a program any version's host started still runs in the project at `root`, this
+    /// one's own among them. A record that cannot be read is an error.
+    pub(crate) fn runs_in(config: &Path, root: &Path) -> Result<bool, String> {
+        Self::running_in(config, std::slice::from_ref(&root.to_path_buf()), |_| true)
+            .map(|running| !running.is_empty())
+    }
+
     /// The programs [`Self::runs_elsewhere_in`] finds.
     fn running_elsewhere_in(
         config: &Path,
         roots: &[PathBuf],
     ) -> Result<Vec<purlis_host::Started>, String> {
-        use crate::runnerinstall::prune;
-        let mut found = Vec::new();
         if roots.is_empty() {
-            return Ok(found);
+            return Ok(Vec::new());
         }
         let own = crate::machine::host_folder(config);
-        for host in host_folders(config)?.iter().filter(|host| **host != own) {
+        Self::running_in(config, roots, |host| host != own)
+    }
+
+    fn running_in(
+        config: &Path,
+        roots: &[PathBuf],
+        asked: impl Fn(&Path) -> bool,
+    ) -> Result<Vec<purlis_host::Started>, String> {
+        use crate::runnerinstall::prune;
+        let mut found = Vec::new();
+        for host in host_folders(config)?.iter().filter(|host| asked(host)) {
             let record = host.join(prune::HOST_RECORD);
             let running = prune::still_running(&record)
                 .ok_or_else(|| untold(&record, "it is not a record a host wrote"))?;

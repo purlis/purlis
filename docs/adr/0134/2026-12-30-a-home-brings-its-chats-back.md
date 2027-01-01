@@ -6,7 +6,7 @@
   with no window: those of the record of open chats, the one in front first and then in its order,
   and after them, by number, those the home's own file names. Each keeps its id, its number and its
   conversation. A few start at once, and one that hangs or fails holds up no other.
-- **Each is decided as any start of the home's own is**: by names, in the sandbox, with nothing a
+- **Each is decided as any start of the home's own is**: by names, with nothing a
   window chose for one chat alone.
 - **A chat comes back only as it ran**: one that ran in the sandbox is started in it, or it is left for a
   window.

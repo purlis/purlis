@@ -483,6 +483,33 @@ pub fn highest_number_or_refusal(root: &Path) -> std::io::Result<u32> {
     Ok(highest)
 }
 
+/// **When the chat of the project at `root` that started last did, of those that closed**, `None`
+/// where none has; or why it cannot be told: the file is there and is not one this purlis writes, or
+/// holds an entry whose start does not read. An entry left out of [`every`] for anything else
+/// counts all the same: it says a chat started.
+pub fn last_started_or_refusal(root: &Path) -> std::io::Result<Option<jiff::Timestamp>> {
+    let unread = |why: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned());
+    #[derive(serde::Deserialize)]
+    struct Start {
+        started: jiff::Timestamp,
+    }
+    let entries = match read_values(root) {
+        Read::Foreign => {
+            return Err(unread(
+                "the chats that closed are not in a file this build of purlis wrote",
+            ));
+        }
+        read => read.entries(),
+    };
+    let mut last = None;
+    for entry in entries {
+        let one: Start = serde_json::from_value(entry)
+            .map_err(|_| unread("when a chat that closed started does not read"))?;
+        last = last.max(Some(one.started));
+    }
+    Ok(last)
+}
+
 /// How many times this thread has read the store by [`every_strictly`], for a test that holds a
 /// merge to one, as [`crate::forge::createdbranches::reads`] counts the created branches.
 #[cfg(any(test, feature = "test-support"))]

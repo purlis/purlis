@@ -21,7 +21,7 @@
  *   ({@link finishRowsOf}). A chat with no finish counted yet gets one, so the ask is never
  *   drawn nowhere. Such a row stands alone, never grouped with another chat's.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   commands,
   type FinishedBlock,
@@ -414,6 +414,8 @@ export const READ_AGAIN_MS = 1_000;
 export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly FinishedTurn[] {
   const { store } = chats;
   const [held, setHeld] = useState<{ plane: PlaneId; turns: readonly FinishedTurn[] }>();
+  /** The project whose finishes were last set. */
+  const heldFor = useRef<PlaneId>(undefined);
   useEffect(() => {
     let live = true;
     /** Each chat's end as last seen; a chat first seen at an end is a turn that ended. */
@@ -475,6 +477,9 @@ export function useFinishedTurns(plane: PlaneId, chats: Chats): readonly Finishe
       const now = JSON.stringify(turns);
       if (now === said) return;
       said = now;
+      // No finish, where none was held, is nothing new: a chat's first end drew the view for it.
+      if (turns.length === 0 && heldFor.current !== plane) return;
+      heldFor.current = plane;
       setHeld({ plane, turns });
     };
     /** Reads the chats due. The timed read again, if armed, stays armed. */

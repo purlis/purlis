@@ -5,7 +5,7 @@
 //! decided from the window's record of open chats ([`crate::reopen`]) and the home's own
 //! ([`crate::homechats`]), and from nothing else. It starts none and writes nothing.
 //!
-//! **A home starts a chat by its names alone**, in the sandbox, as any new start of it is decided.
+//! **A home starts a chat by its names alone**, as any new start of it is decided.
 //! So a chat that something else holds to less than that, or that stands where names do not lead,
 //! is left for the window, which knows it whole ([`Left`]): it is said, and never started as less
 //! than it was.
