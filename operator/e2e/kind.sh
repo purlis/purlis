@@ -427,10 +427,29 @@ step "Pool setup on a bare cluster of its own"
 # cluster, with nothing of purlis on it, apart from the one the chart installed above, then its
 # Install pressed a part at a time, with the operator's image of this run, then a Pool of this
 # run's runner image made by its Pool step, and a Claim on it ready. Its nodes pull from the same
-# registry.
+# registry. Its kubelet gives every container that names no seccomp profile the runtime's default
+# one (`seccompDefault`), as a hardened cluster's does: upstream's controller names none.
 setup_cluster=$cluster-setup
-printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\n' |
-  kind create cluster --name "$setup_cluster" --image "$node" --wait 120s --config -
+kind create cluster --name "$setup_cluster" --image "$node" --wait 120s --config - <<'CONFIG'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+kubeadmConfigPatches:
+  - |
+    kind: KubeletConfiguration
+    apiVersion: kubelet.config.k8s.io/v1beta1
+    seccompDefault: true
+CONFIG
+# Asked of the kubelet itself: a patch kind no longer applies would pass unseen.
+for n in $(kind get nodes --name "$setup_cluster"); do
+  kubelet=$(kubectl --context "kind-$setup_cluster" get --raw "/api/v1/nodes/$n/proxy/configz")
+  case $kubelet in
+    *'"seccompDefault":true'*) ;;
+    *)
+      echo "the kubelet of $n does not give containers the runtime's default seccomp profile" >&2
+      exit 1
+      ;;
+  esac
+done
 for n in $(kind get nodes --name "$setup_cluster"); do
   docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
   printf '[host."http://%s:5000"]\n' "$registry" |
