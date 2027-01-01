@@ -40,8 +40,8 @@ pub fn standing(root: &Path, open: &[Chat], named: &str) -> Option<String> {
 /// `root`, whose open chats are `open`; a chat above that has ended is read from its kept record.
 ///
 /// **What the records do not show is a yes**: a chat they do not hold, and a handoff whose asker
-/// is not named or not found. A task is told by its own record alone, so no ended or unknown
-/// parent changes it.
+/// is not named or not found, or ended and was itself started by a dispatch. A task is told by
+/// its own record alone, so no ended or unknown parent changes it.
 pub fn works_for_a_task(root: &Path, open: &[Chat], id: &str) -> bool {
     // A store of closed chats that does not read leaves only the open ones, and the rest unknown.
     let kept = Kept::read(root, open).unwrap_or(Kept {
@@ -56,7 +56,14 @@ pub fn works_for_a_task(root: &Path, open: &[Chat], id: &str) -> bool {
             return true;
         };
         let Some(from) = chat.from.as_ref() else {
-            return false;
+            // A closed chat's record keeps that a dispatch started it and not which kind
+            // ([`crate::chatrecords::for_a_reopen`]), so an ended asker of that sort may have
+            // been a task. The chat asking, and an asker still open, are ones the person
+            // reopened: theirs.
+            let open = open
+                .iter()
+                .any(|one| one.identity.id.as_deref() == Some(at));
+            return at != id && !open && chat.reopened.is_some();
         };
         if from.mode == Mode::Task {
             return true;

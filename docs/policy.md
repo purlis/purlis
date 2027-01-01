@@ -166,17 +166,21 @@ decides what to file.
 - **Who counts.** A chat a dispatch started as a task, one you started from a chat's tab included,
   whether or not the chat that asked is still open. A handoff a task opened counts too. A chat you
   started, and a handoff of yours, do not. **What purlis's records don't show counts as a task**:
-  a chat they hold no record of, and a handoff whose asker is not named or no longer kept. A
-  finished task you reopen as an ordinary chat is yours.
+  a chat they hold no record of, a handoff whose asker is not named or no longer kept, and a
+  handoff whose asker has ended and was itself started by a dispatch (the kept record does not say
+  which kind). A finished task you reopen as an ordinary chat is yours.
 - **`log`** refuses nothing and writes one line per new issue a task chat opens.
 - **Turning it down** from `enforce` is a loosening and waits for your press. A task also keeps
   what the chat that asked for it ran under.
+- **Where what you accepted is kept but no longer reads**, this key is not turned on by that: every
+  other family is enforced, and this one follows what can still be read.
 - **A value purlis can't read** for this key is `enforce`. A settings file that is not TOML says
   nothing of it, and what you last accepted holds.
 
 **What it does not stop.** It is a guard on purlis's forge route, so it does not see a bot or CI
-that opens an issue, a forge call that does not pass the route (a runner's or SSH host's own token,
-a token a persona's tool is given, your own terminal), or an issue opened on the forge's website,
+that opens an issue, a forge call that does not pass the route (a token a persona's tool is given,
+your own terminal), **a chat on an SSH host that holds its own forge sign-in** (that host's route
+has neither your accepted policy nor the dispatch records, so it carries the new issue), or an issue opened on the forge's website,
 from a browser chat included. A GraphQL document is refused whole when any operation in it creates
 an issue.
 

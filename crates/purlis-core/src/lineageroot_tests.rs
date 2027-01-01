@@ -480,3 +480,23 @@ fn a_chat_or_an_asker_the_records_do_not_hold_counts_as_working_for_a_task() {
     assert!(works_for_a_task(&root, &open, LAST));
     assert!(works_for_a_task(&root, &open, TOP));
 }
+
+#[test]
+fn a_handoff_of_a_chat_the_person_started_or_reopened_stays_theirs() {
+    let (_dir, root) = project();
+    closes(&root, &mine(TOP));
+    let mut reopened = mine(MIDDLE);
+    reopened.reopened = Some(crate::reopen::ReopenedTask { by_person: false });
+    let open = [
+        reopened,
+        opened_by(LAST, MIDDLE, crate::reopen::Mode::Handoff),
+    ];
+
+    assert!(!works_for_a_task(&root, &open, MIDDLE));
+    assert!(!works_for_a_task(&root, &open, LAST));
+    let after = [opened_by(LAST, TOP, crate::reopen::Mode::Handoff)];
+    assert!(
+        !works_for_a_task(&root, &after, LAST),
+        "an ended chat of theirs"
+    );
+}
