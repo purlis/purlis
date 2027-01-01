@@ -831,6 +831,35 @@ pub(crate) fn began_again(plane: &Path, ws: &str, repo: &str, piece: &str) -> Op
     }
 }
 
+/// **The `removed` line of a folder found gone** that nothing logged going, as one deleted by hand
+/// is: with it, [`begin_again`] starts a new life, so no chat from before holds the folder made
+/// again and nothing declared then is read. Nothing is written where the log's last line of it is
+/// a `removed` already, or it has none. It is dated after the folder's last line whatever this
+/// clock says. `false` where it could not be written.
+pub(crate) fn found_gone(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    who: &Who,
+    now: Timestamp,
+) -> bool {
+    let lines = lines_of(plane, ws, repo, piece);
+    let Some(last) = lines.last().filter(|e| word_of(e) != Event::Removed.word()) else {
+        return true;
+    };
+    let when = just_after(last).map_or(now, |after| after.max(now));
+    record(plane, ws, Event::Removed, repo, piece, None, who, when).is_some()
+}
+
+/// The second after `e`'s own, where its stamp reads: the log keeps whole seconds.
+fn just_after(e: &Value) -> Option<Timestamp> {
+    match parse(e.get("ts")) {
+        Stamp::At(at) => at.checked_add(jiff::SignedDuration::from_secs(1)).ok(),
+        Stamp::Naive | Stamp::None => None,
+    }
+}
+
 /// **The `claimed` line that begins a restored folder's new life** (R-179): `who`'s, with no
 /// chat, so it holds the folder for nobody. Written once: where a life has begun since the last
 /// removal, or the folder's last line is such a claim, nothing is. It is dated after that removal
@@ -856,10 +885,7 @@ pub(crate) fn begin_again(
     let removed = held
         .iter()
         .rfind(|e| word_of(e) == Event::Removed.word())
-        .and_then(|e| match parse(e.get("ts")) {
-            Stamp::At(at) => at.checked_add(jiff::SignedDuration::from_secs(1)).ok(),
-            Stamp::Naive | Stamp::None => None,
-        });
+        .and_then(|e| just_after(e));
     let when = removed.map_or(now, |after| after.max(now));
     let who = Who {
         session: None,

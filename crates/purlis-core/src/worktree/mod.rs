@@ -423,6 +423,10 @@ pub enum Refusal {
          remove. Check the worktree by hand, or discard with --force"
     )]
     OwnUnknown { piece: String },
+    /// The folder git still lists at this place is gone, and its commits may be kept by nothing
+    /// but that record ([`commits_stay`]), so it is not cleared. `at` is the commit, where known.
+    #[error("{}", holds_its_own_commits(.piece, .at.as_deref()))]
+    HoldsItsOwnCommits { piece: String, at: Option<String> },
     /// git itself refused a step. `err` is what git printed: the terminal's `Display` keeps
     /// it, and the window never shows it, since it can name a path under the workspace or
     /// carry git's own `--force` advice (#1102). `name` is what the window calls the branch:
@@ -605,6 +609,7 @@ impl Refusal {
                 "'{piece}' holds git state only its folder keeps (a ref only it has, or its own \
                  settings), so purlis left its folder where it is. Look in it by hand."
             ),
+            Self::HoldsItsOwnCommits { piece, at } => holds_its_own_commits(piece, at.as_deref()),
             Self::OwnUnknown { piece } => format!(
                 "purlis could not tell whether '{piece}' holds git state only its folder keeps, \
                  so it left its folder where it is. Look in it by hand."
@@ -1400,6 +1405,54 @@ pub(crate) fn names_large_files(tree: &Path) -> bool {
         .is_ok_and(|run| run.ok() && !run.out.trim().is_empty())
 }
 
+/// **Whether clearing `stale`, git's record of a folder that is gone, loses no commit** before a
+/// folder is checked out at its place on `on`. Only that record's HEAD may reach what the folder
+/// was at, and git deletes such commits once it is cleared. So it is at `on` itself, or a
+/// branch, a remote's branch or a removal's hidden ref holds its commit. A branch it names that
+/// is there holds it, whichever that is. What cannot be told is `false`.
+fn commits_stay(clone: &Path, stale: &Piece, on: Readd<'_>) -> bool {
+    let at_it = match on {
+        Readd::Branch(branch) => stale.branch.as_deref() == Some(branch),
+        Readd::Detached(commit) => stale.head.as_deref() == Some(commit),
+    };
+    if at_it {
+        return true;
+    }
+    let Some(head) = stale
+        .head
+        .as_deref()
+        .filter(|head| crate::finished::merged::whole_commit(head))
+    else {
+        return false;
+    };
+    git::run(
+        clone,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+            head,
+            "refs/heads/",
+            "refs/remotes/",
+            standing::REMOVED,
+        ],
+        git::READ,
+    )
+    .is_ok_and(|held| held.ok() && !held.out.trim().is_empty())
+}
+
+/// What is said of a gone folder whose commits nothing else may keep, and what to do about it.
+fn holds_its_own_commits(piece: &str, at: Option<&str>) -> String {
+    let then = at.map_or_else(String::new, |at| {
+        format!(" Make a branch at its commit `{at}`, then try again.")
+    });
+    format!(
+        "git still lists a folder named `{piece}` that is gone, and it may hold commits nothing \
+         else keeps, so nothing was changed.{then}"
+    )
+}
+
 /// **A removed folder, checked out again on what is there** (R-175, design §3.7 step 4): `git
 /// worktree add -- <path> <branch>` on a branch the clone has, or `--detach` at a whole commit,
 /// where [`add`] and [`add_from`] would cut a new branch. Nothing is made but the folder: the
@@ -1469,9 +1522,22 @@ pub fn readd(
         why: why.to_string(),
     })?;
     // git's record of a folder that is gone from this place would refuse the checkout: this
-    // folder's alone is cleared, never every one git could prune.
-    match clear_stale(plane, ws, repo, piece, &path, &clone) {
-        Ok(_) | Err(Refusal::NoSuchPiece { .. }) => {}
+    // folder's alone is cleared, never every one git could prune, and only where its commits
+    // stay without it.
+    match stale_at(plane, ws, repo, piece, &path) {
+        Ok(stale) if commits_stay(&clone, &stale, on) => {
+            clear_found(plane, ws, piece, stale, &clone)?;
+        }
+        Ok(stale) => {
+            return Err(Refusal::HoldsItsOwnCommits {
+                piece: piece.to_owned(),
+                at: stale
+                    .head
+                    .filter(|head| crate::finished::merged::whole_commit(head))
+                    .filter(|head| head.contains(|c: char| c != '0')),
+            });
+        }
+        Err(Refusal::NoSuchPiece { .. }) => {}
         Err(why) => return Err(why),
     }
     let shown = path.display().to_string();

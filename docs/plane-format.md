@@ -3455,7 +3455,8 @@ file `memstore.write` could have written in its new store.
   and one with a `session` but no `chat`, releases nothing;
 - a `removed` line followed by a `claimed` line for the same folder starts a new life: the folder
   was restored or cut again, and no line up to that `removed` is read for who holds it or what
-  was declared of it. With no `claimed` after it, a `removed` line releases the holder only while
+  was declared of it. New folder writes that `removed` itself for a folder it found gone that no
+  line says went. With no `claimed` after it, a `removed` line releases the holder only while
   the folder is gone;
 - a `released` line releases the holder only when it is the holder's own (its `chat` is the
   holder's). A chat's removal writes one for the claim it took when the removal did not happen
@@ -11290,7 +11291,8 @@ of 2026-11-01). A purlis from before it refuses a file holding it, as it refuses
     `sweep::IntentLine`; the kinds are `marked` (everything the Removed line needs: `ts`, `ws`,
     `repo`, `piece`, `branch`, `judged_tip`, `base`, `remote` and `merge` (what the branch
     followed, each absent where its config named none purlis writes back, a URL in the remote's
-    place included), `fate`, `last_commit`, `checkout_bytes`,
+    place included; a purlis from before them reads the mark and passes over both), `fate`,
+    `last_commit`, `checkout_bytes`,
     `why`, `trigger` with `trigger_request` for a merge seen, `title`, `by`, `writer.pid`),
     `git_removing` (`ts`), `moved`, `branch`, `removed`, `deleted`, `released`, `set_aside`,
     `in_place`, `deleting`, `emptied`, `forward_failed`, `delete_asked`, `clearing`,

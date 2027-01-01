@@ -71,21 +71,31 @@ fn keys(branch: &str) -> (String, String) {
     )
 }
 
-/// **What `branch` of the clone at `clone` follows now.** A config that cannot be read answers
-/// nothing: a removal goes on without it.
+/// Whether `entries` holds any value of `key`.
+fn holds(entries: &[(String, String)], key: &str) -> bool {
+    entries.iter().any(|(at, _)| at == key)
+}
+
+/// **What `branch` of the clone at `clone` follows now.** The two are one setting: where either
+/// is there and is not one purlis would write back, neither is answered, since git reads a merge
+/// with no remote as a branch of `origin`. A config that cannot be read answers nothing: a
+/// removal goes on without it.
 pub fn recorded(clone: &Path, branch: &str) -> Upstream {
     let Ok(entries) = entries(clone) else {
         return Upstream::default();
     };
     let (remote, merge) = keys(branch);
-    Upstream {
+    let found = Upstream {
         remote: only(&entries, &remote)
             .filter(|remote| is_a_remote(&entries, remote))
             .map(str::to_owned),
         merge: only(&entries, &merge)
             .filter(|merge| is_a_branch(merge))
             .map(str::to_owned),
-    }
+    };
+    let whole = found.remote.is_some() == holds(&entries, &remote)
+        && found.merge.is_some() == holds(&entries, &merge);
+    if whole { found } else { Upstream::default() }
 }
 
 /// What a removal's mark keeps of `branch` for a Restore: the base recorded for it, `""` where
@@ -103,26 +113,37 @@ pub fn base_and_upstream(plane: &Path, ws: &str, repo: &str, branch: &str) -> (S
     )
 }
 
-/// **`upstream`, written back for `branch`**: each key only where the config holds none for it,
-/// so what was set since stays and a second write changes nothing. Where the clone no longer has
-/// the remote, neither is written.
+/// **`upstream`, written back for `branch`, as a pair**: where the config holds either key at
+/// anything but `upstream`'s value, it was set since, and neither is written. Where it holds one
+/// at that value, the writing stopped between the two, and the other is written. So a second
+/// write changes nothing. Where the clone no longer has the remote, or the merge is no branch's
+/// ref, neither is written.
 pub fn write_back(clone: &Path, branch: &str, upstream: &Upstream) -> Result<(), String> {
     if *upstream == Upstream::default() {
         return Ok(());
     }
     name::branch_name_ok(branch).map_err(|why| why.to_string())?;
     let entries = entries(clone)?;
-    let gone = |remote: &str| !is_a_remote(&entries, remote);
-    if upstream.remote.as_deref().is_some_and(gone) {
+    let (remote, merge) = keys(branch);
+    let pair = [
+        (remote, upstream.remote.as_deref()),
+        (merge, upstream.merge.as_deref()),
+    ];
+    let set_since = |(key, ours): &(String, Option<&str>)| {
+        holds(&entries, key) && (ours.is_none() || only(&entries, key) != *ours)
+    };
+    let usable = upstream
+        .remote
+        .as_deref()
+        .is_none_or(|remote| is_a_remote(&entries, remote))
+        && upstream.merge.as_deref().is_none_or(is_a_branch);
+    if !usable || pair.iter().any(set_since) {
         return Ok(());
     }
-    let (remote, merge) = keys(branch);
-    let follows = upstream.merge.as_deref().filter(|merge| is_a_branch(merge));
-    for (key, value) in [(remote, upstream.remote.as_deref()), (merge, follows)] {
-        let Some(value) = value else { continue };
-        if entries.iter().any(|(at, _)| *at == key) {
+    for (key, value) in pair {
+        let Some(value) = value.filter(|_| !holds(&entries, &key)) else {
             continue;
-        }
+        };
         let wrote = git::run(
             clone,
             &["config", "--local", &key, value],

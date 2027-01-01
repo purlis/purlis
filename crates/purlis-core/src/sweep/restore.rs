@@ -952,10 +952,15 @@ fn answer_now(plane: &Path, line: &Line) -> Result<Restored, RestoreStop> {
 /// folder went. Each is written once, so a second run changes nothing: the live path and
 /// [`recover`] both call this.
 ///
+/// git drops a branch's settings only with the branch, so for one that was kept a missing base or
+/// upstream is one the person took away, and neither is written.
+///
 /// It enters the broker itself: the folder was made since the clone was last checked.
 pub fn finish(with: &Restoring<'_>, line: &Line) -> Result<(), RestoreStop> {
     brokered(with, line, || {
-        if let Some(branch) = &line.branch {
+        if let Some(branch) = &line.branch
+            && line.fate != BranchFate::Kept
+        {
             let clone = clone_of(with.plane, line)?;
             if let Some(base) = &line.base
                 && worktree::recorded_base_of(&clone, branch) == worktree::RecordedBase::None
@@ -1116,6 +1121,10 @@ pub fn folder_recut(
     }
     let at = (ws, repo, piece.as_str());
     brokered_at(with.plane, at, || {
+        // Before the checkout, while no chat can claim the folder: a claim made since stays.
+        if !pieces::found_gone(with.plane, ws, repo, &piece, with.who, with.now) {
+            tracing::warn!("purlis: that a folder was found gone could not be written");
+        }
         worktree::readd(with.plane, ws, repo, &piece, Readd::Branch(branch)).map_err(|refused| {
             match refused {
                 worktree::Refusal::GitRefused { err, .. } => RestoreStop::CouldNotCheckOut {
