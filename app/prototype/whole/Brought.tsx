@@ -11,7 +11,7 @@ import { openAsks } from "../notices/Hand";
 import { put as putQ, useQ } from "../notices/queue";
 import { sized } from "../one/still";
 import { useRead } from "../notices/sight";
-import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, leftHalf, readyOf, keepWriting, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
+import { aheadOf, at, backTo, branchName, cannotMerge, changesOf, cutSays, secretSays, shutFirst, undrawn, doneWith, elsewhere, finOf, goBackTo, goNext, hasBoth, isFinished, keepComment, keySends, leftHalf, readyOf, keepWriting, nextAfter, notMerged, putFin, isLock, seenOf, send, unreadSays, showsChanges, truthOf, type Changed, type Comment, type Hunk } from "./finished";
 import { HardLine, Pictures, Table } from "./Hard";
 import { changedIn } from "./pages";
 import { get, openChat, say, set, stopChat, toTerminal, type S } from "./store";
@@ -95,7 +95,7 @@ export function FinishedWork({ id }: { id: string }) {
   const again = () => startWith([`Go on from the record of "${chat.name}".`, ...fin.comments.map((one) => `${one.file}: ${one.says}`), ...(words ? [words] : [])].join("\n"), chat.name);
   useEffect(() => { againNow.current = again; });
   const fix = (words_: string) => { putFin(id, { words: words_ }); setTimeout(() => box.current?.parentElement?.querySelector<HTMLElement>(".fw-foot textarea")?.focus(), 30); };
-  const main: [string, () => void | Promise<void>] = state === "held" ? ["Take back", () => putFin(id, { held: false })]
+  const main: [string, () => void | Promise<void>] = t.plant === "turning" && unsent ? ["Send", sendIt] : state === "held" ? ["Take back", () => putFin(id, { held: false })]
     : state === "asks" ? ["Open the ask", openAsk]
         // Never "Done, next" under the finger that opened the failure: that stands beside it, all the time.
         : state === "failed" && t.plant !== "turns" ? (fin.shown ? ["Ask it to fix", () => fix("npm test fails. Make it pass, and say what was wrong.")] : ["Show what failed", () => putFin(id, { shown: true })])
@@ -296,7 +296,7 @@ function Write({ was, lines, live, taken, done }: { was: string; lines: number; 
   return (
     <div className="fw-write" onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) end(says, "half"); }}>
       <textarea ref={field} rows={2} aria-label={lines > 1 ? `Comment on ${lines} lines` : "Comment on this line"} placeholder={lines > 1 ? `About these ${lines} lines` : "About this line"} value={says} onChange={(event) => { setSays(event.target.value); live(event.target.value); }}
-        onKeyDown={(event) => { /* Its own keys keep it. They send nothing, also not what else is ready (60.2). */ if (event.metaKey && event.key === "Enter") { event.preventDefault(); event.stopPropagation(); end(says); return; } if (event.metaKey) return; if (was && says === "" && (event.key === "Backspace" || event.key === "Delete")) { event.preventDefault(); event.stopPropagation(); end(""); say("Your comment is gone", taken()); return; } if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
+        onKeyDown={(event) => { /* Its own keys keep it. They send nothing, also not what else is ready (60.2). */ if (event.metaKey && event.key === "Enter") { event.preventDefault(); if (!keySends()) event.stopPropagation(); end(says); return; } if (event.metaKey) return; if (was && says === "" && (event.key === "Backspace" || event.key === "Delete")) { event.preventDefault(); event.stopPropagation(); end(""); say("Your comment is gone", taken()); return; } if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") { event.preventDefault(); event.stopPropagation(); end(says); } }} />
       <span>{was && <Button size="sm" variant="ghost" onPress={() => end("")}>Remove</Button>}<Button size="sm" onPress={() => end(says)}>Keep<kbd aria-hidden="true">↩</kbd></Button></span>
     </div>
   );

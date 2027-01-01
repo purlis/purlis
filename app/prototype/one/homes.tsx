@@ -6,7 +6,7 @@ import { add, make } from "../notices/queue";
 import { leaveFor, wayTo } from "../whole/first";
 import { openPage } from "../whole/pages";
 import { back, frontOf, get, openChat, say, set, showEnd, wsOf, type Place } from "../whole/store";
-import { standAt } from "./wayback";
+import { isDrawn, standAt } from "./wayback";
 import { goTo, put as putSettings } from "../settings/state";
 import { naming } from "../whole/things";
 import { MODALS } from "./mends";
@@ -72,7 +72,7 @@ function Field({ css, label, value, taken = [], done }: Typed) {
         onKeyDown={(event) => { event.stopPropagation();
           // Tab keeps the name and goes on from where the name stands, not from the end of the window, where this field is drawn.
           if (event.key === "Tab") { event.preventDefault(); const from = document.querySelector<HTMLElement>(css)?.closest<HTMLElement>('[role="tab"], [role="row"], .w-tab, tr'); end(words.trim() !== ""); if (over.current && from) setTimeout(() => stepFrom(from, event.shiftKey), 60); return; }
-          if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) setTimeout(back, 60); }} />
+          if (event.key !== "Enter" && event.key !== "Escape") return; event.preventDefault(); const place = css.match(/^(.*\[data-row="[^"]*"\])/)?.[1]; end(event.key === "Enter"); if (over.current && place) { let n = 0; const go = () => (isDrawn() || (n += 1) > 20 ? back() : void setTimeout(go, 50)); setTimeout(go, 60); } }} />
       {wrong && <p id="hm-wrong" role="alert">{wrong}</p>}
     </div>
   );

@@ -16,6 +16,8 @@ const now = (page) => page.evaluate(() => {
   const at = on === document.body ? "nowhere" : on.closest('[role="menu"]') ? "menu" : on.closest(".w-palette") ? "palette" : on.closest('[role="dialog"], [role="alertdialog"]') ? "dialog" : on.closest(".wi") ? "way" : on.closest(".sf-settings") ? "settings" : "window";
   return { layers, at, says: `${on.tagName} ${(on.getAttribute("aria-label") ?? on.textContent ?? "").slice(0, 40)}` };
 });
+/** Every field that the open layer does not hold, and the prompt in front: a letter that lands there went to a hidden field. */
+const beneath = (page) => page.evaluate(() => { const top = '[role="dialog"], [role="alertdialog"], .wi, [role="menu"]'; return JSON.stringify([[...document.querySelectorAll("input, textarea")].filter((one) => !one.closest(top)).map((one) => one.value), document.querySelector(".w-pane[data-front] .n-term")?.textContent.length]); });
 const settings = async (page, wait) => { await page.keyboard.press("Meta+Comma"); await wait(700); };
 await part("1", {}, async (page, wait) => {
   for (const [says, keys] of [["Command K, Escape", ["Meta+k", "Escape"]], ["Command P, Escape", ["Meta+p", "Escape"]], ["Command N, Escape", ["Meta+n", "Escape"]]]) {
@@ -37,7 +39,7 @@ await part("2", {}, async (page, wait) => {
   for (const [name, show] of Object.entries(LAYERS)) {
     await page.locator(".w-pane[data-front] textarea").first().focus(); await show(page, wait); await wait(1000); const was = await now(page), faults = []; if (was.layers.length !== 1 || was.at === "nowhere") faults.push(["the layer itself", was]);
     for (const key of ["Comma", "k", "p", "n", "t", "j", "b", "s", "1", "Shift+i", "Shift+f", "Shift+e"]) {
-      const told = await page.evaluate(() => [document.title, JSON.stringify(window.whole.get().typed ?? {}), window.whole.get().tabs.length].join()); await page.keyboard.press(`Meta+${key}`); await wait(260); const then = await now(page);
+      const told = await page.evaluate(() => [document.title, JSON.stringify(window.whole.get().typed ?? {}), window.whole.get().tabs.length].join()), under = await beneath(page); await page.keyboard.press(`Meta+${key}`); await wait(260); await page.keyboard.type("q"); await wait(60); if (await beneath(page) !== under) faults.push([key, "a letter went to a field under it"]); const then = await now(page);
       if (then.layers.join() !== was.layers.join() || then.at !== was.at) { faults.push([key, then.layers, then.at]); await page.evaluate(() => window.settings.put({ open: false })); await wait(250); if ((await now(page)).layers.join() !== was.layers.join()) break; }
       if (await page.evaluate(() => [document.title, JSON.stringify(window.whole.get().typed ?? {}), window.whole.get().tabs.length].join()) !== told) faults.push([key, "changed the window under it"]);
     }

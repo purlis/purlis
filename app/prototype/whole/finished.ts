@@ -311,7 +311,9 @@ export const keepComment = (id: string, one: Omit<Comment, "id"> & { id?: string
 export const leftHalf = (id: string, one: Writing): Writing => { const had = finOf(get(), id).comments.find((two) => two.id === one.id); return { ...one, half: had && had.says === one.says.trim() && !had.half ? undefined : true }; };
 export const keepWriting = (id: string) => { const one = finOf(get(), id).writing; if (one) keepComment(id, leftHalf(id, one)); };
 /** What can be sent: remarks that were finished. */
-export const readyOf = (fin: Fin) => fin.comments.filter((one) => !one.half);
+export const readyOf = (fin: Fin) => fin.comments.filter((one) => !one.half || PLANT === "turning");
+/** The old fault of 47.9, for the check: a remark's own key sends what is ready as well. */
+export const keySends = () => PLANT === "halves";
 const firstSays = (all: readonly Comment[]) => { const halves = all.filter((one) => one.half).length; return halves === all.length ? `Keep or remove your ${halves === 1 ? "half written comment" : `${halves} half written comments`} first.` : `Send or remove your ${some(all.length, "comment")} first.`; };
 /** The files of a piece with what came of the remarks, all of them since the person last said "Read". */
 const sinceOf = (files: readonly Changed[], all: readonly Comment[]): Changed[] => files.flatMap((one): Changed[] => {
@@ -323,7 +325,7 @@ const onItsLine = (files: readonly Changed[], one: Comment): Comment => { const 
 const messageOf = (fin: Fin) => [fin.words?.trim(), ...readyOf(fin).map((one, at) => `${at + 1}. ${one.file}, ${one.line.slice(2).trim()}: ${one.says}`)].filter(Boolean).join("\n");
 /** All of it as one message. A chat at work gets it when its turn ends, never as the answer to an ask. */
 export function send(id: string, changed?: Changed[]) {
-  if (PLANT !== "halves") keepWriting(id);
+  keepWriting(id);
   const s = get(), fin = finOf(s, id), chat = s.chats[id], t = truthOf(s, id, changed), piece = t.piece;
   if ((!readyOf(fin).length && !fin.words?.trim()) || heldBack(s, chat) || fin.gone) return;
   if (["working", "needs"].includes(chat.state)) return putFin(id, { held: true });

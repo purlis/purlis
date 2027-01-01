@@ -1255,3 +1255,5 @@ body > :not(#root) :is([role="menu"], [role="listbox"], [role="dialog"], [role="
 .w-offline { display: flex; gap: var(--d8); margin: 0; padding: var(--d4) var(--d12) var(--d8); color: var(--text-secondary); font-size: var(--t13); line-height: var(--l18); }
 .w-offline svg { flex: none; inline-size: var(--i16); block-size: var(--i16); margin-block-start: 1px; stroke-width: var(--stroke); }
 .fw-foot [data-send] { flex: none; }
+.w-scroll:has(> .w-held) { position: relative; }
+.w-held { position: absolute; inset: 0 auto auto 0; inline-size: 1px; visibility: hidden; pointer-events: none; }

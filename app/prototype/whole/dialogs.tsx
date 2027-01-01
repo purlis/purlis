@@ -27,7 +27,7 @@ import { discard, KEEP, save } from "./things";
 import { askerOf, Dot } from "./place";
 import { add, finish, q, receipt } from "../notices/queue";
 import type { Ask } from "../notices/cards";
-import { useAll, useLook } from "./ui";
+import { Parts, useAll, useLook } from "./ui";
 import { modalOf, Shaped, TO_END, useEnd } from "../one/shapes";
 import { nextOf, way } from "../one/ways";
 import { naming } from "./things";
@@ -227,9 +227,12 @@ function Stopping({ ids, here }: { ids: string[]; here: boolean | "ws" }) {
   const s = useAll();
   const theirs = ids.filter((one) => { const asker = askerOf(s, s.chats[one]); return asker && !ids.includes(asker.id); });
   const waiting = ids.filter((one) => s.chats[one].state === "waiting").length;
+  // To be judged, under Try (attack 60): a turn that is nearly done is not thrown away.
+  const asks = document.documentElement.hasAttribute("data-turns"), [when, setWhen] = useState<"now" | "turn">("now"), later = asks && when === "turn", many = ids.length === 1 ? "1 chat" : `${ids.length} chats`;
+  const stop = () => { close(); if (!later) return stopAll(here); say(`${many} ${ids.length === 1 ? "stops" : "stop"} when ${ids.length === 1 ? "its turn ends" : "their turns end"}`); setTimeout(() => { if (get().stopped === null) stopAll(here); }, 5000); };
   return (
-    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: `Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}`, onPress: () => { close(); stopAll(here); } }} alternative={here === false ? undefined : { children: `Stop everything, ${wouldStop(s, false).length}`, onPress: () => { close(); stopAll(false); } }}>
-      <div className="dg-form"><p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Browsers they opened close too. Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
+    <Dialog title={`Stop ${ids.length === 1 ? "1 chat" : `${ids.length} chats`}?`} subtitle={here === "ws" ? `In ${wsOf(s)}` : here ? `In ${PROJECTS[s.project]}` : "In every project"} onClose={close} main={{ children: later ? `Stop ${many} after their turn` : `Stop ${many}`, onPress: stop }} alternative={here === false ? undefined : { children: `Stop everything, ${wouldStop(s, false).length}`, onPress: () => { close(); stopAll(false); } }}>
+      <div className="dg-form">{asks && <Parts label="When they stop" parts={[["now", "Stop now"], ["turn", "Let them finish their turn first"]] as const} now={when} choose={setWhen} />}<p className="dg-says">{theirs.length > 0 && `${theirs.length === 1 ? "One of them works" : `${theirs.length} of them work`} for a chat in another workspace, which then waits. `}{waiting > 0 && `${ids.length - waiting} work, and ${waiting} ${waiting === 1 ? "waits" : "wait"} on them. `}Browsers they opened close too. Nothing starts again by itself: "Let chats start", at the foot of the window, only lets them.</p><ByPlace ids={ids} whom /></div>
     </Dialog>
   );
 }

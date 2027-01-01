@@ -32,7 +32,7 @@ async function look(page, facts) {
   await wait(110);
   const now = await page.evaluate((id) => {
     const fw = document.querySelector(`[data-pane="${id}"] .fw`), text = (one) => fw.querySelector(one)?.innerText.replaceAll("\n", " ").trim() ?? "", row = document.querySelector(`[data-view="chats"] [data-row="${id}"]`), tab = document.querySelector('.w-tabs [role=tab][aria-selected="true"]');
-    return { head: text(".fw-proof"), warn: fw.querySelector(".fw-proof").hasAttribute("data-warn"), facts: text(".fw-now"), where: text(".fw-where"), foot: text(".fw-foot > p"), main: text("[data-main]"), done: [...fw.querySelectorAll(".fw-foot button")].some((one) => /^Read/.test(one.innerText)), blue: fw.querySelector("[data-main]").dataset.variant, merge: /Merge…/.test(text(".fw-acts")), row: row?.innerText.replaceAll("\n", " ") ?? "none", mark: row?.querySelector(".calm-mark")?.dataset.state, tab: tab?.querySelector(".calm-mark")?.dataset.state, said: tab?.getAttribute("aria-label") ?? "" };
+    return { head: text(".fw-proof"), warn: fw.querySelector(".fw-proof").hasAttribute("data-warn"), facts: text(".fw-now"), where: text(".fw-where"), foot: text(".fw-foot > p"), main: text("[data-main]"), send: text("[data-send]"), done: [...fw.querySelectorAll(".fw-foot button")].some((one) => /^Read/.test(one.innerText)), blue: fw.querySelector("[data-main]").dataset.variant, merge: /Merge…/.test(text(".fw-acts")), row: row?.innerText.replaceAll("\n", " ") ?? "none", mark: row?.querySelector(".calm-mark")?.dataset.state, tab: tab?.querySelector(".calm-mark")?.dataset.state, said: tab?.getAttribute("aria-label") ?? "" };
   }, ID);
   const ask = async (what) => { await page.evaluate((one) => { window.whole.set({ result: null }); window.whole.ask(one); }, what); await wait(130); const says = await page.evaluate(() => [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].at(-1)?.innerText.replaceAll("\n", " ") ?? /* What has nothing to ask is one line (226): only one said since this press. */ window.whole.get().result?.says ?? ""); await page.evaluate(() => window.whole.set({ dialog: null })); await wait(60); return says; };
   const unsent_ = has("comment") || has("words");
@@ -57,7 +57,7 @@ async function look(page, facts) {
   must("never in sight stays counted", !unseen || has("works") || /2 of 7 files/.test(has("read") ? now.facts : now.foot));
   must("row and tab wear one mark, a tick only without a doubt", now.mark === (has("works") ? "working" : doubt ? "doubt" : "ended") && now.tab === now.mark && (now.mark !== "doubt" || /done, with a doubt/.test(now.said)));
   must("the row says each doubt", has("works") || (has("later") ? /1 change not in main/.test(now.row) : merged ? (run === "failed" || run === "skipped" || cut) === /, in main/.test(now.row) : ((!run || now.row.toLowerCase().includes(RUNS[run][1].toLowerCase())) && loose === /not committed/i.test(now.row) && cut === /a test lost lines/i.test(now.row))));
-  must("words that were not sent are the next press", !unsent || has("gone") || /^Send/.test(now.main));
+  must("words that were not sent have Send beside them, and no other button turns into it", !unsent || has("gone") || (/^Send/.test(now.send) && !/^Send/.test(now.main)));
   must("no blue on a button that leaves a doubt", !/^Read/.test(now.main) || !doubt || now.blue !== "primary");
   must("a failure keeps its own button", run !== "failed" || has("read") || has("works") || unsent || has("gone") || /what failed|Ask it to fix/.test(now.main));
   const waits = has("works") ? /It works\. Merge when it has ended/ : unsent ? /Send or remove your/ : has("gone") ? /runner is gone/ : loose ? /2 files are not committed/ : null;
@@ -68,8 +68,8 @@ async function look(page, facts) {
     must("Merge names what was never in sight", unseen === /2 of 7 files not shown/.test(merge) && (!unseen || /Merge with .*2 files not shown/.test(merge)));
     must("Merge counts what is not in main", new RegExp(`with ${files} changed file`).test(merge));
   }
-  must("Discard names first what is lost", loose === /\?\s*2 files not committed go for good: src\/invoice\/tax\.ts and src\/invoice\/TaxLine\.tsx/.test(discard));
-  must("Discard says who works there", has("works") === /works in it now/.test(discard));
+  must("Discard names first what is lost", (loose && !has("works")) === /\?\s*2 files not committed go for good: src\/invoice\/tax\.ts and src\/invoice\/TaxLine\.tsx/.test(discard));
+  must("no Discard under a chat at work", has("works") === /Stop that chat, then discard/.test(discard));
   must("Close names what was not sent", close === "" || unsent_ === /not sent/.test(close));
   must("Close names it too", close === "" || !loose || /2 files not committed stay in its folder: src\/invoice\/tax\.ts and/.test(close));
   return { no, now, merge, discard };
@@ -79,7 +79,7 @@ async function hands(page) {
   const no = [], main = page.locator(`[data-pane="${ID}"] [data-main]`);
   await look(page, ["failed"]); await main.click(); await page.waitForTimeout(700);
   if (/^Read/.test(await main.innerText()) || (await page.locator(".fw-out:visible").count()) !== 1) no.push("Show what failed never turns into Read, next");
-  await look(page, ["unseen", "comment"]); await main.click(); await page.waitForTimeout(6800);
+  await look(page, ["unseen", "comment"]); await page.locator(`[data-pane="${ID}"] [data-send]`).click(); await page.waitForTimeout(6800);
   const is = await page.evaluate((id) => ({ seen: window.whole.truth(id).unseen, list: [...document.querySelectorAll(`[data-pane="${id}"] .pg-file`)].map((one) => one.dataset.of), since: Boolean(window.whole.get().fin[id].since) }), ID);
   // The list is short now, so what was never in sight may well come into sight: that it stands there is the point.
   if (!is.since || !is.list.includes("src/invoice/export.ts") || !is.list.includes("src/money/round.ts")) no.push("sending is not looking");

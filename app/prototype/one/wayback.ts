@@ -39,6 +39,9 @@ export function home(): HTMLElement | null {
 /** An act made something new, and that is where one goes on: a new file's row. */
 export const standAt = (view: string, row: string) => { stood = { el: document.body, view, rows: [row, ...(stood?.view === view ? stood.rows : [])] }; };
 
+/** The row it goes back to is drawn: a list may draw a new one a few frames later, and its neighbour is not it. */
+export const isDrawn = () => !stood?.view || stood.rows.length === 0 || there(document.querySelector<HTMLElement>(inView(stood.view, stood.rows[0]))) !== null;
+
 // ---- A menu has the keys from the press that opens it ---------------------------------------------
 const WAITS = 1500;
 let opening = 0, fed = false, held: KeyboardEvent[] = [], timer = 0;

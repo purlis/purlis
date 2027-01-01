@@ -10,6 +10,7 @@ const { browser, page, errors } = await open({ query: `?bar=off&theme=${theme}`,
 page.setDefaultTimeout(9000);
 const wait = (ms) => page.waitForTimeout(ms), shot = (says) => page.screenshot({ path: `${dir}/${says}.png` });
 const front = () => page.evaluate(() => document.querySelector(".w-pane[data-front]")?.dataset.pane ?? document.querySelector("[data-pane]")?.dataset.pane);
+const sends = async () => await page.locator(".fw:visible").first().locator("[data-send]").count() === 1 && !/^Send/.test(await page.locator(".fw:visible").first().locator("[data-main]").innerText());
 const fw = page.locator(".fw:visible").first(), main = fw.locator("[data-main]"), under = fw.locator(".fw-foot > p"), proof = fw.locator(".fw-proof");
 const state = async () => ({ front: await front(), proof: (await proof.innerText()).trim(), warn: await proof.getAttribute("data-warn") !== null, main: (await main.innerText()).trim(), under: (await under.innerText()).trim() });
 const mainAt = () => main.evaluate((el) => { const at = el.getBoundingClientRect(); return [Math.round(at.right), Math.round(at.top)].join(); });
@@ -34,12 +35,12 @@ await step("comments", async () => {
   const lines = fw.locator("[data-line]"), tops = () => lines.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)).join()), was = await tops(), above = (all) => all.split(",").slice(0, 4).join();
   await lines.nth(3).click(); await wait(250); await shot("3-writing"); check("a comment field opens under its line; that line and all above it stay", await fw.locator(".fw-write textarea").count() === 1 && above(await tops()) === above(was) && await tops() !== was, null);
   await page.keyboard.type("Keep the name sum here"); await page.keyboard.press("Enter"); await wait(250);
-  check("Return keeps it; the button says Send", (await main.innerText()) === "Send" && above(await tops()) === above(was), await state());
+  check("Return keeps it; Send comes beside the field", await sends() && above(await tops()) === above(was), await state());
   const a = await lines.nth(6).boundingBox(), b = await lines.nth(5).boundingBox();
   await page.mouse.move(b.x + 200, b.y + 6); await page.mouse.down(); await page.mouse.move(a.x + 200, a.y + 6, { steps: 4 }); await page.mouse.up(); await wait(250);
   check("over several lines", (await fw.locator(".fw-write textarea").getAttribute("aria-label")) === "Comment on 2 lines", null);
   await page.keyboard.type("Say from which day"); await page.keyboard.press("Escape"); await wait(250);
-  check("Escape closes and keeps", (await main.innerText()) === "Send" && await page.evaluate(() => window.whole.get().fin["0:9102"].comments.length) === 2, await state()); await shot("4-two-comments");
+  check("Escape closes and keeps", await sends() && await page.evaluate(() => window.whole.get().fin["0:9102"].comments.length) === 2, await state()); await shot("4-two-comments");
   await page.keyboard.press("Meta+Shift+D"); await wait(300); const no = await state(); check("⌘⇧D with words unsent marks nothing", no.front === "0:9102" && no.under === "Send or remove your 2 comments first.", no);
   await fw.locator(".fw-foot textarea").click(); await page.keyboard.type("Two small things"); await page.keyboard.press("Meta+Enter"); await wait(500); const at = await state();
   check("sent as one message; one stays; it works again", at.front === "0:9102" && at.proof === "3 edits came after npm test passed" && (await fw.locator(".fw-now").innerText()).startsWith("It works again. You see") && at.main === "Next", at); await shot("5-works-again");
@@ -59,7 +60,7 @@ await step("41 files", async () => {
   check("41 files: 30 generated ones in one line, the lock file beside them", now.front === "0:9104" && /41 files/.test(await fw.locator(".fw-files").innerText()) && await fw.getByText("30 generated files", { exact: true }).count() === 1 && await fw.locator('section[aria-label="package-lock.json"]').count() === 1, { now, files: await fw.locator(".fw-files").innerText() });
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(500); const no = await state(); await shot("11-not-merged");
   check("what would surely be refused is said in the line under the field, before any question, and no button changes", await page.locator('[role="dialog"], [role="alertdialog"]').count() === 0 && no.proof === "npm test passed, 1 test skipped" && /Not merged: main has 4 newer commits/.test(await fw.locator(".fw-foot > p").innerText()) && /^Read/.test(no.main) && await fw.getByRole("button", { name: "Merge…" }).count() === 1, no);
-  await fw.getByRole("button", { name: "Ask it to fix" }).click(); await wait(400); check("it fills the field and sends nothing", /Merge main into .*Then run npm test again/.test(await fw.locator(".fw-foot textarea").inputValue()) && (await main.innerText()) === "Send", await state());
+  await fw.getByRole("button", { name: "Ask it to fix" }).click(); await wait(400); check("it fills the field and sends nothing", /Merge main into .*Then run npm test again/.test(await fw.locator(".fw-foot textarea").inputValue()) && await sends(), await state());
   await fw.locator(".fw-foot textarea").fill(""); await wait(600);
   await page.evaluate(() => window.whole.set((s) => ({ fin: { ...s.fin, "0:9104": { ...s.fin["0:9104"], clash: false, upToDate: true } } }))); await wait(200);
   await fw.getByRole("button", { name: "Merge…" }).click(); await wait(2200); await shot("10-merge");

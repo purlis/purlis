@@ -27,7 +27,7 @@ type Only = "needs" | "working" | "news" | "wrong" | null;
 const ONLY = { needs: "Needs you", working: "Working", news: "To read", wrong: "Went wrong" } as const;
 
 /** What was unfolded in each workspace, and how far it was scrolled: another one and back is where it was. */
-const places = new Map<string, { folds: Set<string> | null; top: number; /** The chat that was in front when the list stood here last: the same one is not brought into sight again. */ chief?: string }>();
+const places = new Map<string, { folds: Set<string> | null; top: number; /** How tall it was: it can stand at its place before its rows are measured. */ tall?: number; /** The chat that was in front when the list stood here last: the same one is not brought into sight again. */ chief?: string }>();
 /** The bar at the foot, as in one.css. */
 const BAR = 36;
 /** The list fades over this much at its foot while more stands below: the row in front stands whole above it. */
@@ -220,7 +220,7 @@ export function Chats({ groups }: { groups: Group[] }) {
   useEffect(() => {
     const box = scroller.current;
     if (!box) return undefined;
-    const go = () => { const to = scrolls(); if (to && !standing.current) places.set(place, { ...places.get(place), folds: places.get(place)?.folds ?? null, top: to.scrollTop }); newest.current(); };
+    const go = () => { const to = scrolls(); if (to && !standing.current) places.set(place, { ...places.get(place), folds: places.get(place)?.folds ?? null, top: to.scrollTop, tall: to.scrollHeight }); newest.current(); };
     const seen = new ResizeObserver(() => newest.current());
     seen.observe(box);
     // Scrolling does not bubble, and with many rows it is the tree that scrolls.
@@ -251,6 +251,11 @@ export function Chats({ groups }: { groups: Group[] }) {
     const kept = stoodIn.current === place ? null : places.get(place)?.top ?? 0, same = kept !== null && chief !== undefined && places.get(place)?.chief === chief;
     stoodIn.current = place;
     standing.current = true;
+    // The height it had comes first, held by an element of its own: the tree draws its rows a moment after this, and till then the place was
+    // cut to 0. It came right only where the rows were measured before the first picture (252.2).
+    const tall = places.get(place)?.tall, on = scrolls(), held = kept && tall && on ? on.appendChild(document.createElement("i")) : null;
+    if (held) { held.className = "w-held"; held.style.blockSize = `${tall}px`; }
+    const free = () => held?.remove();
     const stand = () => {
       const to = scrolls(); if (!to) return;
       if (kept !== null && Math.abs(to.scrollTop - kept) > 1) to.scrollTop = kept;
@@ -261,11 +266,13 @@ export function Chats({ groups }: { groups: Group[] }) {
       if (own.bottom > its.bottom - BAR - FADE) to.scrollTop += own.bottom - its.bottom + BAR + FADE; else if (own.top < its.top) to.scrollTop -= its.top - own.top;
     };
     stand();
-    const seen = sized(stand), to = scrolls();
-    for (const one of [box, to, to?.firstElementChild]) if (one) seen.observe(one);
-    const done = () => { seen.disconnect(); standing.current = false; const on = scrolls(); if (on) places.set(place, { folds: places.get(place)?.folds ?? null, top: on.scrollTop, chief }); };
+    // Rows that are drawn are told in the same turn, before the picture. An observer of sizes never told: the list's own element has no box.
+    const seen = sized(stand), drawn = new MutationObserver(stand), to = scrolls();
+    for (const one of [box, to]) if (one) seen.observe(one);
+    drawn.observe(box, { childList: true, subtree: true });
+    const done = () => { seen.disconnect(); drawn.disconnect(); free(); standing.current = false; const on = scrolls(); if (on) places.set(place, { folds: places.get(place)?.folds ?? null, top: on.scrollTop, tall: on.scrollHeight, chief }); };
     const timer = setTimeout(done, 200);
-    return () => { clearTimeout(timer); seen.disconnect(); standing.current = false; };
+    return () => { clearTimeout(timer); seen.disconnect(); drawn.disconnect(); free(); standing.current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chief, place]);
   const chosen = [all && "every workspace", only && ONLY[only].toLowerCase()].filter(Boolean).join(", ");
