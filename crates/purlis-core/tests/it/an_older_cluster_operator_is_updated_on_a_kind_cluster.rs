@@ -190,7 +190,8 @@ fn a_runner_goes_on_as_its_older_operator_is_updated_and_the_new_one_makes_anoth
         .next
         .expect("the older operator is offered its update");
     assert_eq!(offered.label, "Update the operator");
-    // TEMPORARY: the update is left out, to see this test fail once.
+    poolsetup::install_part(config.path(), &kubectl, PartId::Operator)
+        .unwrap_or_else(|why| panic!("the update: {why}"));
     let updated = operator_part();
     assert!(updated.done && updated.next.is_none(), "{updated:#?}");
 
