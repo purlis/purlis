@@ -4881,6 +4881,16 @@ export const commands = {
 	updateChannel: () => __TAURI_INVOKE<string>("update_channel"),
 	/**  Put this machine on a channel. A word charter does not know is refused, not guessed at. */
 	setUpdateChannel: (channel: string) => typedError<null, string>(__TAURI_INVOKE("set_update_channel", { channel })),
+	/**
+	 *  Whether the weekly count is on at this machine, and whether `DO_NOT_TRACK` stops it anyway. The
+	 *  window's alone.
+	 */
+	weeklyCount: () => typedError<WeeklyCount, string>(__TAURI_INVOKE("weekly_count")),
+	/**
+	 *  Turns the weekly count on or off at this machine, from the next check. It never touches the
+	 *  answer about Usage data. The window's alone.
+	 */
+	setWeeklyCount: (on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_weekly_count", { on })),
 	/**  **The browser limits in force on this machine**, and their defaults here. */
 	browserLimits: () => typedError<BrowserLimitsShown, string>(__TAURI_INVOKE("browser_limits")),
 	/**
@@ -25548,6 +25558,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
@@ -25987,6 +26002,17 @@ export type Way =
 "report" | 
 /**  Its end, at once. */
 "now";
+
+/**  The weekly count as Settings shows it (#10709). */
+export type WeeklyCount = {
+	/**  What the person chose: on until they turn it off. */
+	on: boolean,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+	 *  says.
+	 */
+	do_not_track: boolean,
+};
 
 /**
  *  **Where the person's address took their browser** (#2176): the page is at `address` now, or

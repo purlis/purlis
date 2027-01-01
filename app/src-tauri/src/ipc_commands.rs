@@ -741,6 +741,8 @@ macro_rules! app_commands {
                 searchfiles::search_files_end,
                 updates::update_channel,
                 updates::set_update_channel,
+                updates::weekly_count,
+                updates::set_weekly_count,
                 browserlimits::browser_limits,
                 browserlimits::set_browser_limit,
                 enginesandbox::engine_sandbox,
