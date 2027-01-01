@@ -10,6 +10,7 @@ import { attach } from "./bench";
 import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
+import { tellWhereStuck } from "./tellWhereStuck";
 import { watchTheAnswers } from "./answerWatch";
 import { followTheLanes } from "./reads";
 import { watchForStalls } from "./slowLog";
@@ -90,6 +91,9 @@ keepTheirOrder();
 
 // What each project switch took in this window, for the doctor's dialog (`switchClock.ts`).
 startTheSwitchClock();
+
+// Where the person gets stuck on a screen of Usage data's list (`ui/gettingStuck.ts`).
+tellWhereStuck();
 
 // A command the core has not answered for a while is said on the window's line, and a failed
 // scenario test reads which (`answerWatch.ts`).

@@ -745,15 +745,21 @@ fn a_chat_that_told_more_than_is_kept_of_one_leaves_a_deny_only() {
 fn a_closed_chats_value_that_is_let_go_of_for_room_leaves_a_deny_only() {
     let root = tempfile::tempdir().unwrap();
     let (_home, asks, waiting) = a_home_left_alone(root.path());
-    // More chats that read one each and closed than are kept.
-    let closes = |chat: u32| {
-        reads_in(&asks, chat, &format!("read-by-chat-{chat:03}-and-closed"));
+    let closes = |chat: u32, value: &str| {
+        reads_in(&asks, chat, value);
         asks.telling(|home| home.closed(chat));
     };
-    (100..110).for_each(closes);
+    // However many closed, what each read is still masked.
+    for chat in 100..200 {
+        closes(chat, &format!("read-by-chat-{chat:03}-and-closed"));
+    }
     assert_eq!(asks.shown()[0].says, "Run a command: npm test");
 
-    (110..200).for_each(closes);
+    // Then more bytes than there is room for.
+    for (at, chat) in (200..220).enumerate() {
+        // One byte over and over, so there is no part of it to look for.
+        closes(chat, &"z".repeat(crate::secrets::seen::A_CHATS_OWN - at));
+    }
 
     is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
 }

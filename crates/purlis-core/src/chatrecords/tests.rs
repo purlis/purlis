@@ -610,3 +610,114 @@ fn the_highest_number_counts_every_number_a_closed_chat_answers_to() {
     keep(&root, &chat(745, OTHER, "2026-11-12T10:40:00Z")).unwrap();
     assert_eq!(highest_number(&root), 760);
 }
+
+/// #10619: what is kept of a chat by its id goes with its last record, as nothing brings it back then.
+#[test]
+fn a_chat_whose_last_record_goes_is_marked_no_more_and_one_that_comes_back_is() {
+    use crate::secrets::seen;
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, root) = project();
+    let [old, returning, new] = [1, 2, 3].map(an_id);
+    let now = SystemTime::now();
+    let ended = |days: i64| {
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * days);
+        crate::oldspelling::rfc3339(at)
+    };
+    for (number, id, days) in [(701, &old, 40), (702, &returning, 40), (703, &new, 2)] {
+        keep(&root, &chat(number, id, &ended(days))).unwrap();
+        seen::handed_one_not_masked(id);
+    }
+    let open = crate::reopen::Chat {
+        program: "claude".into(),
+        number: Some(702),
+        identity: crate::reopen::Identity {
+            id: Some(returning.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let record = crate::reopen::Record {
+        chats: vec![open],
+        dealt: 710,
+        ..Default::default()
+    };
+    crate::reopen::write(&root, &record).unwrap();
+
+    crate::retention::on_open(&root, now);
+
+    assert_eq!(every(&root).len(), 1);
+    assert!(!seen::is_marked(&old));
+    assert!(seen::is_marked(&returning) && seen::is_marked(&new));
+}
+
+/// #10619: so is one that has no room among the closed ones, where it is not open again.
+#[test]
+fn a_chat_whose_record_makes_room_for_others_is_marked_no_more_but_where_it_is_open() {
+    use crate::secrets::seen;
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (_dir, root) = project();
+    let each = usize::try_from(MOST_FILE_BYTES / 4).unwrap();
+    for n in 1..=5 {
+        seen::handed_one_not_masked(&an_id(n));
+    }
+    seen::is_open(&an_id(2));
+
+    for n in 1..=5 {
+        keep(&root, &ran_long(700 + n, &an_id(n), each)).unwrap();
+    }
+
+    assert_eq!(every(&root).len(), 3);
+    let marked = [1, 2, 3, 4, 5].map(|n| seen::is_marked(&an_id(n)));
+    assert_eq!(marked, [false, true, true, true, true]);
+}
+
+/// #10619: a record that can't be read is not one that is gone, so the marks stay.
+#[test]
+fn a_mark_stays_where_the_records_of_its_chat_cannot_all_be_read() {
+    use crate::secrets::seen;
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let ended = {
+        let at = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 40);
+        crate::oldspelling::rfc3339(at)
+    };
+    let marked = |n: u32, spoils: &dyn Fn(&Path, &str)| {
+        let (_dir, root) = project();
+        let id = an_id(n);
+        crate::reopen::write(&root, &crate::reopen::Record::default()).unwrap();
+        keep(&root, &chat(700 + n, &id, &ended)).unwrap();
+        seen::handed_one_not_masked(&id);
+        spoils(&root, &id);
+        crate::retention::on_open(&root, SystemTime::now());
+        seen::is_marked(&id)
+    };
+    let dispatch = |root: &Path, text: &str| {
+        let dir = crate::dispatchrecord::dir(root);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{}.json", crate::reopen::mint())), text).unwrap();
+    };
+
+    assert!(!marked(1, &|_, _| {}), "its last record is gone");
+    // The closed chats' own file is not one this purlis reads.
+    assert!(marked(2, &|root, _| std::fs::write(path(root), "{").unwrap()));
+    // A task's record is cut short, and names it.
+    assert!(marked(3, &|root, id| dispatch(
+        root,
+        &format!("{{\"id\":\"{id}\"")
+    )));
+    assert!(
+        !marked(4, &|root, _| dispatch(root, "{")),
+        "it names another"
+    );
+    // The folder of those is no folder.
+    assert!(marked(5, &|root, _| {
+        let dir = crate::dispatchrecord::dir(root);
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        std::fs::write(dir, "").unwrap();
+    }));
+}

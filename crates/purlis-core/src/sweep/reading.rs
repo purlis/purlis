@@ -139,7 +139,8 @@ fn reached_base(commits: &Result<Commits, NotFinished>) -> Option<ReachedBase> {
             Commits::InHistory
             | Commits::NoBranch
             | Commits::InRequestMergedElsewhere(_)
-            | Commits::InClosedRequestOnOrigin(_),
+            | Commits::InClosedRequestOnOrigin(_)
+            | Commits::Fetched,
         ) => Some(ReachedBase::No),
         Err(NotFinished::Unread(_)) => None,
         Err(_) => Some(ReachedBase::No),
@@ -200,6 +201,7 @@ pub(super) fn settles_owned(asked: &Asked<'_>) -> bool {
                     judge: super::Judge::Finished
                 }
                 | Mode::Prune { dry_run: false, .. }
+                | Mode::Fetched { .. }
         )
 }
 
@@ -228,6 +230,11 @@ pub(crate) fn run_through(
         ),
         // With no data home there is no intent record: Auto only proposes (R-135).
         Mode::Auto if asked.records.unrecorded().is_some() => (AfterReading::Propose, None),
+        // Nothing goes at a desktop's word where no record of it would be left.
+        Mode::Fetched { .. } if asked.records.unrecorded().is_some() => {
+            (AfterReading::Propose, None)
+        }
+        Mode::Fetched { .. } => (AfterReading::Remove, None),
         // Auto removes as the person's act does until its own guards come (D-1).
         Mode::Auto
         | Mode::You {
@@ -1020,6 +1027,16 @@ fn judged(
         Err(PruneKept::Locked(
             (!reason.is_empty()).then(|| reason.to_owned()),
         ))
+    } else if let Mode::Fetched { commit } = &asked.mode {
+        let read = super::fetched::read(
+            plane,
+            folder,
+            listed.of(&folder.repo).as_deref().map_err(String::as_str),
+            commit,
+            forge,
+        );
+        beside.ignored = Some(read.ignored);
+        read.judged.map_err(PruneKept::NotFinished)
     } else {
         let mut read = finished::own_read(
             plane,

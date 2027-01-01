@@ -33,7 +33,7 @@ pub use purlis_core::projectgate::Asking;
 use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
-use purlis_core::usagedata::{Fact, Milestone};
+use purlis_core::usagedata::{Fact, Milestone, Screen, Stuck};
 use purlis_session_protocol::session::Whose;
 
 use crate::chats::Chats;
@@ -4789,6 +4789,9 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// What this process does not know of the values each project's chats read, kept across its holds
+    /// (#10619).
+    not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
     /// Told when auto-save saved a plane (charter-app#343).
     saves: crate::autosave::Saved,
     /// Ends the session host, for a quit it did not answer in time (#2002).
@@ -5324,6 +5327,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
             released: Arc::new(|_| {}),
@@ -5815,6 +5819,11 @@ impl Planes {
     /// machine's first is the listener's to know.
     pub(crate) fn tell_usage_data(&self, milestone: Milestone) {
         (self.usage_data)(Fact::milestone(milestone));
+    }
+
+    /// The person got stuck on `screen` (#10805). No project's: setting up has none yet.
+    pub(crate) fn tell_got_stuck(&self, screen: Screen, stuck: Stuck) {
+        (self.usage_data)(Fact::Stuck(screen, stuck));
     }
 
     /// Tells `ready` each project put back as it finishes opening (#5322): ready, with how many
@@ -6312,6 +6321,8 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether it has moved to another conversation (#10619).
+                    held.chats().heard_conversation(report, now.as_deref());
                     // And whether that was it answering, for Usage data (#10706): the same
                     // report, its own harness's alone.
                     if held.chats().is_a_persons(report.chat) {
@@ -7992,13 +8003,15 @@ impl Planes {
                 let root = root.clone();
                 move |session, harness, conversation, graded| {
                     let stamp = Stamp::of(&root);
-                    {
+                    let now = {
                         let mut board = hooks::held_board(&board);
                         if !board.chats().any(|chat| chat == session) {
                             board.opened_as(session, harness, conversation, graded);
                         }
-                    }
+                        board.conversation(session).map(str::to_owned)
+                    };
                     lock_started(&started_on).insert(session, stamp);
+                    now
                 }
             }));
             // And taken back if the program then fails to start: the announcement has to come
@@ -8512,6 +8525,15 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        // As its last hold left it, and before a chat of it is started or read.
+        let not_known = Arc::clone(
+            self.not_known
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(id.clone())
+                .or_default(),
+        );
+        chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
         // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
         // first by their watch, off this thread: the project's open.
@@ -8641,7 +8663,7 @@ impl Planes {
             hibernated,
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
-            values_told: crate::vaults::ValuesTold::default(),
+            values_told: crate::vaults::ValuesTold::of(not_known),
             hibernation_told: {
                 let told = Arc::clone(&self.hibernation_told);
                 Arc::new(move |changed| {

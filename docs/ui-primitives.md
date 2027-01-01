@@ -501,6 +501,8 @@ no list of roles or classes to let one through.
   all of them in every file, a busy `isDisabled` in a dialog's `main`, `alternative` or `cancel`
   (#9835; a `cancel` says `unavailable`), a `disabled` a function was given handed on to `isDisabled` (`props.disabled`, `disabled || x`),
   and a one-word button's `pendingSays`.
+- **`repeats`** marks a button that is meant to be pressed again and again (Next match, Zoom in), so
+  that it is never taken for a person who is stuck (#10805, `ui/gettingStuck.ts`).
 - **Stories hold it** (`Button.stories.tsx`, `docs/component-stories.md`): each variant, size and
   state, Allow beside Keep blocked, a row of one size, the icon buttons and a toggle, each walked
   by the keyboard and checked by axe in Chromium and WebKit.
@@ -1676,6 +1678,8 @@ Every other dialog stays modal, and a click outside one answers nothing.
 | `summary`                       | what the footer says before its answers, in the quiet tier                                                                                                                                                                                                                                    |
 | `size`, `height`                | the width's size, and a height of its own                                                                                                                                                                                                                                                     |
 | `className`                     | a hook for what is inside it and for the tests, never its size or place                                                                                                                                                                                                                       |
+| `screen`                        | its place on Usage data's fixed list of screens (#10805, `ui/gettingStuck.ts`), so that getting stuck in it is counted under a yes; none tells nothing, and a dialog about a vault, the sandbox or a permission never has one                                                                 |
+| `done`                          | what the dialog is for is under way and goes on without it (a question already sent), so closing it is not counted as leaving it unfinished                                                                                                                                                   |
 
 - **Answers a part of the body owns** (a guided sign-in's Test and Create, `VaultSignIn`) are
   drawn by it with `DialogAnswers`, in the footer, in their places, instead of the dialog's own.

@@ -241,7 +241,12 @@ function GitStep({ gate, onSettled }: { gate: GitGate; onSettled: () => void }) 
     void gate.withGit(onSettled);
   }, [gate, onSettled]);
   return (
-    <DoorPage title="Install git" className="git-step" onBack={gate.open ? gate.cancel : onSettled}>
+    <DoorPage
+      title="Install git"
+      className="git-step"
+      screen="setup"
+      onBack={gate.open ? gate.cancel : onSettled}
+    >
       {!gate.open && (
         <p className="pending" aria-busy="true">
           Looking for git…
@@ -300,7 +305,7 @@ function HarnessStep({
   }, [made.plane, onOn]);
 
   return (
-    <DoorPage title="Pick your harness" className="harness-step">
+    <DoorPage title="Pick your harness" className="harness-step" screen="setup">
       <p className="welcome-lede">Your project is ready. A chat in it runs a coding harness.</p>
       {here ? (
         <HarnessSetupTab

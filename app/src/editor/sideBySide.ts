@@ -24,7 +24,7 @@ import {
 import { BlockType, EditorView } from "@codemirror/view";
 import { checkGutter, type CheckMark } from "./checkGutter";
 import { isFold } from "./find";
-import { changesOf, type GitHunk } from "./hunks";
+import { changesOf, GIT_LINES, type GitHunk } from "./hunks";
 
 /** What a diff shows: both sides, git's hunks, and the check results to mark. */
 export type Shown = {
@@ -137,10 +137,10 @@ export function sideBySide(
   const diffConfig = { override: () => changes };
   const merge = new MergeView({
     parent: host,
-    a: { doc: shown.base, extensions: [unfolded, extensions.base] },
+    a: { doc: shown.base, extensions: [GIT_LINES, unfolded, extensions.base] },
     b: {
       doc: shown.head,
-      extensions: [unfolded, gutter.of(checkGutter(shown.marks)), extensions.head],
+      extensions: [GIT_LINES, unfolded, gutter.of(checkGutter(shown.marks)), extensions.head],
     },
     gutter: true,
     collapseUnchanged: FOLDED,

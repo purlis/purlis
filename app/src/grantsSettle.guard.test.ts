@@ -20,7 +20,8 @@ import type { AskSource } from "./bindings";
  *   `allows` for the guard, asks a settle guard, or is in {@link NOT_ROWS} with why.
  *
  * Read as text, so it holds that a file has the guard, not that each press asks it: that is
- * `Inbox.guard.window.test.tsx`'s and `HeldActsSettle.test.tsx`'s, by pressing.
+ * `Inbox.guard.window.test.tsx`'s, `HeldActsSettle.test.tsx`'s and `UnderNoticeSettle.test.tsx`'s,
+ * by pressing, and `settings/Phones.test.tsx`'s for `settings/olderChats.tsx`.
  */
 
 const SRC = join(process.cwd(), "src");
@@ -75,7 +76,6 @@ const DIALOG =
 const SETTINGS = "a setting on a page the person opened, not an ask that comes and goes";
 const TAB = "the one answer of a tab the person opened to read it, with nothing listed above it";
 const FAMILY = "the component family's own code: whoever draws a grant with it asks the guard";
-const DEBT = "debt: drawn inside a Notice, and its press asks no guard. Outside #11015";
 
 /** Each file that draws a grant and asks no settle guard, with why. */
 const NOT_ROWS: Record<string, string> = {
@@ -96,8 +96,6 @@ const NOT_ROWS: Record<string, string> = {
   "settings/sandbox.tsx": SETTINGS,
   "settings/teamPolicy.tsx": SETTINGS,
   "SecretAskNotice.tsx": "drawn by a row or a form that takes its answers, and asks its own guard",
-  "PersonaLines.tsx": DEBT,
-  "SandboxChoose.tsx": DEBT,
   "ui/button/Button.tsx": FAMILY,
   "ui/dialog/Dialog.tsx": FAMILY,
   "ui/review-page/ReviewPage.tsx": FAMILY,

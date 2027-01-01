@@ -172,7 +172,7 @@ export function FirstRun({
     forTheRepo === undefined ? "Open repo" : withTheMove("Open repo", forTheRepo, noSandbox);
 
   return (
-    <DoorPage title="Create a project" className="first-run" onBack={onBack}>
+    <DoorPage title="Create a project" className="first-run" screen="setup" onBack={onBack}>
       {/* **One Protection row** for every act below, wherever the project lives (T1-24; Q115,
           Q241). */}
       <ProtectionRow

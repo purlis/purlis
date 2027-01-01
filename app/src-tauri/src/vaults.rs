@@ -523,7 +523,10 @@ pub(crate) fn value_read_in_chat(
     if !purlis_core::secrets::tells::may_be_told(&read.value) {
         return no("it is too short, too long or blank");
     }
-    let kept = held.values_told().tell(read.chat, &read.value);
+    let reader = held.chats().logged_id_of(read.chat);
+    let kept = held
+        .values_told()
+        .tell(read.chat, reader.as_deref(), &read.value);
     if !is_open() {
         // It closed meanwhile, and nothing else says so again.
         held.values_told().closed(read.chat);
@@ -554,10 +557,20 @@ pub(crate) fn value_read_in_chat(
 #[derive(Default)]
 pub(crate) struct ValuesTold {
     chats: std::sync::Mutex<Tellers>,
-    /// One was refused that no home there keeps: this window does not know every value its chats read
-    /// (#10619).
+    not_known: std::sync::Arc<NotKnown>,
+}
+
+/// **What this process does not know of the values a project's chats read** (#10619): kept for as long as
+/// the process runs, however often the project is closed and opened again. It holds no value, and nothing
+/// of one.
+#[derive(Default)]
+pub(crate) struct NotKnown {
+    /// One was refused that no home there keeps: this window does not know every value its chats read.
     refused: std::sync::atomic::AtomicBool,
     homes: std::sync::Mutex<Homes>,
+    /// The chats handed a value that is not masked, by their numbers
+    /// ([`crate::chats::Chats::keeps_by_number_in`]).
+    pub(crate) by_number: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u32>>>,
 }
 
 /// The project's homes, each by when it began (`HomeHolds::since`).
@@ -572,6 +585,14 @@ struct Homes {
 type Tellers = std::collections::BTreeMap<u32, std::sync::Arc<purlis_core::secrets::seen::Teller>>;
 
 impl ValuesTold {
+    /// For a project opened now, of which `not_known` is what this process did not know before.
+    pub(crate) fn of(not_known: std::sync::Arc<NotKnown>) -> Self {
+        Self {
+            chats: std::sync::Mutex::default(),
+            not_known,
+        }
+    }
+
     fn chats(&self) -> std::sync::MutexGuard<'_, Tellers> {
         self.chats
             .lock()
@@ -580,7 +601,8 @@ impl ValuesTold {
 
     /// A value a chat read was not taken.
     fn refused_one(&self) {
-        self.refused
+        self.not_known
+            .refused
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -607,21 +629,28 @@ impl ValuesTold {
     }
 
     fn homes(&self) -> std::sync::MutexGuard<'_, Homes> {
-        self.homes
+        self.not_known
+            .homes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Whether every value the project's chats told was taken, here or by the home there is now, since
-    /// it was opened here: only then is its home told that it has all this window masks (#10619).
+    /// this process first opened it: only then is its home told that it has all this window masks (#10619).
     pub(crate) fn kept_all(&self) -> bool {
-        !self.refused.load(std::sync::atomic::Ordering::SeqCst)
+        let refused = &self.not_known.refused;
+        !refused.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Takes `value`, which chat `chat` read, or says why not.
-    fn tell(&self, chat: u32, value: &str) -> Result<(), purlis_core::secrets::seen::NotKept> {
+    /// Takes `value`, which chat `chat` of id `id` read, or says why not.
+    fn tell(
+        &self,
+        chat: u32,
+        id: Option<&str>,
+        value: &str,
+    ) -> Result<(), purlis_core::secrets::seen::NotKept> {
         let teller = std::sync::Arc::clone(self.chats().entry(chat).or_default());
-        teller.tell(value)
+        teller.tell_read_by(value, id)
     }
 
     /// Chat `old` is now `new`: the same chat, started again, with what it told.
@@ -3004,16 +3033,16 @@ mod told_tests {
         use purlis_core::secrets::seen::{NotKept, VALUES_A_CHAT_TELLS};
         let told = ValuesTold::default();
         for at in 0..VALUES_A_CHAT_TELLS {
-            assert_eq!(told.tell(1, &format!("n{at:04}-told")), Ok(()));
+            assert_eq!(told.tell(1, None, &format!("n{at:04}-told")), Ok(()));
         }
-        assert_eq!(told.tell(1, "one-more-Hc3"), Err(NotKept::ThisChat));
-        assert_eq!(told.tell(2, "one-more-Hc3"), Ok(()));
+        assert_eq!(told.tell(1, None, "one-more-Hc3"), Err(NotKept::ThisChat));
+        assert_eq!(told.tell(2, None, "one-more-Hc3"), Ok(()));
         told.followed(1, 3);
         assert!(!told.has(1));
-        assert_eq!(told.tell(3, "one-more-Hc3"), Err(NotKept::ThisChat));
+        assert_eq!(told.tell(3, None, "one-more-Hc3"), Err(NotKept::ThisChat));
         told.closed(3);
         assert!(!told.has(3) && told.has(2));
-        assert_eq!(told.tell(3, "one-more-Hc3"), Ok(()));
+        assert_eq!(told.tell(3, None, "one-more-Hc3"), Ok(()));
     }
 }
 

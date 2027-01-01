@@ -10,7 +10,8 @@ use std::sync::Mutex;
 use jiff::Timestamp;
 use purlis_usage_data::{
     Agent, AgentReason, Blocked, CreateProjectReason, Fact, Feature, GetProjectReason, GitReason,
-    LocalProjectReason, Milestone, SignInReason, StartChatReason, Thing, UsageData, Used, Version,
+    LocalProjectReason, Milestone, Screen, SignInReason, StartChatReason, Stuck, Thing, UsageData,
+    Used, Version,
 };
 use serde_json::Value;
 
@@ -35,6 +36,23 @@ const APPROVED: &[&str] = &[
     "change_review",
     "remote_runners",
     "phone",
+    // Where the person got stuck, each only where they did.
+    "setup_left_unfinished",
+    "setup_pressed_again",
+    "setup_refused",
+    "start_chat_left_unfinished",
+    "start_chat_pressed_again",
+    "start_chat_refused",
+    "dispatch_task_left_unfinished",
+    "dispatch_task_pressed_again",
+    "dispatch_task_refused",
+    "pair_phone_left_unfinished",
+    "pair_phone_pressed_again",
+    "pair_phone_refused",
+    "change_review_pressed_again",
+    "change_review_refused",
+    "settings_pressed_again",
+    "settings_refused",
     // What every event says.
     "event_id",
     "day",
@@ -47,12 +65,34 @@ const APPROVED: &[&str] = &[
     "device",
 ];
 
+/// Those of them that say where the person got stuck. Change review and Settings have nothing to
+/// leave unfinished, and no screen about a vault, the sandbox or a permission is here.
+const STUCK: &[&str] = &[
+    "setup_left_unfinished",
+    "setup_pressed_again",
+    "setup_refused",
+    "start_chat_left_unfinished",
+    "start_chat_pressed_again",
+    "start_chat_refused",
+    "dispatch_task_left_unfinished",
+    "dispatch_task_pressed_again",
+    "dispatch_task_refused",
+    "pair_phone_left_unfinished",
+    "pair_phone_pressed_again",
+    "pair_phone_refused",
+    "change_review_pressed_again",
+    "change_review_refused",
+    "settings_pressed_again",
+    "settings_refused",
+];
+
 const RECORDED: &str = include_str!("../fixtures/bodies.jsonl");
 
 const NOW: &str = "2026-12-27T10:15:00Z";
 
 /// The body each fact makes, on a device of its own, and then two of a day's summary: one of a day
-/// on which nothing but the person's own act was seen, and one with every range and agent.
+/// on which nothing but the person's own act was seen, and one with every range and agent and every
+/// way of getting stuck.
 fn bodies() -> Vec<String> {
     let used: Vec<Fact> = [
         (Feature::Chats, 1),
@@ -76,10 +116,26 @@ fn bodies() -> Vec<String> {
         ]
         .map(|agent| Fact::Used(Used::Agent(agent))),
     )
+    .chain(every_way_of_getting_stuck())
     .collect();
     let mut all = facts();
     all.extend([summary(&[]), summary(&used)]);
     all
+}
+
+/// Each screen's ways of getting stuck, on the first once, on the next twice and so on.
+fn every_way_of_getting_stuck() -> impl Iterator<Item = Fact> {
+    Screen::ALL
+        .into_iter()
+        .enumerate()
+        .flat_map(|(at, screen)| {
+            let mut ways = vec![Stuck::PressedAgain, Stuck::Refused];
+            if !matches!(screen, Screen::ChangeReview | Screen::Settings) {
+                ways.push(Stuck::LeftUnfinished);
+            }
+            ways.into_iter()
+                .flat_map(move |way| std::iter::repeat_n(Fact::Stuck(screen, way), at + 1))
+        })
 }
 
 /// The body of the summary of the day of [`NOW`], on which the person acted and `used` was used.
@@ -142,7 +198,7 @@ const fn place(fact: Fact) -> usize {
             Blocked::StartChat(StartChatReason::Other) => LAST,
         },
         // Counted, and no event of their own.
-        Fact::PersonActed | Fact::Used(_) => usize::MAX,
+        Fact::PersonActed | Fact::Used(_) | Fact::Stuck(..) => usize::MAX,
     }
 }
 
@@ -224,7 +280,10 @@ fn each_event_holds_the_fields_of_its_own_and_no_others() {
             "milestone" => assert_eq!(own, ["milestone"]),
             "setup_blocked" => assert_eq!(own, ["step", "reason"]),
             "daily_summary" => assert_eq!(
-                own,
+                own.iter()
+                    .filter(|field| !STUCK.contains(field))
+                    .copied()
+                    .collect::<Vec<_>>(),
                 [
                     "claude_code",
                     "codex",
@@ -241,6 +300,24 @@ fn each_event_holds_the_fields_of_its_own_and_no_others() {
             ),
             other => panic!("{other} is not an event ADR 0083 lets leave"),
         }
+    }
+}
+
+#[test]
+fn where_the_person_got_stuck_is_a_range_and_is_not_named_where_they_did_not() {
+    let events: Vec<Value> = bodies()
+        .iter()
+        .map(|body| serde_json::from_str::<Value>(body).unwrap()["events"][0].clone())
+        .collect();
+    let [.., quiet, full] = events.as_slice() else {
+        panic!("no summaries");
+    };
+    for field in STUCK {
+        assert_eq!(quiet.get(field), None, "{field}");
+        assert!(
+            ["1", "2-5", "6+"].contains(&full[field].as_str().unwrap()),
+            "{field}"
+        );
     }
 }
 

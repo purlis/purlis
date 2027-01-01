@@ -35,8 +35,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
 | Branch folder, Mac | `workspaces/<ws>/.worktrees/` | the app | it is a **finished folder** (ADR 0110) |
 | Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
 | Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
-| Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache | sccache drops the least recently used entries past its size limit |
-| Package caches (cargo, npm and others) | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is low and no chat of the project started for 30 days |
+| Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache, and the host of that disk | sccache drops the least recently used entries past the size limit purlis sets, 10 GiB for a project's together, or 2 GiB for each folder where there are more than five; all of it goes with the package caches below |
+| Package caches (cargo, npm and others), and the tools mise installed for a project's chats | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is still low once build outputs were cleared, no chat of the project started for 30 days and none is open |
 | Conversations and sign-ins on a runner | the runner's home volume | the person | they are carried to the pool's current runner, or the person discards them |
 | An older runner: container and home volume | the pool's Docker engine | the desktop that made it | it has no chat, its work is fetched and its conversations are carried |
 | Runner images | the pool's Docker engine | the desktop that pulled them | no kept runner and no pool uses them |
@@ -72,7 +72,12 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   briefs: past that a dispatch that would wait is refused, and says so. One that begins to wait has
   every folder swept at once, and the clearing below follows that sweep. **It is switched off**
   (`sweep::TASKS_WAIT_AS_SHIPPED`) until #8217 shows the waiting tasks.
-- An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
+- An optional shared compile cache on macOS (`sandbox/compile_cache.rs`). purlis states its size
+  limit (`SCCACHE_CACHE_SIZE`, #10751): 10 GiB for a project, shared out evenly over its personas'
+  and levels' cache folders, and never less than 2 GiB for one. **The floor wins**: up to
+  five folders stay within the 10 GiB, and each one more may add 2 GiB (six 12 GiB, ten 20 GiB).
+  sccache keeps to it as a chat's own server starts, so a folder made later is made room for at the
+  others' next starts.
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
 - One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
   `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
@@ -89,6 +94,16 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   base, then ended chats, then the longest unused, then the largest. The folder a chat left is read again an hour later. It
   waits until this computer's clock has been steady for half an hour. A chat standing in a folder
   cleared for low disk is told at its next turn.
+- **An idle project's caches go last** (#10751, `sweep/caches.rs`), by one function for the Mac and
+  a runner. Once a run read every folder on the disk and cleared what may go, and the disk is still
+  low, the cache home of a project goes if no chat of it started for 30 days and none is open: the
+  longest idle first, until free space is a step past the threshold. A home is renamed aside in one
+  step and then deleted, so a chat finds a whole one or none, and its next start makes a new one.
+  No start waits while a home is looked through: who is open is asked before that look and again
+  after it.
+  The app judges its own project by who is open in it, and any other by whether an app holds it, its
+  record of open chats names one, or a session host runs a program in it. What cannot be read, a
+  start in the future, a write in the last hour and a cache cargo holds each keep the caches.
 - **Whether a chat ended is read the same way on the Mac and a runner** (`sweep/ended.rs`). On the
   Mac the chat's closed record says so. A folder whose records, claim or tasks cannot be read, or
   that another chat or a working task may be using, keeps its outputs as an open chat's.
@@ -125,7 +140,15 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   is low. A start of the runner stops the clearing first. No look at the pools waits
   for a clearing, and one pass over the stopped runners goes at a time. A runner whose container is
   gone, and one of another kind of pool, is not cleared so.
-- **Nothing removes an ended chat's folder** (#10328).
+- A runner's session host clears the caches of its idle projects too, by the same function, once its
+  clock has been steady for half an hour (#10751). Room for a send or a start is made of build outputs
+  alone, and never waits for caches to be deleted. A stopped runner keeps its caches: the one look
+  over its home cannot tell how long they were idle. A chat its host does not know to have ended
+  keeps them.
+- An ended chat's folder leaves a runner once its work is fetched (`sweep/runner/fetched.rs`,
+  `sweep/fetched.rs`, #10328): the desktop names the commit it has, as a chat ends, at each fetch
+  that settles and before a task starts on the branch, and the runner's host decides. What keeps a
+  folder is listed in ADR 0078's amendment of 2026-12-30.
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
 nothing looked for it.

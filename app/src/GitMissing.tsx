@@ -5,6 +5,7 @@ import { LoaderCircle } from "lucide-react";
 import type { GitInstall } from "./bindings";
 import type { GitGate } from "./gitPresence";
 import { Button } from "./ui/button/Button";
+import { WAY_OUT } from "./ui/gettingStuck";
 
 /**
  * **Git is not installed** (#1813): the guided screen a {@link GitGate} opens when an action
@@ -47,7 +48,9 @@ export function GitMissing({ gate }: { gate: GitGate }) {
         <Button pending={gate.checking} onPress={() => void gate.checkAgain()}>
           Check again
         </Button>
-        <Button onPress={gate.cancel}>Not now</Button>
+        <Button onPress={gate.cancel} {...WAY_OUT}>
+          Not now
+        </Button>
       </div>
       {gate.checking && (
         <p className="pending" aria-busy="true" role="status">

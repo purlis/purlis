@@ -44,7 +44,8 @@ pub use purlis_usage_data::{
     About, Agent, AgentReason, Agreed, Answer, Blocked, Build, Carried, Carrier, Channel,
     CreateProjectReason, Deleted, Device, Event, Fact, Feature, GetProjectReason, GitReason,
     Happened, LOOK_EVERY, LocalProjectReason, Milestone, NotKept, Os, Outcome, Recipient, Request,
-    SENT_FILE, Sends, Sent, SignInReason, Standing, StartChatReason, Terms, Thing, UsageData, Used,
+    SENT_FILE, Screen, Sends, Sent, SignInReason, Standing, StartChatReason, Stuck, Terms, Thing,
+    UsageData, Used,
 };
 
 use purlis_usage_data::Marks;

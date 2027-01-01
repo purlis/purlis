@@ -78,6 +78,17 @@ pub enum Refusal {
     /// [`Refusal::RetargetWhileQueued`], where the request's merge ask went and the forge has not
     /// yet answered whether the request was queued since (#9592): it is refused until it does.
     RetargetWhileQueueBeingRead,
+    /// **A write to a branch from a commit that is the head of a request in a merge queue or
+    /// train** (#10670): a push, an update-branch or a rebase. The forge drops the request from its
+    /// queue, or lands what nobody vouched for.
+    HeadQueued,
+    /// [`Refusal::HeadQueued`], where the forge has not said for a while whether the request is
+    /// queued still: only the person can settle it, in the window.
+    HeadQueueUnread,
+    /// **A write to a branch with an open request, or that may have one, while purlis's list of
+    /// queued requests does not read** (#10670). What the chat is told names the file
+    /// ([`super::ForgeProxy::refused_said`]).
+    QueueListUnread,
     /// A pull request or issue edit by GraphQL that asks for more than the REST write does
     /// (#8677): an `updatePullRequest` whose input holds a key REST's `PATCH pulls/{n}` does not
     /// take (assignees, projects, a key the proxy was not told of), a state other than `OPEN` or
@@ -339,6 +350,13 @@ const GITHUB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitHub p
 /// What a chat refused [`Refusal::ForgeRulesUnread`] on GitLab is told to do instead (#9296).
 const GITLAB_RULES_UNREAD_ADVICE: &str = "purlis could not read whether GitLab protects this branch, so the push was not sent: try again in a minute. If it keeps failing for a new branch, either the person's sign-in is below Maintainer (GitLab shows its protected branches only to a Maintainer), or the project is in a group whose protected branch rules the sign-in may not read. Either way a rule may let a lower role push a name it covers, so a chat makes no new branch there. Ask the person to make the branch and let this chat push it, or, for a sign-in below Maintainer, to sign in as a Maintainer; otherwise ask them to push it";
 
+/// What a chat refused [`Refusal::HeadQueued`] is told (R-053).
+const HEAD_QUEUED_ADVICE: &str = "this branch is at the head of a request in a merge queue, so nothing was sent. Leave the queue first, then push again in a minute.";
+/// What a chat refused [`Refusal::HeadQueueUnread`] is told (R-053).
+const HEAD_QUEUE_UNREAD_ADVICE: &str = "this branch was last seen in a merge queue, and the forge doesn't say if it still is, so nothing was sent. The person can let it go in the window.";
+/// What a chat refused [`Refusal::QueueListUnread`] is told where the file has no name to give.
+const QUEUE_LIST_UNREAD_ADVICE: &str = "purlis can't read its list of requests in a merge queue, so nothing was sent. Only the person can repair it; tell them so.";
+
 impl Refusal {
     /// What a chat should do instead, for the refusals that have a way round.
     #[must_use]
@@ -362,6 +380,9 @@ impl Refusal {
             Self::RetargetWhileQueueBeingRead => Some(
                 "purlis is still checking with the forge whether this request is queued, so a chat does not change its base: try again shortly",
             ),
+            Self::HeadQueued => Some(HEAD_QUEUED_ADVICE),
+            Self::HeadQueueUnread => Some(HEAD_QUEUE_UNREAD_ADVICE),
+            Self::QueueListUnread => Some(QUEUE_LIST_UNREAD_ADVICE),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
             ),
@@ -681,6 +702,29 @@ pub trait ObjectRepo: Send + Sync {
     ) -> Option<CiRef> {
         None
     }
+
+    /// Whether the GitLab project `repo` on `host:port` has a merge train, as GitLab says it now, or
+    /// `None` when GitLab does not say or cannot be asked. **`None` holds**: a merge by a chat above
+    /// the one that pushed the head would go past a train that may be there (#10669). A resolver
+    /// that does not implement it holds every such merge.
+    fn has_merge_train(&self, _kind: Kind, _host: &str, _port: u16, _repo: &str) -> Option<bool> {
+        None
+    }
+
+    /// Whether a request is open from `branch` of the repo `repo` (lower-case path) on `host:port`
+    /// into that same repo, as the forge says it now, or `None` when it does not say. Asked only
+    /// while purlis's list of queued requests does not read (#10670), and then **`None` refuses**
+    /// the push. A resolver that does not implement it refuses every such push.
+    fn has_open_request(
+        &self,
+        _kind: Kind,
+        _host: &str,
+        _port: u16,
+        _repo: &str,
+        _branch: &str,
+    ) -> Option<bool> {
+        None
+    }
 }
 
 /// **A node the forge placed** ([`ObjectRepo::repo_of`]): the repo it is in and its type. The
@@ -742,13 +786,17 @@ pub enum PullRef<'a> {
 pub(super) enum HeadWrite {
     Merge,
     Rebase,
+    /// CI run on the head, which moves nothing (#8381): owned as [`Self::Merge`] is, and carried
+    /// while the head is queued.
+    Run,
     /// A pull request opened from the head (#7848): the record names this chat its owner, by its
     /// own push or the person's Allow, at any tip, or the chat holds it in a branch folder of
     /// its own at the forge's tip (#8356).
     Open,
     /// A pull request opened, or a merge request edited, so that its merge deletes the head
     /// (#7848): the record names this chat its owner by its own push, never by the person's
-    /// Allow, whose fast-forward-only marker a delete would drop.
+    /// Allow, whose fast-forward-only marker a delete would drop, nor by the push of a chat below
+    /// it, ended or not, whose branch it is (#10670).
     OpenToDelete,
 }
 
@@ -955,6 +1003,8 @@ pub struct ChatPolicy {
     dispatchable: Option<DispatchableWorkflows>,
     /// Where a retarget asks whether a merge ask waits on its request (#9444).
     waiting: Option<WaitingMerges>,
+    /// Where a write to a branch asks whether it starts from a queued request's head (#10670).
+    queued: Option<Arc<dyn QueuedHeads>>,
     /// Where whether the forge's own rules protect a branch is read, before a branch is made or
     /// moved (#9296).
     forge_rules: Option<ForgeRules>,
@@ -1034,6 +1084,29 @@ pub type ForgeRules = Arc<dyn Fn(&str, &str, &str) -> Result<bool, String> + Sen
 /// edit is carried.
 pub type WaitingMerges = Arc<dyn Fn(&str, u16, &str, u64) -> Option<MergeWaits> + Send + Sync>;
 
+/// **The heads of the requests in a merge queue or train** (#10670), as the app lists them: asked
+/// at **every** push that moves a branch and every update-branch or rebase, and never kept. With no
+/// source, none is queued.
+pub trait QueuedHeads: Send + Sync {
+    /// What waits on commit `oid` of the repo `repo` on `host:port`, where it is the head of a
+    /// queued request, or the list does not read.
+    fn waits_on_head(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<HeadWaits>;
+
+    /// The file the list is kept in, for the person to repair.
+    fn list(&self) -> Option<std::path::PathBuf>;
+}
+
+/// **What of a branch's commit waits in a merge queue** ([`QueuedHeads`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadWaits {
+    /// It is the head of a queued request.
+    Queued,
+    /// It was last seen so, and the forge has not said for a while whether it is still.
+    QueueUnread,
+    /// The list does not read, so whether it is queued is not known.
+    ListUnread,
+}
+
 /// **What of a request's merge waits** ([`WaitingMerges`], #9491).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeWaits {
@@ -1107,6 +1180,7 @@ impl ChatPolicy {
             held_names: None,
             dispatchable: None,
             waiting: None,
+            queued: None,
             forge_rules: None,
             standing: None,
             pusher: None,
@@ -1141,6 +1215,14 @@ impl ChatPolicy {
     #[must_use]
     pub fn with_waiting_merges(mut self, waiting: WaitingMerges) -> Self {
         self.waiting = Some(waiting);
+        self
+    }
+
+    /// Ask `queued` whether a write to a branch starts from a queued request's head
+    /// ([`QueuedHeads`], #10670).
+    #[must_use]
+    pub fn with_queued_heads(mut self, queued: Arc<dyn QueuedHeads>) -> Self {
+        self.queued = Some(queued);
         self
     }
 
@@ -1516,7 +1598,9 @@ impl ChatPolicy {
     /// deletes it is not the merge's asking.
     ///
     /// **Then only into a base no other chat's record holds** (#10663, [`Self::held_by_its_base`]),
-    /// and last only with a *ready* vouch at that commit (#10660), the chat's own head included.
+    /// for a chat above the one that pushed the head only where GitLab says the project has no merge
+    /// train (#10669, [`Self::held_by_a_train`]), and last only with a *ready* vouch at that commit
+    /// (#10660), the chat's own head included.
     ///
     /// **Fail closed**: a merge whose pull request or head cannot be read, or whose read does not
     /// say the request's number and the branch it merges into (#10647), is held.
@@ -1567,7 +1651,7 @@ impl ChatPolicy {
             return Merging::Held(MergeHeldBy::PinIsNotTheHead);
         }
         let deletes = asks_delete || head.deletes_on_merge != Some(false);
-        let at = match self.held_by_its_head(repo, &head, &base, request, deletes) {
+        let at = match self.held_by_its_head(repo, &head, &base, request, deletes, objects) {
             Ok(at) => at,
             Err(why) => return Merging::Held(why.with_more_wanting(asks_delete)),
         };
@@ -1575,6 +1659,11 @@ impl ChatPolicy {
             return Merging::Refused(merging::deletes_anothers(below));
         }
         if let Some(why) = self.held_by_its_base(repo, &base, &at) {
+            return Merging::Held(why);
+        }
+        if at.below.is_some()
+            && let Some(why) = Self::held_by_a_train(repo, objects)
+        {
             return Merging::Held(why);
         }
         let pin = pin.to_ascii_lowercase();
@@ -1609,6 +1698,7 @@ impl ChatPolicy {
         base: &str,
         request: u64,
         deletes: bool,
+        objects: &dyn ObjectRepo,
     ) -> Result<AtMerge, MergeHeldBy> {
         if !head.repo.eq_ignore_ascii_case(&repo.path)
             || repo.protects(&head.branch)
@@ -1638,7 +1728,8 @@ impl ChatPolicy {
             })) => Err(not_owned(Some(NotOwned::MoreThanOneStep {
                 owner: owner.clone(),
                 the_key_alone: matches!(at.vouched, crate::forge::requestvouch::Vouched::Ready(_))
-                    && self.held_by_its_base(repo, base, &at).is_none(),
+                    && self.held_by_its_base(repo, base, &at).is_none()
+                    && Self::held_by_a_train(repo, objects).is_none(),
             }))),
             Standing::Not(why) => Err(not_owned(why.clone())),
             Standing::Own(_) | Standing::RunningTask(_) => Ok(at),
@@ -1662,6 +1753,22 @@ impl ChatPolicy {
             base: base.to_owned(),
             by,
         })
+    }
+
+    /// **What holds a merge by a chat above the one that pushed the head** (#10669): a merge train on
+    /// the GitLab project, which a merge without the person could go past, or one GitLab did not
+    /// rule out. GitHub has none, and is not asked. A chat's merge of its own head is exempt, so
+    /// this is not asked of one.
+    fn held_by_a_train(repo: &AllowedRepo, objects: &dyn ObjectRepo) -> Option<MergeHeldBy> {
+        if repo.kind != Kind::GitLab {
+            return None;
+        }
+        let project = repo.path.clone();
+        match objects.has_merge_train(repo.kind, &repo.host, repo.port, &repo.path) {
+            Some(false) => None,
+            Some(true) => Some(MergeHeldBy::MergeTrain { repo: project }),
+            None => Some(MergeHeldBy::TrainUnread { repo: project }),
+        }
     }
 
     /// How the chat stands to `head`, asked once ([`MergeStanding`]). Where no source is wired,
@@ -2170,7 +2277,7 @@ impl ChatPolicy {
                     };
                     let mut answer = allowed(repo, class, Surface::Git, segments, &target);
                     if op == GitOp::ReceivePack {
-                        let checked = self.check_push(repo, body)?;
+                        let checked = self.check_push(repo, body, objects)?;
                         answer.created = checked.created;
                         answer.fast_forward_only = checked.fast_forward_only;
                     }
@@ -2247,7 +2354,12 @@ impl ChatPolicy {
     /// #7841). Push options are refused. The branches this push makes and moves
     /// are **returned, not recorded**: they are the chat's once the forge confirms the whole push
     /// ([`Self::confirm_created`]).
-    fn check_push(&self, repo: &AllowedRepo, body: &[u8]) -> Result<CheckedPush, Refusal> {
+    fn check_push(
+        &self,
+        repo: &AllowedRepo,
+        body: &[u8],
+        objects: &dyn ObjectRepo,
+    ) -> Result<CheckedPush, Refusal> {
         // git's probe moves nothing; refused, git never sends the push it announces (#7878).
         if git::is_probe(body) {
             return Ok(CheckedPush::default());
@@ -2258,6 +2370,12 @@ impl ChatPolicy {
         if pushed.push_options {
             return Err(Refusal::PushOption);
         }
+        // Read before the locks below are held: the forge may be asked.
+        let waits: Vec<Option<Refusal>> = pushed
+            .commands
+            .iter()
+            .map(|command| self.update_waits(repo, command, objects))
+            .collect();
         let own = self
             .own_branches
             .lock()
@@ -2272,8 +2390,8 @@ impl ChatPolicy {
         // severe class among its commands, never as the first one met, so a tag beside a delete
         // of `main` is a protected ref and not a "release or tag" that could be held and allowed.
         let mut worst: Option<Refusal> = None;
-        for command in &pushed.commands {
-            match self.check_command(repo, command, known, &own) {
+        for (command, waits) in pushed.commands.iter().zip(waits) {
+            match self.check_command(repo, command, known, &own, waits) {
                 Ok(Some((key, fast_forward_only))) => {
                     if fast_forward_only {
                         checked.fast_forward_only.push(key.branch.clone());
@@ -2294,14 +2412,50 @@ impl ChatPolicy {
         Ok(checked)
     }
 
+    /// Why the branch `command` moves waits for a merge queue (R-053, R-055), if it does. A command
+    /// refused whatever is queued is asked nothing.
+    fn update_waits(
+        &self,
+        repo: &AllowedRepo,
+        command: &git::RefCommand,
+        objects: &dyn ObjectRepo,
+    ) -> Option<Refusal> {
+        let branch = command.name.strip_prefix("refs/heads/")?;
+        if command.create || command.delete || branch.is_empty() || repo.protects(branch) {
+            return None;
+        }
+        self.head_waits(repo, &command.old_id, || {
+            objects.has_open_request(repo.kind, &repo.host, repo.port, &repo.path, branch)
+                != Some(false)
+        })
+    }
+
+    /// **Why a branch of `repo` is not moved from commit `oid`** (R-053, R-055): it is the head of a
+    /// request in a merge queue, or the list of those does not read and the branch `has_a_request`.
+    fn head_waits(
+        &self,
+        repo: &AllowedRepo,
+        oid: &str,
+        has_a_request: impl FnOnce() -> bool,
+    ) -> Option<Refusal> {
+        let queued = self.queued.as_ref()?;
+        match queued.waits_on_head(&repo.host, repo.port, &repo.path, oid)? {
+            HeadWaits::Queued => Some(Refusal::HeadQueued),
+            HeadWaits::QueueUnread => Some(Refusal::HeadQueueUnread),
+            HeadWaits::ListUnread => has_a_request().then_some(Refusal::QueueListUnread),
+        }
+    }
+
     /// One push command against the repo: the branch it makes or moves (if it does), with
-    /// whether its update must be a fast-forward, or why it is refused.
+    /// whether its update must be a fast-forward, or why it is refused: `waits`, for an update of a
+    /// branch a merge queue holds ([`Self::update_waits`]).
     fn check_command(
         &self,
         repo: &AllowedRepo,
         command: &git::RefCommand,
         known: Option<&HashSet<String>>,
         own: &HashMap<(String, String, String), String>,
+        waits: Option<Refusal>,
     ) -> Result<Option<(CreatedBranch, bool)>, Refusal> {
         let name = &command.name;
         if name.starts_with("refs/tags/") {
@@ -2342,6 +2496,8 @@ impl ChatPolicy {
                 },
                 false,
             )))
+        } else if let Some(waits) = waits {
+            Err(waits)
         } else {
             // **An update is let through only from the tip this chat last put on the branch**, read
             // now: a branch deleted and made again, pushed to by anyone else (another chat
@@ -2430,8 +2586,8 @@ impl ChatPolicy {
 
     /// Whether the chat may write to `head` in the form `write`, noting in `forge` the
     /// refusal of a head the forge's own rules keep
-    /// ([`Refusal::ForgeProtected`] or [`Refusal::ForgeRulesUnread`], #9296), so the chat is told
-    /// that rule rather than that the branch is not its own.
+    /// ([`Refusal::ForgeProtected`] or [`Refusal::ForgeRulesUnread`], #9296) or a merge queue holds
+    /// ([`Self::head_waits`]), so the chat is told that rather than that the branch is not its own.
     fn owns_head_noting(
         &self,
         repo: &AllowedRepo,
@@ -2453,6 +2609,12 @@ impl ChatPolicy {
         if head.oid.is_empty() && !opening {
             return false;
         }
+        if matches!(write, HeadWrite::Merge | HeadWrite::Rebase)
+            && let Some(waits) = self.head_waits(repo, &head.oid, || true)
+        {
+            forge.set(Some(waits));
+            return false;
+        }
         let recorded = {
             let own = self
                 .own_branches
@@ -2465,8 +2627,10 @@ impl ChatPolicy {
                 // The record names this chat the owner, by its own push or the person's Allow.
                 HeadWrite::Open => true,
                 // A delete would drop an Allow's fast-forward-only marker: its own push only.
-                HeadWrite::OpenToDelete => !tip.fast_forward_only,
-                HeadWrite::Merge | HeadWrite::Rebase => {
+                HeadWrite::OpenToDelete => {
+                    !tip.fast_forward_only && !self.a_chat_below_pushed(repo, head)
+                }
+                HeadWrite::Merge | HeadWrite::Rebase | HeadWrite::Run => {
                     !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid)
                 }
             },
@@ -2479,7 +2643,9 @@ impl ChatPolicy {
             // an unsandboxed chat could write; that residue was ruled acceptable with them. Only
             // the merge form: a rebase would rewrite the commits the person pushed.
             // The same rule opens a pull request from such a head (#7848), at the forge's tip.
-            None if !matches!(write, HeadWrite::Merge | HeadWrite::Open) || head.oid.is_empty() => {
+            None if !matches!(write, HeadWrite::Merge | HeadWrite::Run | HeadWrite::Open)
+                || head.oid.is_empty() =>
+            {
                 false
             }
             None => match (&self.held, repo.project_id) {
@@ -2487,6 +2653,13 @@ impl ChatPolicy {
                 _ => false,
             },
         }
+    }
+
+    /// Whether a chat below this one, ended or not, pushed `head`, as a merge that may delete it is
+    /// asked (#10670). A head whose tip is not known counts as pushed by one.
+    fn a_chat_below_pushed(&self, repo: &AllowedRepo, head: &PullHead) -> bool {
+        self.standing.is_some()
+            && (head.oid.is_empty() || self.standing_on(repo, head).below.is_some())
     }
 }
 
