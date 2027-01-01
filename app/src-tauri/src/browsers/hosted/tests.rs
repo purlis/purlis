@@ -2505,3 +2505,74 @@ fn a_runner_browser_nothing_takes_back_after_a_crash_is_ended_on_its_runner() {
         "it no longer runs on the runner"
     );
 }
+
+/// A project open in a window that keeps every fact Usage data is told, but for the milestones:
+/// the window's browsers are rooted in `window`'s folder.
+fn a_project_telling(
+    window: &Window,
+) -> (
+    crate::planes::Planes,
+    Arc<crate::planes::Held>,
+    Arc<Mutex<Vec<purlis_core::usagedata::Fact>>>,
+) {
+    use purlis_core::usagedata::Fact;
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let telling = Arc::clone(&told);
+    let planes = crate::planes::Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None)
+        .telling_usage_data(Arc::new(move |fact| {
+            if !matches!(fact, Fact::Milestone { .. }) {
+                telling.lock().unwrap().push(fact);
+            }
+        }));
+    let held = planes.held(&planes.open(&window.root)).expect("held");
+    (planes, held, told)
+}
+
+/// #11042: opening a browser and sending it to an address each tell Usage data of it.
+#[test]
+fn a_browser_the_person_opens_or_sends_somewhere_is_their_use_of_it() {
+    use purlis_core::usagedata::{Fact, Feature, used};
+    use purlis_session_protocol::browsing::Browsed;
+
+    let window = window();
+    let (_planes, held, told) = a_project_telling(&window);
+    let take = || std::mem::take(&mut *told.lock().unwrap());
+
+    let program = crate::browsers::opened_for_the_person(&held, &window.browsers).unwrap();
+    let theirs = [Fact::PersonActed, used(Feature::Browser, &program)];
+    assert_eq!(take(), theirs);
+
+    let send = |address: &str| {
+        crate::browsers::sent_for_the_person(
+            &held,
+            &window.browsers,
+            program.clone(),
+            address,
+            None,
+            &[],
+        )
+    };
+    // An address purlis does not send a browser to, and a site held back to ask about: the
+    // browser went nowhere.
+    assert!(send("file:///etc/hosts").is_err());
+    let screen = window.started.started()[0].clone();
+    screen.answers(Ok(Browsed::default()));
+    screen.answers(Ok(Browsed {
+        settled: true,
+        asked: vec!["example.com:443".into()],
+        ..Default::default()
+    }));
+    let held_back = send("https://example.com/").unwrap();
+    assert!(
+        matches!(held_back, crate::browsers::Went::Asks { .. }),
+        "{held_back:?}"
+    );
+    assert_eq!(take(), []);
+
+    let went = send("https://example.com/").unwrap();
+    assert!(
+        matches!(went, crate::browsers::Went::Went { .. }),
+        "{went:?}"
+    );
+    assert_eq!(take(), theirs);
+}

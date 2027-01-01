@@ -205,6 +205,80 @@ fn a_message_from_a_phone_waits_and_is_delivered_once_the_chat_s_hook_reads_it()
     );
 }
 
+/// #11042: the host hands a phone's message to its project here, which tells Usage data of it.
+#[test]
+fn a_message_from_a_phone_the_chat_took_is_the_persons_use_of_it_and_a_refused_one_tells_nothing() {
+    use crate::hostedasks::AsksHere as _;
+    use purlis_core::usagedata::{Agent, Fact, Feature, Used, used};
+    use purlis_session_protocol::phones::MessageToDeliver;
+
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    host.names_its_programs();
+    let telling = Arc::clone(&told);
+    let planes = planes_on(&host).telling_usage_data(Arc::new(move |fact| {
+        if !matches!(fact, Fact::Milestone { .. }) {
+            telling.lock().expect("told").push(fact);
+        }
+    }));
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let alpha = held.root().join("workspaces").join("alpha");
+    let chat = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    rests(&held, chat);
+    let take = || std::mem::take(&mut *told.lock().expect("told"));
+    take();
+    let asks = crate::planes::AsksOf(
+        Arc::downgrade(&held),
+        crate::phonereads::FirstSeen::default(),
+    );
+    let message = MessageToDeliver {
+        question: 1,
+        project: String::new(),
+        chat,
+        program: format!("run-{chat}"),
+        run: String::new(),
+        by: "phone:a".to_owned(),
+        words: "go on".to_owned(),
+        action: None,
+    };
+
+    // Of a program the phone saw that the chat no longer runs.
+    let gone = asks.deliver(&MessageToDeliver {
+        program: "run-0".to_owned(),
+        ..message.clone()
+    });
+    assert_eq!(gone, AskOutcome::Gone {});
+    // A chat at work takes none.
+    the_board_hears(&held, chat, Event::UserPromptSubmit);
+    let at_work = asks.deliver(&message);
+    assert!(matches!(at_work, AskOutcome::Refused { .. }), "{at_work:?}");
+    the_board_hears(&held, chat, Event::Stop);
+    assert_eq!(take(), []);
+
+    std::thread::scope(|scope| {
+        let sending = scope.spawn(|| asks.deliver(&message));
+        until(&held, chat, |kept| !kept.is_empty());
+        until_typed(&held, chat);
+        reports_event(&held, chat, Event::UserPromptSubmit);
+        crate::turnfeed::read_from_person(&held, chat);
+        assert_eq!(sending.join().expect("answered"), AskOutcome::Done {});
+    });
+    let its = held.chats().id_of(chat).expect("its id");
+    // Reached from the phone, and sent a line: one call each.
+    assert_eq!(
+        take(),
+        [
+            Fact::PersonActed,
+            used(Feature::Phone, &its),
+            Fact::PersonActed,
+            Fact::Used(Used::Agent(Agent::ClaudeCode)),
+            used(Feature::Chats, &its),
+        ]
+    );
+}
+
 #[test]
 fn a_message_taken_back_never_reads_as_delivered_though_a_later_one_is_read() {
     use purlis_core::dispatched::PhoneMessage;

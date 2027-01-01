@@ -29,6 +29,7 @@ import { GET_HELP_SAYS, GetHelp, PoolSetupPlane } from "./poolsetup/GetHelp";
 import { IdentityStep } from "./poolsetup/IdentityStep";
 import { NativeHost } from "./poolsetup/NativeHost";
 import { NOTHING_CHOSEN, PoolStep, type Chosen } from "./poolsetup/PoolStep";
+import { NotReadNotice } from "./poolsetup/NotReadNotice";
 import { SetupLeftNotice } from "./poolsetup/SetupLeftNotice";
 import { SignInProgram } from "./poolsetup/SignInProgram";
 import { SignInsStep } from "./poolsetup/SignInsStep";
@@ -533,10 +534,18 @@ function PoolSetupGuide({
   const [trouble, setTrouble] = useState<string>();
   /** Another place or cluster is being kept: the steps read before it are not shown. */
   const [keeping, setKeeping] = useState(false);
-  const [made, setMade] = useSetupMake();
-  /** Opened while the pool was being made: the page Create was pressed on is gone, and with it
+  /** The draft a name typed here started, until a read says which draft is shown. */
+  const [named, setNamed] = useState<string>();
+  const draft = (read.state === "read" ? read.shown.draft : undefined) ?? named ?? null;
+  const { made, any, setMade, startedDraft } = useSetupMake(draft);
+  /** Opened while a pool was being made: the page Create was pressed on is gone, and with it
    *  the read it would have asked for once the pool was made. */
-  const cameBack = useRef(made.making);
+  const cameBack = useRef(any);
+  // As it is for the draft drawn now, for a read or a closing that outlives this drawing.
+  const setMadeNow = useRef(setMade);
+  useEffect(() => {
+    setMadeNow.current = setMade;
+  }, [setMade]);
   const [forgetting, setForgetting] = useState(false);
   const [typed, setTyped] = useState<string>();
   const [chosen, choose] = useState<Chosen>(NOTHING_CHOSEN);
@@ -562,8 +571,9 @@ function PoolSetupGuide({
   const settled = useRef(0);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
-  /** The place the last read was of: what Create said of one is no word on another. */
-  const place = useRef<string>(undefined);
+  /** The draft and the place the last read was of: what Create said of one place is no word on
+   *  another. */
+  const last = useRef<{ draft: string | null; place: string }>(undefined);
   const rereadThrough = useCallback(
     (run: typeof commands.poolSetup) => {
       const mine = ++reads.current;
@@ -573,15 +583,20 @@ function PoolSetupGuide({
         if (mine <= settled.current) return;
         settled.current = mine;
         if (answer.status === "ok") {
-          const now = placeOf(answer.data);
-          if (place.current !== undefined && place.current !== now) setMade(onlyAMake);
-          place.current = now;
+          const now = { draft: answer.data.draft ?? null, place: placeOf(answer.data) };
+          if (last.current?.draft === now.draft && last.current.place !== now.place)
+            setMadeNow.current(onlyAMake, now.draft);
+          last.current = now;
+          if (now.draft !== null || answer.data.pool !== null) setNamed(undefined);
         }
         // A refusal of a pool that stands now is over.
         if (answer.status === "ok" && answer.data.pool !== null) {
           const step = answer.data.steps.find((one) => one.id === "pool");
           if (step?.state !== "attention")
-            setMade((was) => (was.refused ? { making: was.making } : was));
+            setMadeNow.current(
+              (was) => (was.refused ? { making: was.making } : was),
+              answer.data.draft ?? null,
+            );
         }
         // What went wrong starting Docker is over once Docker needs nothing.
         if (answer.status === "ok" && answer.data.steps[0]?.state !== "attention")
@@ -593,17 +608,17 @@ function PoolSetupGuide({
         );
       });
     },
-    [plane, setMade],
+    [plane],
   );
   const reread = useCallback(() => void rereadThrough(commands.poolSetup), [rereadThrough]);
   useEffect(() => {
-    if (!cameBack.current || made.making) return;
+    if (!cameBack.current || any) return;
     cameBack.current = false;
     reread();
-  }, [made.making, reread]);
+  }, [any, reread]);
   // What was said here was seen, and goes with the page. What a make says once the page is gone
   // waits for the next one.
-  useEffect(() => () => setMade(onlyAMake), [setMade]);
+  useEffect(() => () => setMadeNow.current(onlyAMake), []);
   /** A read the person asked for: a cluster far away takes a while, and the button says so. */
   const [checking, setChecking] = useState(false);
   const checkAgain = () => {
@@ -707,6 +722,18 @@ function PoolSetupGuide({
     );
 
   const { shown: setup } = read;
+  const adding = {
+    ...made,
+    set: setMade,
+    started: (by: string) => {
+      startedDraft(by);
+      setNamed(by);
+    },
+    typed,
+    type: setTyped,
+    chosen,
+    choose,
+  };
   const madePool = setup.pool;
   const here = showing ?? at ?? setup.steps[setup.steps.length - 1]?.id ?? null;
   const step = setup.steps.find((one) => one.id === here);
@@ -797,6 +824,7 @@ function PoolSetupGuide({
         <div className="pool-setup-main">
           <div className="pool-setup-page">
             {left && <SetupLeftNotice left={left} />}
+            <NotReadNotice files={setup.not_read ?? []} />
             {trouble && (
               <Notice
                 cause="pool-setup.where"
@@ -882,6 +910,7 @@ function PoolSetupGuide({
                 contexts={setup.contexts}
                 image={releaseImage}
                 pool={setup.pool}
+                draft={setup.draft ?? null}
                 onOpenPools={() => {
                   if (setup.pool !== null) pickPool(setup.pool, "settings");
                 }}
@@ -897,7 +926,7 @@ function PoolSetupGuide({
                 step={step}
                 shown={setup}
                 plane={plane}
-                adding={{ ...made, set: setMade, typed, type: setTyped, chosen, choose }}
+                adding={adding}
                 onShown={(now) => setRead({ state: "read", shown: now })}
                 changed={() => {
                   setShowing(undefined);
@@ -917,7 +946,7 @@ function PoolSetupGuide({
                 step={step}
                 shown={setup}
                 plane={plane}
-                adding={{ ...made, set: setMade, typed, type: setTyped, chosen, choose }}
+                adding={adding}
                 onNext={() => after("pool")}
                 changed={() => {
                   setShowing(undefined);

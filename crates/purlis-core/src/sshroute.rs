@@ -108,6 +108,9 @@ impl Route {
             Some((user, hostport)) => (Some(user), hostport),
             None => (None, address),
         };
+        if carries_a_password(text) {
+            return Err(PASSWORD_IN_IT.to_owned());
+        }
         if let Some(user) = user
             && !a_user(user)
         {
@@ -268,6 +271,29 @@ impl std::fmt::Display for Route {
 pub const PLAIN_TCP: &str = "purlis doesn't connect to Docker over plain tcp://: anyone who can \
                              reach that port can run anything on that machine. Use ssh:// \
                              instead, or turn on TLS for Docker there.";
+
+/// What an address with a password in it is told, which never says the address back.
+pub(crate) const PASSWORD_IN_IT: &str = "that address carries a password, which purlis doesn't take in one. Leave it out, as in \
+     ssh://you@build-box";
+
+/// **Whether `address` has a `:` in what stands before its machine**, as `user:password@machine`
+/// does. What is typed there may itself hold a `/` or an `@`, so all of it up to the last `@` is
+/// looked at, but for a socket's path once the machine is named.
+pub(crate) fn carries_a_password(address: &str) -> bool {
+    let address = address.trim();
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let Some((before, _)) = rest.rsplit_once('@') else {
+        return false;
+    };
+    // `box:22/run/a@b`: a machine, its port, and a path with an `@` in it.
+    if let Some((machine, _)) = before.split_once('/')
+        && !machine.contains('@')
+        && split_port(machine).is_ok_and(|(host, _)| a_host(host))
+    {
+        return false;
+    }
+    before.contains(':')
+}
 
 pub(crate) fn split_port(hostport: &str) -> Result<(&str, Option<u16>), String> {
     // An IPv6 address is written in brackets, as ssh:// URLs write it.

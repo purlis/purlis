@@ -1783,26 +1783,53 @@ pub fn meet_chosen(
 /// **What a press of Trust this machine does for the machine Connect keeps**, by its route, the
 /// person having confirmed `fingerprint`: the pin kept for the Pool step ([`super::trusted`],
 /// [`super::trusted_tls`]), or what went wrong, with nothing kept.
-pub fn trust_chosen(
-    config: &std::path::Path,
+pub fn trust_chosen<'a>(
+    on: impl Into<super::On<'a>>,
     docker: &crate::dockerpool::Docker,
     chosen: &super::Chosen,
     fingerprint: &str,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
-    trust_chosen_for(config, docker, chosen, fingerprint, None)
+    trust_chosen_for(on, docker, chosen, fingerprint, None)
 }
 
 /// **[`trust_chosen`], asking the engine every check of a pool of `image`** where one is named
 /// (#7191): the platform, that the image is there or downloads, the kernel, and that the disk has
 /// room, so a full disk or a missing image is found before the machine is called connected.
 /// Without an image, only the checks that need none ([`super::doctoring::on_connect`]).
-pub fn trust_chosen_for(
-    config: &std::path::Path,
+///
+/// What is trusted is kept in the draft it was asked in, and in no other: one started meanwhile is
+/// left as it is.
+pub fn trust_chosen_for<'a>(
+    on: impl Into<super::On<'a>>,
     docker: &crate::dockerpool::Docker,
     chosen: &super::Chosen,
     fingerprint: &str,
     image: Option<&crate::dockerpool::Image>,
 ) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let on = on.into().kept();
+    let choices = on.choices()?;
+    if choices.draft.is_none() {
+        return super::drafts::contacting(on.config, || {
+            trust_on(&on, docker, chosen, fingerprint, image)
+        })?;
+    }
+    super::under_way(
+        on.config,
+        &choices,
+        (super::drafts::WorkKind::Trust, None),
+        |on| trust_on(&on, docker, chosen, fingerprint, image),
+    )?
+}
+
+/// [`trust_chosen_for`], as part of work that is written as under way already.
+fn trust_on(
+    on: &super::On<'_>,
+    docker: &crate::dockerpool::Docker,
+    chosen: &super::Chosen,
+    fingerprint: &str,
+    image: Option<&crate::dockerpool::Image>,
+) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let config = on.config;
     let docker = &docker.recording_pulls_in(config);
     if crate::tlsroute::is_tcp(&chosen.route) {
         let Some(files) = &chosen.tls else {
@@ -1824,7 +1851,7 @@ pub fn trust_chosen_for(
             .map(|()| remote)
         });
         return match checked {
-            Ok(remote) => super::trusted_tls_read_from(config, &remote, files).map(Ok),
+            Ok(remote) => super::trusted_tls_read_from(on.clone(), &remote, files).map(Ok),
             Err(finding) => Ok(Err(finding)),
         };
     }
@@ -1842,7 +1869,7 @@ pub fn trust_chosen_for(
             .map(|()| remote)
         });
     match checked {
-        Ok(remote) => super::trusted(config, &remote).map(Ok),
+        Ok(remote) => super::trusted(on.clone(), &remote).map(Ok),
         Err(finding) => Ok(Err(finding)),
     }
 }
@@ -1861,8 +1888,10 @@ pub fn trust_chosen_for(
 ///
 /// `asked`'s machine, key and files are those of `chosen`: only its name, image and limits are the
 /// person's. A finding of Connect's is answered with nothing kept; a refusal of the add is `Err`.
-pub fn trust_and_create(
-    config: &std::path::Path,
+///
+/// All of it is one piece of work of the draft it was asked in, and writes to no other.
+pub fn trust_and_create<'a>(
+    on: impl Into<super::On<'a>>,
     docker: &crate::dockerpool::Docker,
     chosen: &super::Chosen,
     fingerprint: &str,
@@ -1871,25 +1900,33 @@ pub fn trust_and_create(
     desktop: &purlis_session_protocol::hostlink::Pinned,
 ) -> Result<Result<super::asked::Created, Finding>, crate::runners::Refused> {
     let pool = asked.pool().map_err(crate::runners::Refused::Other)?;
+    let on = on.into().kept();
     // Before the machine is contacted: a name the add would refuse is refused with nothing done.
-    crate::runners::sshhost::name_usable(config, pool.name())?;
+    crate::runners::sshhost::name_usable(on.config, pool.name())?;
     if !crate::tlsroute::is_tcp(&chosen.route)
         && let Ok((engine_links, _)) = crate::sshroute::pool::folders_for(docker)
     {
         crate::sshroute::socket_of(&engine_links, pool.name())
             .map_err(crate::runners::Refused::Other)?;
     }
-    if let Err(finding) = trust_chosen_for(config, docker, chosen, fingerprint, Some(pool.image()))?
-    {
-        return Ok(Err(finding));
-    }
-    let made = create_on_the_trusted(config, docker, chosen, fingerprint, owned, asked, desktop);
-    keep_only_a_made_pool(config, chosen, pool.name(), made).map(Ok)
+    super::under_way(
+        on.config,
+        &on.choices()?,
+        (super::drafts::WorkKind::AddPool, None),
+        |on| {
+            if let Err(finding) = trust_on(&on, docker, chosen, fingerprint, Some(pool.image()))? {
+                return Ok(Err(finding));
+            }
+            let made =
+                create_on_the_trusted(&on, docker, chosen, fingerprint, owned, asked, desktop);
+            keep_only_a_made_pool(on, chosen, pool.name(), made).map(Ok)
+        },
+    )?
 }
 
 /// What follows the trust of [`trust_and_create`]: who can sign in, kept, and the add.
 fn create_on_the_trusted(
-    config: &std::path::Path,
+    on: &super::On<'_>,
     docker: &crate::dockerpool::Docker,
     chosen: &super::Chosen,
     fingerprint: &str,
@@ -1897,13 +1934,11 @@ fn create_on_the_trusted(
     asked: &super::asked::Asked,
     desktop: &purlis_session_protocol::hostlink::Pinned,
 ) -> Result<super::asked::Created, crate::runners::Refused> {
-    let pool = asked.pool().map_err(crate::runners::Refused::Other)?;
     if owned {
-        let pin = super::read_choices(config)?
-            .connect
-            .and_then(|kept| kept.pin_json());
+        let on = on.again()?;
+        let pin = on.choices()?.connect.and_then(|kept| kept.pin_json());
         if let Some(pin) = pin {
-            super::choose_owned(config, true, &pin)?;
+            super::choose_owned(on, true, &pin)?;
         }
     }
     let asked = super::asked::Asked {
@@ -1917,20 +1952,15 @@ fn create_on_the_trusted(
         docker_context: chosen.docker_context.clone(),
         ..asked.clone()
     };
-    let made = super::asked::create(config, docker, &asked, desktop)?;
-    if made == super::asked::Created::Added {
-        // Which pool setup goes on with: the pool stands whatever this says, so a failure here is
-        // never reported as a refusal of the add.
-        let _ = super::choose_pool(config, pool.name());
-    }
-    Ok(made)
+    // With the machine as it was just trusted.
+    super::asked::create_and_go_on(&on.again()?, docker, &asked, desktop)
 }
 
 /// **Trust only on full success**: where `made` is anything but an add, the machine goes back to
 /// what Connect kept before the press (`before`), and an `Err` is kept as pool `pool`'s refusal,
 /// whichever step of the press it came from.
-fn keep_only_a_made_pool(
-    config: &std::path::Path,
+fn keep_only_a_made_pool<'a>(
+    on: impl Into<super::On<'a>>,
     before: &super::Chosen,
     pool: &str,
     made: Result<super::asked::Created, crate::runners::Refused>,
@@ -1938,10 +1968,14 @@ fn keep_only_a_made_pool(
     if matches!(made, Ok(super::asked::Created::Added)) {
         return made;
     }
-    // Neither can hide the first answer: this is already a failure being reported.
-    let _ = super::restore_machine(config, before);
-    if let Err(why) = &made {
-        super::declined::keep_unless_kept(config, pool, &before.route, why);
+    // Neither can hide the first answer: this is already a failure being reported. A draft
+    // discarded meanwhile has nothing to go back to.
+    let on = on.into();
+    if let Ok(on) = on.again() {
+        let _ = super::restore_machine(on, before);
+    }
+    if let (Err(why), Ok(on)) = (&made, on.again()) {
+        super::declined::keep_unless_kept(on, pool, &before.route, why);
     }
     made
 }

@@ -513,10 +513,21 @@ pub fn vouch(root: &Path, owner: &str) {
 /// noting a start and the chat being on that record): the app's, each time it writes that record,
 /// so a closed chat's goes, and at a launch every one a quit or a crash left. Whether any went:
 /// what an open chat would start on now may have changed with it.
+///
+/// A chat the project's home started and has not let go of keeps its record, and where which they
+/// are cannot be read every record stays.
 pub fn sweep(root: &Path, open: &[String]) -> bool {
     let Some(state) = crate::appstate::dir(root) else {
         return false;
     };
+    let homes = match crate::homechats::every(root) {
+        Ok(homes) => homes,
+        Err(why) => {
+            tracing::warn!(target: "purlis::skills", "no closed chat's levels were swept: {why}");
+            return false;
+        }
+    };
+    let is_open = |id: &String| open.contains(id) || homes.iter().any(|home| home.id == *id);
     let Ok(entries) = std::fs::read_dir(state.join(DIR)) else {
         return false;
     };
@@ -537,7 +548,7 @@ pub fn sweep(root: &Path, open: &[String]) -> bool {
             .ok()
             .and_then(|at| at.elapsed().ok())
             .is_some_and(|age| age < super::verbs::drafts::SWEEP_GRACE);
-        if an_id(&id) && !open.contains(&id) && !young {
+        if an_id(&id) && !is_open(&id) && !young {
             // What it could have made stays left out until the person accepts it.
             // A record that cannot be read could have named any of them: every one is held. One
             // removed meanwhile is no record.
@@ -568,7 +579,8 @@ pub fn sweep(root: &Path, open: &[String]) -> bool {
 /// upgrade and runs on holds every folder it makes after it, as a chat noted at its start does.
 /// Nothing of the plane's own records is read. Where the record of open chats is there and cannot
 /// be read, or names a running chat with no id of its own, one record no sweep removes holds them
-/// all ([`UNNOTED`]).
+/// all ([`UNNOTED`]). So are the chats the project's home started, and so is a record of theirs that
+/// cannot be read.
 pub(crate) fn noted_again(state: &Path, root: &Path) -> Result<(), String> {
     noted_again_with(state, root, &owners(root))
 }
@@ -578,7 +590,7 @@ pub(crate) fn noted_again(state: &Path, root: &Path) -> Result<(), String> {
 /// listing, and a folder made after it is held by each new record.
 fn noted_again_with(state: &Path, root: &Path, now: &BTreeSet<String>) -> Result<(), String> {
     let unnoted = || (UNNOTED.to_owned(), "a chat".to_owned());
-    let chats: Vec<(String, String)> = match crate::reopen::read_strictly(root) {
+    let mut chats: Vec<(String, String)> = match crate::reopen::read_strictly(root) {
         Ok(None) => Vec::new(),
         Ok(Some(record)) => record
             .chats
@@ -595,6 +607,14 @@ fn noted_again_with(state: &Path, root: &Path, now: &BTreeSet<String>) -> Result
         // A record this purlis cannot read could name any chat: one record holds them all.
         Err(_) => vec![unnoted()],
     };
+    match crate::homechats::every(root) {
+        Ok(homes) => chats.extend(
+            homes
+                .into_iter()
+                .map(|home| (home.id, home.number.to_string())),
+        ),
+        Err(_) => chats.push(unnoted()),
+    }
     for (id, name) in chats {
         if read(state, &id).is_some() {
             continue;
