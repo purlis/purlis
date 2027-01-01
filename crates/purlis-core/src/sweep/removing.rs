@@ -1593,14 +1593,8 @@ fn marked_of(
 ) -> Marked {
     let folder = &one.folder;
     let branch = one.branch.clone().unwrap_or_default();
-    let base = if branch.is_empty() {
-        String::new()
-    } else {
-        worktree::clone_dir(plane, &folder.ws, &folder.repo)
-            .ok()
-            .and_then(|clone| worktree::recorded_base(&clone, &branch))
-            .unwrap_or_default()
-    };
+    let (base, upstream) =
+        worktree::upstream::base_and_upstream(plane, &folder.ws, &folder.repo, &branch);
     let fate = match (
         unrecorded,
         super::its_branch(one.commits, asked.branches_of(&one.folder)),
@@ -1617,6 +1611,7 @@ fn marked_of(
         branch,
         judged_tip: tip.clone(),
         base,
+        upstream,
         fate,
         last_commit: LastCommit {
             sha: tip,

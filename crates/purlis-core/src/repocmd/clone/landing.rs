@@ -210,7 +210,7 @@ impl Route<'_> {
     fn has_large_files(&self, hidden: &Path) -> bool {
         #[cfg(test)]
         if self.watch.is_some_and(|watch| watch.stand_in.lfs.is_some()) {
-            return Self::names_large_files(hidden);
+            return crate::worktree::names_large_files(hidden);
         }
         git::run(
             hidden,
@@ -218,13 +218,7 @@ impl Route<'_> {
             git::READ,
         )
         .is_ok_and(|run| run.ok() && !run.out.trim().is_empty())
-            && Self::names_large_files(hidden)
-    }
-
-    /// Whether a file the attributes of the clone in `hidden` give git-lfs's filter is there.
-    fn names_large_files(hidden: &Path) -> bool {
-        git::run(hidden, &["ls-files", "--", ":(attr:filter=lfs)"], git::READ)
-            .is_ok_and(|run| run.ok() && !run.out.trim().is_empty())
+            && crate::worktree::names_large_files(hidden)
     }
 
     /// **Git LFS files fetched as a stage of their own** (#4102): `git lfs pull` in `hidden`,

@@ -21,6 +21,7 @@ pub mod pointer;
 pub mod porcelain;
 pub mod record;
 pub mod standing;
+pub mod upstream;
 pub(crate) mod walk;
 
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ pub const DIR_NAME: &str = ".worktrees";
 pub const DETACHED_PREFIX: &str = "detached:";
 
 /// The config key holding the branch a piece was cut from.
-fn base_key(branch: &str) -> String {
+pub(crate) fn base_key(branch: &str) -> String {
     format!("branch.{branch}.charterBase")
 }
 
@@ -1393,6 +1394,12 @@ pub enum Readd<'a> {
     Detached(&'a str),
 }
 
+/// Whether a file the attributes of the checkout at `tree` give git-lfs's filter is there.
+pub(crate) fn names_large_files(tree: &Path) -> bool {
+    git::run(tree, &["ls-files", "--", ":(attr:filter=lfs)"], git::READ)
+        .is_ok_and(|run| run.ok() && !run.out.trim().is_empty())
+}
+
 /// **A removed folder, checked out again on what is there** (R-175, design §3.7 step 4): `git
 /// worktree add -- <path> <branch>` on a branch the clone has, or `--detach` at a whole commit,
 /// where [`add`] and [`add_from`] would cut a new branch. Nothing is made but the folder: the
@@ -1461,6 +1468,12 @@ pub fn readd(
         path: parent.display().to_string(),
         why: why.to_string(),
     })?;
+    // git's record of a folder that is gone from this place would refuse the checkout: this
+    // folder's alone is cleared, never every one git could prune.
+    match clear_stale(plane, ws, repo, piece, &path, &clone) {
+        Ok(_) | Err(Refusal::NoSuchPiece { .. }) => {}
+        Err(why) => return Err(why),
+    }
     let shown = path.display().to_string();
     let args: Vec<&str> = match on {
         // Never a branch guessed from a remote's: only the branch checked above is checked out.

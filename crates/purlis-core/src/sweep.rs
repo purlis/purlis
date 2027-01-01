@@ -1078,6 +1078,8 @@ pub struct Marked {
     pub branch: String,
     pub judged_tip: String,
     pub base: String,
+    /// What the branch follows, for Restore to write back: git drops it with the branch (R-178).
+    pub upstream: crate::worktree::upstream::Upstream,
     /// What the judge planned for the branch.
     pub fate: BranchFate,
     /// `sha` is `judged_tip`.
@@ -1159,6 +1161,10 @@ struct MarkedOnDisk {
     branch: String,
     judged_tip: String,
     base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge: Option<String>,
     fate: BranchFate,
     last_commit: LastCommit,
     checkout_bytes: u64,
@@ -1183,6 +1189,8 @@ impl From<Marked> for MarkedOnDisk {
             branch: m.branch,
             judged_tip: m.judged_tip,
             base: m.base,
+            remote: m.upstream.remote,
+            merge: m.upstream.merge,
             fate: m.fate,
             last_commit: m.last_commit,
             checkout_bytes: m.checkout_bytes,
@@ -1207,6 +1215,10 @@ impl TryFrom<MarkedOnDisk> for Marked {
             branch: m.branch,
             judged_tip: m.judged_tip,
             base: m.base,
+            upstream: crate::worktree::upstream::Upstream {
+                remote: m.remote,
+                merge: m.merge,
+            },
             fate: m.fate,
             last_commit: m.last_commit,
             checkout_bytes: m.checkout_bytes,

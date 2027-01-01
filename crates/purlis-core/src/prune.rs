@@ -248,14 +248,7 @@ pub fn mark_removal_telling(
     } else {
         worktree::standing::tip(root, ws, repo, &branch).unwrap_or_default()
     };
-    let base = if branch.is_empty() {
-        String::new()
-    } else {
-        worktree::clone_dir(root, ws, repo)
-            .ok()
-            .and_then(|clone| worktree::recorded_base(&clone, &branch))
-            .unwrap_or_default()
-    };
+    let (base, upstream) = worktree::upstream::base_and_upstream(root, ws, repo, &branch);
     let mark = Mark {
         id: crate::sweep::mark_id_at(now).map_err(|why| refused(why.to_string()))?,
         folder: folder.clone(),
@@ -280,6 +273,7 @@ pub fn mark_removal_telling(
         branch,
         judged_tip: tip.clone(),
         base,
+        upstream,
         fate: if deletes_branch {
             BranchFate::Deleted
         } else {
