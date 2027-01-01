@@ -8,6 +8,13 @@
   conversation. A few start at once, and one that hangs or fails holds up no other.
 - **Each is decided as any start of the home's own is**: by names, in the sandbox, with nothing a
   window chose for one chat alone.
+- **A chat comes back only as it ran**: one that ran in the sandbox is started in it, or it is left for a
+  window.
+- **A chat is started only by what this machine wrote of it**: the record of open chats as this device
+  wrote it in this clone, and the entries of the home's own file that have the mark this machine keeps
+  for the project. Any other is left for a window.
+- **No conversation is gone on with twice**: a chat whose conversation is that of one that runs or is
+  being started is left.
 - **What a start by names cannot be, is left for a window**, and said in the host's log: a shell, a
   chat on a pool, a chat in a folder that is not its workspace's own, and a chat held to more than a
   new one is: from a phone, unattended, handed off, a task, on another persona's grants, started by
@@ -23,8 +30,10 @@
   program never ran. The entry of a closed chat is kept past its thirty days while the home's file
   names that chat.
 - **Once a window holds the project, the home starts no more of them**: the window puts them back,
-  and takes back those that run already.
+  and takes back those that run already. It is told of them once the starts under way are over. One
+  that takes longer than twenty seconds does not run any more.
 - **A chat whose start fails is still the home's, as it was**, and is tried again at the host's next
-  start. Only one that never ran is forgotten.
+  start. After three that failed in a row it is left for a window. Only one that never ran is
+  forgotten.
 - **Where two versions each wait on the other's chats, each says which chats to close**, by number
   and by their project's folder.

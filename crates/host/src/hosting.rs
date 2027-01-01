@@ -874,6 +874,8 @@ struct Inner {
     homes: OnceLock<Arc<dyn crate::Homes>>,
     /// One project is opened at its home, or left, at a time: what is held here is what is kept.
     homes_turn: tokio::sync::Mutex<()>,
+    /// How long a window waits for a home's starts, where not [`at_home::ITS_STARTS_WITHIN`].
+    home_starts_within: OnceLock<std::time::Duration>,
     hear: Box<dyn Hear>,
     /// What starts a browser (#2012).
     browsers: Box<dyn Browsers>,
@@ -1016,7 +1018,7 @@ struct State {
     /// that clone, as the clone's own record keeps them.
     dealt: HashMap<HeldAt, u32>,
     /// The number of each chat being started, until it is listed or has failed (#10618).
-    numbers_starting: HashMap<(HeldAt, u32), Vec<at_home::EndedMeanwhile>>,
+    numbers_starting: HashMap<(HeldAt, u32), at_home::Starting>,
     /// What each start this host was sent came to, by its run (#10845).
     starts_seen: of_starts::StartsSeen,
     /// The profile and harness of each start under way (#4142).
@@ -1404,6 +1406,8 @@ struct Hosted {
     at: HeldAt,
     number: u32,
     run: Option<String>,
+    /// The conversation its start named to go on with.
+    resumes: Option<String>,
     running: Arc<dyn Running>,
     /// Held while bytes are typed into it, so its channel is told of them in the order its program
     /// reads them, whichever link each came over (#10601).
@@ -1739,6 +1743,7 @@ impl Hosting {
                 decide: OnceLock::new(),
                 homes: OnceLock::new(),
                 homes_turn: tokio::sync::Mutex::new(()),
+                home_starts_within: OnceLock::new(),
                 hear: Box::new(hear),
                 browsers: Box::new(NoBrowsers),
                 record: OnceLock::new(),
@@ -2057,6 +2062,14 @@ impl Hosting {
     #[must_use]
     pub fn starting_within(self, within: std::time::Duration) -> Hosting {
         let _ = self.inner.start_within.set(within);
+        self
+    }
+
+    /// This host, a window waiting `within` for the starts its project's home has under way: a test's.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn waiting_for_a_homes_starts(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.home_starts_within.set(within);
         self
     }
 
@@ -3474,13 +3487,16 @@ impl Hosting {
             number: Some(chat.number),
             ..named.start()
         };
-        self.start_of(start, None, true).await
+        let as_it_ran = at_home::AsItRan {
+            sandboxed: chat.sandboxed,
+        };
+        self.start_of(start, None, Some(as_it_ran)).await
     }
 
     /// Starts what `asked` asks for over its link, or, with none, what this host does as its
     /// project's home ([`Self::start_as_home`]).
     async fn start(&self, start: StartProgram, asked: Option<&Peer>) -> Result<Answer, Refusal> {
-        self.start_of(start, asked, false).await
+        self.start_of(start, asked, None).await
     }
 
     /// [`Self::start`], or a chat's own start again, where its home `comes_back` with it
@@ -3489,8 +3505,9 @@ impl Hosting {
         &self,
         start: StartProgram,
         asked: Option<&Peer>,
-        comes_back: bool,
+        as_it_ran: Option<at_home::AsItRan>,
     ) -> Result<Answer, Refusal> {
+        let comes_back = as_it_ran.is_some();
         self.notes_a_start()?;
         // A stop written elsewhere since the last look is heard before anything starts (#2190).
         self.heed_a_stop_written_elsewhere().await;
@@ -3564,6 +3581,7 @@ impl Hosting {
                 Some(id) => id.clone(),
                 None => ulid::Ulid::generate().to_string(),
             };
+            at_home::is_nobodys_twice(&state, &at, &start, comes_back)?;
             let in_use = |number: u32, state: &State| at_home::is_taken(state, &at, number);
             // One number is one start's until its chat is listed or has failed (#10618).
             if let Some(named) = start.number
@@ -3653,7 +3671,10 @@ impl Hosting {
             // A window's own launch does not say, so it may.
             let resumes = start.resume.is_some() || start.launch.is_some();
             let starting_as = numbered
-                .then(|| at_home::StartingAs::taken(self, &mut state, &at, number, resumes));
+                .then(|| {
+                    let starting = at_home::Starting::of(&program, &start, asked, comes_back);
+                    at_home::StartingAs::taken(self, &mut state, &at, number, starting, resumes)
+                });
             (program, number, at, starting_as)
         };
         // Kept before anything is composed for it, so no home that starts again deals it twice.
@@ -3817,6 +3838,9 @@ impl Hosting {
                 forget(&channel);
                 self.end_confinements_of(&program);
                 at_home::did_not_start(starting_as.as_ref()).await;
+                if comes_back {
+                    self.its_start_went(&at, &program, false).await;
+                }
                 return Err(not_started(why));
             }
         };
@@ -3847,6 +3871,17 @@ impl Hosting {
                 .any(|held| held.owner == Owner::Program(program.clone()));
             self.inner.compose.sandbox_of(&spec, confined)
         };
+        // A chat its home starts again runs as it ran, or not at all: nobody is there to be told.
+        let falls_short = as_it_ran.and_then(|ran| ran.falls_short(&sandbox)).or_else(|| {
+            let given_up = starting_as.as_ref().is_some_and(at_home::StartingAs::is_given_up);
+            given_up.then_some(at_home::A_WINDOW_HAS_IT)
+        });
+        if let Some(why) = falls_short {
+            forget(&channel);
+            self.end_confinements_of(&program);
+            at_home::did_not_start(starting_as.as_ref()).await;
+            return Err(not_started(why.into()));
+        }
         // A chat in a branch folder this host made: told before the program runs, so none of its
         // commits or updates is asked of the window (#9608, #9923), and judged by the sandbox
         // this host runs it in.
@@ -3925,6 +3960,9 @@ impl Hosting {
                 forget(&channel);
                 self.end_confinements_of(&program);
                 at_home::did_not_start(starting_as.as_ref()).await;
+                if comes_back {
+                    self.its_start_went(&at, &program, false).await;
+                }
                 return Err(not_started(why));
             }
             Err(why) => {
@@ -3968,7 +4006,11 @@ impl Hosting {
             // The host is ending every program as it stops (#6700): this one, started as it
             // did, is ended at once and never listed or written to the host record.
             if state.ending_all {
-                break 'listed None;
+                break 'listed Err(STOPPING);
+            }
+            // Nor one a window was not told of, as it took its project's chats back (#10618).
+            if at_home::is_given_up(&state, &at, number) {
+                break 'listed Err(at_home::A_WINDOW_HAS_IT);
             }
             // Its window went while it was being started: ended once it is listed, below.
             let windowless = ends_with_its_window && state.windows.is_empty();
@@ -3981,6 +4023,7 @@ impl Hosting {
                     at: at.clone(),
                     number,
                     run: start.run.clone(),
+                    resumes: start.resume.clone(),
                     running: Arc::clone(&running),
                     typing: Arc::default(),
                     size,
@@ -4020,17 +4063,20 @@ impl Hosting {
             if let Some(starting_as) = &starting_as {
                 starting_as.is_listed(&mut state);
             }
-            Some(windowless)
+            Ok(windowless)
         };
         drop(is_starting);
-        let Some(windowless) = listed else {
-            stopping_by(&stopping, Stopped::Quit);
-            let ending = Arc::clone(&running);
-            let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
-            forget(&channel);
-            self.end_confinements_of(&program);
-            at_home::did_not_start(starting_as.as_ref()).await;
-            return Err(not_started(STOPPING.into()));
+        let windowless = match listed {
+            Ok(windowless) => windowless,
+            Err(why) => {
+                stopping_by(&stopping, Stopped::Quit);
+                let ending = Arc::clone(&running);
+                let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
+                forget(&channel);
+                self.end_confinements_of(&program);
+                at_home::did_not_start(starting_as.as_ref()).await;
+                return Err(not_started(why.into()));
+            }
         };
         // Written down before the start is answered, so a host killed from here on leaves it
         // for the next to settle (#2007).
@@ -4069,6 +4115,10 @@ impl Hosting {
         if let Some(home) = kept_at {
             self.its_chat_began(home, &program, start.run.as_deref(), process)
                 .await;
+        }
+        // Whoever started it: its home may bring it back again from here on.
+        if home.is_some() {
+            self.its_start_went(&at, &program, true).await;
         }
         if windowless {
             self.end_what_ends_with_its_window().await;
@@ -4315,6 +4365,7 @@ impl Hosting {
                 at,
                 number: 0,
                 run: start.run.clone(),
+                resumes: None,
                 running: Arc::clone(&running),
                 typing: Arc::default(),
                 size: Size { columns, rows },
@@ -6569,7 +6620,10 @@ impl session::Host for Hosting {
             } => self.browse(&program, call_id, act, reach).await,
             Command::LogIn { program, login } => self.log_in(&program, *login).await,
             Command::FillSecret { program, fill } => self.fill_secret(&program, *fill).await,
-            Command::ProgramsOf { project } => self.programs_of(&project, peer),
+            Command::ProgramsOf { project } => {
+                self.its_home_has_started_its_chats(&project, peer).await;
+                self.programs_of(&project, peer)
+            }
             Command::WhichHost => Ok(Answer::ThisHost {
                 host: self.state().starts_seen.host().to_owned(),
             }),

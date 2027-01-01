@@ -45,6 +45,15 @@ pub struct Kept {
     pub project: String,
     /// Its root, resolved.
     pub path: PathBuf,
+    /// What marks the chats this machine starts in it as its home ([`mark_of`]), once it started one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+}
+
+impl Kept {
+    fn is(&self, other: &Kept) -> bool {
+        self.path == other.path && self.project == other.project
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,12 +111,40 @@ pub fn keep(config: &Path, one: &Kept) -> Result<(), String> {
     let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut projects = kept(config)?;
     match projects.iter_mut().find(|kept| kept.path == one.path) {
-        Some(there) if there == one => return Ok(()),
+        Some(there) if there.is(one) => return Ok(()),
         // Its folder has another id now, which is the one it is held by.
         Some(there) => *there = one.clone(),
         None => projects.push(one.clone()),
     }
     write(config, projects)
+}
+
+/// **What marks a chat as started by this machine, as the home of the project at `path`**: an id of its
+/// own, kept in the list in `config` and never decided by a file in the project. What the project's
+/// folder brings along, as a copy or from its repository, has another or none. None where the project
+/// is not on the list, or no chat was started in it since it was put there.
+pub fn mark_of(config: &Path, path: &Path) -> Result<Option<String>, String> {
+    let projects = kept(config)?;
+    Ok(projects
+        .into_iter()
+        .find(|kept| kept.path == path)
+        .and_then(|kept| kept.mark))
+}
+
+/// [`mark_of`], given one now where it has none and is on the list.
+fn marked(config: &Path, path: &Path) -> Result<Option<String>, String> {
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut projects = kept(config)?;
+    let Some(one) = projects.iter_mut().find(|kept| kept.path == path) else {
+        return Ok(None);
+    };
+    if one.mark.is_none() {
+        one.mark = Some(ulid::Ulid::generate().to_string());
+        let mark = one.mark.clone();
+        write(config, projects)?;
+        return Ok(mark);
+    }
+    Ok(one.mark.clone())
 }
 
 /// Takes the project at `path` off the list in `config`: whether it was on it.
@@ -369,6 +406,7 @@ impl purlis_host::Homes for Homes {
         still_there(&Kept {
             project: one.project.clone(),
             path: PathBuf::from(&one.path),
+            mark: None,
         })
     }
 
@@ -398,6 +436,7 @@ impl purlis_host::Homes for Homes {
         let one = Kept {
             project: held_by(&root)?,
             path: root,
+            mark: None,
         };
         // It may not be on the list yet, whose projects alone were looked at for the lock.
         let running = Self::running_elsewhere_in(&self.config, std::slice::from_ref(&one.path))?;
@@ -436,7 +475,15 @@ impl purlis_host::Homes for Homes {
     }
 
     fn starts(&self, path: &Path, chat: &purlis_host::ChatAtHome) -> Result<(), String> {
-        crate::homechats::starting(path, crate::homechats::HomeChat::of(chat))
+        let chat = crate::homechats::HomeChat {
+            kept_by: marked(&self.config, path)?,
+            ..crate::homechats::HomeChat::of(chat)
+        };
+        crate::homechats::starting(path, chat)
+    }
+
+    fn start_went(&self, path: &Path, id: &str, started: bool) -> Result<(), String> {
+        crate::homechats::start_went(path, id, started)
     }
 
     fn began(
@@ -484,7 +531,8 @@ impl purlis_host::Homes for Homes {
                 .map(|recent| recent.plane)
                 .collect()
         };
-        let returns = crate::homereturns::come_back(path, &here, known)?;
+        let mark = mark_of(&self.config, path)?;
+        let returns = crate::homereturns::come_back(path, &here, mark.as_deref(), runs, known)?;
         // What stays in the file is passed over at every start all the same.
         if let Err(why) = crate::homechats::settle(path, runs) {
             crate::hookchannel::host_says(&why);
@@ -508,6 +556,7 @@ impl purlis_host::Homes for Homes {
                 persona: chat.persona,
                 profile: chat.profile,
                 conversation: chat.conversation,
+                sandboxed: chat.sandboxed,
             })
             .collect())
     }

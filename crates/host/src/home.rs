@@ -65,6 +65,8 @@ pub struct ComesBack {
     pub profile: String,
     /// The conversation it goes on with, where one is known.
     pub conversation: Option<String>,
+    /// Whether it ran in the sandbox: it starts in it again, or not at all.
+    pub sandboxed: bool,
 }
 
 /// Which chat it is: where it runs and as whom is nobody's to read in a log.
@@ -124,6 +126,12 @@ pub trait Homes: Send + Sync + 'static {
     /// is kept as it was, and any other is the home's no more.
     fn did_not_start(&self, path: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
         self.is_over(path, id, run)
+    }
+    /// Chat `id` `started`, or this home's start of it again failed: one that fails too often in a row
+    /// is not among those that [`Self::come_back`]. May write a file, so it blocks.
+    fn start_went(&self, path: &Path, id: &str, started: bool) -> Result<(), String> {
+        let _ = (path, id, started);
+        Ok(())
     }
     /// `left` is what the last host noted of a program it left running, which this one ends. A chat
     /// this home keeps in that run with no process ran as the one noted. One it does not keep is

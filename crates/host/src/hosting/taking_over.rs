@@ -847,6 +847,7 @@ impl Hosting {
                     at: at.clone(),
                     number: started.number,
                     run: started.run.clone(),
+                    resumes: None,
                     running: Arc::clone(&running),
                     typing: Arc::default(),
                     size,

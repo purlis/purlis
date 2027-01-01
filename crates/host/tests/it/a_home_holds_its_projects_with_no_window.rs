@@ -139,7 +139,20 @@ impl Compose for Echo {
             assert!(start.confinement.is_none() && start.alone.is_empty());
             assert!(start.forge.is_none() && start.tools_allowed.is_none());
         }
-        Ok(Spec::new("/bin/echo", starting.size))
+        Ok(Spec::new("/bin/echo", starting.size).args([starting
+            .start
+            .profile
+            .as_deref()
+            .unwrap_or_default()]))
+    }
+
+    /// As the profile it runs on says.
+    fn sandbox_of(&self, spec: &Spec, _: bool) -> session::RunSandbox {
+        match spec.args.first().and_then(|arg| arg.to_str()) {
+            Some(IN_THE_SANDBOX) => session::RunSandbox::By("landlock".into()),
+            Some(BY_ITS_PROXY) => session::RunSandbox::By("proxy".into()),
+            _ => session::RunSandbox::Off,
+        }
     }
 }
 
@@ -187,6 +200,9 @@ impl Code for RefusesStarts {
 /// A profile that cannot be composed, and one a test has wait.
 const FAILS: &str = "fails";
 const HANGS: &str = "hangs";
+/// What a start on it runs in.
+const IN_THE_SANDBOX: &str = "in-the-sandbox";
+const BY_ITS_PROXY: &str = "by-its-proxy";
 
 /// A profile that hands its program a key.
 const ON_A_KEY: &str = "on-a-key";
@@ -289,6 +305,8 @@ struct Kept {
     back: Result<Vec<ComesBack>, String>,
     /// The runs said to have been stopped, each with its chat.
     stopped: Vec<(String, String)>,
+    /// How each start went that was said to have.
+    went: Vec<(String, bool)>,
 }
 
 impl Default for Kept {
@@ -314,6 +332,7 @@ impl Default for Kept {
             began_as: None,
             back: Ok(Vec::new()),
             stopped: Vec::new(),
+            went: Vec::new(),
         }
     }
 }
@@ -467,6 +486,11 @@ impl Homes for Keeps {
             .unwrap()
             .stopped
             .push((id.to_owned(), run.to_owned()));
+        Ok(())
+    }
+
+    fn start_went(&self, _: &Path, id: &str, started: bool) -> Result<(), String> {
+        self.0.lock().unwrap().went.push((id.to_owned(), started));
         Ok(())
     }
 
@@ -1896,6 +1920,7 @@ fn was_open(number: u32, profile: &str) -> ComesBack {
         persona: None,
         profile: profile.into(),
         conversation: Some(format!("talk-{number}")),
+        sandboxed: false,
     }
 }
 
@@ -2004,6 +2029,228 @@ async fn a_home_that_cannot_tell_its_chats_starts_none_and_is_the_home_all_the_s
 
     assert_eq!(home.composes.1.lock().unwrap().begun, 0);
     assert_eq!(home.channels.open(), 1);
+}
+
+/// One that ran in the sandbox and would run in less now is not run, and nothing is kept of that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_comes_back_only_as_it_ran() {
+    let home = a_home();
+    let ran = |number, profile, sandboxed| ComesBack {
+        sandboxed,
+        ..was_open(number, profile)
+    };
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(4);
+        kept.back = Ok(vec![
+            ran(1, "work", true),
+            ran(2, BY_ITS_PROXY, true),
+            ran(3, IN_THE_SANDBOX, true),
+            ran(4, "work", false),
+        ]);
+    }
+    let home = home.started_with_its_project();
+
+    home.lists(2).await;
+    tokio::time::sleep(AFTER).await;
+
+    let numbers: Vec<u32> = kept_as(&home).iter().map(|one| one.0).collect();
+    assert_eq!(numbers, [3, 4]);
+    let mut went = home.keeps.0.lock().unwrap().went.clone();
+    went.sort();
+    let came_up = [3, 4].map(|number| (was_open(number, "work").id, true));
+    assert_eq!(went, came_up, "and the others did not fail");
+}
+
+/// Of a home's own starts again: whoever starts a chat else is told, and starts it again or not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_fails_to_come_back_is_said_to_have() {
+    let home = a_home();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(1);
+        kept.back = Ok(vec![was_open(1, FAILS)]);
+    }
+    let home = home.started_with_its_project();
+    let went = |home: &Home| home.keeps.0.lock().unwrap().went.clone();
+    tokio::time::timeout(PATIENCE, async {
+        while went(&home).is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("its failure is said");
+    assert_eq!(went(&home), [(was_open(1, FAILS).id, false)]);
+
+    let device = home.linked().await;
+    device
+        .start_program(StartProgram {
+            profile: Some(FAILS.into()),
+            ..StartProgram::of(PROJECT, ProgramKind::Harness)
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(went(&home).len(), 1);
+    let chat = starts(&device).await.unwrap();
+    assert_eq!(went(&home)[1..], [(chat, true)]);
+}
+
+/// A window that opens a project while its home starts the chats of it is told of each that comes up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_is_told_of_the_chats_its_projects_home_was_starting() {
+    let home = a_home();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(2);
+        kept.back = Ok((1..=2).map(|number| was_open(number, HANGS)).collect());
+    }
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    home.composes.has_begun(2).await;
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+
+    // The same chat is not started twice, nor another program in its conversation.
+    let its = was_open(1, "work");
+    for start in [
+        StartProgram {
+            program: Some(its.id.clone()),
+            number: Some(8),
+            ..StartProgram::of(PROJECT, ProgramKind::Harness)
+        },
+        StartProgram {
+            resume: its.conversation.clone(),
+            number: Some(9),
+            ..StartProgram::of(PROJECT, ProgramKind::Harness)
+        },
+    ] {
+        let why = window.start_program(start).await.unwrap_err().to_string();
+        assert!(why.contains("is being started already"), "{why}");
+    }
+
+    let opens = tokio::spawn(async move { window.programs_of(PROJECT).await.unwrap() });
+    tokio::time::sleep(AFTER).await;
+    assert!(!opens.is_finished(), "it is told once they are up");
+    hangs.0.open();
+
+    let mut told: Vec<u32> = opens.await.unwrap().iter().map(|one| one.number).collect();
+    told.sort_unstable();
+    assert_eq!(told, [1, 2]);
+}
+
+/// One that hangs is not waited for for ever, and does not run once the window was told without it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_its_window_was_told_nothing_of_does_not_come_up_later() {
+    let mut home = a_home();
+    home.hosting = home.hosting.waiting_for_a_homes_starts(AFTER);
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(2);
+        kept.back = Ok(vec![was_open(1, HANGS), was_open(2, "work")]);
+    }
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    home.lists(1).await;
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+
+    let told = window.programs_of(PROJECT).await.unwrap();
+    assert_eq!(told.iter().map(|one| one.number).collect::<Vec<_>>(), [2]);
+
+    hangs.0.open();
+    home.composes.comes_to(&[("did not start", 1)]).await;
+    assert_eq!(window.programs_of(PROJECT).await.unwrap().len(), 1);
+    assert_eq!(
+        home.keeps.0.lock().unwrap().went.len(),
+        1,
+        "it did not fail"
+    );
+}
+
+/// Runs its programs once it is let on.
+struct RunsWhenLetOn(Latch, StandIns);
+
+impl Run for RunsWhenLetOn {
+    fn run(&self, spec: Spec) -> Result<Arc<dyn Running>, String> {
+        self.0.wait();
+        self.1.run(spec)
+    }
+}
+
+/// [`a_chat_its_window_was_told_nothing_of_does_not_come_up_later`], of one whose program was run already.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_its_window_was_told_nothing_of_is_ended() {
+    let (gate, runs, keeps) = (Gate::default(), StandIns::default(), Keeps::default());
+    let run = RunsWhenLetOn(gate.0.clone(), runs.clone());
+    let mut home = a_home_running(run, runs, keeps.clone(), keeps);
+    home.hosting = home.hosting.waiting_for_a_homes_starts(AFTER);
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(1);
+        kept.back = Ok(vec![was_open(1, "work")]);
+    }
+    let home = home.started_with_its_project();
+    keeps_chats(&home, 1).await;
+    let window = home.linked().await;
+    window.hold_project(PROJECT, &home.path).await.unwrap();
+    assert_eq!(window.programs_of(PROJECT).await.unwrap().len(), 0);
+
+    gate.0.open();
+    home.composes.comes_to(&[("did not start", 1)]).await;
+    assert_eq!(window.programs_of(PROJECT).await.unwrap().len(), 0);
+}
+
+/// [`a_chat_that_fails_to_come_back_is_said_to_have`], of one whose program cannot be run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_program_cannot_be_run_again_is_said_to_have_failed() {
+    let keeps = Keeps::default();
+    {
+        let mut kept = keeps.0.lock().unwrap();
+        kept.dealt = Ok(1);
+        kept.back = Ok(vec![was_open(1, "work")]);
+    }
+    let home = a_home_running(RunsNothing, StandIns::default(), keeps.clone(), keeps);
+    let home = home.started_with_its_project();
+    tokio::time::timeout(PATIENCE, async {
+        while home.keeps.0.lock().unwrap().went.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("its failure is said");
+    let went = home.keeps.0.lock().unwrap().went.clone();
+    assert_eq!(went, [(was_open(1, "work").id, false)]);
+}
+
+/// A chat a device started goes on with a conversation, and its home starts no second one in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_does_not_come_back_into_a_conversation_another_is_in() {
+    let home = a_home();
+    {
+        let mut kept = home.keeps.0.lock().unwrap();
+        kept.dealt = Ok(5);
+        let mut back: Vec<_> = (1..=3).map(|number| was_open(number, HANGS)).collect();
+        back.push(was_open(4, "work"));
+        back.push(was_open(5, "work"));
+        kept.back = Ok(back);
+    }
+    let hangs = home.composes.waits_on(HANGS);
+    let home = home.started_with_its_project();
+    // Three start at once, so the fourth waits for one of them.
+    home.composes.has_begun(3).await;
+    let device = home.linked().await;
+    let in_its_talk = StartProgram {
+        resume: was_open(4, "work").conversation,
+        ..StartProgram::of(PROJECT, ProgramKind::Harness)
+    };
+    device.start_program(in_its_talk).await.unwrap();
+
+    hangs.0.open();
+    home.lists(5).await;
+    tokio::time::sleep(AFTER).await;
+
+    let numbers: Vec<u32> = kept_as(&home).iter().map(|one| one.0).collect();
+    assert_eq!(numbers, [1, 2, 3, 5, 6]);
 }
 
 /// A window that holds the project puts its chats back itself: none is started twice.

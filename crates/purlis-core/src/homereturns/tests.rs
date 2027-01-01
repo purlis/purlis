@@ -7,6 +7,21 @@ use super::*;
 use crate::homechats::Sandboxed;
 use crate::reopen::Identity;
 
+/// What marks the entries this machine wrote.
+const MARK: &str = "01K6W0RKER0000000000000MRK";
+
+/// What comes back where this machine wrote both records, and no chat runs or was given up.
+fn returns(root: &Path, record: &Record, homes: &[HomeChat]) -> Returns {
+    let none = HashSet::new();
+    let known = Known {
+        mark: Some(MARK),
+        its_record: true,
+        given_up: &none,
+        runs: &none,
+    };
+    super::returns(root, record, homes, &known)
+}
+
 fn id_of(number: u32) -> String {
     format!("01K6W0RKER00000000000000{number:02}")
 }
@@ -55,7 +70,8 @@ fn home(root: &Path, number: u32) -> HomeChat {
         process: None,
         home: None,
         conversation: None,
-        was_in: None,
+        was: None,
+        kept_by: Some(MARK.into()),
         stopped: None,
     }
 }
@@ -154,6 +170,7 @@ fn a_chat_comes_back_by_its_names_with_its_conversation() {
                 persona: Some("steward".into()),
                 profile: "work".into(),
                 conversation: Some("0198-window".into()),
+                sandboxed: true,
             },
             Returning {
                 id: id_of(2),
@@ -162,6 +179,7 @@ fn a_chat_comes_back_by_its_names_with_its_conversation() {
                 persona: None,
                 profile: "work".into(),
                 conversation: Some("0198-home".into()),
+                sandboxed: true,
             },
         ]
     );
@@ -320,7 +338,7 @@ fn come_back_of(root: &Path, chats: Vec<Chat>, from: Option<&Path>) -> Result<Re
         ..record(chats)
     };
     crate::reopen::write(root, &record).unwrap();
-    come_back(root, &here, Vec::new)
+    come_back(root, &here, Some(MARK), &HashSet::new(), Vec::new)
 }
 
 #[test]
@@ -338,10 +356,182 @@ fn what_comes_back_is_read_from_both_records_and_none_does_where_one_cannot_be()
     come_back_of(&root, vec![chat(&root, 1)], None).unwrap();
     std::fs::write(crate::homechats::path(&root), "not json").unwrap();
     let here = crate::reopen::CloneSeat::of(&root, None);
-    assert!(come_back(&root, &here, Vec::new).is_err());
+    let asks = || come_back(&root, &here, Some(MARK), &HashSet::new(), Vec::new);
+    assert!(asks().is_err());
 
     std::fs::remove_file(crate::homechats::path(&root)).unwrap();
     std::fs::write(crate::reopen::path(&root), "not json").unwrap();
-    let why = come_back(&root, &here, Vec::new).unwrap_err();
+    let why = asks().unwrap_err();
     assert!(why.contains("open chats could not be read"), "{why}");
+}
+
+/// Where either record says it ran in the sandbox, it did.
+#[test]
+fn a_chat_comes_back_with_how_it_ran() {
+    let (_dir, root) = project();
+    let without = |number, sandbox| HomeChat {
+        sandbox: Some(sandbox),
+        ..home(&root, number)
+    };
+    let opted_out = |number| Chat {
+        unsandboxed: true,
+        ..chat(&root, number)
+    };
+    let had_none = Chat {
+        no_sandbox: true,
+        ..chat(&root, 4)
+    };
+    let said = returns(
+        &root,
+        &record(vec![
+            chat(&root, 1),
+            opted_out(2),
+            opted_out(3),
+            had_none,
+            chat(&root, 5),
+        ]),
+        &[
+            home(&root, 3),
+            without(5, Sandboxed::None),
+            without(6, Sandboxed::Off),
+            without(7, Sandboxed::None),
+            home(&root, 8),
+        ],
+    );
+    let ran: Vec<_> = said
+        .back
+        .iter()
+        .map(|one| (one.number, one.sandboxed))
+        .collect();
+    let expected = [
+        (1, true),
+        (2, false),
+        (3, true),
+        (4, false),
+        (5, true),
+        (6, false),
+        (7, false),
+        (8, true),
+    ];
+    assert_eq!(ran, expected);
+}
+
+/// What came with the folder, as a copy or from its repository, is not this machine's word.
+#[test]
+fn a_chat_is_started_only_by_what_this_machine_wrote_of_it() {
+    let (_dir, root) = project();
+    let marked = |number, mark: Option<&str>| HomeChat {
+        kept_by: mark.map(str::to_owned),
+        ..home(&root, number)
+    };
+    let homes = [
+        marked(1, None),
+        marked(2, Some("01K6W0RKER000000000000ANTR")),
+        marked(3, Some(MARK)),
+        // Its next start was under way as its home died.
+        HomeChat {
+            began: false,
+            was: Some(Box::new(marked(4, None))),
+            ..marked(4, Some(MARK))
+        },
+    ];
+    let said = returns(&root, &record(vec![chat(&root, 1)]), &homes);
+    assert_eq!(back(&said), [3]);
+    let left: Vec<_> = said.left.iter().map(|one| (one.number, one.why)).collect();
+    let others = [1, 2, 4].map(|number| (Some(number), NOT_FROM_HERE));
+    assert_eq!(left, others);
+
+    let none = HashSet::new();
+    let unknown = Known {
+        mark: None,
+        its_record: true,
+        given_up: &none,
+        runs: &none,
+    };
+    let said = super::returns(&root, &Record::default(), &homes, &unknown);
+    assert_eq!(back(&said), [0_u32; 0], "this machine wrote none yet");
+}
+
+#[test]
+fn a_record_of_open_chats_this_device_did_not_write_here_starts_none() {
+    let (_dir, root) = project();
+    let (_gone, elsewhere) = project();
+    let device = || Some("01K6E8ZK6V4Q9T0N3M2B1C5D7K".to_owned());
+    let here = crate::reopen::CloneSeat::of(&root, device());
+    let moved = crate::reopen::CloneSeat::of(&elsewhere, device());
+    std::fs::remove_dir_all(&elsewhere).unwrap();
+    let no_device = crate::reopen::CloneSeat::of(&root, None);
+    crate::homechats::starting(&root, home(&root, 4)).unwrap();
+    crate::homechats::began(&root, &id_of(4), None, None).unwrap();
+    for (wrote, starts) in [
+        (None, vec![4]),
+        (Some(no_device), vec![4]),
+        (Some(moved), vec![4]),
+        (Some(here.clone()), vec![1, 4]),
+    ] {
+        let record = Record {
+            clone_seat: wrote.clone(),
+            ..record(vec![chat(&root, 1)])
+        };
+        crate::reopen::write(&root, &record).unwrap();
+        let none = HashSet::new();
+        let said = come_back(&root, &here, Some(MARK), &none, Vec::new).unwrap();
+        assert_eq!(back(&said), starts, "{wrote:?}");
+    }
+}
+
+#[test]
+fn a_chat_whose_starts_failed_too_often_is_left_for_a_window() {
+    let (_dir, root) = project();
+    for _ in 0..crate::homechats::FAILS_AT_MOST {
+        for number in [1, 4] {
+            crate::homechats::start_went(&root, &id_of(number), false).unwrap();
+        }
+    }
+    for number in [4, 5] {
+        crate::homechats::starting(&root, home(&root, number)).unwrap();
+        crate::homechats::began(&root, &id_of(number), None, None).unwrap();
+    }
+    let said = come_back_of(&root, vec![chat(&root, 1), chat(&root, 2)], None).unwrap();
+    assert_eq!(back(&said), [2, 5]);
+    let left: Vec<_> = said.left.iter().map(|one| (one.number, one.why)).collect();
+    assert_eq!(left, [(Some(1), GIVEN_UP), (Some(4), GIVEN_UP)]);
+}
+
+#[test]
+fn no_two_chats_go_on_with_one_conversation_nor_one_with_that_of_a_chat_that_runs() {
+    let (_dir, root) = project();
+    let talks = |number, talk: &str| HomeChat {
+        conversation: Some(talk.into()),
+        ..home(&root, number)
+    };
+    let in_the_window = |number, talk: &str| Chat {
+        resume: Some(crate::harness::SessionId::new(talk).unwrap()),
+        ..chat(&root, number)
+    };
+    let (none, runs) = (HashSet::new(), HashSet::from([id_of(1), id_of(6)]));
+    let known = Known {
+        mark: Some(MARK),
+        its_record: true,
+        given_up: &none,
+        runs: &runs,
+    };
+    let said = super::returns(
+        &root,
+        &record(vec![
+            in_the_window(1, "0198-one"),
+            in_the_window(2, "0198-one"),
+            in_the_window(3, "0198-two"),
+        ]),
+        &[
+            talks(4, "0198-two"),
+            talks(5, "0198-six"),
+            talks(6, "0198-six"),
+            talks(7, "0198-seven"),
+        ],
+        &known,
+    );
+    assert_eq!(back(&said), [3, 7]);
+    let left: Vec<_> = said.left.iter().map(|one| (one.number, one.why)).collect();
+    assert_eq!(left, [2, 4, 5].map(|number| (Some(number), SAME_TALK)));
 }

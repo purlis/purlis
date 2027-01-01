@@ -18,8 +18,8 @@ use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal, StartProgram};
 
 use super::{
-    Held, HeldAt, Hosting, Peer, Saving, State, Stopped, held_at, link_of, no_such_project,
-    not_started,
+    Held, HeldAt, Hosting, Peer, Saving, State, Stopped, held_at, held_by, link_of,
+    no_such_project, not_started,
 };
 
 impl Held {
@@ -36,6 +36,17 @@ const WRITES_AGAIN_AFTER: (Duration, Duration) = (Duration::from_secs(1), Durati
 /// How many chats a home starts again at once: each is a harness and its sandbox coming up, and one
 /// that hangs leaves room for the others.
 const BACK_AT_ONCE: usize = 3;
+
+/// How long a window that opens a project waits for the starts its home has under way there: less than
+/// it waits for an answer, thirty seconds.
+const ITS_STARTS_WITHIN: Duration = Duration::from_secs(20);
+
+/// How often it is looked whether they are over.
+const LOOKS_EVERY: Duration = Duration::from_millis(50);
+
+/// Why a home's start of a chat again came to nothing where a window was told of none.
+pub(super) const A_WINDOW_HAS_IT: &str =
+    "a window opened its project meanwhile, and starts it itself";
 
 /// How often a host asks whether it is the home, or is a runner's now: nothing tells it that
 /// another version's host ended, or that this machine was paired.
@@ -485,8 +496,8 @@ impl Hosting {
             let over = {
                 let mut state = hosting.state();
                 let its = (at.clone(), number);
-                if let Some(ended) = state.numbers_starting.get_mut(&its) {
-                    ended.push(EndedMeanwhile { chat, run });
+                if let Some(starting) = state.numbers_starting.get_mut(&its) {
+                    starting.ended.push(EndedMeanwhile { chat, run });
                     return;
                 }
                 is_home_at(&state, &at) && !is_taken(&state, &at, number)
@@ -640,6 +651,49 @@ impl Hosting {
         }
     }
 
+    /// Keeps that the chat `id` at `at` `started`, or that this home's start of it again failed.
+    pub(super) async fn its_start_went(&self, at: &HeldAt, id: &str, started: bool) {
+        let (path, its) = (at.path.clone(), id.to_owned());
+        let kept = self
+            .of_its_numbers(move |homes| homes.start_went(&path, &its, started))
+            .await;
+        if let Err(why) = kept {
+            crate::say(&format!(
+                "whether chat {id} started is not kept: {}",
+                why.why
+            ));
+        }
+    }
+
+    /// **Answers once the home of `project` has started what it was starting there**, for the window
+    /// of `peer`, which holds it: that is told every chat that runs, and starts none of them twice.
+    /// From its hold on, the home begins to start no other again. One that takes longer than a window
+    /// waits is given up: it is not to run once that window was told of the others.
+    pub(super) async fn its_home_has_started_its_chats(&self, project: &str, peer: &Peer) {
+        let within = self.inner.home_starts_within.get().copied();
+        let until = Instant::now() + within.unwrap_or(ITS_STARTS_WITHIN);
+        loop {
+            {
+                let mut state = self.state();
+                let Some(at) = held_by(&state, project, link_of(peer)).cloned() else {
+                    return;
+                };
+                let late = Instant::now() >= until;
+                let mut under_way = false;
+                for ((its, _), one) in &mut state.numbers_starting {
+                    if *its == at && one.by_its_home && !one.given_up {
+                        one.given_up = late && one.comes_back;
+                        under_way = true;
+                    }
+                }
+                if late || !under_way {
+                    return;
+                }
+            }
+            tokio::time::sleep(LOOKS_EVERY).await;
+        }
+    }
+
     /// **What a close found is over**: its project's home keeps that run no more, also where this
     /// host is the home there no longer.
     pub(super) async fn keeps_it_no_more(&self, closed: ClosedRun) {
@@ -750,6 +804,103 @@ pub(super) struct ClosedRun {
     pub(super) run: Option<String>,
 }
 
+/// A chat being started, under the number it was given.
+pub(super) struct Starting {
+    /// The id it runs under, and the conversation it goes on with, where its start named one.
+    program: String,
+    talk: Option<String>,
+    /// Whether its home starts it, over no link; and again, as it `comes_back`.
+    by_its_home: bool,
+    comes_back: bool,
+    /// A window was told of the project's chats without it, so it is not to run.
+    given_up: bool,
+    ended: Vec<EndedMeanwhile>,
+}
+
+impl Starting {
+    pub(super) fn of(
+        program: &str,
+        start: &StartProgram,
+        asked: Option<&Peer>,
+        comes_back: bool,
+    ) -> Starting {
+        Starting {
+            program: program.to_owned(),
+            talk: start.resume.clone(),
+            by_its_home: asked.is_none(),
+            comes_back,
+            given_up: false,
+            ended: Vec::new(),
+        }
+    }
+}
+
+/// How a chat its home starts again ran before.
+#[derive(Clone, Copy)]
+pub(super) struct AsItRan {
+    pub(super) sandboxed: bool,
+}
+
+impl AsItRan {
+    /// Why it is not run as `sandbox` says, where that is less than it ran in. Held by its
+    /// confinement's proxy alone, it is in no sandbox of this system's.
+    pub(super) fn falls_short(self, sandbox: &session::RunSandbox) -> Option<&'static str> {
+        let whole = matches!(sandbox, session::RunSandbox::By(word) if word != "proxy");
+        (self.sandboxed && !whole).then_some(
+            "it ran in the sandbox, and that could not be applied here now: a window that opens its \
+             project starts it",
+        )
+    }
+}
+
+/// Refuses `start` where it is a second one of a chat being started at `at`, or where either it or
+/// the other `comes_back` and both go on with one conversation; and one that `comes_back` where a
+/// window holds the project.
+pub(super) fn is_nobodys_twice(
+    state: &State,
+    at: &HeldAt,
+    start: &StartProgram,
+    comes_back: bool,
+) -> Result<(), Refusal> {
+    if comes_back
+        && state
+            .projects
+            .get(at)
+            .is_none_or(|held| !held.links.is_empty())
+    {
+        return Err(not_started(A_WINDOW_HAS_IT.into()));
+    }
+    let same = |mine: &Option<String>, its: Option<&String>| its.is_some() && mine.as_ref() == its;
+    let twice = state.numbers_starting.iter().any(|((its, _), one)| {
+        same(&start.program, Some(&one.program))
+            || (its == at
+                && (comes_back || one.comes_back)
+                && same(&start.resume, one.talk.as_ref()))
+    });
+    if twice {
+        return Err(not_started(
+            "this chat, or another in its conversation, is being started already".into(),
+        ));
+    }
+    let goes_on = |hosted: &super::Hosted| {
+        hosted.at == *at && !hosted.ended && same(&start.resume, hosted.resumes.as_ref())
+    };
+    if comes_back && state.programs.values().any(goes_on) {
+        return Err(not_started(
+            "another chat is in its conversation now".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the chat being started as chat `number` at `at` is not to run ([`Starting`]).
+pub(super) fn is_given_up(state: &State, at: &HeldAt, number: u32) -> bool {
+    state
+        .numbers_starting
+        .get(&(at.clone(), number))
+        .is_some_and(|starting| starting.given_up)
+}
+
 /// A closed run that ended while a chat was being started under its number.
 pub(super) struct EndedMeanwhile {
     chat: String,
@@ -783,11 +934,12 @@ impl StartingAs {
         state: &mut State,
         at: &HeldAt,
         number: u32,
+        starting: Starting,
         resumes: bool,
     ) -> Self {
         state
             .numbers_starting
-            .insert((at.clone(), number), Vec::new());
+            .insert((at.clone(), number), starting);
         Self(Arc::new(Reserved {
             hosting: hosting.clone(),
             at: at.clone(),
@@ -797,6 +949,11 @@ impl StartingAs {
             listed: AtomicBool::new(false),
             runtime: tokio::runtime::Handle::current(),
         }))
+    }
+
+    /// Whether it is not to run ([`is_given_up`]).
+    pub(super) fn is_given_up(&self) -> bool {
+        is_given_up(&self.0.hosting.state(), &self.0.at, self.0.number)
     }
 
     /// `start` is about to be composed under it, at its home: the binary is told if it fails.
@@ -878,7 +1035,8 @@ fn is_free(hosting: &Hosting, at: HeldAt, number: u32, resumes: bool) {
     };
     // Its hook channel stops outside the hold, as a let go's does.
     drop(gone);
-    for one in ended.filter(|_| !resumes).unwrap_or_default() {
+    let ended = ended.filter(|_| !resumes).map(|starting| starting.ended);
+    for one in ended.unwrap_or_default() {
         hosting.its_chat_is_over(at.clone(), number, &one.chat, one.run, || {});
     }
 }
