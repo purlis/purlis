@@ -2708,7 +2708,6 @@ impl Default for Limits {
 /// `<project>/<state folder>/trash`, which no chat reads or writes ([`crate::sandbox`]).
 pub const TRASH: &str = "trash";
 
-#[cfg(unix)]
 pub(crate) mod about;
 pub mod caches;
 #[cfg(unix)]
