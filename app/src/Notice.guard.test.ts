@@ -950,6 +950,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what removing a pairing came to (#10101), said aloud over the phone's screens and drawn " +
       "by the one that follows, beside what to do next",
   },
+  "phone/LockedHome.tsx": {
+    count: 1,
+    why:
+      "a locked server home on a phone (#10610), the whole of its screen: that it is locked, why " +
+      "an unlock did not open it, or that it did not answer, with the ways on under it",
+  },
   "phone/UnlockStep.tsx": {
     count: 1,
     why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",
