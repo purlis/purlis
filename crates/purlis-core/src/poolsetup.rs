@@ -49,7 +49,7 @@ pub mod native;
 pub mod pinchange;
 pub mod plugin;
 mod proved;
-mod setup_on;
+pub(crate) mod setup_on;
 pub mod signin;
 pub mod signins;
 pub mod timing;

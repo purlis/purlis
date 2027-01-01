@@ -38,7 +38,7 @@ use super::{Chosen, Kind, MadeKey, admin, setup_on};
 use crate::runners::{self, Refused};
 
 /// The folder of drafts, in this machine's folder.
-const FOLDER: &str = "pool-drafts";
+pub(crate) const FOLDER: &str = "pool-drafts";
 const LOCK: &str = "pool-drafts.lock";
 const VERSION: u64 = 1;
 

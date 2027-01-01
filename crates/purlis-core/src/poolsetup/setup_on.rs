@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::drafts;
 use crate::runners::Refused;
 
-const FILE: &str = "pool-setup-on.json";
+pub(crate) const FILE: &str = "pool-setup-on.json";
 const VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
