@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798768392576,
+  "lastUpdate": 1798774377964,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -95424,6 +95424,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6582235,
             "unit": "ms",
             "extra": "median of 5 runs: 100.674, 101.466, 101.658, 101.711, 101.759 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "efc5cbba4785d96eb16e98354c0b049a046c7b2b",
+          "message": "Update zbus to 5.19.3 (RUSTSEC-2026-0752) (#11216)\n\nThe advisory fails cargo deny on every build. The patched 5.x release is\nsemver-compatible, so only zbus and zbus_macros move in Cargo.lock. The\nRUSTSEC-2026-0724 ignore goes: it matches no crate in the lock any more.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T02:36:25Z",
+          "tree_id": "25150e7536e7997a387e016fd13a77444bb7cbb8",
+          "url": "https://github.com/purlis/purlis/commit/efc5cbba4785d96eb16e98354c0b049a046c7b2b"
+        },
+        "date": 1798774354355,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5745739999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.567, 0.575, 0.580, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.30095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.225, 16.244, 16.301, 16.332, 16.383 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5716955,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.235, 100.645, 101.572, 101.861, 101.862 ms"
           }
         ]
       }
