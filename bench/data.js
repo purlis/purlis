@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798845819281,
+  "lastUpdate": 1798847573008,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97062,6 +97062,48 @@ window.BENCHMARK_DATA = {
             "value": 101.314971,
             "unit": "ms",
             "extra": "median of 5 runs: 100.042, 101.094, 101.315, 101.460, 102.442 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5359839edcf855a32acadecb00847c07fdf786b8",
+          "message": "A test that a chat started with no window starts in the sandbox (#11249)\n\n* A test that a chat started with no window starts in the sandbox\n\nPart of #10618\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test opens as every test here does\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB8JTVAS1GN44EH62TQ4YYAM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-01T22:15:13Z",
+          "tree_id": "5e059762354184e7f9a697cb12397704bdd762d1",
+          "url": "https://github.com/purlis/purlis/commit/5359839edcf855a32acadecb00847c07fdf786b8"
+        },
+        "date": 1798847549364,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558626,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.558, 0.559, 0.559, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.201349,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.165, 16.174, 16.201, 16.310, 16.325 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.27619250000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.910, 100.653, 101.276, 101.400, 102.319 ms"
           }
         ]
       }
