@@ -5128,6 +5128,20 @@ impl Chats {
         self.is_so_of_the_marks(&|| self.is_one_of(session, &seen::is_marked))
     }
 
+    /// **Whether chat `session` counts as marked only as a mark may be missing**, so that it is read once the
+    /// person goes on ([`purlis_core::secrets::seen::the_person_goes_on`]): false where it is not marked, and
+    /// none where it is by its own id or by that of a chat it goes on from, which no press ends.
+    pub(crate) fn is_marked_by_doubt_alone(&self, session: u32) -> Option<bool> {
+        use purlis_core::secrets::seen;
+        if !self.is_marked(session) {
+            return Some(false);
+        }
+        let is_known = lock(&self.not_masked).contains(&session)
+            || (seen::any_is_marked_by_its_id()
+                && self.is_one_of(session, &seen::is_marked_by_its_id));
+        (!is_known).then_some(true)
+    }
+
     /// Whether `is_marked` says so of a chat and those it goes on from. What it goes on from is asked first, and
     /// only then whether any chat is marked. **Asked again where a mark went with its chat's record meanwhile**:
     /// what that one goes on from is not known whole by then, and counts as marked.
@@ -13038,7 +13052,9 @@ impl Chats {
             .iter()
             .enumerate()
             .filter(|(_, one)| !one.starting)
-            .min_by_key(|(at, one)| (one.chat.profile.is_some(), Some(one.number) != front, *at))
+            .min_by_key(|(at, one)| {
+                purlis_core::homereturns::starts_by(&one.chat, Some(one.number) == front, *at)
+            })
             .map(|(at, _)| at)?;
         coming[at].starting = true;
         #[cfg(test)]

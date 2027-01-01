@@ -214,6 +214,54 @@ fn the_sweep_takes_a_chat_ended_exactly_thirty_days_ago_as_a_dispatch_record_is(
     );
 }
 
+/// Only its entry here says that a chat the project's home still names was closed.
+#[test]
+fn the_sweep_spares_a_closed_chat_the_projects_home_still_names() {
+    const NAMED: &str = "01K6W0RKER000000000000000A";
+    const OTHER: &str = "01K6W0RKER000000000000000B";
+    let (_dir, root) = project();
+    keep(&root, &chat(1, NAMED, "2026-10-01T00:00:00Z")).unwrap();
+    keep(&root, &chat(2, OTHER, "2026-10-01T00:00:00Z")).unwrap();
+    let homes = crate::homechats::path(&root);
+    let now = at("2026-11-13T00:00:00Z");
+
+    std::fs::write(&homes, "not json").unwrap();
+    assert_eq!(sweep(&root, now), 0, "any of them may be the home's");
+
+    let names = format!(r#"{{"v":1,"chats":[{{"id":"{NAMED}","number":1}}]}}"#);
+    std::fs::write(&homes, names).unwrap();
+    assert_eq!(sweep(&root, now), 1);
+    assert_eq!(every(&root)[0].id, NAMED);
+
+    std::fs::remove_file(&homes).unwrap();
+    assert_eq!(sweep(&root, now), 1);
+}
+
+#[test]
+fn a_chat_is_closed_until_a_run_of_it_began_after_that_close() {
+    const ID: &str = "01K6W0RKER000000000000000A";
+    let closed = [chat(7, ID, "2026-11-13T10:00:00Z")];
+    let run_at = |time: &str| {
+        let ms = str::parse::<jiff::Timestamp>(time)
+            .unwrap()
+            .as_millisecond();
+        ulid::Ulid::from_parts(u64::try_from(ms).unwrap(), 1).to_string()
+    };
+    let is = |run: Option<&str>| was_closed(&closed, ID, 7, run);
+
+    assert!(is(Some(&run_at("2026-11-13T09:00:00Z"))));
+    assert!(
+        is(Some(&run_at("2026-11-13T10:00:00.900Z"))),
+        "its close says no fraction"
+    );
+    assert!(!is(Some(&run_at("2026-11-13T10:00:01Z"))));
+    assert!(is(None) && is(Some("no-ulid")), "it cannot be told");
+    assert!(
+        !was_closed(&closed, ID, 8, None),
+        "it has another number now"
+    );
+}
+
 #[test]
 fn a_chat_whose_end_stands_in_the_future_is_swept_though_other_chats_keep_closing() {
     // Each keep rewrites the file, so its last write never ages: an end in the future is due
@@ -673,6 +721,72 @@ fn a_chat_whose_record_makes_room_for_others_is_marked_no_more_but_where_it_is_o
     assert_eq!(every(&root).len(), 3);
     let marked = [1, 2, 3, 4, 5].map(|n| seen::is_marked(&an_id(n)));
     assert_eq!(marked, [false, true, true, true, true]);
+}
+
+/// The project's home names the chats `ids`, by numbers of their own.
+fn the_home_names(root: &Path, ids: &[String]) {
+    let chats: Vec<_> = (600..)
+        .zip(ids)
+        .map(|(number, id)| serde_json::json!({"id": id, "number": number, "began": true}))
+        .collect();
+    let file = crate::homechats::path(root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = serde_json::json!({"v": 1, "chats": chats}).to_string();
+    std::fs::write(file, text).unwrap();
+}
+
+/// #10618: only its record here says that such a chat was closed, so its home doesn't bring it back.
+#[test]
+fn a_closed_chat_the_projects_home_still_names_makes_room_for_others_last() {
+    let (_dir, root) = project();
+    let each = usize::try_from(MOST_FILE_BYTES / 4).unwrap();
+    let closes = |n: u32| keep(&root, &ran_long(700 + n, &an_id(n), each)).unwrap();
+    let kept = || -> Vec<u32> { every(&root).iter().map(|one| one.number - 700).collect() };
+    the_home_names(&root, &[an_id(1)]);
+    (1..=5).for_each(closes);
+    assert_eq!(kept(), [5, 4, 1]);
+
+    // Where it names each of the others, the oldest goes, and never the one closed now.
+    the_home_names(&root, &[an_id(1), an_id(4), an_id(5)]);
+    closes(6);
+    assert_eq!(kept(), [6, 5, 4]);
+}
+
+/// #10618: a chat the project's home may bring back stays marked, and so does each where which those are
+/// cannot be read. Once the home names it no more, the next sweep lets go of it.
+#[test]
+fn a_chat_stays_marked_while_the_projects_home_names_it_and_no_longer() {
+    use crate::secrets::seen;
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let each = usize::try_from(MOST_FILE_BYTES / 4).unwrap();
+    let (_dir, root) = project();
+    let close = |ids: std::ops::RangeInclusive<u32>| {
+        for n in ids {
+            keep(&root, &ran_long(700 + n, &an_id(n), each)).unwrap();
+        }
+    };
+    let homes = crate::homechats::path(&root);
+    for n in [1, 11, 21] {
+        seen::handed_one_not_masked(&an_id(n));
+    }
+
+    close(1..=5);
+    assert!(!seen::is_marked(&an_id(1)), "the home names none");
+
+    std::fs::write(&homes, "{").unwrap();
+    close(11..=15);
+    assert!(seen::is_marked(&an_id(11)), "it cannot be told");
+
+    the_home_names(&root, &[an_id(21)]);
+    close(21..=25);
+    let on_open = || crate::retention::on_open(&root, SystemTime::now());
+    on_open();
+    assert!(seen::is_marked(&an_id(21)), "the home names it");
+    std::fs::remove_file(&homes).unwrap();
+    on_open();
+    assert!(!seen::is_marked(&an_id(21)), "the home names it no more");
 }
 
 /// #10619: a record that can't be read is not one that is gone, so the marks stay.

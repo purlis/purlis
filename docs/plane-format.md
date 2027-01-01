@@ -128,8 +128,8 @@ its own plane:
 - what appeared in a sandboxed chat's folders, `.charter/app/arrived/<chat>.json`, last written
   30 days or more before, unless the chat, by its id, is one the reopen record will bring back.
 - a closed chat's entry in `.charter/app/chat-records/closed.json` whose chat ended 30 days or
-  more before, as the entry says (`chatrecords::sweep`), and every entry that does not hold
-  together (#6304).
+  more before, as the entry says (`chatrecords::sweep`), unless `home.json` beside it still names
+  that chat or cannot be read, and every entry that does not hold together (#6304).
 - a dispatched task's kept screen, `.charter/app/chat-screens/<ULID>.screen`, whose chat no
   dispatch record names, or last written 30 days or more before (`chatscreens::on_open`, #6214).
   It runs whatever the reopen record says, so a screen never outlives its record.
@@ -2294,7 +2294,7 @@ and its tab says so (#3787).
 
 - **Format:** `remembered/marked-chats` in purlis's data home on the machine ([ADR 0138 as amended
   2026-12-28](adr/0138/2026-12-28-a-phone-reads-a-chat-only-where-this-computer-masks-all-it-may-show.md)),
-  one JSON object for the app: `v` (1); `chats`, the ids of the chats marked, the newest 4,096;
+  one JSON object for the app: `v` (1, or 2 where there is a `refused_in`); `chats`, the ids of the chats marked, the newest 4,096;
   `some_missing`, true where there may be more; `begun_since`, the ids of the chats the app saw
   begin since then, the newest 4,096; `waiting`, the ids of the chats the next start marks: those it is
   not known of yet, and those that may repeat a value only the running app masks, at most 4,096 of each;
@@ -2304,10 +2304,17 @@ and its tab says so (#3787).
   chats each of them reached, 8,192 in all at most, `in_doubt`, those of the lists that reached some that
   are not known, and `others`, true where they reached some whose last record is gone since ([as amended
   2026-12-31](adr/0138/2026-12-31-what-makes-room-marks-the-chats-it-reached.md)). A list that is kept and is
-  not in `reached` has reached some that are not known. It holds no value, and nothing of one.
+  not in `reached` has reached some that are not known. `refused_in` names the projects of which a chat read a
+  value that was not taken, each by the digest `push-asks` names its file by, or `*` for any, and `gone_on` the
+  last 16 times the person went on though marks may be missing: `at`, in milliseconds since 1970, and `by`, the
+  name of their account on this computer ([as amended
+  2026-12-31](adr/0138/2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)). It holds no value, and
+  nothing of one.
+
 - **Another version of the app:** a file with no `reached` is read with every mark it has, and with no list
   known. An app that knows this file and not `reached` reads its marks, and writes them again with no
-  `reached`, so the next start of this one knows of no list. No mark is lost either way. **An app that knows
+  `reached`, so the next start of this one knows of no list. No mark is lost either way. One of `v` 2 is another
+  version's to an app from before `refused_in`, which takes every mark as missing. **An app that knows
   neither this file nor `remembered/values`, 0.5.1 and older, leaves no trace here**: what its chats were told
   and gave each other while it ran is not known to a later start, which reads both files as they were.
 - **Platforms:** all. It has no key and no epoch.
@@ -2321,9 +2328,14 @@ and its tab says so (#3787).
   given after all. A chat is written there too, and stays, where it may repeat a value that only the
   running app and its session host mask
   ([ADR 0134 as amended 2026-12-29](adr/0134/2026-12-29-a-window-is-given-what-its-home-alone-masks.md)).
-  The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied.
+  The next start moves every chat in `waiting` to the marked ones. One that cannot be written is emptied, and
+  where it cannot be emptied either an empty file beside the folder, `remembered-lost`, says so until a write
+  lands. The sandbox holds that one too. The app holds `remembered/marked-chats.lock` while it runs, and one that
+  finds it held writes nothing.
 - **Status:** **internal**. One that is empty, past 1 MiB, of another `v`, no JSON, a link or no plain
-  file reads as `some_missing`: every chat not in `begun_since` then counts as marked. Of a marked chat,
+  file, or one with a `remembered-lost` beside its folder, reads as `some_missing` with `*` in `refused_in`:
+  every chat not in `begun_since` then counts as marked, and no home is given what the app masks, until the
+  person goes on. Of a marked chat,
   and of one that goes on from it, a phone is shown a mask for its name, its branch and its asks, and
   nothing else it may repeat.
 - **Tier:** Machine, device-bound — never synced, and never in a plane.
@@ -2343,7 +2355,8 @@ and its tab says so (#3787).
   value is looked for by, or has marked each chat that told one in `remembered/marked-chats`.
 - **Status:** **internal**. A host that starts and finds it relies on no masks, of any project, for as
   long as the file is there: a permission ask of a chat is shown to a paired device as a mask. That start
-  does not remove it. Where it cannot be made, the host that could not make it does the same until it
+  does not remove it, and the person's press in the window does ([ADR 0138 as amended
+  2026-12-31](adr/0138/2026-12-31-the-person-goes-on-where-a-mark-may-be-missing.md)). Where it cannot be made, the host that could not make it does the same until it
   ends, and the chats it was for are marked.
 - **Tier:** Machine, device-bound — never synced, and never in a plane.
 - **Written by:** `purlis_core::decider`, in the session host's process.
@@ -9089,7 +9102,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   id that is not a ULID, a time that is not one) is left out, and a file of another version,
   too large, a link or not a file reads as empty and is never written over. A write keeps the
   newest closes that fit in 2000 entries and 8 MiB, so purlis never writes one too large to
-  read.
+  read; a chat that [`home.json`](#appchat-recordshomejson--the-chats-the-projects-home-started)
+  still names goes last, as only its entry here says that it was closed.
 - **Status:** **internal** — **purlis only**. Written by the app as a chat closes for good:
   closed in the window, dropped at a launch's Start fresh, left out of a launch's put back
   (a task that had finished, or one that cannot carry on), or let go with *Forget this chat*
@@ -9104,7 +9118,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   project's root following no link, and asked what it is of the descriptor the read uses. Denied a sandboxed chat's reading and writing
   under every harness, as the dispatch records are. **Collected at the project's open**
   (`chatrecords::sweep`, from `retention::on_open`): an entry whose chat ended 30 days or more
-  before goes, and so does one whose end stands in the future: the app keeps an end no later
+  before goes, unless [`home.json`](#appchat-recordshomejson--the-chats-the-projects-home-started)
+  still names that chat or cannot be read, and so does one whose end stands in the future: the app keeps an end no later
   than its own clock's now, so such an end was written by a clock ahead of this one. A write killed before its rename leaves its temp file
   (`.purlis-generated.closed.json.<pid>.<tag>.tmp`) beside the file, and the sweep removes it.
 - **Tier:** Clone state — the card of a closed chat no dispatch started, and what its Reopen
@@ -9140,22 +9155,44 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   project later take each back, and end none of them. A file of its own because
   [`app/reopen.json`](#appreopenjson) is written whole by the window alone.
 - **Format:** JSON on one line, mode 0600, replaced whole through a temp file under the lock on the
-  folder that `closed.json` is written under: `{"v": 1, "chats": [...]}`. Each chat has `id` (a
+  folder that `closed.json` is written under: `{"v": 1, "chats": [...]}`, and two that are
+  kept by a chat's `id`, whether the home started that chat or a window did. `failed` is how many of
+  the home's starts of it failed in a row: those that could not be composed, or whose program could
+  not be run. One that was not run because its sandbox could not be applied, because what is kept of it
+  could not be written, or because a window came, is not counted. At three the home leaves that chat for
+  a window, and the next start of it that comes up ends the count. `running` is the run each chat was last started in
+  here: written once it is up, and as the project comes home while it runs, but for one that was taken
+  back from the last host, which stays as it was kept. It is taken off as a person, a hibernation or the
+  kill switch stops it and as it is closed, and for every chat as every agent is stopped, as the project
+  is left and as the machine is paired as a runner. A stop waits two seconds at most for that before it
+  ends the program: a host that dies before it is written starts the chat again.
+  **Only a chat in `running` is started again as its home starts**, also one that `app/reopen.json` alone
+  names. One that ended by itself stays in it. As the home starts, both go for a chat that neither this
+  file nor `app/reopen.json` names, and `failed` also for one that was closed. Each chat has `id` (a
   ULID), `number`, `began` (`false` until its program was started) and, where known, `run`,
   `shell`, `harness`, `profile`, `workspace`, `persona`, `cwd`, `sandbox` (`on`, `off` or `none`),
   `process` (its program's, once started) and `home` (that of the home that started it), each
   `{"pid": <int>, "started": "<when the kernel says it started>", "boot": "<the boot>"}`, the last
   two where the system says them: a process that started at another time, or in another boot, is
   another one, given the number again. A chat with no `process` whose `home` is not there, or runs no
-  more, is not known by its program. A `sandbox` that is missing, or is another word, is not known: such a chat is never
-  started from its entry. No secret, no message and no title. At most 1 MiB is read or written.
+  more, is not known by its program, until a home that settles what the last host left writes the
+  process that host noted. `conversation` is its harness's own id for the one it is in, `was` its
+  whole entry as it last ran, while a start of it again is under way, `kept_by` the mark of the
+  home that started it, which this machine keeps in `home-projects.json`. A chat whose `was` says it
+  ran in the sandbox did, whatever its entry says. A `sandbox` that is missing, or is another word, in either, is not known: such a chat is never
+  started from its entry, nor is one whose `kept_by` is missing or another's. **A purlis from
+  before `conversation`, `was`, `kept_by`, `running` and `failed` that writes the file again leaves
+  them out**: the project's chats are then left for a window. No secret, no message and no title. At most 1 MiB is read or written.
 - **Status:** **internal** — **purlis only**. Written by the home before a chat's program starts,
-  again once it did, and as the chat fails to start or is closed, each by its `id` and `run`: a chat
-  that cannot be kept is not started, nor one whose number is another chat's here. Read by a window
-  as it opens the project: a chat it names that still runs, by its number and run, and that
+  again once it did, as the chat moves to another conversation, and as it fails to start or is
+  closed, each by its `id` and `run`. A chat that ran before and fails to start again stays, as it
+  was. A chat that cannot be kept is not started, nor one whose number is another chat's here. Read
+  by the home as it starts, to start again the chats that were open, and by a window as it opens the
+  project: a chat it names that still runs, by its number and run, and that
   `app/reopen.json` does not name is taken back as it runs. No program it names is ended for having
-  no tab. One that `closed.json` holds under the same `id` and number was closed since: it is not
-  taken back, and ends. So does one a fresh start drops, in the run it dropped, whatever the two
+  no tab. One that `closed.json` holds under the same `id` and number was closed since, unless its
+  `run` began in a later second than that close: it is not
+  taken back, and ends, and the home takes it off as it starts, with those whose program never ran. So does one a fresh start drops, in the run it dropped, whatever the two
   files say. Where `closed.json` cannot be read, it is as where this file cannot. What is swept by
   age at the project's open spares the chats it names, and spares every chat's where it cannot be
   read. So does what settles the dispatches of chats that
@@ -10612,7 +10649,7 @@ refuses a `<data>` under a project or inside any git work tree.
 | `<config>/purlisd/ask-answers.jsonl` | Machine, device-bound | Written since #9756 (ADR 0135 §4, ADR 0068 as amended 2026-12-17), in the session host's own folder, `<config>/charterd/` until rename-local has moved it. **The answers the session host took to the asks it holds**, so an answer sent twice lands once. JSON Lines, `0600`. The first line is the store: `{"store": {"id", "key"}}`, its ULID, which every answer names, and the random key its digests are made with. Each line after it is `{"began": {"action", "by", "words", "at"}}`, written and synced before anything is done for the answer, or `{"ended": {"action", "by", "words", "at", "outcome"}}`: the id the client made, the scope it answered as (`phone:<device id>` for a paired phone, #9758), the HMAC-SHA256 of the answer's words, the time in seconds since 1970, and what it came to. Never an answer's words, nor what an ask shows. An answer refused before anything was done has its `ended` line alone. An id is kept 7 days, and at least 25 hours where more than 20,000 are kept, or 5,000 of one scope's; past that a new answer is refused. The file is written again without the rest as the host starts, and once it is past 4 MiB and twice what it was when last written whole. An id begun and never ended is answered *not known*. Not rebuildable: a file that is missing or cannot be read whole, a torn last line apart, is a new store with a new id, and an answer that names another store does nothing. No chat's sandbox reads or writes the folder | the session host (`crates/host/src/asks/answers.rs`) |
 | `<config>/purlisd/waiting-messages.json` | Machine, device-bound | **decided, not yet written** (ADR 0142), in the session host's own folder, `<config>/charterd/` until rename-local has moved it. **The messages a phone sent to a chat at work, which wait until the chat can take them**: for each, the signed action with its words and its signature, the phone, the chat and its run, when it came, and whether it is being handed over. At most 5 for a chat and 50 in a home, each for at most 4 hours from its signed time. **The words are plain text, under `0600` alone, and are no longer in the file once a message ends**, however it ends; how it ended is kept without them for 24 hours, or until the person dismisses it. `0600`, written whole, synced and renamed into place. Read only when it is a regular file, never through a link, that is this user's alone, of a version the home knows and of at most 16 MiB. A file that cannot be read sends nothing: by the kept outcomes, a message whose hand-over had begun ends as *not known* and any other as *not sent*, each phone is told, and the file is started again. Not rebuildable. Chats are denied it, reading and writing. Never synced, never saved with a project, and not brought back by a restore on another machine | `purlisd` (ADR 0142) |
 | `<config>/purlisd/runners-stopped.json` | Machine, device-bound | Written since #2051 (ADR 0078 §7, ADR 0089 as amended 2026-10-27): the runners this machine's kill switch reached and those it still owes a stop, as JSON `{"reached": ["<pool>/<runner>", …], "owed": {"<pool>/<runner>": "<why, in purlis's words>"}}`, `0600`, replaced whole. Read as the session host starts, only when it is this user's alone and 64 KiB at the most; a file that is not, or does not read, is none kept, and the host's stop is sent to every runner again. The re-arm re-arms the runners it names as reached. Chats are denied the directory | `purlisd`, its only writer |
-| `<config>/purlisd/home-projects.json` | Machine, device-bound | Written since #10618 (ADR 0134 as amended 2026-12-28), as `<config>/charterd/home-projects.json` before rename-local has moved the folder. **The projects this machine is the home of**: what a session host with no window opens as it starts, in this order. `{"version": 1, "projects": [{"project", "path"}]}`: the id the host holds each by, and its root, resolved. `0600`, in the host's `0700` folder, replaced whole, read only when it is a regular file this user owns that nobody else may read or write. **Not an approval**: at every start each project is held to the machine store's approval of what it contributes then, and one that was never approved, does more than was approved, is not at the folder it was approved at any more or is another project stays closed and says why. The store keeps the approvals of the newest 64 projects that are not pinned, so one whose approval has gone from there stays closed until it is approved again. No key, no value of a project's settings and nothing of its chats is in it. No file is a home of nothing; one that cannot be read, or of another version, opens nothing and is never written over, and it is never written longer than the 64 KiB it is read to. A runner paired with a desktop writes none and opens none. Shared by every version of the host, so an upgrade opens the same projects. **One host at a time is the home**: it holds an exclusive `flock` on `home-projects.json.lock` beside it (`0600`, empty, left there) from its start until it ends, and only it opens the projects or writes the list. None takes it while a chat that another version's host started, by the `hosts.jsonl` in that host's own folder, still runs in a project of the list. Chats are denied the directory | `purlis serve`, as a device opens a project there or takes it off (`purlis_core::homeprojects`, #10618) |
+| `<config>/purlisd/home-projects.json` | Machine, device-bound | Written since #10618 (ADR 0134 as amended 2026-12-28), as `<config>/charterd/home-projects.json` before rename-local has moved the folder. **The projects this machine is the home of**: what a session host with no window opens as it starts, in this order. `{"version": 1, "projects": [{"project", "path", "mark"}]}`: the id the host holds each by, its root, resolved, and, once the home started a chat in it, a random id that marks the chats it starts there (`kept_by` in `app/chat-records/home.json`): a project put on the list again has another, and a purlis from before it that writes the list leaves it out, so the chats marked before are left for a window. `0600`, in the host's `0700` folder, replaced whole, read only when it is a regular file this user owns that nobody else may read or write. **Not an approval**: at every start each project is held to the machine store's approval of what it contributes then, and one that was never approved, does more than was approved, is not at the folder it was approved at any more or is another project stays closed and says why. The store keeps the approvals of the newest 64 projects that are not pinned, so one whose approval has gone from there stays closed until it is approved again. No key, no value of a project's settings and nothing of its chats is in it. No file is a home of nothing; one that cannot be read, or of another version, opens nothing and is never written over, and it is never written longer than the 64 KiB it is read to. A runner paired with a desktop writes none and opens none. Shared by every version of the host, so an upgrade opens the same projects. **One host at a time is the home**: it holds an exclusive `flock` on `home-projects.json.lock` beside it (`0600`, empty, left there) from its start until it ends, and only it opens the projects or writes the list. None takes it while a chat that another version's host started, by the `hosts.jsonl` in that host's own folder, still runs in a project of the list. Chats are denied the directory | `purlis serve`, as a device opens a project there or takes it off (`purlis_core::homeprojects`, #10618) |
 | No path: sealed memory that systemd holds (`FDSTORE`), a `state-<n>` for each program | Machine, device-bound, transient | Written since #10269 (ADR 0068 as amended 2026-12-25 and 2026-12-26), on Linux alone, by a session host that systemd keeps. **What the next host needs to hold each running program as this one does**, and what its terminal had drawn: its start as the host record has it, its run, its hook token, its prompt key (whether a window or the host composed the start), its confinement, its forge route and a stop under way. No file ever has any of it, so no chat can read or change it. The next host refuses one without all four seals. systemd drops it as the service stops for good or the program ends. **Since #10601 it also has what the chat's prompt is known to hold**, `prompt`: `{"holds": "nothing" \| "something", "harness"}`, never the words, how many there are or when a key was typed. It is written only as the host is told to stop and be started again, once the chat's typing is closed. Every other write leaves it out, and absent, or a word not known, reads as not known, as it does after a crash. The next host takes it out before it serves anyone, and uses it only for the same chat, run, process and start time, and only if none of the chat's hooks spooled a line meanwhile. A line the last host hears after it wrote the value has the chat written down again without it, and a sandboxed chat, whose hooks cannot spool, is not known until a turn of its own ends or its session starts anew (ADR 0139 as amended 2026-12-30) | the session host, for each program it keeps (`purlis_host`, `hosting::taking_over`), read by the next one |
 | `<config>/charterd/hosts.jsonl` | Machine, device-bound, transient | Written since #2007 (ADR 0068 §3), as `<config>/purlisd/hosts.jsonl` once rename-local has moved the folder. The session host's host record: its own note of the programs it has started and not yet ended, which nothing else writes or reads, and not ADR 0076's run journal (`<config>/runs/journal.json`). JSON Lines, `0600`, never written or read through a link, read only when it is a regular file this user owns that nobody else may read or write. `{"started":{…}}` as a program starts (its id in the host, its project's id and path, its number, its run where the window named one, its process, when the kernel says that process started, the machine's boot where the system names one, and how the host applied the sandbox to its run, `sandbox`, `"off"` or `{"by":<backend>}`, read from what it started and absent from a line an older host wrote, #2636, and `"ends_strays":true` for a chat's harness, whose processes outside its group are ended with it, absent for a person's own shell and from a line an older host wrote, #5749) and `{"ended":{"program":…}}` once what its end leaves is kept. Written again with only the programs still running once it passes 256 KiB, whole beside itself and renamed over it; one past 4 MiB is not read. A host that ends every program as it stops empties it; a runner's host that systemd only starts again leaves it as it is (#10269); the next host to start reads what is left, takes back each program systemd kept whole for it and notes it here again, ends what else is still running where the process is the one that was started in this boot, keeps each one's end as a host crash's, and empties it of those. A line that cannot be read, or is not text, is passed over alone. Chats are denied the directory | `purlisd`, its only writer (#2007) |
 | `<config>/charterd/hosts.jsonl`'s `started.policy` | Machine, device-bound, transient | (ADR 0130 §5 and ADR 0125 as amended 2026-11-26, the person's ruling R11 of 2026-11-27; #7729): the chat's start policy, as `PURLIS_POLICY` spells it (`enforcement::Resolved::spelled`), on the host record's `{"started":{…}}` line of a chat's harness. Written by the host when the chat starts, from the resolution the app started it with, never by the person's Accept and never from anything a chat sent. The host also keeps it with the running program and hands it back to a window that takes the chat back (session protocol 1.105, `HeldProgram::start_policy`). After an app restart, the re-attached forge route takes it as its `started` and the chat's Notice reads it, so a running chat's floor is the one it started under. Absent from a line an older host wrote and for a person's own shell; absent reads as no recorded start, and the re-attached route and the Notice then read the policy in force, not the strictest floor (the person's ruling of 2026-11-27); the Notice says the chat started before purlis recorded start rules. It goes with its line: the host record's rewrite and emptying rules apply | `purlisd`, its only writer, as the host record's (#2007) |

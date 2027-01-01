@@ -268,6 +268,8 @@ macro_rules! app_commands {
                 phonereads::phone_chat_states,
                 phonereads::chats_from_before,
                 phonereads::show_chat_on_phones,
+                notknown::phones_held_back,
+                notknown::show_phones_again,
                 stuck::chats_noticed,
                 stuck::stuck_fine,
                 pausing::answer_pause,

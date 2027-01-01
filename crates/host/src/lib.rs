@@ -132,7 +132,7 @@ pub use hearing::{
     TurnToUndo, WhenHeard,
 };
 #[cfg(unix)]
-pub use home::{ChatAtHome, Homes, Left};
+pub use home::{ChatAtHome, ComesBack, Homes, Left};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
