@@ -94,6 +94,10 @@ fn a_key_made_here_is_known_to_the_setups_after_it() {
     assert!(here(3, CLUSTER) && here(4, CLUSTER));
     assert!(!here(5, CLUSTER));
     assert!(!here(4, "another-cluster-uid"));
+    assert!(
+        !made_here(config.path(), "other", &a_pin(&a_key(4), CLUSTER)),
+        "on another context"
+    );
 }
 
 /// A stand-in kubectl where no signing key is there yet, so Install's Signing key makes one, in
