@@ -1595,7 +1595,13 @@ mod pr_saves {
         plane.their_commit("theirs.md", "theirs");
         the_settle_wait_is_over(&plane);
 
-        // What an earlier save met and could not move past.
+        // What an earlier save met and could not move past, once it had fetched: a plane that
+        // knows of nothing incoming says nothing of what it waits on.
+        let bare = plane.bare.to_str().unwrap();
+        git(
+            &plane.root,
+            &["fetch", "-q", bare, "release:refs/remotes/origin/release"],
+        );
         let kept = purlis_core::plane::state_dir(&plane.root).join("save-branch.json");
         let mut doc: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
