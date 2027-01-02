@@ -449,7 +449,7 @@ fn refusing_new_issues(
     Box::new(move |chat, repo| {
         let mode = run_for(
             &enforcement::in_force(&root),
-            (floors.chain)().as_deref().filter(|_| false),
+            (floors.chain)().as_deref(),
             &started,
             (floors.pressed)(),
         )
