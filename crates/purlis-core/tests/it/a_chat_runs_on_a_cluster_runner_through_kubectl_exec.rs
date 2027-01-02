@@ -1138,9 +1138,9 @@ fn the_command_signs_in_on_a_cluster_pool_only_marked_and_vouched_and_a_runner_f
         .expect("CLUSTER_POOL_TEST_CONTEXT names the cluster's kubeconfig context");
     let purlis = std::env::var("CLUSTER_POOL_TEST_PURLIS")
         .expect("CLUSTER_POOL_TEST_PURLIS names this build's binary");
-    // Not under /tmp: a pool's kept kubeconfig is read only where nobody else can change it, and
-    // /tmp is shared.
-    let machine = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    // Under HOME: a pool's kept kubeconfig is read only where nobody else can change it, which /tmp
+    // is not, and no profile changes where the data home is inside a git work tree, as `target` is.
+    let machine = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
     for folder in ["config-home", "data", "project"] {
         std::fs::create_dir_all(machine.path().join(folder)).unwrap();
     }
