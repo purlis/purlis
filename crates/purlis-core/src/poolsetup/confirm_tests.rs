@@ -274,6 +274,27 @@ fn a_draft_that_cant_be_read_costs_the_key_just_pinned_nothing_where_the_list_ha
     assert_eq!(keysmade::read(config.path()).unwrap(), [older, the_key(4)]);
 }
 
+/// A key an older purlis kept in `pool-setup.json`, and this one marked there, keeps its mark as
+/// the setup is moved into a draft.
+#[test]
+fn a_key_marked_before_its_setup_was_moved_still_asks_for_the_paste() {
+    for replaced in [false, true] {
+        let config = tempfile::tempdir().unwrap();
+        let made = MadeKey {
+            replaced,
+            ..the_key(3)
+        };
+        let held =
+            serde_json::json!({"version": 1, "kind": "cluster", "context": "team", "made": made});
+        purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config.path()))
+            .and_then(|folder| folder.replace_file(CHOICES_FILE, held.to_string().as_bytes()))
+            .unwrap();
+        assert_eq!(counts(config.path(), 3), !replaced);
+        let moved = drafts::all(config.path()).drafts.remove(0);
+        assert_eq!(moved.made, Some(made));
+    }
+}
+
 /// A list that can't be read may say that the older record's key was replaced.
 #[test]
 fn a_list_that_cant_be_read_confirms_no_key() {
