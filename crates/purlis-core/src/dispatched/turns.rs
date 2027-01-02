@@ -304,7 +304,8 @@ pub enum Kind {
         action: Option<String>,
         state: Delivery,
     },
-    /// A prompt: typed at the computer, or, at level 3, the one purlis sent.
+    /// A prompt: typed at the computer, or, at level 3, the one purlis sent. A prompt nobody
+    /// typed is not sent here ([`crate::hookwire::Output::of_prompt`]).
     Asked { text: String },
     /// A command run, on one line, or at level 3 a tool call's title.
     Ran {

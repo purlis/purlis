@@ -7,7 +7,7 @@
 //!
 //! | Entry | From |
 //! |---|---|
-//! | A prompt | its `UserPromptSubmit` hook's own line, before the report that begins the turn |
+//! | A prompt | its `UserPromptSubmit` hook's own line, before the report that begins the turn; not one nobody typed |
 //! | A command run | its tool's post hook |
 //! | The final message | its `Stop` hook: the last text of the turn, as the harness hands it |
 //! | A message sent | a phone's, waiting until the chat's hook reads it, and purlis's own line, until the next turn begins |
