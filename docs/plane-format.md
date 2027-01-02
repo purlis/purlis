@@ -9050,13 +9050,19 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   that is `queued` and no longer in `merge-queued`.
   **A branch a chat gave to another** (#10674) is a line of rule `branch-give`, of the family
   `guards.merge`, in the giver's log whatever `guards.merge` says: `host` is the repo as above, `head`
-  the whole commit the branch was at, and it alone has `"branch": "<its name>"`, `"repo_id": <the
+  the whole commit the branch was at, and it has `"branch": "<its name>"`, `"repo_id": <the
   forge's number of the repo>`, `"given_from"` and `"given_to"`, the ids of the chat that had it and
   of the one it goes to. It has one ending, on a later line with the same keys: `given` or `not
-  given`, which ends the oldest line of that repo, branch, commit and receiver with none. One with no
-  ending was cut off: the next time the project opens it is ended by what `forge-created-branches.jsonl`
-  says, with no read of the forge. An older build reads these lines without the fields it does not
-  know. `<chat>` is the chat's own id (its
+  given`, which ends the oldest line of that repo, branch and receiver with none, whatever its commit.
+  One with no ending was cut off: the next time the project opens it is ended by what
+  `forge-created-branches.jsonl` says, with no read of the forge.
+  **An ended task's folder taken off its branch** for a new task on it (#10674) is a line of rule
+  `branch-freed`, of the same family, in the log of the chat that dispatched the new task: `host`,
+  `head` (the commit the remote has the branch at), `branch` and `repo_id` as a give's, `"given_from"`,
+  the id of the task's chat, and it alone has `"folder": "<repo>/<piece>"`. It is written before the
+  folder is touched, and its ending, `freed` or `not freed`, ends the oldest line of that repo and
+  branch with none. One with no ending was cut off, and stays so. An older build reads these lines
+  without the fields it does not know. `<chat>` is the chat's own id (its
   ULID, ADR 0066), as the app started its harness with it (`$PURLIS_CHAT_ULID`). A harness the
   app did not start has none, and writes nothing.
 - **Status:** **internal** — **purlis only**. **Written by the app alone**: a hook, a git hook
@@ -9065,20 +9071,22 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   (nothing goes to `unknown.jsonl` from such a caller), a family or rule purlis does not have, or
   a host that is no `host:port`. A log stops at 10,000 lines (`enforcement::MOST_LINES`); a line
   past it is dropped. Best effort: a line that cannot be written changes no outcome, **except a
-  carried merge's and a give's**: a give whose line can't be written, or has no room for its ending,
-  is refused and nothing is changed. A merge's is on the disk before the merge is sent, and where it cannot be written,
+  carried merge's, a give's and a freed branch's**: a give whose line can't be written, or has no room
+  for its ending, is refused and nothing is changed, and a folder then stays on its branch. A
+  merge's is on the disk before the merge is sent, and where it cannot be written,
   or the log has no room for it and its ending, the merge is held for the person, and a line only
   partly written is taken out again. The room for an ending that has not come, a queued merge's
   second one included, is kept from every other line; `queued` itself is written only where that
   room is left. An ending is written once the merge's Inbox update is kept, and one that cannot be
   written leaves the first line open. The hook socket
-  takes no line with a merge's or a give's fields. **Out of a chat's reach**: the
+  takes no line with a merge's, a give's or a freed branch's fields. **Out of a chat's reach**: the
   folder is in the app's own (`app/`), which every harness's compiled sandbox denies a chat
   writing; a chat with no sandbox runs as the person and can write it.
 - **Tier:** Clone state, transient — what a chat was let do past a rule; lost, nothing is
   allowed or refused differently.
 - **Written by:** `purlis_core::enforcement::record`, `write_carried` and `write_ending` for a
-  carried merge, and `write_give` and `write_give_ending` for a give.
+  carried merge, and `write_give` and `write_give_ending` for a give, and `write_freeing` and
+  `write_freeing_ending` for a folder taken off its branch.
 - **Read by:** `purlis_core::enforcement::read_log`.
 - **Git:** gitignored (under the state directory).
 

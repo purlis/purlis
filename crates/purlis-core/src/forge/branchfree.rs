@@ -15,7 +15,7 @@ use std::path::Path;
 
 use crate::dispatchplace::{self, Repo, Tree};
 use crate::dispatchrecord::{self, ABOVE_MAX_HOPS, Dispatches, Record};
-use crate::enforcement;
+use crate::enforcement::{self, LoggedFreeing};
 use crate::forge::confirmed;
 use crate::forge::createdbranches;
 use crate::forge::mergeending::quoted;
@@ -86,6 +86,9 @@ impl Freed {
 /// the folder, no open chat in it, and no push from `forge_at`, where the remote was just read to have
 /// the branch, or from the commit purlis recorded. Else the sentence that says whose folder it is and
 /// what is in the way; empty for a folder that is no task's.
+///
+/// **It is in the asking chat's enforcement log first**, on the disk, and then how it ended: where that
+/// line can't be written, the folder stays on its branch.
 pub fn freed(
     wanted: &Wanted<'_>,
     tree: &Path,
@@ -166,7 +169,7 @@ pub fn freed(
         _ => return refused(", and purlis can't tell whether it holds uncommitted changes"),
     }
     // Held until the folder is off the branch.
-    let _no_push = {
+    let (on, _no_push) = {
         let clone = worktree::clone_dir(root, &its.workspace, &its.repo).ok();
         let on = clone.and_then(|clone| confirmed::repo_of_clone_now(wanted.config_root, &clone));
         let Some(on) = on else {
@@ -190,8 +193,22 @@ pub fn freed(
                 ", and a push to the branch is still running. Dispatch again when it has finished",
             );
         };
-        held
+        ((format!("{host}/{}", on.path), on.repo_id), held)
     };
+    let tip = forge_at.to_ascii_lowercase();
+    let in_repo = format!("{}/{}", its.repo, its.piece);
+    let logged = LoggedFreeing {
+        repo: &on.0,
+        repo_id: on.1,
+        branch,
+        tip: &tip,
+        folder: &in_repo,
+        holder,
+    };
+    if let Err(why) = enforcement::write_freeing(root, asker, &logged) {
+        tracing::warn!("purlis: a folder stays on its branch: its line was not written ({why:?})");
+        return refused(", and purlis can't write its enforcement log");
+    }
     let (ws, repo, piece) = (&its.workspace, &its.repo, &its.piece);
     let off =
         crate::gitbroker::in_a_checked_folder(root, ws, repo, piece, wanted.isolation, || {
@@ -201,9 +218,14 @@ pub fn freed(
                 git::READ,
             )
         });
-    match off {
-        Ok(Ok(said)) if said.ok() => Ok(Freed { holder: named }),
-        _ => refused(", and git could not take it off the branch"),
+    let is_off = matches!(off, Ok(Ok(said)) if said.ok());
+    if let Err(why) = enforcement::write_freeing_ending(root, asker, &logged, is_off) {
+        tracing::warn!("purlis: how a folder's leaving its branch ended was not written ({why:?})");
+    }
+    if is_off {
+        Ok(Freed { holder: named })
+    } else {
+        refused(", and git could not take it off the branch")
     }
 }
 

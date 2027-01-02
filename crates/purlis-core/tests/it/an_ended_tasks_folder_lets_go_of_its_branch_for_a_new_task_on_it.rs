@@ -241,7 +241,54 @@ impl World {
         assert!(said.contains(&holder), "{holder}: {said}");
         assert_eq!(freed, None);
         assert_eq!(self.holder_is_on(), self.holder.branch, "{why}");
+        assert_eq!(self.freed_lines(asker), [], "{why}");
     }
+
+    /// The folders taken off a branch, by the enforcement log of chat `asker`, oldest first.
+    fn freed_lines(&self, asker: &str) -> Vec<enforcement::Logged> {
+        let log = enforcement::log_file(&self.f.plane, asker).expect("its log");
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<enforcement::Logged>(line).ok())
+            .filter(|line| line.rule == enforcement::RULE_BRANCH_FREED)
+            .collect()
+    }
+}
+
+/// The asking chat's log says whose folder was taken off which branch: a line, then its one ending.
+#[test]
+fn a_folder_taken_off_its_branch_is_in_the_asking_chats_enforcement_log() {
+    purlis_core::unsteered!();
+    let world = World::new();
+    let head = world.head_of(&world.holder.path);
+
+    world.dispatches(BETWEEN).0.expect("the branch is free");
+
+    let lines = world.freed_lines(BETWEEN);
+    let endings: Vec<_> = lines.iter().map(|line| line.ending.as_deref()).collect();
+    assert_eq!(endings, [None, Some(enforcement::FREED)]);
+    for line in lines {
+        assert_eq!(line.chat, BETWEEN);
+        assert_eq!(line.host.as_deref(), Some("github.com/acme/api"));
+        assert_eq!(line.repo_id, Some(7));
+        assert_eq!(line.branch.as_ref(), Some(&world.holder.branch));
+        assert_eq!(line.head.as_ref(), Some(&head));
+        assert_eq!(line.given_from.as_deref(), Some(HOLDER));
+        let folder = format!("{}/{}", world.holder.repo, world.holder.piece);
+        assert_eq!(line.folder, Some(folder));
+    }
+}
+
+/// As a give is: nothing is done that the log does not say.
+#[test]
+fn a_folder_stays_on_its_branch_where_the_log_has_no_room_to_say_it_left() {
+    purlis_core::unsteered!();
+    let world = World::new();
+    let log = enforcement::log_file(&world.f.plane, BETWEEN).expect("its log");
+    std::fs::create_dir_all(log.parent().expect("its folder")).unwrap();
+    std::fs::write(&log, "{}\n".repeat(enforcement::MOST_LINES - 1)).unwrap();
+
+    world.is_refused(BETWEEN, ", and purlis can't write its enforcement log");
 }
 
 #[test]

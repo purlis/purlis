@@ -494,6 +494,30 @@ describe("the project's policy in Settings", () => {
     ]);
   });
 
+  it("says a folder taken off its branch on one row, and never that one was where it was not", async () => {
+    const [line] = TWO_LINES.lines;
+    const of = (freed: boolean | null) => ({
+      ...line,
+      rule: "branch-freed",
+      freed: {
+        branch: "add-the-parser",
+        folder: "app/parser-1a2b3c4d",
+        holder: "add the parser",
+        asker: "steward",
+        freed,
+      },
+    });
+    core(WATCH, { count: 3, dropped: 0, lines: [of(true), of(false), of(null)] });
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const items = await screen.findAllByRole("listitem");
+    const it = "the folder app/parser-1a2b3c4d of add the parser off add-the-parser for steward.";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `branch-freed Took ${it} Its commits are kept. ${line.at}`,
+      `branch-freed Could not take ${it} ${line.at}`,
+      `branch-freed Started to take ${it} ${line.at}`,
+    ]);
+  });
+
   it("says how many of the log are shown where it holds more than the window is handed", async () => {
     core(WATCH, { ...TWO_LINES, count: 501 });
     render(<PolicyLogList plane={PLANE} ids={IDS} />);

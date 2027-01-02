@@ -222,6 +222,17 @@ fn a_branch_is_given_to_a_second_task_which_alone_may_push_it_then() {
     let freed = world.updates_of(Kind::BranchFreed);
     assert_eq!(freed.len(), 1, "{freed:?}");
     assert!(freed[0].says.contains(&left.branch), "{freed:?}");
+    let (lines, dropped) = crate::policypress::logged_at(world.held.root());
+    let lines: Vec<_> = (lines.iter())
+        .filter(|line| line.rule == enforcement::RULE_BRANCH_FREED)
+        .map(|line| (&line.chat, line.given_from.as_ref(), line.ending.as_deref()))
+        .collect();
+    let steward_id = world.lasting(world.steward);
+    assert_eq!(
+        lines,
+        [(&steward_id, Some(&left.id), Some(enforcement::FREED))]
+    );
+    assert_eq!(dropped, 0);
     // The new task is told that it can't push yet, and it can't.
     let first = world.host.openings().pop().expect("its start").args;
     let told = "This chat can't push it until the branch is given to it";

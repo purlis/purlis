@@ -46,6 +46,7 @@ export const TWO_LINES: PolicyLog = {
       host: null,
       carried: null,
       given: null,
+      freed: null,
     },
     {
       at: "2026-11-17T10:00:00Z",
@@ -55,6 +56,7 @@ export const TWO_LINES: PolicyLog = {
       host: "example.com:443",
       carried: null,
       given: null,
+      freed: null,
     },
   ],
 };
@@ -84,6 +86,7 @@ export const ENDED_MERGES: PolicyLog = {
       ending,
     },
     given: null,
+    freed: null,
   })),
 };
 
@@ -104,6 +107,7 @@ export const CARRIED_MERGES: PolicyLog = {
     host: "github.com/acme/app",
     carried: { repo: "acme/app", request: 7, head: "1234567890ab", ending: null, ...vouch },
     given: null,
+    freed: null,
   })),
 };
 
@@ -122,6 +126,7 @@ const GIVEN: PolicyLog["lines"][number] = {
     tip: "1234567890ab",
     given: true,
   },
+  freed: null,
 };
 
 /** Branches given (#10674): one that was, one that was not, and one whose end is not known yet. */

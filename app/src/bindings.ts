@@ -12555,6 +12555,22 @@ export type FoundFile = {
 	matched: number[],
 };
 
+/**
+ *  An ended task's folder taken off its branch for a new task on it, as its line of the log names it
+ *  (#10674). Each chat is by its name, `null` where purlis knows none.
+ */
+export type FreedBranch = {
+	branch: string,
+	/**  The folder, as `<repo>/<piece>`. */
+	folder: string,
+	/**  The chat whose folder it is, which had ended. */
+	holder: string | null,
+	/**  The chat that started the new task. */
+	asker: string | null,
+	/**  Whether it was taken off; `null` where purlis stopped before it recorded that. */
+	freed: boolean | null,
+};
+
 /**  One fresh runner kept since its work is not all here. */
 export type FreshKept = {
 	/**  Its chat's stable id, which Fetch again and Discard name it by. */
@@ -17133,6 +17149,8 @@ export type PolicyLogLine = {
 	carried: CarriedMerge | null,
 	/**  The give it was, where a chat gave another a branch. */
 	given: GivenBranch | null,
+	/**  The folder taken off its branch, where a dispatch onto the branch took one. */
+	freed: FreedBranch | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */

@@ -24,7 +24,9 @@ old folder off the branch, which is too late: the receiver has to stand on it by
 - no push from the branch is on its way, and none is sent while the folder is taken off it.
 
 Otherwise the dispatch is refused as before, naming the folder, whose it is and what is in the way. The
-folder and its commits are kept. An Update says what was done. The new task's first words say that it
+folder and its commits are kept. A line in the asking chat's enforcement log says which folder leaves
+which branch and whose it is, on the disk before git runs, and then whether it did; where that line
+can't be written the folder stays. An Update says what was done. The new task's first words say that it
 can't push the branch until it is given to it. Taking the folder off the branch gives nobody
 anything: the ended task is still the head owner.
 
@@ -49,4 +51,5 @@ what it said was of another chat's work. It may vouch again after the give.
 ## Tier
 
 No new store. `docs/plane-format.md` records the give line's `at`, the lock file beside the
-created-branches record, and the enforcement log's fields for a give.
+created-branches record, and the enforcement log's fields for a give
+and for a folder taken off its branch.

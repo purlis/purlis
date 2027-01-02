@@ -37,7 +37,7 @@ import { sandboxCommandReturned } from "../sandboxAsked";
 import { inertly } from "../sandboxBlocks";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { useWindowFocused } from "../windowFocused";
-import { carriedSaid, givenSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
+import { carriedSaid, freedSaid, givenSaid, UNKNOWN_CHAT_SAID } from "./carriedSaid";
 import { Choice, type RowIds } from "./components";
 import { type LiveSetting, type SettingsGroup } from "./groups";
 import { linkedControl, linkToGroup, settingsPlace } from "./links";
@@ -356,10 +356,11 @@ const droppedSaid = (dropped: number): string =>
     : `${dropped} lines of the log are not as purlis writes them, so they are left out.`;
 
 /** One line of the log as the window says it: the family, the rule, the chat and the host, or the
- *  merge that was carried or the branch that was given. */
+ *  merge that was carried, the branch that was given or the folder that was taken off one. */
 function lineSaid(line: PolicyLog["lines"][number]): string {
   if (line.carried) return carriedSaid(line.carried, line.session);
   if (line.given) return givenSaid(line.given);
+  if (line.freed) return freedSaid(line.freed);
   const chat = line.session === null ? UNKNOWN_CHAT_SAID : chatNumberSaid(line.session);
   const host = line.host === null ? "" : `, about ${line.host}`;
   return `${line.family} would have blocked it in ${chat}${host}`;

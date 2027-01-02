@@ -40,6 +40,23 @@ pub struct PolicyLogLine {
     pub carried: Option<CarriedMerge>,
     /// The give it was, where a chat gave another a branch.
     pub given: Option<GivenBranch>,
+    /// The folder taken off its branch, where a dispatch onto the branch took one.
+    pub freed: Option<FreedBranch>,
+}
+
+/// An ended task's folder taken off its branch for a new task on it, as its line of the log names it
+/// (#10674). Each chat is by its name, `null` where purlis knows none.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct FreedBranch {
+    pub branch: String,
+    /// The folder, as `<repo>/<piece>`.
+    pub folder: String,
+    /// The chat whose folder it is, which had ended.
+    pub holder: Option<String>,
+    /// The chat that started the new task.
+    pub asker: Option<String>,
+    /// Whether it was taken off; `null` where purlis stopped before it recorded that.
+    pub freed: Option<bool>,
 }
 
 /// A branch a chat gave another, as its line of the log names it (#10674). Each chat is by its name,
@@ -171,7 +188,9 @@ fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
             (short(host) && enforcement::is_host_and_port(host))
                 || (matches!(
                     line.rule.as_str(),
-                    enforcement::RULE_MERGE_HOLD | enforcement::RULE_BRANCH_GIVE
+                    enforcement::RULE_MERGE_HOLD
+                        | enforcement::RULE_BRANCH_GIVE
+                        | enforcement::RULE_BRANCH_FREED
                 ) && is_host_and_repo(host))
         })
         && carried_as_purlis_writes(line)
@@ -198,15 +217,20 @@ fn is_host_and_repo(named: &str) -> bool {
 
 /// **Whether what `line` says of a carried merge is as the app writes it** (#10657): all of a
 /// merge or none of it, on the merge hold's own rule. A chat's id, a commit and a number are the
-/// only things it adds to the page. A give's line is held to [its own](given_as_purlis_writes).
+/// only things it adds to the page. A give's line is held to [its own](given_as_purlis_writes), as is
+/// [a folder's taken off its branch](freed_as_purlis_writes).
 fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
     if line.rule == enforcement::RULE_BRANCH_GIVE {
         return given_as_purlis_writes(line);
+    }
+    if line.rule == enforcement::RULE_BRANCH_FREED {
+        return freed_as_purlis_writes(line);
     }
     if line.branch.is_some()
         || line.repo_id.is_some()
         || line.given_from.is_some()
         || line.given_to.is_some()
+        || line.folder.is_some()
     {
         return false;
     }
@@ -233,6 +257,39 @@ fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
 /// **Whether `line` is a give's, whole, as the app writes it** (#10674), and says nothing of a merge.
 /// A branch's name, a commit and the ids of chats are the only things it adds to the page.
 pub(crate) fn given_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    of_a_branch_as_purlis_writes(line)
+        && line.folder.is_none()
+        && line.given_to.as_deref().is_some_and(is_a_chat)
+        && matches!(
+            line.ending.as_deref(),
+            None | Some(enforcement::GIVEN | enforcement::NOT_GIVEN)
+        )
+}
+
+/// Whether `line` is, whole, that of a folder taken off its branch, as the app writes it (#10674).
+fn freed_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    let is_folder = |folder: &str| {
+        folder.split_once('/').is_some_and(|(repo, piece)| {
+            [repo, piece]
+                .into_iter()
+                .all(|name| purlis_core::contain::mintable(name).is_ok())
+        })
+    };
+    of_a_branch_as_purlis_writes(line)
+        && line.given_to.is_none()
+        && line.folder.as_deref().is_some_and(is_folder)
+        && matches!(
+            line.ending.as_deref(),
+            None | Some(enforcement::FREED | enforcement::NOT_FREED)
+        )
+}
+
+fn is_a_chat(id: &str) -> bool {
+    purlis_core::contain::mintable(id).is_ok()
+}
+
+/// What the line of a give and that of a folder taken off its branch both say, and neither of a merge.
+fn of_a_branch_as_purlis_writes(line: &enforcement::Logged) -> bool {
     line.request.is_none()
         && line.voucher.is_none()
         && line.pushed_by.is_none()
@@ -240,15 +297,8 @@ pub(crate) fn given_as_purlis_writes(line: &enforcement::Logged) -> bool {
         && line.host.as_deref().is_some_and(is_host_and_repo)
         && (line.head.as_deref())
             .is_some_and(|head| purlis_core::forge::pr::whole_commit(head).is_some())
-        && (line.branch.as_deref())
-            .is_some_and(|branch| purlis_core::worktree::name::plain_branch(branch))
-        && [&line.given_from, &line.given_to].into_iter().all(|chat| {
-            (chat.as_deref()).is_some_and(|chat| purlis_core::contain::mintable(chat).is_ok())
-        })
-        && matches!(
-            line.ending.as_deref(),
-            None | Some(enforcement::GIVEN | enforcement::NOT_GIVEN)
-        )
+        && (line.branch.as_deref()).is_some_and(purlis_core::worktree::name::plain_branch)
+        && line.given_from.as_deref().is_some_and(is_a_chat)
 }
 
 /// The give `line` says was made, as the window shows it.
@@ -271,6 +321,23 @@ fn given_of(
             .ending
             .as_deref()
             .map(|ending| ending == enforcement::GIVEN),
+    })
+}
+
+/// The folder `line` says was taken off its branch, as the window shows it.
+fn freed_of(
+    line: &enforcement::Logged,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Option<FreedBranch> {
+    Some(FreedBranch {
+        branch: line.branch.clone()?,
+        folder: line.folder.clone()?,
+        holder: name_of(line.given_from.as_deref()?),
+        asker: name_of(&line.chat),
+        freed: line
+            .ending
+            .as_deref()
+            .map(|ending| ending == enforcement::FREED),
     })
 }
 
@@ -314,6 +381,7 @@ fn log_of(
         .map(|line| PolicyLogLine {
             carried: carried_of(&line, &session_of),
             given: given_of(&line, &name_of),
+            freed: freed_of(&line, &name_of),
             session: session_of(&line.chat),
             at: line.at,
             rule: line.rule,
@@ -1158,6 +1226,53 @@ mod tests {
         let dir = logged(&[(ONE, bad.concat() + &given(&[]))]);
         let (lines, dropped) = logged_at(dir.path());
         assert_eq!((lines.len(), dropped), (1, bad.len()));
+    }
+
+    /// #10674: a folder taken off its branch and how that ended are one row.
+    #[test]
+    fn a_folder_taken_off_its_branch_is_one_row_with_whose_it_was_and_who_wanted_the_branch() {
+        let freed = |more: &[(&str, Option<serde_json::Value>)]| {
+            let rule = Some(enforcement::RULE_BRANCH_FREED.into());
+            let mut fields = vec![
+                ("rule", rule),
+                ("given_to", None),
+                ("folder", Some("app/parser-1a2b3c4d".into())),
+            ];
+            fields.extend(more.iter().cloned());
+            given(&fields)
+        };
+        let end = |said: &str| freed(&[("ending", Some(said.into()))]);
+        let bad = [
+            freed(&[("folder", None)]),
+            freed(&[("folder", Some("../x".into()))]),
+            freed(&[("folder", Some("app".into()))]),
+            freed(&[("given_to", Some(ONE.into()))]),
+            freed(&[("ending", Some("given".into()))]),
+            given(&[("folder", Some("app/parser-1a2b3c4d".into()))]),
+        ];
+        let logs = [
+            (freed(&[]), serde_json::Value::Null),
+            (freed(&[]) + &end("freed"), true.into()),
+            (freed(&[]) + &end("not freed"), false.into()),
+        ];
+        for (text, came) in logs {
+            let dir = logged(&[(ONE, text + &bad.concat())]);
+            let log = log_of(
+                logged_at(dir.path()),
+                |_| None,
+                |id| (id == TWO).then(|| "add the parser".to_owned()),
+            );
+            let dropped = u32::try_from(bad.len()).expect("a few");
+            assert_eq!((log.count, log.dropped), (1, dropped), "{came}");
+            assert_eq!(log.lines[0].given, None);
+            assert_eq!(
+                serde_json::to_value(&log.lines[0].freed).expect("JSON"),
+                serde_json::json!({
+                    "branch": "work", "folder": "app/parser-1a2b3c4d",
+                    "holder": "add the parser", "asker": null, "freed": came,
+                })
+            );
+        }
     }
 
     /// #10662: an ending closes the oldest line of its request and commit that has none, and is on

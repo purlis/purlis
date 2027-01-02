@@ -1374,7 +1374,8 @@ mod a_vouch {
     use super::*;
     use purlis_core::forge::requestvouch::Verdict;
     use purlis_core::hookwire::{
-        Answer, Ask, CHAT_ENV, ChatToken, Listener, Reading, SOCKET_ENV, TOKEN_ENV, VouchAsk,
+        Answer, Ask, CHAT_ENV, ChatToken, ChatTokens, Listener, Reading, SOCKET_ENV, TOKEN_ENV,
+        VouchAsk,
     };
     use purlis_core::repocmd::Say;
     use purlis_core::tui::Markup;
@@ -1388,6 +1389,7 @@ mod a_vouch {
         socket: std::path::PathBuf,
         a: ChatToken,
         b: ChatToken,
+        tokens: Arc<ChatTokens>,
         asked: Arc<Mutex<Vec<Ask>>>,
         _reading: Reading,
         _dir: tempfile::TempDir,
@@ -1403,6 +1405,7 @@ mod a_vouch {
                 issued.expect("a token")
             };
             let (a, b) = (token(A), token(B));
+            let tokens = listener.tokens();
             let asked = Arc::new(Mutex::new(Vec::new()));
             let reading = listener.each_answering(Box::new(|_| {}), {
                 let asked = Arc::clone(&asked);
@@ -1415,6 +1418,7 @@ mod a_vouch {
                 socket,
                 a,
                 b,
+                tokens,
                 asked,
                 _reading: reading,
                 _dir: dir,
@@ -1584,6 +1588,8 @@ mod a_vouch {
         let app = App::answering(Answer::No {
             why: "Give refused: it is not yours.".to_owned(),
         });
+        // A command is its chat's by the program it runs under, and this process can be one chat's.
+        app.tokens.forget(B);
         let gives = |with: &[(&str, &std::ffi::OsStr)]| {
             let mut purlis = support::purlis();
             purlis

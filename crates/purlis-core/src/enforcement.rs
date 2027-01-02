@@ -2400,6 +2400,20 @@ pub fn in_the_app_on_this_thread(in_the_app: Option<bool>) {
     IN_THE_APP_HERE.with(|held| held.set(in_the_app));
 }
 
+/// **What another crate's test stands in for on this thread, for a thread its work goes on in**
+/// (#10674): whether this is the app ([`in_the_app_on_this_thread`]) and the Accept of
+/// `[merge_lineage]` ([`merge_lineage_accepted_on_this_thread`]). Called on the new thread, it stands
+/// in for both there. Only tests turn `test-support` on.
+#[cfg(all(not(test), feature = "test-support"))]
+pub fn stood_in_on_this_thread() -> impl FnOnce() + Send + 'static {
+    let in_the_app = IN_THE_APP_HERE.with(std::cell::Cell::get);
+    let accepted = MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(Clone::clone);
+    move || {
+        in_the_app_on_this_thread(in_the_app);
+        merge_lineage_accepted_on_this_thread(accepted.as_deref());
+    }
+}
+
 /// **What the app answered this process about its chat's policy** ([`crate::hookwire::Ask::Policy`]),
 /// kept for the process's life: a hook, a git hook or `purlis secret exec` asks once, first.
 /// `None` where nobody answered, which leaves every family enforced.
@@ -2677,6 +2691,9 @@ pub fn log_file(root: &Path, chat: &str) -> Option<PathBuf> {
 /// **A branch a chat gave another** (#10674) is a line too ([`RULE_BRANCH_GIVE`]), written before the
 /// give is made: its `host` is the repo, its `head` the commit it is given at, and it alone has a
 /// `branch`, its repo's number, and the chats it goes from and to.
+///
+/// **A folder taken off its branch for a new task** is one too ([`RULE_BRANCH_FREED`]), in the log of
+/// the chat that dispatched it: as a give's, with the `folder` and no chat it goes to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Logged {
     /// When, UTC, RFC 3339.
@@ -2703,21 +2720,25 @@ pub struct Logged {
     /// told, with the chat that merged, that the merge queue let it go (#10664).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed_by: Option<String>,
-    /// The branch a give gives.
+    /// The branch a give gives, or a folder is taken off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
-    /// The forge's own number for the repo of a give.
+    /// The forge's own number for that branch's repo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_id: Option<u64>,
-    /// The lasting id of the head owner a give takes the branch from.
+    /// The lasting id of the chat that had the branch: the head owner a give takes it from, or the
+    /// ended task whose folder is taken off it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_from: Option<String>,
     /// The lasting id of the chat a give gives it to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_to: Option<String>,
-    /// What came of it, on a line of its own after it, of the same request and head, or, of a give, of
-    /// the same branch and receiver ([`GIVEN`], [`NOT_GIVEN`]). The first has
-    /// none. A queued merge has two: [`QUEUED`], then [`MERGED`] or [`LEFT_THE_QUEUE`].
+    /// The folder taken off its branch, as `<repo>/<piece>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// What came of it, on a line of its own after it, of the same request and head; of a give, of
+    /// the same branch and receiver ([`GIVEN`], [`NOT_GIVEN`]); of a folder taken off its branch, of
+    /// the same branch ([`FREED`], [`NOT_FREED`]). The first has none. A queued merge has two: [`QUEUED`], then [`MERGED`] or [`LEFT_THE_QUEUE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending: Option<String>,
 }
@@ -2733,6 +2754,11 @@ pub const LEFT_THE_QUEUE: &str = "left the queue";
 pub const GIVEN: &str = "given";
 /// The ending of a give that was not.
 pub const NOT_GIVEN: &str = "not given";
+
+/// The ending of a folder that was taken off its branch.
+pub const FREED: &str = "freed";
+/// The ending of one that git did not take off it.
+pub const NOT_FREED: &str = "not freed";
 
 /// The most of a rule id or a host a log line keeps, in characters.
 pub const MOST_CHARS: usize = 200;
@@ -2759,6 +2785,8 @@ pub const RULE_MASK: &str = "mask";
 pub const RULE_MERGE_HOLD: &str = "merge-hold";
 /// The rule id of a branch a chat gives another, which would be refused were its merges held.
 pub const RULE_BRANCH_GIVE: &str = "branch-give";
+/// The rule id of an ended task's folder taken off its branch, for a new task on it.
+pub const RULE_BRANCH_FREED: &str = "branch-freed";
 /// The rule id of the guard on a branch folder another chat holds.
 pub const RULE_BRANCH_FOLDER: &str = "branch-folder";
 /// The rule id of `forge_milestones`' bound to the chat's own workspace (`guards.forge`).
@@ -2820,7 +2848,7 @@ pub fn known_rule(family: Family, rule: &str) -> bool {
         RULE_HOST_ASK | RULE_SANDBOX_ASK => Some(Family::Asks),
         RULE_NETWORK_UNLISTED => Some(Family::Network),
         RULE_VAULT_READ | RULE_MASK => Some(Family::Secrets),
-        RULE_MERGE_HOLD | RULE_BRANCH_GIVE => Some(Family::GuardsMerge),
+        RULE_MERGE_HOLD | RULE_BRANCH_GIVE | RULE_BRANCH_FREED => Some(Family::GuardsMerge),
         RULE_BRANCH_FOLDER => Some(Family::GuardsGit),
         RULE_FORGE_WORKSPACE => Some(Family::GuardsForge),
         _ if RULE_FORGE_REFUSALS.contains(&rule) => Some(Family::GuardsForge),
@@ -3026,6 +3054,58 @@ fn give_line(chat: &str, give: &LoggedGive<'_>, ending: Option<&str>) -> Logged 
     }
 }
 
+/// An ended task's folder about to be taken off its branch for a new task on it (#10674).
+#[derive(Debug, Clone, Copy)]
+pub struct LoggedFreeing<'a> {
+    /// The branch's repo, as `host/owner/repo`.
+    pub repo: &'a str,
+    /// The forge's own number for it.
+    pub repo_id: u64,
+    pub branch: &'a str,
+    /// The commit the remote has the branch at, whole and in lower case.
+    pub tip: &'a str,
+    /// The folder, as `<repo>/<piece>`.
+    pub folder: &'a str,
+    /// The lasting id of the chat whose folder it is.
+    pub holder: &'a str,
+}
+
+/// **The app's write of the line of a folder about to be taken off its branch** for the dispatch of
+/// chat `chat`, as [`write_give`] writes a give's: where it is not there, the folder stays on it.
+pub fn write_freeing(
+    root: &Path,
+    chat: &str,
+    freeing: &LoggedFreeing<'_>,
+) -> Result<(), NotLogged> {
+    write_sent(root, freeing_line(chat, freeing, None))
+}
+
+/// **The app's write of what came of that**: whether it was `freed`.
+pub fn write_freeing_ending(
+    root: &Path,
+    chat: &str,
+    freeing: &LoggedFreeing<'_>,
+    freed: bool,
+) -> Result<(), NotLogged> {
+    let ending = if freed { FREED } else { NOT_FREED };
+    write_sent(root, freeing_line(chat, freeing, Some(ending)))
+}
+
+fn freeing_line(chat: &str, freeing: &LoggedFreeing<'_>, ending: Option<&str>) -> Logged {
+    Logged {
+        rule: RULE_BRANCH_FREED.to_owned(),
+        chat: chat.to_owned(),
+        host: Some(freeing.repo.to_owned()),
+        head: Some(freeing.tip.to_owned()),
+        branch: Some(freeing.branch.to_owned()),
+        repo_id: Some(freeing.repo_id),
+        given_from: Some(freeing.holder.to_owned()),
+        folder: Some(freeing.folder.to_owned()),
+        ending: ending.map(str::to_owned),
+        ..Logged::default()
+    }
+}
+
 /// Writes `line`, of `guards.merge` and now, in its chat's log, on the disk before this returns.
 fn write_sent(root: &Path, line: Logged) -> Result<(), NotLogged> {
     let unwritten = |log: &Path, why: &dyn std::fmt::Display| {
@@ -3123,7 +3203,7 @@ static COUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Pa
     std::sync::LazyLock::new(Default::default);
 
 /// What a line and its ending share: the repo, and a carried merge's request and head, or a give's
-/// branch and receiver.
+/// branch and receiver, or the branch a folder is taken off.
 type MergeOfLine = (
     Option<String>,
     Option<u64>,

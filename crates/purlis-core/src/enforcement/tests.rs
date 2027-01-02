@@ -4162,6 +4162,47 @@ fn a_give_is_a_line_of_its_own_and_its_ending_closes_the_oldest_of_its_branch_an
     assert!(known_rule(Family::GuardsMerge, RULE_BRANCH_GIVE));
 }
 
+/// #10674: a folder taken off its branch is a line as a give is one, and neither ends the other's.
+#[test]
+fn a_folder_taken_off_its_branch_is_a_line_and_its_ending_closes_the_oldest_of_its_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let tip = "a".repeat(40);
+    let freeing = LoggedFreeing {
+        repo: "forge.test/acme/app",
+        repo_id: 7,
+        branch: "cut",
+        tip: &tip,
+        folder: "app/cut-1a2b3c4d",
+        holder: "old-owner",
+    };
+    let give = LoggedGive {
+        repo: freeing.repo,
+        repo_id: 7,
+        branch: "cut",
+        tip: &tip,
+        from: "old-owner",
+        to: "receiver",
+    };
+    let first = read_log(dir.path(), CHAT);
+    assert!(first.is_empty());
+    write_freeing(dir.path(), CHAT, &freeing).unwrap();
+    write_give(dir.path(), CHAT, &give).unwrap();
+    write_freeing(dir.path(), CHAT, &freeing).unwrap();
+    write_freeing_ending(dir.path(), CHAT, &freeing, false).unwrap();
+    write_freeing_ending(dir.path(), CHAT, &freeing, true).unwrap();
+
+    let read = read_log(dir.path(), CHAT);
+    let endings: Vec<_> = read.iter().map(|line| line.ending.as_deref()).collect();
+    assert_eq!(endings, [Some(NOT_FREED), None, Some(FREED)]);
+    let line = &read[0];
+    assert_eq!(line.rule, RULE_BRANCH_FREED);
+    assert_eq!(line.family, "guards.merge");
+    assert_eq!(line.folder.as_deref(), Some("app/cut-1a2b3c4d"));
+    assert_eq!(line.given_from.as_deref(), Some("old-owner"));
+    assert_eq!((line.given_to.as_ref(), line.request), (None, None));
+    assert!(known_rule(Family::GuardsMerge, RULE_BRANCH_FREED));
+}
+
 /// R-264: a log that can't be written says so, so the give is not made.
 #[test]
 fn a_gives_line_that_can_not_be_written_is_an_error() {
