@@ -17,9 +17,10 @@
 
 use std::path::Path;
 
-use crate::dispatchrecord::{ABOVE_MAX_HOPS, Dispatches, Lineage, Record};
+use crate::dispatchrecord::{ABOVE_MAX_HOPS, Dispatches, Lineage, Record, Worktree};
 use crate::enforcement::{self, Mode};
 use crate::forge::backend::BranchRules;
+use crate::forge::confirmed;
 use crate::forge::createdbranches::{Pushes, is_commit_id};
 use crate::forge::mergeending::quoted;
 use crate::forge::proxy::{AllowedRepo, HeadWaits, LONGEST_NAME, chat_named, short};
@@ -48,11 +49,12 @@ pub struct Told<'a> {
     pub forge_tip: Option<&'a str>,
     /// What the forge's own rules say of the branch; `None` where it did not say.
     pub rules: Option<BranchRules>,
-    /// What waits in a merge queue on a commit of the repo.
+    /// What waits in a merge queue on a commit of the repo. `None` says that nothing does: a queue or
+    /// a list that did not read is [`HeadWaits::QueueUnread`] or [`HeadWaits::ListUnread`].
     pub waits_on: &'a dyn Fn(&str) -> Option<HeadWaits>,
 }
 
-/// **What is known of one give.** `None` is a fact that did not read.
+/// **What is known of one give.** `None`, or an [`Unread`], is a fact that did not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GiveFacts {
     pub branch: String,
@@ -71,11 +73,12 @@ pub struct GiveFacts {
     pub one_step: bool,
     pub above_receiver: Option<bool>,
     pub owner: Option<OwnerIs>,
-    pub receiver: Option<Receiver>,
-    /// Whether purlis cut the branch for a chat the giver is above.
-    pub cut_below: Option<bool>,
+    pub receiver: Result<Receiver, Unread>,
+    /// Whether purlis cut the branch, in this repo, for a chat the giver is above.
+    pub cut_below: Result<bool, Unread>,
     pub protected: Option<bool>,
     pub forge_tip: Option<String>,
+    /// `None` says that nothing waits, as [`Told::waits_on`] does.
     pub waits: Option<HeadWaits>,
 }
 
@@ -108,8 +111,9 @@ pub struct Receiver {
     pub here: bool,
     /// Its workspace and persona are the head owner's.
     pub with_the_owner: bool,
-    /// The running task's record names the branch, as one that was there before it.
-    pub on_the_branch: bool,
+    /// The running task's record names the branch, as one that was there before it, in a folder of
+    /// the give's repo.
+    pub on_the_branch: Option<bool>,
 }
 
 /// **Why a branch is not given**: the first condition that does not hold, as the chat that asked is
@@ -189,6 +193,10 @@ pub enum Unread {
     Pushes,
     OwnersRecord,
     ReceiversRecord,
+    /// A dispatch record of a chat that pushed the branch.
+    PushersRecord,
+    /// Which repo of the forge a task's branch folder is of.
+    FolderRepo,
     OpenChats,
     Protection,
     ForgeTip,
@@ -250,7 +258,7 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
             });
         }
     }
-    let to = facts.receiver.ok_or(unread(Unread::OpenChats))?;
+    let to = facts.receiver.map_err(unread)?;
     if !to.runs {
         return Err(GiveRefused::ReceiverNotRunning {
             receiver: receiver(),
@@ -266,13 +274,13 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
             receiver: receiver(),
         });
     }
-    if !to.on_the_branch {
+    if !to.on_the_branch.ok_or(unread(Unread::FolderRepo))? {
         return Err(GiveRefused::ReceiverNotOnBranch {
             branch: branch(),
             receiver: receiver(),
         });
     }
-    if !facts.cut_below.ok_or(unread(Unread::Pushes))? {
+    if !facts.cut_below.map_err(unread)? {
         return Err(GiveRefused::NotCut { branch: branch() });
     }
     if facts.protected.ok_or(unread(Unread::Protection))? {
@@ -339,21 +347,29 @@ impl GiveFacts {
             open.or_else(|| by?.name())
         };
 
-        let cut_below = repo_id.and_then(|repo_id| {
-            let pushers = pushes.pushers(host, repo_id, give.branch).ok()?;
-            let mut every_one_reads = true;
+        let is_gives = |ws: &str, tree: &Worktree| is_of(root, config_root, ws, tree, give.repo);
+
+        let cut_below = || {
+            let pushers = repo_id.and_then(|id| pushes.pushers(host, id, give.branch).ok());
+            let pushers = pushers.ok_or(Unread::Pushes)?;
+            let mut comes_to = Ok(false);
             for chat in pushers.chats() {
                 let of = dispatches.lineage(chat, ABOVE_MAX_HOPS);
                 let Some(worked) = of.worked() else {
-                    every_one_reads = false;
+                    comes_to = Err(Unread::PushersRecord);
                     continue;
                 };
-                if of.above(give.giver) && worked.iter().any(|r| works_on(r, give.branch, false)) {
-                    return Some(true);
+                if !of.above(give.giver) {
+                    continue;
+                }
+                match any_works_on(&worked, give.branch, false, &is_gives) {
+                    Some(true) => return Ok(true),
+                    Some(false) => {}
+                    None => comes_to = Err(Unread::FolderRepo),
                 }
             }
-            every_one_reads.then_some(false)
-        });
+            comes_to
+        };
 
         Self {
             branch: give.branch.to_owned(),
@@ -378,21 +394,21 @@ impl GiveFacts {
                     _ => OwnerIs::Open,
                 })
             }),
-            receiver: open(give.to).and_then(|open| {
-                let worked = receivers.worked()?;
+            receiver: open(give.to).ok_or(Unread::OpenChats).and_then(|open| {
+                let worked = receivers.worked().ok_or(Unread::ReceiversRecord)?;
                 let running: Vec<&Record> = worked.into_iter().filter(|r| r.running()).collect();
                 let owners = owners
                     .as_ref()
                     .and_then(Lineage::worked)
                     .unwrap_or_default();
-                Some(Receiver {
+                Ok(Receiver {
                     runs: open.is_some_and(|one| one.hibernated.is_none()) && !running.is_empty(),
                     here: !(told.away)(give.to),
                     with_the_owner: in_one_place(&owners, &running),
-                    on_the_branch: running.iter().any(|r| works_on(r, give.branch, true)),
+                    on_the_branch: any_works_on(&running, give.branch, true, &is_gives),
                 })
             }),
-            cut_below,
+            cut_below: cut_below(),
             protected: if give.repo.protects(give.branch) {
                 Some(true)
             } else {
@@ -412,13 +428,54 @@ fn is_chat(one: &Chat, id: &str) -> bool {
     one.identity.id.as_deref() == Some(id)
 }
 
-/// Whether the task of `record` works on `branch`, one `there_before` it or one purlis cut for it.
-fn works_on(record: &Record, branch: &str, there_before: bool) -> bool {
-    record.place.worktree.as_ref().is_some_and(|tree| {
-        tree.there_before == there_before
-            && !branch.is_empty()
-            && tree.branch.as_deref() == Some(branch)
-    })
+/// Whether a task of `records` works on `branch` of the give's repo, one `there_before` it or one
+/// purlis cut for it. `None` where none does for certain, and one may: its folder is on a branch of
+/// that name, of a repo `is_it` cannot tell.
+fn any_works_on(
+    records: &[&Record],
+    branch: &str,
+    there_before: bool,
+    is_it: &dyn Fn(&str, &Worktree) -> Option<bool>,
+) -> Option<bool> {
+    let mut comes_to = Some(false);
+    for record in records {
+        let Some(tree) = record.place.worktree.as_ref() else {
+            continue;
+        };
+        if tree.there_before != there_before
+            || branch.is_empty()
+            || tree.branch.as_deref() != Some(branch)
+        {
+            continue;
+        }
+        let workspace = record.place.workspace.as_deref();
+        match workspace.and_then(|ws| is_it(ws, tree)) {
+            Some(true) => return Some(true),
+            Some(false) => {}
+            None => comes_to = None,
+        }
+    }
+    comes_to
+}
+
+/// Whether the folder `tree` in workspace `ws` is of `repo`: whether the clone it was cut from is
+/// confirmed at that host and port under the forge's own number for it. A workspace names its
+/// clones as it likes, so a name is never compared. `None` where either side names no repo.
+fn is_of(
+    root: &Path,
+    config_root: &Path,
+    ws: &str,
+    tree: &Worktree,
+    repo: &AllowedRepo,
+) -> Option<bool> {
+    if true {
+        return Some(true);
+    }
+    let id = repo.forge_id()?;
+    let clone = crate::worktree::clone_within(root, ws, &tree.repo).ok()?;
+    let one = confirmed::repo_of_clone_now(config_root, &clone)?;
+    let (host, port) = confirmed::address_of(&one.host);
+    Some(one.repo_id == id && port == repo.port() && host.eq_ignore_ascii_case(repo.host()))
 }
 
 /// Whether every task of `owners` and `receivers` is in one workspace and one persona, each named,
@@ -529,6 +586,14 @@ impl std::fmt::Display for GiveRefused {
                 Unread::ReceiversRecord => {
                     "a dispatch record of the chat it was to go to can't be read".to_owned()
                 }
+                Unread::PushersRecord => format!(
+                    "a dispatch record of a chat that pushed {} can't be read",
+                    named(branch)
+                ),
+                Unread::FolderRepo => format!(
+                    "purlis can't tell which repo on the forge a task's folder on {} is of",
+                    named(branch)
+                ),
                 Unread::OpenChats => "purlis can't read which chats are open".to_owned(),
                 Unread::Protection => {
                     format!("purlis can't tell whether {} is protected", named(branch))

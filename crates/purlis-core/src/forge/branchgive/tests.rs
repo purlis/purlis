@@ -5,8 +5,11 @@
 
 use super::*;
 use crate::dispatchrecord::{self, Asker, ChatRef, Ending, Opening, Place, Worker, Worktree};
+use crate::forge::accounts::{ForgeAccount, Method, State};
+use crate::forge::confirmed::Candidate;
 use crate::forge::createdbranches::{self, CreatedBranch, Given, Via};
 use crate::forge::proxy::{ForgeRepoId, Kind};
+use crate::forge::route::HostScope;
 use crate::reopen::{HibernatedBy, Hibernation, Identity};
 
 const TIP: &str = "1111111111111111111111111111111111111111";
@@ -27,13 +30,13 @@ fn every_one_holds() -> GiveFacts {
         one_step: true,
         above_receiver: Some(true),
         owner: Some(OwnerIs::Ended),
-        receiver: Some(Receiver {
+        receiver: Ok(Receiver {
             runs: true,
             here: true,
             with_the_owner: true,
-            on_the_branch: true,
+            on_the_branch: Some(true),
         }),
-        cut_below: Some(true),
+        cut_below: Ok(true),
         protected: Some(false),
         forge_tip: Some(TIP.to_owned()),
         waits: None,
@@ -108,11 +111,11 @@ fn each_condition_that_fails_alone_refuses_a_give_in_a_sentence_of_its_own() {
             "`new` is in another workspace or persona than the head owner was",
         ),
         (
-            |f| f.receiver.as_mut().unwrap().on_the_branch = false,
+            |f| f.receiver.as_mut().unwrap().on_the_branch = Some(false),
             "`new` wasn't started on `work`",
         ),
         (
-            |f| f.cut_below = Some(false),
+            |f| f.cut_below = Ok(false),
             "`work` was not cut by a chat in this lineage",
         ),
         (|f| f.protected = Some(true), "`work` is protected"),
@@ -150,9 +153,24 @@ fn a_fact_that_did_not_read_refuses_a_give_and_says_which() {
             "purlis can't read its record of who pushed `work`",
         ),
         (
-            |f| f.cut_below = None,
+            |f| f.cut_below = Err(Unread::Pushes),
             Unread::Pushes,
             "purlis can't read its record of who pushed `work`",
+        ),
+        (
+            |f| f.cut_below = Err(Unread::PushersRecord),
+            Unread::PushersRecord,
+            "a dispatch record of a chat that pushed `work` can't be read",
+        ),
+        (
+            |f| f.cut_below = Err(Unread::FolderRepo),
+            Unread::FolderRepo,
+            "purlis can't tell which repo on the forge a task's folder on `work` is of",
+        ),
+        (
+            |f| f.receiver.as_mut().unwrap().on_the_branch = None,
+            Unread::FolderRepo,
+            "purlis can't tell which repo on the forge a task's folder on `work` is of",
         ),
         (
             |f| f.above_owner = None,
@@ -170,7 +188,7 @@ fn a_fact_that_did_not_read_refuses_a_give_and_says_which() {
             "purlis can't read which chats are open",
         ),
         (
-            |f| f.receiver = None,
+            |f| f.receiver = Err(Unread::OpenChats),
             Unread::OpenChats,
             "purlis can't read which chats are open",
         ),
@@ -286,11 +304,54 @@ impl World {
             rules: Some(BranchRules::Open),
             waits: None,
         };
+        world.clones("app", "acme/app", 7);
         world.gives_task(TOP, OLD, false);
         world.ends(OLD);
         world.gives_task(TOP, NEW, true);
         world.pushes(OLD, TIP, Via::Route);
         world
+    }
+
+    /// The workspace's clone `name`, which the person trusts as `path`, the repo numbered `id`.
+    fn clones(&self, name: &str, path: &str, id: u64) {
+        let clone = self.root.path().join("workspaces/alpha").join(name);
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        let account = ForgeAccount {
+            id: "01PERSONAL".to_owned(),
+            kind: crate::forge::Kind::GitHub,
+            host: "github.com".to_owned(),
+            login: "octocat".to_owned(),
+            method: Method::Pat,
+            state: State::SignedIn,
+            scopes: None,
+            client_id: None,
+        };
+        let repo = Candidate {
+            kind: crate::forge::Kind::GitHub,
+            host: "github.com".to_owned(),
+            path: path.to_owned(),
+            repo_id: id,
+        };
+        let home = self.config.path();
+        confirmed::confirm(&HostScope::for_a_test(), home, &clone, &repo, &account, "")
+            .expect("confirmed");
+        self.trusts(name, path);
+    }
+
+    /// The person trusts clone `name` at `path` now.
+    fn trusts(&self, name: &str, path: &str) {
+        let clone = self.root.path().join("workspaces/alpha").join(name);
+        let place = format!("github.com/{path}");
+        let home = self.config.path();
+        crate::forge::gitcredential::remote::record_for_a_test(home, &clone, &place)
+            .expect("trusted");
+    }
+
+    /// The task of chat `worker` is in a folder of clone `name`.
+    fn works_in(&self, worker: &str, name: &str) {
+        self.changes(worker, |record| {
+            record.place.worktree.as_mut().unwrap().repo = name.to_owned();
+        });
     }
 
     /// Chat `asker` gives chat `worker` a task on `work`, `there_before` it or cut for it.
@@ -386,6 +447,19 @@ impl World {
             .expect("recorded");
     }
 
+    /// `OLD`'s branch was given to `NEW`, which has ended; `MIDDLE` runs on it now.
+    fn gives_it_on(&mut self) {
+        let given = Given {
+            by: TOP.to_owned(),
+            from: OLD.to_owned(),
+        };
+        let at = Self::branch(TIP);
+        createdbranches::record_give(self.config.path(), PROJECT, NEW, &given, &at).expect("given");
+        self.ends(NEW);
+        self.gives_task(TOP, MIDDLE, true);
+        self.open = Some(vec![open(TOP), open(MIDDLE)]);
+    }
+
     fn record_of_pushes(&self) -> std::path::PathBuf {
         createdbranches::file_in(self.config.path())
     }
@@ -455,6 +529,72 @@ fn a_chat_that_is_not_above_both_gives_nothing() {
     }
     let refused = world.gives(TOP, LOW).expect_err("not a task of its");
     assert_eq!(refused, GiveRefused::NotAboveReceiver { receiver: None });
+}
+
+#[test]
+fn a_branch_is_given_neither_to_the_giver_nor_back_to_its_ended_owner() {
+    let world = World::new();
+    let to_itself = GiveRefused::NotAboveReceiver {
+        receiver: Some("open A".to_owned()),
+    };
+    assert_eq!(world.gives(TOP, TOP), Err(to_itself));
+    let to_the_owner = GiveRefused::ReceiverNotRunning {
+        receiver: Some("chat B".to_owned()),
+    };
+    assert_eq!(world.gives(TOP, OLD), Err(to_the_owner));
+}
+
+#[test]
+fn a_receiver_on_another_repos_branch_of_the_same_name_is_not_on_the_branch() {
+    let world = World::new();
+    world.clones("web", "acme/web", 8);
+    world.works_in(NEW, "web");
+    let not_on_it = GiveRefused::ReceiverNotOnBranch {
+        branch: work(),
+        receiver: Some("open C".to_owned()),
+    };
+    assert_eq!(world.refuses(), not_on_it);
+}
+
+#[test]
+fn a_branch_of_the_same_name_cut_in_another_repo_is_not_the_one_given() {
+    let world = World::new();
+    world.clones("web", "acme/web", 8);
+    world.works_in(OLD, "web");
+    assert_eq!(world.refuses(), GiveRefused::NotCut { branch: work() });
+}
+
+#[test]
+fn a_folder_whose_repo_on_the_forge_is_not_known_refuses_a_give() {
+    for worker in [OLD, NEW] {
+        let world = World::new();
+        world.works_in(worker, "gone");
+        assert_eq!(world.unread(), Unread::FolderRepo, "no such clone");
+    }
+
+    let world = World::new();
+    world.trusts("app", "acme/moved");
+    assert_eq!(
+        world.unread(),
+        Unread::FolderRepo,
+        "trusted at another address"
+    );
+
+    let world = World::new();
+    world.clones("app", "acme/app", 8);
+    assert_eq!(
+        world.unread(),
+        Unread::FolderRepo,
+        "two repos at one address"
+    );
+}
+
+#[test]
+fn a_clone_is_told_by_its_repo_on_the_forge_and_not_by_its_folders_name() {
+    let world = World::new();
+    world.clones("another-name", "acme/app", 7);
+    world.works_in(NEW, "another-name");
+    assert_eq!(world.gives(TOP, NEW), Ok(()));
 }
 
 #[test]
@@ -612,15 +752,7 @@ fn a_branch_no_chats_push_stands_for_is_not_given() {
 #[test]
 fn a_branch_that_was_given_is_given_again_once_its_receiver_has_ended() {
     let mut world = World::new();
-    let given = Given {
-        by: TOP.to_owned(),
-        from: OLD.to_owned(),
-    };
-    let at = World::branch(TIP);
-    createdbranches::record_give(world.config.path(), PROJECT, NEW, &given, &at).expect("given");
-    world.ends(NEW);
-    world.gives_task(TOP, MIDDLE, true);
-    world.open = Some(vec![open(TOP), open(MIDDLE)]);
+    world.gives_it_on();
     assert_eq!(world.gives(TOP, MIDDLE), Ok(()));
 }
 
@@ -670,6 +802,18 @@ fn a_record_that_does_not_read_refuses_a_give() {
     let world = World::new();
     world.breaks(NEW);
     assert_eq!(world.unread(), Unread::ReceiversRecord);
+
+    // The chat purlis cut the branch for, which has given it since.
+    let mut world = World::new();
+    world.gives_it_on();
+    world.breaks(OLD);
+    assert_eq!(
+        world.gives(TOP, MIDDLE),
+        Err(GiveRefused::Unread {
+            branch: work(),
+            what: Unread::PushersRecord
+        })
+    );
 
     let mut world = World::new();
     world.open = None;
