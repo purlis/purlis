@@ -117,7 +117,7 @@ fn the_planes_path_and_home_paths_are_removed_and_the_markdown_around_them_survi
     );
     assert_eq!(
         out,
-        "`[plane]/charter.toml` and `[home path]` and [home path] and [home]/z"
+        "`[plane]/charter.toml` and `[home path]` and [home path] [home]/z"
     );
     assert!(used.contains(&"the plane's path".to_string()), "{used:?}");
     assert!(used.contains(&"home paths".to_string()), "{used:?}");
@@ -352,6 +352,46 @@ fn charters_own_words_and_the_placeholders_words_are_never_scrubbed_as_names() {
 fn a_home_path_flattened_into_one_directory_name_is_a_home_path() {
     let (out, _) = Known::default().scrub("under /private/tmp/x/-Users-someone-work-acme/y.rs");
     assert_eq!(out, "under /private/tmp/x/[home path]");
+}
+
+#[test]
+fn a_home_path_whose_names_hold_spaces_goes_whole() {
+    for (text, said) in [
+        (
+            "saved /Users/someone/Library/Application Support/Acme/x.db",
+            "saved [home path]",
+        ),
+        (
+            "saved `/home/who/Acme Corp/x` twice",
+            "saved `[home path]` twice",
+        ),
+        (r"saved C:\Users\Jane Doe\x y", "saved [home path]"),
+        (r"saved C:\\Users\\Jane Doe\\x y", "saved [home path]"),
+        (
+            "open file:///Users/someone/Acme Corp/x",
+            "open file://[home path]",
+        ),
+        ("cwd=/home/who/Acme Corp/x", "cwd=[home path]"),
+    ] {
+        assert_eq!(Known::default().scrub(text).0, said, "{text}");
+    }
+}
+
+/// An address and a path inside a repository hold no space, so the words after them stay.
+#[test]
+fn a_home_folder_inside_an_address_or_a_relative_path_ends_at_a_space() {
+    for (text, said) in [
+        (
+            "see https://example.com/home/page for more",
+            "see https://example.com[home path] for more",
+        ),
+        (
+            "app/src/home/Home.tsx is blank",
+            "app/src[home path] is blank",
+        ),
+    ] {
+        assert_eq!(Known::default().scrub(text).0, said, "{text}");
+    }
 }
 
 #[test]

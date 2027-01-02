@@ -64,9 +64,9 @@ fn crash_reports(answer: Option<bool>) -> Consent {
 fn thrown() -> Evidence {
     Evidence::WindowError(WindowError {
         name: "TypeError".into(),
-        message: "cannot read workspace of undefined in \
+        message: "cannot read workspace of undefined for acme-migration in \
                   /Users/someone/Work/northwind-plane/workspaces/acme-migration/repos/\
-                  widget-service for acme-migration"
+                  widget-service"
             .into(),
         source: Some("tauri://localhost/assets/index-3f2a9c.js".into()),
         line: Some(1),
@@ -107,7 +107,7 @@ fn an_error_thrown_in_the_window_reaches_the_intake_once_as_a_scrubbed_window_er
     assert_eq!(exception["mechanism"]["type"], "onerror");
     assert_eq!(
         exception["value"],
-        "cannot read workspace of undefined in [path] for [workspace]"
+        "cannot read workspace of undefined for [workspace] in [path]"
     );
     let text = String::from_utf8(sent[0].clone()).unwrap();
     for never in [

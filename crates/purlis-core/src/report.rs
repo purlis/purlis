@@ -69,6 +69,7 @@ pub mod native;
 pub use consent::{Consent, CrashNotice, Stream};
 pub use native::NativeCrash;
 mod held;
+mod paths;
 pub use held::{Added, AgentDraft, CameFrom, Filing, HOLD_SECS, Held, HeldDrafts, HeldKind, How};
 pub mod intake;
 mod sent;
@@ -273,7 +274,7 @@ impl Known {
         }
         if home_paths().is_match(&out) {
             note("home paths");
-            out = home_paths().replace_all(&out, "[home path]").into_owned();
+            out = paths::replace(&out, home_paths(), "[home path]");
         }
         if let Some(home) = self.home.as_deref().filter(|h| h.len() > 1)
             && out.contains(home)
@@ -296,14 +297,14 @@ impl Known {
     }
 }
 
-/// Absolute paths under a home directory, which carry a user name and then project names —
-/// and the same path flattened into one directory name (`-Users-someone-work-…`), which is how
-/// some tools name a directory per project. Stops at a quote, a bracket or a backtick so the
-/// Markdown around a path survives.
+/// Where a path under a home directory shows itself: such a path carries a user name and then
+/// project names. Also the same path flattened into one directory name
+/// (`-Users-someone-work-…`), which is how some tools name a directory per project. How far it
+/// goes from there is [`paths`]' to say; the Markdown around it survives.
 fn home_paths() -> &'static Regex {
     static ONCE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     ONCE.get_or_init(|| {
-        Regex::new(r#"(?:/Users/|/home/|[A-Za-z]:\\Users\\|-Users-|-home-)[^\s`'"()<>\[\]]*"#)
+        Regex::new(r"(?:/Users/|/home/|[A-Za-z]:[/\\]{1,2}Users[/\\]{1,2}|-Users-|-home-)")
             .expect("a pattern this module wrote")
     })
 }

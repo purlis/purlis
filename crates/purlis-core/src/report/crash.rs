@@ -20,12 +20,11 @@
 //! other thread, no environment. Its fingerprint is where it crashed, by those frames, in which
 //! purlis version.
 
-use regex::Regex;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::native::CrashStack;
-use super::{Draft, Known, NativeCrash, Panic, RanAsSaid, short_place};
+use super::{Draft, Known, NativeCrash, Panic, RanAsSaid, paths, short_place};
 
 /// How many of a native crash's first frames say where it crashed, for its fingerprint.
 const FRAMES_TELL_IT: usize = 8;
@@ -485,14 +484,10 @@ fn os_version() -> Option<String> {
 }
 
 /// `text` with every absolute path, home-relative path and Windows path replaced, whole, by
-/// `[path]`: a path names the person's folders, and a Crash report is read by nobody first.
+/// `[path]`: a path names the person's folders, and a Crash report is read by nobody first. Where
+/// one ends is [`paths`]' to say.
 pub(super) fn without_paths(text: &str) -> String {
-    static ONCE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let paths = ONCE.get_or_init(|| {
-        Regex::new(r#"(^|[\s'"`(=:,\[<])(?:/|~/|[A-Za-z]:\\)[^\s'"`()<>\[\],]*"#)
-            .expect("a pattern this module wrote")
-    });
-    paths.replace_all(text, "${1}[path]").into_owned()
+    paths::without_absolute(text, "[path]")
 }
 
 #[cfg(test)]
@@ -503,7 +498,7 @@ mod tests {
     fn every_absolute_path_goes_whole_and_a_relative_one_stays() {
         assert_eq!(
             without_paths("open /a/b c: ~/x/y, \"C:\\Users\\me\\f\" (/tmp/z) src/plane.rs:3"),
-            "open [path] c: [path], \"[path]\" ([path]) src/plane.rs:3"
+            "open [path]: [path], \"[path]\" ([path]) src/plane.rs:3"
         );
     }
 }
