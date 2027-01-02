@@ -178,3 +178,6 @@ section added to this record, so two pull requests that amend it do not touch th
 
 **Amended** by [the amendment of 2026-10-24](0036/2026-10-24-the-workspace-axis-is-the-title-bar-s.md):
 the workspaces are the title bar's chips, not a strip of their own (#2916).
+
+**Amended** by [the amendment of 2027-01-02](0036/2027-01-02-closing-a-tab-goes-back-to-the-one-you-came-from.md):
+closing the tab in front brings back the tab that was in front before it (#11176).
