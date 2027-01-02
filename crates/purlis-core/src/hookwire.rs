@@ -1907,6 +1907,24 @@ pub enum Ask {
     /// [`Answer::Said`], or [`Answer::No`] with why nothing was recorded and who can act. No
     /// ticket, for a record's reason: the line can only name the chat whose token it carries.
     Vouch(Box<VouchAsk>),
+    /// **A branch this chat gives another** (#10674): `purlis worktree give`, or the `worktree_give`
+    /// tool. Who gives it is the chat whose token the line carries, and which branch it is the app's
+    /// own record of the folder's task. The app judges the give ([`crate::forge::branchgive`]), waits
+    /// for the pushes on their way, and records it. It answers [`Answer::Said`], or [`Answer::No`] with
+    /// why nothing was given. No ticket, for a record's reason.
+    Give(Box<GiveAsk>),
+}
+
+/// **A branch a chat gives another** ([`Ask::Give`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GiveAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The branch folder of a task on the branch, whose last two names are its repo's and its own.
+    pub folder: String,
+    /// The chat it goes to, by its number or its lasting id.
+    pub to: String,
 }
 
 /// **What a chat says of the head of a request** ([`Ask::Vouch`]). It names no chat but the one
@@ -3347,6 +3365,7 @@ impl Ask {
             Self::EndedForMemory(asked) => asked.chat,
             Self::VaultValueRead(read) => read.chat,
             Self::Vouch(asked) => asked.chat,
+            Self::Give(asked) => asked.chat,
         }
     }
 }

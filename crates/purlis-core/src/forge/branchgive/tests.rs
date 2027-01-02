@@ -128,6 +128,10 @@ fn each_condition_that_fails_alone_refuses_a_give_in_a_sentence_of_its_own() {
             "the head of `work` is in a merge queue. Give it once its request has left the queue",
         ),
         (
+            |f| f.waits = Some(HeadWaits::BeingGiven),
+            "`work` is being given by another command now",
+        ),
+        (
             |f| f.waits = Some(HeadWaits::Pressed),
             "the person's merge of `work` is on its way to the forge",
         ),
@@ -843,4 +847,55 @@ fn a_record_that_does_not_read_refuses_a_give() {
     let mut world = World::new();
     world.waits = Some(HeadWaits::ListUnread);
     assert_eq!(world.unread(), Unread::Queue);
+}
+
+/// R-143, R-266: each sentence of a give that is made, and of the three that only the giving finds.
+#[test]
+fn a_give_says_who_pushes_the_branch_now_to_each_who_is_told() {
+    let tip = "1234567890abcdef1234567890abcdef12345678";
+    let said = Said {
+        giver: Some("steward"),
+        owner: Some("add the parser"),
+        receiver: Some("finish the parser"),
+        repo: "acme/app",
+        branch: "work",
+        tip,
+    };
+    assert_eq!(
+        said.to_the_giver(),
+        "Gave `work` to `finish the parser`. Only it pushes there now; this chat can't."
+    );
+    let told = "`steward` gave this chat `work`. This chat may push to it, building on \
+                `1234567890ab`.";
+    assert_eq!(said.to_the_receiver(), told);
+    let outcome = crate::askoutcome::Outcome {
+        about: crate::askoutcome::About::GivenBranch {
+            branch: "work".to_owned(),
+            by: Some("steward".to_owned()),
+        },
+        answer: crate::askoutcome::Answer::Given { at: tip.to_owned() },
+    };
+    assert_eq!(outcome.line(), format!("\u{2b22} purlis: {told}"));
+    let update = said.update(Some(3), 9);
+    assert_eq!(update.kind, crate::inboxupdates::Kind::BranchGiven);
+    assert_eq!(
+        update.says,
+        "`steward` gave `work` of `acme/app` to `finish the parser`, at `1234567890ab`. `add the \
+         parser` had it before."
+    );
+    assert_eq!((update.session, update.at), (Some(3), 9));
+    let branch = || "work".to_owned();
+    for (refused, says) in [
+        (
+            GiveRefused::InFlight { branch: branch() },
+            "Give refused: a push to `work` is still running after 60 s. Try again when it has \
+             finished.",
+        ),
+        (
+            GiveRefused::LogUnwritten,
+            "Give refused: purlis can't write its enforcement log, so it gives no branch.",
+        ),
+    ] {
+        assert_eq!(refused.to_string(), says);
+    }
 }

@@ -448,7 +448,7 @@ fn short(head: &str) -> String {
 }
 
 /// `text`, which somebody else wrote, inside quotes of its own in a sentence.
-pub(crate) fn quoted(text: &str, longest: usize) -> String {
+pub fn quoted(text: &str, longest: usize) -> String {
     format!("`{}`", shown(text, longest))
 }
 

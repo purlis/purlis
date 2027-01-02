@@ -72,6 +72,10 @@ pub enum UpdateKind {
     MergeToCheck,
     /// A merge a chat made without the person's press, and what the forge answered (#10662).
     MergeCarried,
+    /// A chat gave a branch to another (#10674).
+    BranchGiven,
+    /// An ended task's folder was taken off its branch for a new task on it (#10674).
+    BranchFreed,
 }
 
 impl From<UpdateKind> for Kind {
@@ -97,6 +101,8 @@ impl From<UpdateKind> for Kind {
             UpdateKind::ChatFailed => Kind::ChatFailed,
             UpdateKind::MergeToCheck => Kind::MergeToCheck,
             UpdateKind::MergeCarried => Kind::MergeCarried,
+            UpdateKind::BranchGiven => Kind::BranchGiven,
+            UpdateKind::BranchFreed => Kind::BranchFreed,
         }
     }
 }
@@ -124,6 +130,8 @@ impl From<Kind> for UpdateKind {
             Kind::ChatFailed => UpdateKind::ChatFailed,
             Kind::MergeToCheck => UpdateKind::MergeToCheck,
             Kind::MergeCarried => UpdateKind::MergeCarried,
+            Kind::BranchGiven => UpdateKind::BranchGiven,
+            Kind::BranchFreed => UpdateKind::BranchFreed,
         }
     }
 }
@@ -649,6 +657,8 @@ mod tests {
             UpdateKind::Stuck,
             UpdateKind::TurnFinished,
             UpdateKind::ChatFailed,
+            UpdateKind::BranchGiven,
+            UpdateKind::BranchFreed,
         ] {
             assert_eq!(UpdateKind::from(Kind::from(kind)), kind);
         }

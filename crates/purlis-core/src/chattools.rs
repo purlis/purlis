@@ -192,6 +192,33 @@ pub fn vouch_args(
     })
 }
 
+/// The tool that gives an ended task's branch to another task (#10674): the one operation `purlis
+/// worktree give <folder> --to <chat>` performs. The server hands it to the app, which judges and
+/// records it. **Not in [`PRE_ALLOWED`]**, for [`VOUCH`]'s reason.
+pub const WORKTREE_GIVE: &str = "worktree_give";
+
+/// What [`WORKTREE_GIVE`] is asked to give, for chat `chat`. A word of the arguments that names the
+/// giver or the branch is passed over: both are the app's to say.
+pub fn worktree_give_args(
+    args: &Map<String, Value>,
+    chat: u32,
+) -> Result<crate::hookwire::GiveAsk, String> {
+    let name = |key: &str, what: &str| match args.get(key) {
+        Some(Value::String(name)) if !name.trim().is_empty() => Ok(name.trim().to_owned()),
+        Some(Value::Number(number)) if key == "to" => Ok(number.to_string()),
+        _ => Err(format!("{key} is {what}")),
+    };
+    let (repo, piece) = (
+        name("repo", "the name of the branch folder's repo")?,
+        name("piece", "the name of the branch folder's piece")?,
+    );
+    Ok(crate::hookwire::GiveAsk {
+        chat,
+        folder: format!("{repo}/{piece}"),
+        to: name("to", "the number or id of the chat it goes to")?,
+    })
+}
+
 /// What [`WORKTREE_REMOVE`] is asked to remove: the `repo` and `piece` of a branch folder of
 /// the chat's own workspace, and whether to delete its branch too, as `git branch -d` does.
 pub fn worktree_remove_args(args: &Map<String, Value>) -> Result<(String, String, bool), String> {
@@ -714,7 +741,7 @@ fn wait_seconds() -> Value {
 }
 
 /// Every tool, in the order a harness lists them.
-pub static TOOLS: [Tool; 34] = [
+pub static TOOLS: [Tool; 35] = [
     Tool {
         name: "todo_list",
         description: "List the open todos of the workspace this chat works in, oldest first, \
@@ -1022,6 +1049,39 @@ pub static TOOLS: [Tool; 34] = [
             })
         },
         read_only: true,
+    },
+    Tool {
+        name: WORKTREE_GIVE,
+        description: "Give the branch of a task that has ended to another task that runs, as \
+                      `purlis worktree give` does: from then on only that task pushes there, and it \
+                      only adds to the branch. This chat must be above both tasks, and the \
+                      project must let chats give branches. Start the other task on the branch \
+                      first, with `in: \"worktree@<branch>\"`. It waits up to a minute for a push \
+                      that is still running. It answers whether it was given, and otherwise why \
+                      not; nothing is changed then, and the same give can be made again.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "repo": {
+                        "type": "string",
+                        "description": "The repo of a branch folder of a task on the branch: of \
+                                        the one that has ended, or of the one it goes to.",
+                    },
+                    "piece": {
+                        "type": "string",
+                        "description": "That branch folder's name.",
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "The chat it goes to, by its number or its id.",
+                    },
+                },
+                "required": ["repo", "piece", "to"],
+                "additionalProperties": false,
+            })
+        },
+        read_only: false,
     },
     Tool {
         name: VOUCH,
@@ -1584,6 +1644,7 @@ pub fn call(
         WORKTREE_REMOVE,
         SECRET_ASK,
         VOUCH,
+        WORKTREE_GIVE,
     ]
     .contains(&tool)
     {

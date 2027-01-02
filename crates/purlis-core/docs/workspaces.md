@@ -307,6 +307,7 @@ From a terminal or a chat, `purlis worktree` (alias `wt`):
     purlis worktree commit -m "<message>" [--all | <path>…]   # from a sandboxed chat inside the piece
     purlis worktree update [--base <branch>] [--merge [--take-base-baselines]] [--continue | --abort | --fetch-only]   # from inside the piece
     purlis worktree push [--force-with-lease]   # from inside the piece
+    purlis worktree give <folder> --to <chat>   # an ended task's branch, to the task in <folder>
     charter wt done                          # from inside the piece: it is finished
     charter wt abandon "<why you stopped>"   # from inside the piece: it is given up
     charter wt list [<repo>] [-w <ws>]       # what git has, and what each piece said
@@ -432,6 +433,10 @@ piece, these run in the app for a chat (and here from a terminal):
   branch was rewritten any other way, or where the remote's copy had commits the folder never
   had, and it says what to do. `--force-with-lease` asks for nothing more than a plain push.
   Which branch is the remote's default is asked of the remote itself.
+- `purlis worktree give <folder> --to <chat>` gives the branch of an ended task to the running task
+  that was started on it, in `<folder>` (a path or `<repo>/<piece>`). Only that task pushes it then.
+  It needs `[merge_lineage]` in the project's settings, accepted in the window, and a chat above both
+  tasks; only the app that started the chat does it.
 
 Every checkout purlis runs for these reads each commit once, by its id, and runs git on the
 ids: what is judged is what is checked out, rebased or pushed, and a branch is moved only from

@@ -3,10 +3,9 @@
 
 import type { PolicyState } from "../bindings";
 
-/** What the row lets a chat do, and what purlis does not check. The sentence on giving goes with
- *  the command that brings it (#10674). */
+/** What the row lets a chat do, and what purlis does not check. */
 export const MERGE_LINEAGE_HELP =
-  "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it. Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI. Giving a branch arrives in a later build.";
+  "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it. Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI.";
 
 export const FROM_THEIR_NEXT_CALL = "Chats already running follow from their next call.";
 

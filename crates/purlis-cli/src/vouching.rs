@@ -24,16 +24,7 @@ pub fn vouch(args: &serde_json::Map<String, serde_json::Value>) -> Result<String
         RECORDED_WITHIN,
     );
     match answer {
-        Ok(Ok(Answer::Said { lines, .. })) => Ok(lines
-            .iter()
-            .map(|line| match line {
-                Say::Info(t) | Say::Done(t) | Say::Warn(t) | Say::Fail(t) | Say::Plain(t) => {
-                    t.to_string()
-                }
-                Say::Out(t) => t.clone(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n")),
+        Ok(Ok(Answer::Said { lines, .. })) => Ok(text_of(&lines)),
         Ok(Ok(Answer::No { why })) if why != NOTHING_ANSWERS => Err(why),
         Ok(Ok(_)) => Err(
             "Nothing was recorded: the app that started this chat doesn't answer a vouch. The \
@@ -51,4 +42,13 @@ pub fn vouch(args: &serde_json::Map<String, serde_json::Value>) -> Result<String
                 .to_owned(),
         ),
     }
+}
+
+/// What the app said, as text.
+pub(crate) fn text_of(lines: &[Say]) -> String {
+    let text = lines.iter().map(|line| match line {
+        Say::Info(t) | Say::Done(t) | Say::Warn(t) | Say::Fail(t) | Say::Plain(t) => t.to_string(),
+        Say::Out(t) => t.clone(),
+    });
+    text.collect::<Vec<_>>().join("\n")
 }

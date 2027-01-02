@@ -52,7 +52,7 @@ impl Transport for Listed {
     }
 }
 
-type Told = Arc<Mutex<Vec<(u32, String)>>>;
+pub(super) type Told = Arc<Mutex<Vec<(u32, String)>>>;
 
 impl Lineage {
     /// A line of chat `chat`'s log for the merge of request `number` at `head`, sent `ago` seconds
@@ -92,7 +92,7 @@ impl Lineage {
     }
 
     /// Everything each chat is told of its asks and merges from now on.
-    fn chats_are_told(&self) -> Told {
+    pub(super) fn chats_are_told(&self) -> Told {
         let told = Told::default();
         let keep = Arc::clone(&told);
         self.held

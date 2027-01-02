@@ -207,6 +207,11 @@ fn a_push_from_a_queued_head_is_refused_and_says_what_to_do() {
             Refusal::HeadPressed,
             "Read the request in a minute, and push again if it is still open.",
         ),
+        (
+            HeadWaits::BeingGiven,
+            Refusal::HeadBeingGiven,
+            "Push again in a minute if it is still this chat's.",
+        ),
     ] {
         let world = world(Some(waits), None);
         for commands in [

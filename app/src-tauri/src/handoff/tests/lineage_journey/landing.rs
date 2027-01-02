@@ -21,13 +21,20 @@ use crate::settings::{
 /// The writes are the row's own edits through the settings writer, and the commits are git's. A
 /// test's process can seal no acceptance, so the Accept alone is stood in for
 /// ([`enforcement::merge_lineage_accepted_on_this_thread`]).
-struct FurtherDown<'a> {
+pub(super) struct FurtherDown<'a> {
     root: &'a Path,
 }
 
 impl<'a> FurtherDown<'a> {
-    fn of(root: &'a Path) -> Self {
+    pub(super) fn of(root: &'a Path) -> Self {
+        // As purlis's own project has it: git would carry the file otherwise, and its profiles are
+        // refused.
+        let ignored = format!("{}\n", purlis_core::profiles::LOCAL_FILE);
+        std::fs::write(root.join(".gitignore"), ignored).expect("what git ignores");
         git(root, &["init", "-q", "-b", "main"]);
+        // Said again: this machine's record of the level is kept by the folder and its `.git`, which
+        // is new.
+        crate::sandboxing::no_claude_sandbox_here_for_tests(root);
         let person = Self { root };
         person.commits();
         enforcement::in_the_app_on_this_thread(Some(true));
@@ -56,6 +63,13 @@ impl<'a> FurtherDown<'a> {
     fn commits(&self) {
         git(self.root, &["add", purlis_core::plane::MANIFEST]);
         git(self.root, &["commit", "-q", "-m", "the settings"]);
+    }
+
+    /// The switch on, committed and accepted.
+    pub(super) fn allows(&self) {
+        self.turns(true);
+        self.commits();
+        self.accepts();
     }
 
     fn accepts(&self) {

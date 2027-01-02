@@ -394,7 +394,8 @@ pub fn may_hand_a_value(ask: &Ask) -> bool {
         | Ask::PoolStandings(_)
         | Ask::VaultReadHere(_)
         | Ask::EndedForMemory(_)
-        | Ask::Vouch(_) => false,
+        | Ask::Vouch(_)
+        | Ask::Give(_) => false,
     }
 }
 

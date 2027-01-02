@@ -181,3 +181,37 @@ fn an_answer_that_outlives_its_projects_opening_leaves_the_list_of_the_latest_on
         "read from the disk"
     );
 }
+
+/// #10674: while a branch changes hands no push from its commit goes on and no enqueue there is
+/// listed, in a project that closes meanwhile too; and nobody else gives it. A push that was on its
+/// way first is still seen.
+#[test]
+fn a_branch_that_changes_hands_sends_no_push_and_lists_no_enqueue_until_it_is_let_go() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let (planes, id, root) = a_window_with_a_project(dir.path());
+    let held = planes.held(&id).expect("held");
+    let moving = held.merge_holds().moving();
+    let first = on_its_way_in(&planes, &root, "github.com", 443, "o/r", HEAD);
+
+    let given = moving
+        .given("github.com", 443, "o/r", HEAD)
+        .expect("it is nobody else's to give");
+
+    assert!(moving.given("GitHub.com", 443, "O/R", HEAD).is_none());
+    assert!(moving.moves("github.com", 443, "o/r", HEAD), "the first");
+    drop(first);
+    assert!(!moving.moves("github.com", 443, "o/r", HEAD));
+    assert_eq!(waits(&planes, &root), Some(HeadWaits::BeingGiven));
+    assert!(
+        held.merge_holds()
+            .will_queue(&on_github(), STEWARD, &ENQUEUE)
+            .is_err()
+    );
+    let closing = planes.closing(&id).expect("it closes");
+    assert_eq!(waits(&planes, &root), Some(HeadWaits::BeingGiven), "closed");
+    closing.finish();
+
+    drop(given);
+    assert_eq!(waits(&planes, &root), None);
+}

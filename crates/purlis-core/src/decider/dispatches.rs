@@ -123,6 +123,8 @@ impl Home {
             attended: &|| crate::attendance::of_held(me.attendance),
             sandboxed: as_asker.sandboxed,
             runs_with: persona.as_deref(),
+            // No chat gives a branch here, so whose one is says nothing.
+            config_root: None,
         };
         let open = |id: Option<&str>| {
             let holds = lock(&self.holds);

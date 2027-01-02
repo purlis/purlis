@@ -416,6 +416,8 @@ pub struct MovingHeads(std::sync::Arc<Mutex<Ways>>);
 #[derive(Debug, Default)]
 struct Ways {
     heads: Vec<Moving>,
+    /// The commits no write moves now, for a branch at one is changing hands (#10674).
+    given: Vec<Moving>,
     /// How many times the project was opened: only the latest opening lists an enqueue, or writes
     /// the list.
     openings: u64,
@@ -439,7 +441,61 @@ impl MovingHeads {
         OnItsWay::holding(LetGo {
             of: self.clone(),
             one,
+            list: |ways| &mut ways.heads,
         })
+    }
+
+    /// **The branch at commit `oid` of `repo` is changing hands** (#10674): from now until what this
+    /// answers is dropped, no push from it is sent and no merge is listed as queued there. `None` where
+    /// it is changing hands already. A write said to be on its way before this may still be
+    /// ([`Self::moves`]).
+    pub(crate) fn given(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<OnItsWay> {
+        let one = Moving {
+            host: host.to_owned(),
+            port,
+            repo: repo.to_owned(),
+            oid: oid.to_owned(),
+        };
+        let mut ways = self.ways();
+        if ways.given.iter().any(|other| other.is(&one)) {
+            return None;
+        }
+        ways.given.push(one.clone());
+        drop(ways);
+        Some(OnItsWay::holding(LetGo {
+            of: self.clone(),
+            one,
+            list: |ways| &mut ways.given,
+        }))
+    }
+
+    /// Whether the branch at that commit is changing hands now ([`Self::given`]).
+    pub(crate) fn is_given(&self, host: &str, port: u16, repo: &str, oid: &str) -> bool {
+        self.ways()
+            .given
+            .iter()
+            .any(|one| one.is_of(host, port, repo, oid))
+    }
+
+    /// Whether a write that moves that commit is on its way.
+    pub(crate) fn moves(&self, host: &str, port: u16, repo: &str, oid: &str) -> bool {
+        self.ways()
+            .heads
+            .iter()
+            .any(|one| one.is_of(host, port, repo, oid))
+    }
+}
+
+impl Moving {
+    fn is(&self, other: &Self) -> bool {
+        self.is_of(&other.host, other.port, &other.repo, &other.oid)
+    }
+
+    fn is_of(&self, host: &str, port: u16, repo: &str, oid: &str) -> bool {
+        self.port == port
+            && self.host.eq_ignore_ascii_case(host)
+            && self.repo.eq_ignore_ascii_case(repo)
+            && self.oid.eq_ignore_ascii_case(oid)
     }
 }
 
@@ -447,13 +503,16 @@ impl MovingHeads {
 struct LetGo {
     of: MovingHeads,
     one: Moving,
+    /// Which of the lists it is in.
+    list: fn(&mut Ways) -> &mut Vec<Moving>,
 }
 
 impl Drop for LetGo {
     fn drop(&mut self) {
         let mut ways = self.of.ways();
-        if let Some(at) = ways.heads.iter().position(|one| *one == self.one) {
-            ways.heads.swap_remove(at);
+        let list = (self.list)(&mut ways);
+        if let Some(at) = list.iter().position(|one| *one == self.one) {
+            list.swap_remove(at);
         }
     }
 }
@@ -852,7 +911,7 @@ impl MergeHolds {
         if ways.openings != self.opening {
             return Err(Unlisted::OpenedAgain { list: self.list() });
         }
-        let moves = (ways.heads.iter())
+        let moves = (ways.heads.iter().chain(&ways.given))
             .any(|one| is_at_head(&at, &one.host, one.port, &one.repo, &one.oid));
         if moves {
             return Err(Unlisted::HeadMoving);
@@ -1162,16 +1221,21 @@ impl MergeHolds {
         watched_once(held);
     }
 
+    /// The commits writes move now in this project.
+    pub(crate) fn moving(&self) -> &MovingHeads {
+        &self.moving
+    }
+
     /// The folder of the app's records of pushes and vouches.
     #[cfg(not(test))]
-    fn records_in(&self) -> Option<PathBuf> {
+    pub(crate) fn records_in(&self) -> Option<PathBuf> {
         crate::forgeaccounts::config_root().ok()
     }
 
     /// The folder a test named ([`Self::records_in_for_a_test`]), and nothing where it named none:
     /// this machine's own store is not a test's to read.
     #[cfg(test)]
-    fn records_in(&self) -> Option<PathBuf> {
+    pub(crate) fn records_in(&self) -> Option<PathBuf> {
         self.records_in_for_a_test
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

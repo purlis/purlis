@@ -1147,6 +1147,22 @@ pub struct RequestNow {
     pub base: String,
 }
 
+/// **Where `branch` of `repo` is on its forge now**, asked of `lookup` with the credential run `chat`
+/// has for that repo: what a branch is given at (#10674). `None` where the forge knows no such branch,
+/// or did not say.
+pub fn tip_now(
+    lookup: &dyn NodeRepos,
+    chat: &ChatId,
+    repo: &AllowedRepo,
+    branch: &str,
+) -> Option<String> {
+    lookup
+        .branch_tip(&request_for(chat, repo), repo.path(), branch)
+        .inspect_err(|why| tracing::warn!("purlis: where a branch is was not read: {why}"))
+        .ok()
+        .flatten()
+}
+
 /// **Request `number` of `repo` as its forge says it is now**, asked of `lookup` with the
 /// credential run `chat` has for that repo: what a vouch is recorded for (#10645). Two reads, the
 /// forge seam's for the commit and the base ([`NodeRepos::head_at`]) and the route's for the head

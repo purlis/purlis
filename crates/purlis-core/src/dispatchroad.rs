@@ -78,6 +78,9 @@ pub struct AskingChat<'a> {
     /// The persona whose grants it runs with ([`start::runs_with`]), as its holder read it once: what the
     /// crossing rule goes by is what its grants are then judged by.
     pub runs_with: Option<&'a str>,
+    /// The folder of this machine's record of who pushed which branch, where there is one: what says
+    /// whose the branch its task is to stand on is.
+    pub config_root: Option<&'a Path>,
 }
 
 /// What a handoff's request says, read and held to its rules before anything is decided.
@@ -330,6 +333,7 @@ pub fn ready(
     // which is the one it changes anything for.
     let sandboxed = named_for.is_some() && dispatchplace::starts_sandboxed(root);
     let told = told_under_the_stamp(
+        (root, who.config_root),
         asks,
         named_for.as_ref(),
         &ground,
@@ -442,6 +446,7 @@ fn ground_of(
 
 /// What purlis tells the new chat under its stamp, a line each.
 fn told_under_the_stamp(
+    (root, config_root): (&Path, Option<&Path>),
     asks: &Asks<'_>,
     named_for: Option<&NamedFor>,
     ground: &Ground,
@@ -453,7 +458,12 @@ fn told_under_the_stamp(
     let mut told: Vec<String> = named_for
         .iter()
         .map(|(_, repo, piece, _)| match (asks.moved, &repo.on) {
-            (None, Some(branch)) => dispatchplace::told_on_a_branch(&repo.repo, branch, sandboxed),
+            (None, Some(branch)) => dispatchplace::told_on_a_branch(
+                &repo.repo,
+                branch,
+                sandboxed,
+                crate::forge::branchfree::waits_for_a_give(root, config_root, repo, branch),
+            ),
             (None, None) => dispatchplace::told_the_chat(&repo.repo, piece, sandboxed),
             (Some(_), _) => dispatchplace::told_the_handed_off_chat(&repo.repo, piece, sandboxed),
         })

@@ -168,7 +168,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | No push to a queued head, and word of a *not ready* said after it was queued | yes (#10670) |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
 | `[merge_lineage] reach = "any"`, once committed and accepted | yes (#10671) |
-| `purlis worktree give` | no: #10674 |
+| A chat gives an ended task's branch to another task (`purlis worktree give`) | yes (#10674) |
 
 ### What a merge without your press needs
 
@@ -258,11 +258,38 @@ on a build that did not act on it, does not cover it. Every chat of the project 
 call, and taking it out holds at once. It never lifts a chat that `guards.merge` holds, nor widens who
 may push.
 
-*Not built yet (#10674):* giving a branch. The same key will allow it, and your Accept already says so.
+The same key lets a chat [give a branch](#giving-a-branch).
 
 The key is top-level, not under `[policy]`. No template and no first-run step writes it, and a chat
 can't, which holds today (#10506).
 [`docs/plane-format.md`](plane-format.md#policy--which-of-purliss-refusals-run) records the table.
+
+### Giving a branch
+
+When a task has ended and its branch needs more work, a chat above it can start another task on that
+branch and give the branch to it (#10674):
+
+1. **It dispatches the new task onto the branch**, `--in "worktree:<repo>@<branch>"`. Where the ended
+   task's folder still has the branch checked out, purlis takes that folder off it. The folder and its
+   commits are kept, and an Update says so. It does that only where the chat is above the ended task,
+   the task has ended and is not open, the folder holds nothing uncommitted, no open chat works in it
+   and no push from the branch is on its way. Otherwise the dispatch is refused, and says whose folder
+   it is and what is in the way.
+2. **It gives the branch**: `purlis worktree give <folder> --to <chat>`, or the `worktree_give` tool.
+   `<folder>` is the new task's, by its path or as `<repo>/<piece>`. Until then the new task can't push
+   the branch, and is told so.
+
+**A give needs all of these.** `guards.merge` lets the chat's merges through, lineage is allowed, and
+`[merge_lineage]` is committed and accepted. The chat is above both tasks. The first has ended. The
+second runs on this computer, in the same workspace and as the same persona, and was started on the
+branch. purlis cut the branch for that lineage; it is not protected, is in no merge queue, and is on
+the forge at the commit purlis recorded. A push on its way is waited for, for up to 60 seconds.
+Whatever purlis can't read refuses the give.
+
+**After it** only the second task pushes there, and only forward. The chat that gave the branch can't,
+and its vouches from before count for no head of it. You are not asked. The give is a line in that
+chat's enforcement log and in Settings › Project › Policy, and an Update. purlis makes no give it
+can't write down first.
 
 ### When lineage is denied
 

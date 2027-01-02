@@ -180,11 +180,29 @@ pub enum GiveRefused {
     Pressed {
         branch: String,
     },
+    /// Another give of it is being made.
+    BeingGiven {
+        branch: String,
+    },
+    /// A push to it is at the forge still, after [`PUSH_SETTLE_WAIT`].
+    InFlight {
+        branch: String,
+    },
+    /// The giver's enforcement log did not take the give's line.
+    LogUnwritten,
+    /// The record of pushes did not take the give.
+    NotRecorded {
+        branch: String,
+    },
     Unread {
         branch: String,
         what: Unread,
     },
 }
+
+/// **The longest a give waits for the pushes to its branch that are on their way** (R-102): past it,
+/// it is refused.
+pub const PUSH_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A fact a give rests on that did not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +320,7 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
         None => Ok(()),
         Some(HeadWaits::Queued) => Err(GiveRefused::Queued { branch: branch() }),
         Some(HeadWaits::Pressed) => Err(GiveRefused::Pressed { branch: branch() }),
+        Some(HeadWaits::BeingGiven) => Err(GiveRefused::BeingGiven { branch: branch() }),
         Some(HeadWaits::QueueUnread | HeadWaits::ListUnread) => Err(unread(Unread::Queue)),
     }
 }
@@ -458,10 +477,75 @@ fn any_works_on(
     comes_to
 }
 
+/// What a give says: each chat by its name, where purlis knows one.
+#[derive(Debug, Clone, Copy)]
+pub struct Said<'a> {
+    pub giver: Option<&'a str>,
+    /// The head owner it was given from.
+    pub owner: Option<&'a str>,
+    pub receiver: Option<&'a str>,
+    /// `owner/repo`.
+    pub repo: &'a str,
+    pub branch: &'a str,
+    /// The commit it was given at.
+    pub tip: &'a str,
+}
+
+impl Said<'_> {
+    /// What the chat that gave it is answered.
+    pub fn to_the_giver(&self) -> String {
+        format!(
+            "Gave {} to {}. Only it pushes there now; this chat can't.",
+            quoted(self.branch, LONGEST_NAME),
+            chat_named(self.receiver, "the chat it named")
+        )
+    }
+
+    /// What the chat it was given to is told.
+    pub fn to_the_receiver(&self) -> String {
+        receiver_told(self.giver, self.branch, self.tip)
+    }
+
+    /// The Update the person sees of it, of chat `session`, the giver's, at `at`.
+    pub fn update(&self, session: Option<u32>, at: u64) -> crate::inboxupdates::Update {
+        // What tells it apart comes first: a key is cut at its end.
+        let key = format!("branch-given:{}:{}:{}", self.tip, self.repo, self.branch);
+        crate::inboxupdates::Update {
+            key: key.chars().take(crate::inboxupdates::MOST_KEY).collect(),
+            kind: crate::inboxupdates::Kind::BranchGiven,
+            at,
+            session,
+            chain: self.giver.iter().map(|name| (*name).to_owned()).collect(),
+            says: format!(
+                "{} gave {} of {} to {}, at `{}`. {} had it before.",
+                chat_named(self.giver, "A chat"),
+                quoted(self.branch, LONGEST_NAME),
+                quoted(self.repo, LONGEST_NAME),
+                chat_named(self.receiver, "another chat"),
+                short(self.tip),
+                chat_named(self.owner, "A chat that has ended")
+            ),
+            read: false,
+            dismissed: false,
+            baselined: false,
+        }
+    }
+}
+
+/// What a chat that was given `branch`, at `tip`, by the chat named `giver` is told.
+pub(crate) fn receiver_told(giver: Option<&str>, branch: &str, tip: &str) -> String {
+    format!(
+        "{} gave this chat {}. This chat may push to it, building on `{}`.",
+        chat_named(giver, "A chat"),
+        quoted(branch, LONGEST_NAME),
+        short(tip)
+    )
+}
+
 /// Whether the folder `tree` in workspace `ws` is of `repo`: whether the clone it was cut from is
 /// confirmed at that host and port under the forge's own number for it. A workspace names its
 /// clones as it likes, so a name is never compared. `None` where either side names no repo.
-fn is_of(
+pub fn is_of(
     root: &Path,
     config_root: &Path,
     ws: &str,
@@ -570,6 +654,22 @@ impl std::fmt::Display for GiveRefused {
             ),
             Self::Pressed { branch } => format!(
                 "the person's merge of {} is on its way to the forge",
+                named(branch)
+            ),
+            Self::BeingGiven { branch } => {
+                format!("{} is being given by another command now", named(branch))
+            }
+            // Two sentences: the first ends here.
+            Self::InFlight { branch } => format!(
+                "a push to {} is still running after {} s. Try again when it has finished",
+                named(branch),
+                PUSH_SETTLE_WAIT.as_secs()
+            ),
+            Self::LogUnwritten => {
+                "purlis can't write its enforcement log, so it gives no branch".to_owned()
+            }
+            Self::NotRecorded { branch } => format!(
+                "purlis could not write down that {} is given, so it is not. Try again",
                 named(branch)
             ),
             Self::Unread { branch, what } => match what {

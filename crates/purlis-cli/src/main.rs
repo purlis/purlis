@@ -7079,6 +7079,7 @@ mod serve_tests;
 #[cfg(test)]
 #[path = "main/tests/briefing_words.rs"]
 mod briefing_word_tests;
+mod giving;
 
 /// **What hears the hooks of each project `purlis serve` holds**, writing in `log`.
 fn hooks_heard_here(
