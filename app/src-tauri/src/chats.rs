@@ -10491,7 +10491,12 @@ impl Chats {
             (id.to_owned(), id.to_owned(), chain.map(str::to_owned));
         // A re-attached chat's route is held to the start its host recorded (R11).
         let started = lock(&self.reattached_starts).get(id).cloned().flatten();
+        let (open, project, task_of) = (self.open.clone(), self.project.clone(), id.to_owned());
         purlis_core::forge::mergestance::ChatFloors {
+            for_a_task: Box::new(move || {
+                let chats: Vec<_> = lock(&open).values().map(|one| one.chat.clone()).collect();
+                purlis_core::lineageroot::works_for_a_task(&project, &chats, &task_of)
+            }),
             away: false,
             chat: Some(id.to_owned()),
             // Read for its mode alone: no merge goes through it.

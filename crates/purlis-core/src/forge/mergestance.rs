@@ -95,6 +95,14 @@ pub trait MergeStance: Send + Sync {
     fn away(&self) -> bool {
         false
     }
+
+    /// **Whether a new issue chat `chat` is opening in `repo` on `host` is refused**
+    /// (`guards.issues`): only for a chat that works for a task, where the family is `enforce`.
+    /// Under `log` it writes the line and refuses nothing. Asked once for each request that would
+    /// make an issue, before it is sent. A stance with no policy to read refuses none.
+    fn refuses_new_issue(&self, _chat: &str, _host: &str, _repo: &str) -> bool {
+        false
+    }
 }
 
 /// Every merge is held: for a run with no policy to read (a test, a stub).
@@ -212,7 +220,11 @@ pub struct PolicyMergeStance {
     unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
     key_unaccepted: Box<dyn Fn() -> bool + Send + Sync>,
     away: bool,
+    refuses_new_issue: NewIssue,
 }
+
+/// Whether a new issue of a chat, by its id, in a repo, as `host/owner/repo`, is refused.
+type NewIssue = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
 /// **What the route reads of its chat on each ask** (#7729): from the same records the app makes
 /// the chat's hook's answer with, so the two never disagree.
@@ -237,6 +249,10 @@ pub struct ChatFloors {
     /// **The chat's lasting id** (ADR 0066), whose enforcement log its merges go to. `None` where
     /// the app holds no record of the chat: they go to the log of the id its route has for it.
     pub chat: Option<String>,
+    /// **Whether the chat works for a task** ([`crate::lineageroot::works_for_a_task`]), which
+    /// `guards.issues` refuses a new issue. Read on each ask. **A chat the app holds no record
+    /// of is one**, so nothing unknown opens issues where a project refuses them.
+    pub for_a_task: Box<dyn Fn() -> bool + Send + Sync>,
     /// **Who tells the person of its carried merges** (#10662). One that can't, as
     /// [`TellsNobody`] can't, has every merge wait for the person.
     pub teller: std::sync::Arc<dyn MergeTeller>,
@@ -261,9 +277,22 @@ impl ChatFloors {
             started: None,
             away: false,
             chat: None,
+            for_a_task: Box::new(|| true),
             teller: std::sync::Arc::new(TellsNobody),
         }
     }
+}
+
+/// **The policy a chat's route runs**: `live`, no looser than the chat's `chain` and, unless the
+/// person pressed Accept since the chat started, than what it `started` under.
+fn run_for(
+    live: &enforcement::Resolved,
+    chain: Option<&str>,
+    started: &enforcement::Resolved,
+    pressed: bool,
+) -> enforcement::Resolved {
+    let run = live.clone().for_chat(chain);
+    if pressed { run } else { run.stricter(started) }
 }
 
 /// How `guards.merge` runs for a chat on the route: `live`, no looser than the chat's `chain`
@@ -278,8 +307,7 @@ fn merge_mode(
     started: &enforcement::Resolved,
     pressed: bool,
 ) -> Mode {
-    let run = live.clone().for_chat(chain);
-    let run = if pressed { run } else { run.stricter(started) };
+    let run = run_for(live, chain, started, pressed);
     if !run.merges_opted_in() {
         return Mode::Enforce;
     }
@@ -339,8 +367,10 @@ impl PolicyMergeStance {
         let away = floors.away;
         let floors = std::sync::Arc::new(floors);
         let unaccepted_floors = floors.clone();
+        let refuses_new_issue = refusing_new_issues(root, started.clone(), floors.clone());
         Self {
             away,
+            refuses_new_issue,
             mode: Box::new(move || {
                 if away {
                     return Mode::Enforce;
@@ -391,6 +421,7 @@ impl PolicyMergeStance {
             unaccepted: Box::new(|| false),
             key_unaccepted: Box::new(|| false),
             away: false,
+            refuses_new_issue: Box::new(|_, _| false),
         }
     }
 
@@ -406,6 +437,37 @@ impl PolicyMergeStance {
             ..Self::reading(mode, |_, _| {})
         }
     }
+}
+
+/// `guards.issues` for the chat of `floors`, in the project at `root`, read on each ask.
+fn refusing_new_issues(
+    root: &Path,
+    started: enforcement::Resolved,
+    floors: std::sync::Arc<ChatFloors>,
+) -> NewIssue {
+    let root = root.to_path_buf();
+    Box::new(move |chat, repo| {
+        let mode = run_for(
+            &enforcement::in_force(&root),
+            (floors.chain)().as_deref(),
+            &started,
+            (floors.pressed)(),
+        )
+        .mode(Family::GuardsIssues);
+        if mode == Mode::Off || !(floors.for_a_task)() {
+            return false;
+        }
+        if mode == Mode::Log {
+            enforcement::record(
+                &root,
+                floors.chat.as_deref().unwrap_or(chat),
+                Family::GuardsIssues,
+                enforcement::RULE_ISSUE_FROM_TASK,
+                Some(repo),
+            );
+        }
+        mode == Mode::Enforce
+    })
 }
 
 /// How what the chat of `floors` merges is recorded in the project at `root`.
@@ -471,6 +533,10 @@ fn carried_of<'a>(repo: &'a str, merging: &'a Merging) -> Option<CarriedMerge<'a
 impl MergeStance for PolicyMergeStance {
     fn mode(&self) -> Mode {
         (self.mode)()
+    }
+
+    fn refuses_new_issue(&self, chat: &str, host: &str, repo: &str) -> bool {
+        (self.refuses_new_issue)(chat, &format!("{host}/{repo}"))
     }
 
     fn forwarded(
@@ -789,6 +855,7 @@ template = \"watch\"\n",
                 away: false,
                 chat: None,
                 teller: Arc::new(TellsNobody),
+                for_a_task: Box::new(|| false),
             },
         );
         commit(root.path(), "[policy]\nguards.merge = \"log\"\n");
@@ -822,6 +889,7 @@ template = \"watch\"\n",
                     away: false,
                     chat: None,
                     teller: Arc::new(TellsNobody),
+                    for_a_task: Box::new(|| false),
                 },
             )
         };

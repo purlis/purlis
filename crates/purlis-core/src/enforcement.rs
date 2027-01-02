@@ -191,6 +191,11 @@ pub enum Family {
     /// private key and each forge and cloud credential file, unread by a chat at the floor only
     /// where this is enforced. The full sandbox holds them whatever it says. Off or enforce only.
     CredentialFiles,
+    /// **A task chat opens no issue** on a forge (`guards.issues`): the forge route refuses a
+    /// dispatched chat's new issue, and the chat puts the finding in its report. **A project
+    /// opts in**: off under every template, and wherever nothing says otherwise
+    /// ([`Family::unsaid`]).
+    GuardsIssues,
     /// The guards on a forge: its verbs and its login (Q308b).
     GuardsForge,
     /// The shape of a call: the tool gate's caps, prose, handoff and plumbing arms, and the
@@ -215,7 +220,7 @@ pub enum Family {
 
 impl Family {
     /// Every family, in the order the docs list them.
-    pub const ALL: [Family; 25] = [
+    pub const ALL: [Family; 26] = [
         Family::Sandbox,
         Family::Network,
         Family::Ports,
@@ -232,6 +237,7 @@ impl Family {
         Family::Skills,
         Family::Secrets,
         Family::CredentialFiles,
+        Family::GuardsIssues,
         Family::GuardsForge,
         Family::GuardsShape,
         Family::GuardsPlane,
@@ -262,6 +268,7 @@ impl Family {
             Family::Skills => "skills",
             Family::Secrets => "secrets",
             Family::CredentialFiles => "secrets.credential_files",
+            Family::GuardsIssues => "guards.issues",
             Family::GuardsForge => "guards.forge",
             Family::GuardsShape => "guards.shape",
             Family::GuardsPlane => "guards.plane",
@@ -271,6 +278,17 @@ impl Family {
             Family::Runners => "runners",
             Family::Consents => "consents",
             Family::Limits => "limits",
+        }
+    }
+
+    /// **How the family runs where nothing says**: a key absent from a hook's or a chain's
+    /// spelling, or from an acceptance kept before the family was. `enforce`, but for a guard a
+    /// project opts in to, which is `off`, so a policy from before it refuses nothing new.
+    fn unsaid(self) -> Mode {
+        if self == Family::GuardsIssues {
+            Mode::Off
+        } else {
+            Mode::Enforce
         }
     }
 
@@ -346,6 +364,7 @@ impl Family {
                 | Family::GuardsCredential
                 | Family::Secrets
                 | Family::CredentialFiles
+                | Family::GuardsIssues
         ) || self.added_by_q308b()
     }
 }
@@ -428,6 +447,10 @@ impl Template {
     /// How the template runs `family`. The sandbox's entry is only whether a wrap is applied at
     /// all; its level is [`Template::sandbox_level`]'s.
     pub fn mode(self, family: Family) -> Mode {
+        // A project opts in by the key: no template turns it on.
+        if family.unsaid() == Mode::Off {
+            return Mode::Off;
+        }
         // The person's own credential files at the floor (Q325): `team` and `strict` hold them,
         // and the floor templates leave the person's tools working, as before Q321.
         if family == Family::CredentialFiles {
@@ -785,7 +808,9 @@ impl Settings {
         if !said.refused.is_empty() {
             said.template = Template::Strict;
             said.template_said = true;
-            said.overrides.clear();
+            // An opt-in guard's own key stays as read: `strict` would not turn it on.
+            said.overrides
+                .retain(|family, _| family.unsaid() == Mode::Off);
             said.lineage_denied = true;
             said.dispatchable.clear();
             said.ci_storage.clear();
@@ -896,7 +921,7 @@ impl Settings {
                     }
                     None => said.refused.push(format!(
                         "{TABLE}.guards is not a table of git, merge, release, save, credential, \
-                         forge, shape and plane, and is not read"
+                         issues, forge, shape and plane, and is not read"
                     )),
                 }
             } else {
@@ -1274,7 +1299,8 @@ impl PartialEq for Resolved {
 impl Eq for Resolved {}
 
 impl Resolved {
-    /// Every family at `mode`, the sandbox off where `mode` is and at the floor otherwise: what a
+    /// Every family at `mode` (a guard a project opts in to stays [`Family::unsaid`]), the sandbox
+    /// off where `mode` is and at the floor otherwise: what a
     /// process with no answer runs ([`Mode::Enforce`]), where the project's `[sandbox]` may still
     /// raise the level ([`sandbox_level`]); and no dispatch denied.
     pub fn all(mode: Mode) -> Self {
@@ -1286,7 +1312,7 @@ impl Resolved {
         Self::of_modes(
             Family::ALL
                 .into_iter()
-                .map(|family| (family, mode))
+                .map(|family| (family, mode.min(family.unsaid())))
                 .collect(),
             level,
             crate::dispatchgrant::Denied::default(),
@@ -1294,7 +1320,7 @@ impl Resolved {
         )
     }
 
-    /// **`strict`**: every family enforced, and every dispatch across personas denied. What an
+    /// **`strict`**: every family enforced but a guard a project opts in to, and every dispatch across personas denied. What an
     /// acceptance that does not hold reads as.
     pub fn strict() -> Self {
         Self {
@@ -1707,7 +1733,16 @@ impl Resolved {
         Self::of_modes(
             Family::ALL
                 .into_iter()
-                .map(|family| (family, said.get(&family).copied().unwrap_or(Mode::Enforce)))
+                // A family the text names with a word that is no mode is enforced.
+                .map(|family| {
+                    let named = pairs.iter().any(|(key, _)| *key == family.key());
+                    let absent = if named {
+                        Mode::Enforce
+                    } else {
+                        family.unsaid()
+                    };
+                    (family, said.get(&family).copied().unwrap_or(absent))
+                })
                 .collect(),
             level,
             crate::dispatchgrant::Denied::default(),
@@ -2737,6 +2772,8 @@ pub const RULE_MASK: &str = "mask";
 pub const RULE_MERGE_HOLD: &str = "merge-hold";
 /// The rule id of the guard on a branch folder another chat holds.
 pub const RULE_BRANCH_FOLDER: &str = "branch-folder";
+/// The rule id of a new issue from a task chat (`guards.issues`).
+pub const RULE_ISSUE_FROM_TASK: &str = "forge.issue.from-task";
 /// The rule id of `forge_milestones`' bound to the chat's own workspace (`guards.forge`).
 pub const RULE_FORGE_WORKSPACE: &str = "forge.milestones.workspace";
 /// The rule ids of a forge route refusal (#7779; ADR 0128, amended 2026-11-27, §10), by its kind
@@ -2799,6 +2836,7 @@ pub fn known_rule(family: Family, rule: &str) -> bool {
         RULE_MERGE_HOLD => Some(Family::GuardsMerge),
         RULE_BRANCH_FOLDER => Some(Family::GuardsGit),
         RULE_FORGE_WORKSPACE => Some(Family::GuardsForge),
+        RULE_ISSUE_FROM_TASK => Some(Family::GuardsIssues),
         _ if RULE_FORGE_REFUSALS.contains(&rule) => Some(Family::GuardsForge),
         RULE_ASKS_NOBODY => Some(Family::HarnessMode),
         RULE_DENY_LIST => Some(Family::Tools),

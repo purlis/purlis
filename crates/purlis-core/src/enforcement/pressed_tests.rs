@@ -176,7 +176,11 @@ fn with_no_app_answering_the_floor_still_holds() {
         runs,
         Resolved::all(Mode::Enforce).stricter(&as_env(&started_strict()))
     );
-    for family in Family::ALL {
+    // `guards.issues` is a project's to turn on, never purlis's.
+    for family in Family::ALL
+        .into_iter()
+        .filter(|family| *family != Family::GuardsIssues)
+    {
         assert_eq!(runs.mode(family), Mode::Enforce, "{family:?}");
     }
 }

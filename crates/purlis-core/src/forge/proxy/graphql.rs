@@ -996,6 +996,8 @@ fn gitlab_object_root(name: &str) -> Option<&'static str> {
 /// What a GraphQL document was decided to be, and the chat's repos it touched.
 pub(crate) struct Decided<'a> {
     pub class: Class,
+    /// Whether any of the document's mutations makes a new issue, whichever is listed last.
+    pub opens_an_issue: bool,
     /// Every repo of the chat the document names (a `repository(...)`, a `repositoryId`, a path, an
     /// object id tied to one), each once. Empty for a document that touches none (`viewer`). The
     /// credential is requested for each of these, never for a repo the document does not name.
@@ -1052,6 +1054,7 @@ pub(crate) fn decide<'a>(
         fragments,
         touched: std::cell::RefCell::new(Vec::new()),
         retargets: std::cell::RefCell::new(Vec::new()),
+        opens_an_issue: std::cell::Cell::new(false),
     };
     let mut class = Class::GraphqlQuery;
     for definition in &document.definitions {
@@ -1104,6 +1107,7 @@ pub(crate) fn decide<'a>(
         .collect();
     Ok(Decided {
         class,
+        opens_an_issue: ctx.opens_an_issue.get(),
         touched,
         retargets: ctx.retargets.into_inner(),
     })
@@ -1606,6 +1610,7 @@ struct Context<'a, 'd> {
     touched: std::cell::RefCell<Vec<usize>>,
     /// Each request a mutation moves to another base ([`Decided::retargets`]).
     retargets: std::cell::RefCell<Vec<Retarget>>,
+    opens_an_issue: std::cell::Cell<bool>,
 }
 
 impl<'d> Context<'_, 'd> {
@@ -1939,6 +1944,9 @@ impl<'d> Context<'_, 'd> {
             {
                 return Err(ref_mutation_refusal(&field.name, &field.arguments, vars)
                     .unwrap_or_else(|| named_mutation_refusal(&field.name)));
+            }
+            if field.name == "createIssue" {
+                self.opens_an_issue.set(true);
             }
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
                 check_pull_request_edit(&field.arguments, vars)?;

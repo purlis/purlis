@@ -1412,7 +1412,12 @@ impl ForgeRoutes {
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
         // Nor does it carry a merge without the person (#10651).
         let floors = if peer.is_some() {
-            purlis_core::forge::mergestance::ChatFloors::away(chain)
+            use purlis_core::forge::mergestance::ChatFloors;
+            // Its record is this app's, so whether it works for a task is still read.
+            ChatFloors {
+                for_a_task: self.seams.held.floors(project, chat, chain).for_a_task,
+                ..ChatFloors::away(chain)
+            }
         } else {
             self.seams.held.floors(project, chat, chain)
         };
@@ -3206,6 +3211,7 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         }
         Refusal::OAuthFlow => "signing in at the forge is not allowed from a chat",
         Refusal::Lfs => "Git LFS is not allowed from a chat",
+        Refusal::IssueFromTask => "this project lets no task chat open an issue",
         Refusal::NotOnList => "that call is not on the list of what a chat may do",
         Refusal::NoCredential => "purlis had no sign-in to use for it",
         Refusal::CredentialRenewing => "purlis's sign-in was renewing",

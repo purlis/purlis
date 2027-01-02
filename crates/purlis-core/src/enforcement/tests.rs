@@ -35,7 +35,7 @@ fn a_project_that_says_nothing_runs_the_watch_template() {
                 // An unapproved profile or declaration still asks (Q329).
                 Family::Trust => Mode::Enforce,
                 // The person's own credential files are theirs at the floor (Q325).
-                Family::CredentialFiles => Mode::Off,
+                Family::CredentialFiles | Family::GuardsIssues => Mode::Off,
                 // The floor is a wrap, and `ports` takes no log (Q328).
                 Family::Sandbox | Family::Ports => Mode::Enforce,
                 _ => Mode::Log,
@@ -49,10 +49,12 @@ fn a_project_that_says_nothing_runs_the_watch_template() {
 #[test]
 fn each_template_runs_each_family_as_the_ruling_says() {
     let secret = [Family::Secrets, Family::Vaults, Family::GuardsCredential];
-    for family in Family::ALL
-        .into_iter()
-        .filter(|f| !matches!(f, Family::Sandbox | Family::CredentialFiles))
-    {
+    for family in Family::ALL.into_iter().filter(|f| {
+        !matches!(
+            f,
+            Family::Sandbox | Family::CredentialFiles | Family::GuardsIssues
+        )
+    }) {
         assert_eq!(Template::Open.mode(family), Mode::Off, "{}", family.key());
         assert_eq!(
             Template::Strict.mode(family),
@@ -173,7 +175,10 @@ fn a_bad_value_means_strict_and_is_said() {
     ] {
         let settings = said(text);
         assert_eq!(settings.template, Template::Strict, "{text:?}");
-        for family in Family::ALL {
+        for family in Family::ALL
+            .into_iter()
+            .filter(|f| *f != Family::GuardsIssues)
+        {
             assert_eq!(
                 settings.mode(family),
                 Mode::Enforce,
@@ -305,7 +310,10 @@ fn the_local_file_can_tighten_but_never_loosen() {
         "[policy]\ntemplate = \"strict\"\n",
         Some("[policy]\ntemplate = \"open\"\n"),
     );
-    for family in Family::ALL {
+    for family in Family::ALL
+        .into_iter()
+        .filter(|f| *f != Family::GuardsIssues)
+    {
         assert_eq!(
             Settings::read(looser.path()).mode(family),
             Mode::Enforce,
@@ -2195,7 +2203,7 @@ const ANY_STEP: &str = "[merge_lineage]\nreach = \"any\"\n";
 const WATCH_DIGESTED: &str = "sandbox=floor,network=log,ports=enforce,processes=enforce,\
     guards.git=log,guards.merge=log,guards.release=log,guards.save=log,guards.credential=enforce,\
     asks=log,dispatch=log,vaults=enforce,browser=enforce,skills=enforce,secrets=enforce,\
-    secrets.credential_files=off,guards.forge=log,guards.shape=log,guards.plane=log,mode=log,\
+    secrets.credential_files=off,guards.issues=off,guards.forge=log,guards.shape=log,guards.plane=log,mode=log,\
     tools=log,trust=enforce,runners=log,consents=log,limits=log\n\
     \n\
     merges=false\nlineage=true\nprotected=\ndispatchable=";
@@ -4118,4 +4126,99 @@ fn a_lost_seal_key_is_said_as_one_and_never_as_a_changed_file() {
     assert_eq!(read(other.path()), Nevers::Unread);
     assert!(crate::dispatchnever::listed_for_a_new_key(other.path()));
     assert_eq!(crate::secrets::seal::unvouched_list_items_said(), None);
+}
+
+// ---- `guards.issues`: a task chat's new issue ------------------------------------------------
+
+#[test]
+fn guards_issues_is_off_under_every_template_until_a_project_names_it() {
+    for template in Template::ALL {
+        assert_eq!(template.mode(Family::GuardsIssues), Mode::Off);
+    }
+    let named = said("[policy]\nguards.issues = \"enforce\"\n");
+    assert_eq!(named.mode(Family::GuardsIssues), Mode::Enforce);
+    assert!(named.refused.is_empty(), "{:?}", named.refused);
+}
+
+#[test]
+fn a_value_purlis_cannot_read_never_turns_guards_issues_off() {
+    let misspelled = said("[policy]\nguards.issues = \"enforced\"\n");
+    assert_eq!(misspelled.mode(Family::GuardsIssues), Mode::Enforce);
+    // A typo elsewhere makes the policy `strict`, and the project's own key stays.
+    let beside = said("[policy]\nguards.issues = \"enforce\"\nwifi = \"off\"\n");
+    assert_eq!(beside.mode(Family::GuardsIssues), Mode::Enforce);
+}
+
+/// A start, a chain or an acceptance spelled before the key existed refuses nothing new.
+#[test]
+fn a_spelling_without_guards_issues_leaves_it_off() {
+    assert_eq!(
+        Resolved::parse("guards.merge=log").mode(Family::GuardsIssues),
+        Mode::Off
+    );
+    assert_eq!(
+        Resolved::parse("guards.issues=maybe").mode(Family::GuardsIssues),
+        Mode::Enforce
+    );
+    assert_eq!(Resolved::strict().mode(Family::GuardsIssues), Mode::Off);
+}
+
+/// The route's answer, from the project's committed policy and whether the chat works for a task.
+#[test]
+fn a_task_chats_new_issue_is_refused_only_under_enforce_and_logged_only_under_log() {
+    use crate::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
+    let _home = OwnConfigHome::new();
+    let root = an_accepted_plane("");
+    let stance = |for_a_task: bool| {
+        PolicyMergeStance::for_chat(
+            root.path(),
+            ChatFloors {
+                for_a_task: Box::new(move || for_a_task),
+                ..ChatFloors::fixed(None)
+            },
+        )
+    };
+    let (task, mine) = (stance(true), stance(false));
+    let refused =
+        |stance: &PolicyMergeStance| stance.refuses_new_issue(CHAT, "github.com", "acme/app");
+    let lines = || {
+        std::fs::read_to_string(log_file(root.path(), CHAT).expect("a log"))
+            .unwrap_or_default()
+            .matches(RULE_ISSUE_FROM_TASK)
+            .count()
+    };
+
+    assert!(!refused(&task), "off by default");
+    commit_file(root.path(), "[policy]\nguards.issues = \"log\"\n");
+    assert!(!refused(&task), "log refuses nothing");
+    assert!(!refused(&mine));
+    assert_eq!(lines(), 1, "only the task's is written down");
+    commit_file(root.path(), "[policy]\nguards.issues = \"enforce\"\n");
+    assert!(refused(&task), "a tightening reaches an open chat");
+    assert!(!refused(&mine), "a chat the person started is not affected");
+    assert_eq!(lines(), 1);
+}
+
+/// A task keeps what the chat that asked for it ran under, whatever the project says now.
+#[test]
+fn the_chains_guards_issues_holds_where_the_projects_is_looser() {
+    use crate::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
+    let _home = OwnConfigHome::new();
+    let root = an_accepted_plane("");
+    let chain = Resolved::parse("guards.issues=enforce").spelled();
+    let stance = PolicyMergeStance::for_chat(
+        root.path(),
+        ChatFloors {
+            for_a_task: Box::new(|| true),
+            // The person's press lifts the start's floor, which holds the chain too: what is
+            // left to refuse by is the chain itself.
+            pressed: Box::new(|| true),
+            ..ChatFloors::fixed(Some(&chain))
+        },
+    );
+    let refused = || stance.refuses_new_issue(CHAT, "github.com", "acme/app");
+
+    assert!(refused(), "the project says nothing");
+    commit_file(root.path(), "[policy]\nguards.issues = \"log\"\n");
+    assert!(refused(), "log is looser than the chain's enforce");
 }

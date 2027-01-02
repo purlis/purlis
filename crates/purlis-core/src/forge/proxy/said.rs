@@ -168,6 +168,10 @@ impl Act {
     }
 }
 
+/// What a task chat is told for a new issue its project refuses ([`Refusal::IssueFromTask`]).
+pub(super) const ISSUE_FROM_TASK: &str = "purlis: this project lets no task chat open an issue \
+    (`guards.issues`): put the finding in your report to the chat that asked for you.";
+
 /// What a chat is told when `host`'s credential is renewing ([`Refusal::CredentialRenewing`],
 /// #8025): that nothing was sent, and when to try again, in whole seconds, never fewer than one.
 pub(super) fn renewing(host: &str, wait: std::time::Duration) -> String {
