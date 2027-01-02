@@ -22252,6 +22252,12 @@ export type Shown = {
 	 */
 	earlier_messages?: string[] | null,
 	/**
+	 *  **Which turn of its chat a reply waits after** (#11265): how many the chat has started
+	 *  since the app started it. The chat's wait on a reply is named alike after every turn, so
+	 *  this is what tells words typed for one from the next. Absent on every other ask.
+	 */
+	turn?: number | null,
+	/**
 	 *  **The key a Secret ask asks for** (#5068, ADR 0109): drawn with a masked field the value
 	 *  is typed in. Absent for any other ask.
 	 */

@@ -11,6 +11,7 @@
  * that ignores it over its age.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { forgetInbox } from "./inboxRules";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Shown } from "./bindings";
 import { Inbox, NO_MESSAGE, REPLY_HINT } from "./Inbox";
@@ -43,6 +44,8 @@ function OneCard({ last_message }: { last_message?: string }) {
 
 const meta = {
   component: OneCard,
+  // What one story types is held for its project, outside the view: none starts with another's.
+  beforeEach: () => forgetInbox(),
 } satisfies Meta<typeof OneCard>;
 
 export default meta;

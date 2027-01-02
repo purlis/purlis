@@ -10,6 +10,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -58,6 +59,7 @@ import {
 import { PersonaMark } from "./PersonaMark";
 import {
   askKey,
+  type Listed,
   dismissSaid,
   MOST_ANSWERED,
   noteSeen,
@@ -65,6 +67,7 @@ import {
   useAnswered,
   useAnsweredWhenGone,
 } from "./inboxRules";
+import { draftsOf, DraftsContext, withDrafts } from "./askDrafts";
 import { listedFrom, type UpdateFrom } from "./inboxUpdates";
 import { useAllowedLately } from "./allowedLately";
 import { NoticeWayGuard, useNoticeSettle } from "./noticeSettle";
@@ -129,6 +132,10 @@ export {
   linesSaid,
   MOST_LINES,
   MOVED_JUST_NOW,
+  CLOSED_QUESTION,
+  GONE_REPLY,
+  COPIED,
+  NOT_COPIED,
   MOVED_ON,
   NOT_CHECKED,
   NO_CHAT_FOCUSED,
@@ -254,7 +261,7 @@ export const NOTICES = "Notices";
 export const Inbox = memo(function Inbox({
   part,
   plane,
-  asks,
+  asks: read,
   onGo,
   onLeave,
   onAnswered,
@@ -411,7 +418,26 @@ export const Inbox = memo(function Inbox({
   const drawsAsks = part === undefined || part === "asks";
   const drawsUpdates = part === undefined || part === "updates";
   const drawsNotices = part === undefined || part === "notices";
-  if (asks !== undefined && drawsAsks) noteSeen(plane, asks);
+  /** **What is half written in this list's reply boxes** (#11265), held outside their rows. */
+  const drafts = draftsOf(plane);
+  const held = useSyncExternalStore(drafts.subscribe, drafts.held);
+  /** The asks read, and beside them the ones gone from them whose boxes hold words. */
+  const parted =
+    read === undefined
+      ? undefined
+      : withDrafts(read, held, drafts.nthOf, [
+          ...(snoozing?.snoozed ?? []),
+          ...(cooling?.asks ?? []),
+        ]);
+  const asks = parted?.live;
+  const kept = drawsAsks ? (parted?.kept ?? []) : [];
+  // Gone stays gone, whatever a later read lists.
+  const keptKeys = kept.map(askKey).join("\n");
+  useLayoutEffect(() => {
+    if (keptKeys !== "") drafts.gone(new Set(keptKeys.split("\n")));
+  }, [drafts, keptKeys]);
+  // The kept ones too, or one forgets when it was first seen and moves as if it were new.
+  if (asks !== undefined && drawsAsks) noteSeen(plane, [...asks, ...kept]);
   /** How many lines the window lists in this Inbox, and where it draws them. */
   const windowLinesCount = windowLines?.count ?? 0;
   // **Only while this project is in front** (`projectShown.tsx`). The window has one list and
@@ -520,7 +546,9 @@ export const Inbox = memo(function Inbox({
   // A held forge act (#7685) is counted with the asks, and drawn by its own card below, with its
   // two presses (`HeldActAsks`): never a row of its own as well. The scope narrows its cards as
   // it narrows the rows, so what Asks draws is what it counts.
-  const listed = inScope.filter((ask) => ask.answer.via !== "held-act");
+  // A kept box is counted nowhere, since it waits on no answer. So it is listed in every scope:
+  // no count would lead the person to it.
+  const listed = [...inScope.filter((ask) => ask.answer.via !== "held-act"), ...kept];
   const heldActsListed = inScope.flatMap((ask) =>
     ask.answer.via === "held-act" ? [ask.answer.ask] : [],
   );
@@ -588,7 +616,21 @@ export const Inbox = memo(function Inbox({
       .filter((ask) => ignoring.held.has(askKey(ask)))
       .map((ask) => chainSaid(ask.chain))
       .join(", ")}.`;
-  const shapeOfAsk = (ask: Shown) => shapeOf(ask, whyOf, onIgnore, asked);
+  const shapeOfAsk = (ask: Listed) => {
+    const shape = shapeOf(ask, whyOf, onIgnore, asked);
+    // A kept box draws its box and nothing that answers, ignores or opens it (#11265).
+    return ask.gone !== true
+      ? shape
+      : {
+          ...shape,
+          reply: ask.source === "question",
+          answerable: ask.source === "task-question",
+          answers: false,
+          decision: false,
+          form: false,
+          ignore: false,
+        };
+  };
   /** **The asks whose Answer is open** (#5651), by key: their forms are drawn, and stops. */
   const [answering, setAnswering] = useState<ReadonlySet<string>>(() => new Set());
   const answerOpen = (key: string, open: boolean) =>
@@ -615,10 +657,14 @@ export const Inbox = memo(function Inbox({
     return shape?.decision === true ? shape.offers : [];
   });
   const askRows = drawsAsks && asks !== undefined ? sameRows : [];
+  /** Whether an ask's form is drawn: its Answer is open, or it is a kept box. */
+  const isOpen = (ask: Listed) => ask.gone === true || answering.has(askKey(ask));
   const askPlaces = (ask: Shown) => {
     const shape = shapes.get(askKey(ask)) ?? shapeOfAsk(ask);
     const key = askKey(ask);
-    return placeIds(key, shape, shape.answers ? shape.offers : [], answering.has(key));
+    const drawn = placeIds(key, shape, shape.answers ? shape.offers : [], isOpen(ask));
+    // A box that becomes a kept one grows by its reason and buttons, and moves what is below.
+    return (ask as Listed).gone ? [...drawn, `${key}:kept`] : drawn;
   };
   const places = [
     ...askRows.flatMap((row) =>
@@ -773,7 +819,7 @@ export const Inbox = memo(function Inbox({
         (one) => one.session === ask.session && one.source === "dispatch",
       )}
       shape={shapes.get(askKey(ask)) ?? shapeOfAsk(ask)}
-      open={answering.has(askKey(ask))}
+      open={isOpen(ask)}
       onOpen={(open) => answerOpen(askKey(ask), open)}
       where={whereOf(ask.session)}
       now={now}
@@ -781,7 +827,7 @@ export const Inbox = memo(function Inbox({
       onAnswered={onAnswered}
       onIgnore={ignore === undefined ? undefined : () => ignore(ask)}
       onSnooze={
-        snoozing === undefined
+        snoozing === undefined || (ask as Listed).gone
           ? undefined
           : () =>
               void snoozing.snooze(
@@ -789,7 +835,7 @@ export const Inbox = memo(function Inbox({
                 null,
               )
       }
-      onStop={onStop === undefined ? undefined : () => onStop(ask.session)}
+      onStop={onStop === undefined || (ask as Listed).gone ? undefined : () => onStop(ask.session)}
       more={
         offers !== undefined && onPress !== undefined && ask.source.startsWith("sandbox-") ? (
           <ChatMenuButton session={ask.session} offers={offers} onPress={onPress} />
@@ -867,7 +913,7 @@ export const Inbox = memo(function Inbox({
         </div>
       )}
       {drawsAsks && snoozing !== undefined && asks !== undefined && (
-        <SnoozeAll listed={listed} snoozing={snoozing} />
+        <SnoozeAll listed={listed.filter((ask) => !(ask as Listed).gone)} snoozing={snoozing} />
       )}
       {/* **Ask less** (#6010): Rules I made, and the asks a cool-off holds. */}
       {drawsAsks && (
@@ -1163,10 +1209,10 @@ export const Inbox = memo(function Inbox({
     </section>
   );
   // **What its rows read of what is New** (#6002): the project's seen record, where it is given.
-  return seen === undefined ? (
-    drawn
-  ) : (
-    <SeenRowsOf.Provider value={seen}>{drawn}</SeenRowsOf.Provider>
+  return (
+    <DraftsContext.Provider value={drafts}>
+      {seen === undefined ? drawn : <SeenRowsOf.Provider value={seen}>{drawn}</SeenRowsOf.Provider>}
+    </DraftsContext.Provider>
   );
 });
 
