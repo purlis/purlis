@@ -830,6 +830,25 @@ fn a_resolve_against_what_was_settled_never_drops_the_save_made_since() {
     assert_eq!(crate::planegit::count(&two.mine, &range), Some(0));
 }
 
+/// A folder git cannot answer for is kept, and is not said to hold anyone's edits.
+#[test]
+fn a_git_failure_in_the_resolve_folder_is_not_an_edit_of_the_persons() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let opened = resolving(&two.mine).unwrap();
+    let folder = folder(&two.mine);
+    assert!(!edited(&two.mine));
+    assert!(!kept_edited(&two.mine));
+
+    let index = crate::testgit::run(&folder, &["rev-parse", "--git-path", "index"]).out;
+    std::fs::write(folder.join(index.trim()), "not an index").unwrap();
+
+    assert!(!edited(&two.mine));
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine), Some(opened), "kept");
+}
+
 /// Any trace of work keeps the folder: a settled line, a file staged, a file added, a file purlis
 /// was not asked about, a commit made there.
 #[test]

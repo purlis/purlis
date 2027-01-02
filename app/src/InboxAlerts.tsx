@@ -292,6 +292,7 @@ function ThisProject({
               plane={plane}
               id={way.id}
               path={way.path}
+              saved={way.saved}
               title={way.title}
               detail={alert.detail}
               since={alert.since}
@@ -470,6 +471,7 @@ function NotASecretRow({
   plane,
   id,
   path,
+  saved,
   title,
   detail,
   since,
@@ -479,6 +481,8 @@ function NotASecretRow({
   plane: PlaneId;
   id: string;
   path: string;
+  /** Whether a commit was seen to hold the value in that file. */
+  saved: boolean;
   title: string;
   detail: string;
   since?: number | null;
@@ -496,7 +500,7 @@ function NotASecretRow({
       else if (got.data.outcome === "refused") setSaid(got.data.lines.join(" "));
       else {
         // The entry is gone, and this row with it: what it came to is said in Saving.
-        tellSavingSaid(plane, removedSaid(path, got.data), true);
+        tellSavingSaid(plane, removedSaid(path, saved, got.data), true);
         onOpenSaving();
       }
     } catch (err: unknown) {
@@ -530,11 +534,12 @@ function NotASecretRow({
 }
 
 /** What *Remove the entry* came to, once the entry is gone. */
-function removedSaid(path: string, { outcome, lines }: SecretSettled): string[] {
-  if (outcome === "removed")
-    return [
-      `Removed the entry for ${path}, and saved that. The value is still in the project's history. purlis holds the file back again the next time it changes.`,
-    ];
+function removedSaid(path: string, saved: boolean, { outcome, lines }: SecretSettled): string[] {
+  // The value is in the history only where a commit was seen to hold it.
+  const history = saved
+    ? " The value is still in the project's history. purlis holds the file back again the next time it changes."
+    : "";
+  if (outcome === "removed") return [`Removed the entry for ${path}, and saved that.${history}`];
   if (outcome === "unpushed")
     return [
       `Removed the entry for ${path}, and committed that here. It is not pushed yet.`,

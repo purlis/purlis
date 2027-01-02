@@ -298,7 +298,7 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
     [
       "is left as it is",
       {},
-      "Settle the files in it, then Continue, or Abort and press Resolve again",
+      "Settle the files in it and Continue appears, or Abort and press Resolve again",
     ],
   ])("claims no edits and offers no Continue where an untouched folder %s", (_, open, why) => {
     const words = said({ behind: 3, ...open });

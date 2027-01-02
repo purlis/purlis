@@ -711,4 +711,14 @@ fn a_marked_value_whose_file_is_still_held_is_not_said_to_be_shared() {
     ));
     assert!(rows[0].detail.contains("the file is not"));
     assert!(!rows[0].detail.contains("revoke"));
+    assert!(matches!(
+        &rows[0].way,
+        AlertWay::NotASecret { saved: false, .. }
+    ));
+
+    // The value leaves the file before any commit held it: nothing is left to wait for.
+    std::fs::write(root.join("a.md"), "nothing now\n").unwrap();
+    let rows = marked_not_a_secret(root);
+    assert!(rows[0].detail.contains("no longer holds the value"));
+    assert!(!rows[0].detail.contains("unsaved"));
 }

@@ -11,12 +11,16 @@ import { useCallback } from "react";
 export function useFocusKept(): (within: HTMLElement | null) => (() => void) | undefined {
   return useCallback((within: HTMLElement | null) => {
     if (within === null) return undefined;
-    const notices = () => [...within.querySelectorAll<HTMLElement>("[data-cause]")];
+    // A Notice's box: its line, and what it opened under the line.
+    const BOX = '[data-scope="notice"][data-part="root"]';
+    // One folded away takes no focus.
+    const notices = () =>
+      [...within.querySelectorAll<HTMLElement>(BOX)].filter((box) => !box.closest("[hidden]"));
     /** What the keyboard was last on, and the place of its Notice among those shown. */
     let was: { on: Element; at: number } | undefined;
     const into = (event: FocusEvent) => {
       const on = event.target as Element;
-      const box = on.closest<HTMLElement>("[data-cause]");
+      const box = on.closest<HTMLElement>(BOX);
       was = box === null ? undefined : { on, at: notices().indexOf(box) };
     };
     const goOn = () => {
@@ -33,11 +37,18 @@ export function useFocusKept(): (within: HTMLElement | null) => (() => void) | u
         : next?.querySelector<HTMLElement>("button:not([disabled])");
       (button ?? within.querySelector<HTMLElement>("[data-focus-fallback]"))?.focus();
     };
+    // A press elsewhere takes the keyboard's place with it, though nothing there takes focus.
+    const away = (event: Event) => {
+      if (was !== undefined && !was.on.contains(event.target as Node)) was = undefined;
+    };
+    const page = within.ownerDocument;
+    page.addEventListener("pointerdown", away, true);
     const watch = new MutationObserver(goOn);
     watch.observe(within, { childList: true, subtree: true });
     within.addEventListener("focusin", into);
     return () => {
       watch.disconnect();
+      page.removeEventListener("pointerdown", away, true);
       within.removeEventListener("focusin", into);
     };
   }, []);

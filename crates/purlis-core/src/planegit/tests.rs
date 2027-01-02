@@ -9329,6 +9329,77 @@ mod marking {
         assert_eq!(saved(), [true, true]);
     }
 
+    /// Two values, one marked: the file is still held, so the value can leave it uncommitted.
+    fn one_of_two_marked(fixture: &Fixture) {
+        let both = "password: hunter2is\npassword: correcthorse9\n";
+        std::fs::write(fixture.root.join("a.md"), both).unwrap();
+        let found = super::super::secrets_on_disk(&fixture.root, "a.md");
+        press(fixture, "a.md", &blockedby::mark_of("a.md", &found[0]));
+    }
+
+    #[test]
+    fn a_marked_value_that_left_the_file_before_any_commit_is_said_to_be_gone() {
+        let fixture = committing();
+        one_of_two_marked(&fixture);
+        let now = || {
+            let one = &marked_here(&fixture.root)[0];
+            (one.saved, one.gone)
+        };
+        assert_eq!(now(), (false, false));
+
+        std::fs::write(fixture.root.join("a.md"), "nothing now\n").unwrap();
+
+        assert_eq!(now(), (false, true));
+    }
+
+    /// A look writes only under the project's claim: while something holds it, nothing is kept.
+    #[test]
+    fn a_look_keeps_what_it_saw_only_while_nothing_else_holds_the_project() {
+        let fixture = committing();
+        one_of_two_marked(&fixture);
+        run(&fixture.root, &["add", "a.md"]);
+        run(&fixture.root, &["commit", "-q", "-m", "by hand"]);
+        let file = crate::plane::state_dir(&fixture.root).join("not-a-secret.json");
+        let kept = || std::fs::read_to_string(&file).unwrap();
+        let claim = crate::planegit::Claim::of(&fixture.root).unwrap();
+
+        assert!(marked_here(&fixture.root)[0].saved);
+        assert!(kept().contains("\"saved\":false"), "{}", kept());
+
+        drop(claim);
+        assert!(marked_here(&fixture.root)[0].saved);
+        assert!(kept().contains("\"saved\":true"), "{}", kept());
+    }
+
+    /// Saving off is "purlis commits nothing here": neither act commits the allowlist.
+    #[test]
+    fn with_saving_off_neither_not_a_secret_nor_remove_the_entry_commits() {
+        let fixture = committing();
+        std::fs::write(fixture.root.join("a.md"), "password: hunter2is\n").unwrap();
+        press(&fixture, "a.md", &mark(&fixture, "a.md"));
+        let id = marked_here(&fixture.root)[0].id.clone();
+        told(&fixture, "off");
+        std::fs::write(fixture.root.join("b.md"), "password: hunter2is\n").unwrap();
+        let head = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+        let (code, said) = press(&fixture, "b.md", &mark(&fixture, "b.md"));
+        assert_eq!(code, 1);
+        assert!(said.contains("saving is off"), "{said}");
+
+        let mut said = String::new();
+        let code = take_back(&fixture.root, &id, &mut |line| {
+            said.push_str(&line.to_string());
+        });
+        assert_eq!(code, 1);
+        assert!(said.contains("saving is off"), "{said}");
+
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            ask(&fixture.root, &["status", "--porcelain", "--", NAME]),
+            ""
+        );
+    }
+
     fn at_head(fixture: &Fixture, path: &str) -> String {
         ask(&fixture.root, &["show", &format!("HEAD:{path}")])
     }

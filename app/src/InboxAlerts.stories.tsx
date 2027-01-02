@@ -49,6 +49,7 @@ const MARKED: AlertRow = {
     id: "id-1",
     title: "theme.md saved as not a secret",
     path: "notes/theme.md",
+    saved: true,
   },
 };
 

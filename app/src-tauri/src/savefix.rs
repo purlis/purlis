@@ -178,7 +178,12 @@ pub(crate) fn chat_closed(root: &Path, chat: &str) {
     let (root, chat) = (root.to_path_buf(), chat.to_owned());
     // Asked again for as long as a save holds the project, or the folder would never follow the
     // remote again.
-    std::thread::spawn(move || while !planegit::resolve::let_go_by(&root, &chat, CLAIM_WITHIN) {});
+    std::thread::spawn(move || let_go(&root, &chat, CLAIM_WITHIN));
+}
+
+/// Lets go of the resolve `chat` was started to settle, waiting `within` for each try.
+fn let_go(root: &Path, chat: &str, within: Duration) {
+    while !planegit::resolve::let_go_by(root, chat, within) {}
 }
 
 /// [`fix_save_request`], without a runtime.

@@ -2013,29 +2013,29 @@ fn send(app: &tauri::AppHandle, act: Act) {
 /// the Saving view. Answers whether it is told: sent, or seen, since a window of purlis has the
 /// keyboard and its title bar turned red. While it is Quiet it is neither.
 pub(crate) fn key_held_back(app: &tauri::AppHandle, plane: &PlaneId, body: String) -> bool {
-    if !away(app) {
-        return true;
-    }
-    let Some(notifier) = app.try_state::<Notifier>() else {
-        return false;
-    };
-    let quiet = notifier
-        .sources()
-        .is_quiet(scheduled().is_some_and(covers_now), Instant::now());
-    if quiet {
-        return false;
-    }
-    let notice = Notice {
-        id: key_id(plane),
-        replaces: false,
-        news: true,
-        chats: Vec::new(),
-        title: format!("{}: a key was held back", project_name(plane)),
-        body,
-        update: None,
-        sound: false,
-    };
-    if center::act(&*center::here(app), Act::Show(notice)).is_some() {
+    let notifier = app.try_state::<Notifier>();
+    let quiet = notifier.as_ref().map(|notifier| {
+        notifier
+            .sources()
+            .is_quiet(scheduled().is_some_and(covers_now), Instant::now())
+    });
+    key_told(away(app), quiet, || {
+        let Some(notifier) = notifier.as_ref() else {
+            return false;
+        };
+        let notice = Notice {
+            id: key_id(plane),
+            replaces: false,
+            news: true,
+            chats: Vec::new(),
+            title: format!("{}: a key was held back", project_name(plane)),
+            body,
+            update: None,
+            sound: false,
+        };
+        if center::act(&*center::here(app), Act::Show(notice)).is_none() {
+            return false;
+        }
         notifier.latest.sent(plane);
         let landing = Landing {
             plane: plane.clone(),
@@ -2045,10 +2045,14 @@ pub(crate) fn key_held_back(app: &tauri::AppHandle, plane: &PlaneId, body: Strin
             saving: true,
         };
         crate::windows::emit_for_plane(app, plane, NOTIFIED, &landing);
-        return true;
-    }
-    // Not shown, so not told: the next look tries again.
-    false
+        true
+    })
+}
+
+/// Whether a held key is told. `quiet` is `None` where nothing can send one; `send` sends it and
+/// answers whether it was shown. What is not shown is not told, so the next look tries again.
+fn key_told(away: bool, quiet: Option<bool>, send: impl FnOnce() -> bool) -> bool {
+    !away || (quiet == Some(false) && send())
 }
 
 /// The id of `plane`'s held-key notification: below zero, where [`Rules`] numbers none.

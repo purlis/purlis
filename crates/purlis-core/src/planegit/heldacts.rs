@@ -74,6 +74,10 @@ pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> Option<u8
         refuse(super::ALREADY_SAVING, say);
         return None;
     };
+    if let Some(why) = saving_off(root) {
+        refuse(why, say);
+        return None;
+    }
     let named = shown::readable(path, shown::DISPLAY_LIMIT);
     let found = super::secrets_on_disk(root, path);
     let committed = crate::diffscan::allowlist_at_head(root);
@@ -112,7 +116,8 @@ pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> Option<u8
     let code = save_one(root, path, &message, &claim, say);
     // Noted while the commit that may hold the value is the newest: a later edit takes it out of
     // the file and not out of the history.
-    marked_here(root);
+    let (_, newly) = looked(root);
+    note_saved(root, &newly);
     Some(code)
 }
 
@@ -123,6 +128,9 @@ pub fn remove_entry(root: &Path, path: &str, fingerprint: &str, say: Sink) -> u8
     let Some(claim) = Claim::of(root) else {
         return refuse(super::ALREADY_SAVING, say);
     };
+    if let Some(why) = saving_off(root) {
+        return refuse(why, say);
+    }
     let short = blockedby::short_path(path);
     let message = format!("Remove an allowlist entry: a value in {short}");
     let removed = committed_as(root, &message, say, |before| {
@@ -150,6 +158,10 @@ pub struct MarkedHere {
     /// saved and the file is not, and nobody else can read the value from it.
     #[serde(default)]
     pub saved: bool,
+    /// Whether no commit has been seen to hold the value and the file no longer holds it either.
+    /// Read each time, never stored.
+    #[serde(skip)]
+    pub gone: bool,
 }
 
 /// The most presses remembered; the oldest goes first.
@@ -193,6 +205,7 @@ fn remember(root: &Path, path: &str, fingerprint: &str) {
         id,
         at,
         saved: false,
+        gone: false,
     });
     all.drain(..all.len().saturating_sub(REMEMBERED));
     keep(root, &all);
@@ -221,9 +234,21 @@ fn keep(root: &Path, all: &[MarkedHere]) {
 /// **The values marked *Not a secret* from this clone whose entries still stand**, oldest first:
 /// a teammate's press is theirs, and one taken back anywhere is gone from here too.
 pub fn marked_here(root: &Path) -> Vec<MarkedHere> {
+    let (all, newly) = looked(root);
+    // Written only under the project's claim: while something else holds it, the next look does.
+    if !newly.is_empty()
+        && let Some(_claim) = Claim::of(root)
+    {
+        note_saved(root, &newly);
+    }
+    all
+}
+
+/// [`marked_here`], with the ids of the presses seen saved for the first time. It writes nothing.
+fn looked(root: &Path) -> (Vec<MarkedHere>, Vec<String>) {
     let mut all = remembered(root);
     if all.is_empty() {
-        return all;
+        return (all, Vec::new());
     }
     let standing: std::collections::HashMap<String, String> = scanallow::marked(root)
         .into_iter()
@@ -238,17 +263,30 @@ pub fn marked_here(root: &Path) -> Vec<MarkedHere> {
             one.saved = true;
             newly.push(one.id.clone());
         }
+        one.gone = !one.saved && !disk_may_hold(root, &one.path, fingerprint);
         true
     });
-    if !newly.is_empty() {
-        // Read again, so that a press no longer shown here is not forgotten by this write.
-        let mut kept = remembered(root);
-        for one in &mut kept {
-            one.saved |= newly.contains(&one.id);
-        }
-        keep(root, &kept);
+    (all, newly)
+}
+
+/// Remembers that a commit holds each of the presses `newly` names. The caller holds the claim.
+fn note_saved(root: &Path, newly: &[String]) {
+    if newly.is_empty() {
+        return;
     }
-    all
+    // Read again, so that a press no longer shown here is not forgotten by this write.
+    let mut kept = remembered(root);
+    for one in &mut kept {
+        one.saved |= newly.contains(&one.id);
+    }
+    keep(root, &kept);
+}
+
+/// Whether the file at `path`, as it is on disk, holds the value of `fingerprint` or could not be
+/// read to say.
+fn disk_may_hold(root: &Path, path: &str, fingerprint: &str) -> bool {
+    let read = super::read_on_disk(root, path);
+    read.unread || read.found.iter().any(|one| one.fingerprint == fingerprint)
 }
 
 /// Whether the file at `path`, as `HEAD` has it, holds the value of `fingerprint`.
@@ -299,14 +337,20 @@ pub fn include_refused(root: &Path, size: u64) -> Option<String> {
     })
 }
 
+/// Why nothing is committed in the project at `root` while its saving is off.
+fn saving_off(root: &Path) -> Option<String> {
+    (crate::planesave::Settings::read(root).plane.mode.value == Some(PlaneMode::Off))
+        .then(|| "Not saved: this project's saving is off.".to_owned())
+}
+
 /// Why the file at `path` cannot be committed now with nothing else in the commit, or `None` where
 /// it can.
 fn not_alone(root: &Path, path: &str) -> Option<String> {
     if let Some(why) = crate::compat::read_only(root) {
         return Some(format!("nothing was written: {why}"));
     }
-    if crate::planesave::Settings::read(root).plane.mode.value == Some(PlaneMode::Off) {
-        return Some("Not saved: this project's saving is off.".to_owned());
+    if let Some(why) = saving_off(root) {
+        return Some(why);
     }
     if let Some(stopped) = gitstate::stopped(root) {
         return Some(format!("Not saved: {}.", stopped.why()));

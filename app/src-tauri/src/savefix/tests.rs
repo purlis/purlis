@@ -741,6 +741,47 @@ fn a_closed_chat_lets_go_of_the_resolve_it_was_started_for() {
     assert!(given().is_empty());
 }
 
+/// A save that holds the project longer than one wait does not lose the close: it is asked again.
+#[test]
+fn a_close_that_meets_a_long_save_is_asked_again_until_the_resolve_is_let_go() {
+    let project = Project::new();
+    let root = project.root.clone();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["add", "charter.toml"]);
+    git(&root, &["commit", "-qm", "seed"]);
+    let folder = planegit::resolve::folder(&root);
+    let at = folder.to_str().expect("a path");
+    git(
+        &root,
+        &["worktree", "add", "-q", "-b", "purlis-resolve", at],
+    );
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    let tree = git(&root, &["rev-parse", "HEAD^{tree}"]);
+    std::fs::write(
+        root.join(".git/purlis-resolve.json"),
+        serde_json::json!({
+            "target": "main", "ours": head, "theirs": head, "tree": tree,
+            "conflicted": ["charter.toml"], "by_hand": [], "at": 1,
+        })
+        .to_string(),
+    )
+    .expect("the record");
+    let claim = planegit::Claim::of(&root).expect("the claim");
+    planegit::resolve::given_to(&claim, &root, "chat-a").expect("noted");
+    let given = || planegit::resolve::resolving(&root).expect("open").chats;
+
+    let closing = {
+        let root = root.clone();
+        std::thread::spawn(move || let_go(&root, "chat-a", Duration::from_millis(10)))
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(given(), ["chat-a"], "the save still holds the project");
+
+    drop(claim);
+    closing.join().expect("let go");
+    assert!(given().is_empty());
+}
+
 /// What the project's saves keep beside its open request: #12 at `head`, standing as
 /// `merge` says. The shared standing is told it moved.
 fn kept_open(root: &Path, head: &str, page: &str, merge: &planegit::Merging) {

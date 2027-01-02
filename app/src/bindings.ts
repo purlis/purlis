@@ -7521,7 +7521,7 @@ autosave: boolean; merge: SaveMerge } |
  *  **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
  *  entry* takes it back, by `id`, and Dismiss puts the Notice away.
  */
-{ kind: "not-a-secret"; id: string; title: string; path: string };
+{ kind: "not-a-secret"; id: string; title: string; path: string; saved: boolean };
 
 /**
  *  **What Stop all tasks on a session would end** (#1498, V100-53), as the window asks before

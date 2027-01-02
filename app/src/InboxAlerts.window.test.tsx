@@ -515,6 +515,7 @@ describe("each alert in the Inbox", () => {
           id: "id-1",
           title: "theme.md saved as not a secret",
           path: "workspaces/web/theme.md",
+          saved: true,
         },
       },
     ];
@@ -540,32 +541,48 @@ describe("each alert in the Inbox", () => {
     );
   });
 
-  it("says in Saving what Remove the entry came to, once the row is gone", async () => {
-    rows = [
-      {
-        severity: "warn",
-        subject: "not a secret",
-        detail: "Everyone with access to the project can read the value in theme.md now.",
-        workspaces: [],
-        way: {
-          kind: "not-a-secret",
-          id: "id-1",
-          title: "theme.md saved as not a secret",
-          path: "workspaces/web/theme.md",
+  const HISTORY =
+    " The value is still in the project's history. purlis holds the file back again the next time it changes.";
+  const REMOVED = "Removed the entry for workspaces/web/theme.md";
+
+  it.each([
+    ["a committed value", true, "removed", [], [`${REMOVED}, and saved that.${HISTORY}`]],
+    ["a value no commit held", false, "removed", [], [`${REMOVED}, and saved that.`]],
+    [
+      "a push that did not land",
+      true,
+      "unpushed",
+      ["The push failed."],
+      [`${REMOVED}, and committed that here. It is not pushed yet.`, "The push failed."],
+    ],
+    ["a save that stopped", true, "unsaved", ["Not saved."], [`${REMOVED}.`, "Not saved."]],
+  ])(
+    "says in Saving what Remove the entry came to for %s",
+    async (_, saved, outcome, lines, said) => {
+      rows = [
+        {
+          severity: "warn",
+          subject: "not a secret",
+          detail: "Everyone with access to the project can read the value in theme.md now.",
+          workspaces: [],
+          way: {
+            kind: "not-a-secret",
+            id: "id-1",
+            title: "theme.md saved as not a secret",
+            path: "workspaces/web/theme.md",
+            saved,
+          },
         },
-      },
-    ];
-    removeAnswer = { outcome: "removed", lines: [] };
-    const open = await drawer();
-    await userEvent.click(
-      within(row(open, "not-a-secret:id-1")).getByRole("button", { name: "Remove the entry" }),
-    );
-    expect(
-      await screen.findByText(
-        /^Removed the entry for workspaces\/web\/theme\.md, and saved that\./,
-      ),
-    ).toBeVisible();
-  });
+      ];
+      removeAnswer = { outcome, lines };
+      const open = await drawer();
+      await userEvent.click(
+        within(row(open, "not-a-secret:id-1")).getByRole("button", { name: "Remove the entry" }),
+      );
+      const drawn = await screen.findByText(said[0], { exact: false });
+      expect(drawn.textContent?.replace(/\s+/g, " ")).toBe(said.join(" "));
+    },
+  );
 
   it("says when the alerts could not be read, with Read again, and counts nothing it cannot", async () => {
     readingFails = "the plane could not be listed";

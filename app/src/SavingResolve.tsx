@@ -298,7 +298,7 @@ function outOfDateSaid(
       : "";
   const next = continues
     ? "Continue brings the newer commits in after what it holds."
-    : "Settle the files in it, then Continue, or Abort and press Resolve again to start from the newer commits.";
+    : "Settle the files in it and Continue appears, or Abort and press Resolve again to start from the newer commits.";
   return `${lead}${why} ${next}`;
 }
 

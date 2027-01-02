@@ -1444,3 +1444,13 @@ fn the_person_is_away_only_where_no_window_has_the_keyboard_and_no_phone_has_the
     assert!(!away_from_every_client(false, false));
     assert!(!away_from_every_client(false, true));
 }
+
+/// A held key that was not shown is not remembered as told (ADR 0141): the next look sends it.
+#[test]
+fn a_held_key_is_told_only_when_it_is_seen_or_shown() {
+    assert!(key_told(false, None, || false));
+    assert!(key_told(true, Some(false), || true));
+    assert!(!key_told(true, Some(false), || false));
+    assert!(!key_told(true, Some(true), || true));
+    assert!(!key_told(true, None, || true));
+}

@@ -431,16 +431,36 @@ fn holds_a_settled_merge(root: &Path, resolving: &Resolving) -> bool {
 /// **Whether the open resolve's folder has been edited** since purlis made it: false where none
 /// is open. It runs git in the folder.
 pub fn edited(root: &Path) -> bool {
-    resolving(root).is_some_and(|held| !untouched(root, &held))
+    resolving(root).is_some_and(|held| changed(root, &held) == Some(true))
+}
+
+/// Each open resolve's [`edited`], for a reader that must not wait on git.
+static EDITED: std::sync::LazyLock<crate::standings::Shared<bool>> =
+    std::sync::LazyLock::new(|| crate::standings::Shared::new(crate::standings::SETTLE));
+
+/// [`edited`], **answered at once** after the first time, as [`super::kept_standing`] is: while
+/// the kept answer is old it is answered and the folder is read again behind it, and whoever is
+/// told that the project's standing moved is told when that read differs.
+pub fn kept_edited(root: &Path) -> bool {
+    EDITED.tell(root, super::told_when_standing_moves(root));
+    let at = root.to_path_buf();
+    EDITED.kept(root, move || edited(&at))
 }
 
 /// **Whether the resolve folder is exactly as purlis made it**: on the commit it was cut from,
 /// every file in conflict still unmerged and holding what purlis wrote, nothing else changed or
-/// staged, and no file added. Whatever git cannot answer counts as an edit.
+/// staged, and no file added. Whatever git cannot answer counts against it, so that a folder is
+/// never cleared on a guess.
 fn untouched(root: &Path, resolving: &Resolving) -> bool {
+    changed(root, resolving) == Some(false)
+}
+
+/// Whether the folder differs from what purlis made ([`untouched`]). `None` where git could not
+/// say, which is not an edit anyone made.
+fn changed(root: &Path, resolving: &Resolving) -> Option<bool> {
     let folder = folder(root);
-    if line_of(&folder, &["rev-parse", "HEAD"]).as_deref() != Some(resolving.ours.as_str()) {
-        return false;
+    if line_of(&folder, &["rev-parse", "HEAD"])? != resolving.ours {
+        return Some(true);
     }
     let status = git::run(
         &folder,
@@ -454,21 +474,17 @@ fn untouched(root: &Path, resolving: &Resolving) -> bool {
         ],
         WRITE,
     );
-    let Some(status) = status.ok().filter(git::Run::ok) else {
-        return false;
-    };
+    let status = status.ok().filter(git::Run::ok)?;
     let mut unmerged = BTreeSet::new();
     for entry in status.out.split('\0').filter(|entry| !entry.is_empty()) {
-        let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else {
-            return false;
-        };
+        let (code, path) = (entry.get(..2)?, entry.get(3..)?);
         match code {
             "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => {
                 unmerged.insert(path);
             }
             // Staged by the cut, and the file on disk is what is staged.
             _ if code.ends_with(' ') => {}
-            _ => return false,
+            _ => return Some(true),
         }
     }
     if unmerged.len() != resolving.conflicted.len()
@@ -477,7 +493,7 @@ fn untouched(root: &Path, resolving: &Resolving) -> bool {
             .iter()
             .all(|path| unmerged.contains(path.as_str()))
     {
-        return false;
+        return Some(true);
     }
     let staged = git::run(
         &folder,
@@ -492,10 +508,8 @@ fn untouched(root: &Path, resolving: &Resolving) -> bool {
         ],
         git::READ,
     );
-    let Some(staged) = staged.ok().filter(git::Run::ok) else {
-        return false;
-    };
-    staged
+    let staged = staged.ok().filter(git::Run::ok)?;
+    let as_made = staged
         .out
         .split('\0')
         .filter(|path| !path.is_empty())
@@ -505,7 +519,8 @@ fn untouched(root: &Path, resolving: &Resolving) -> bool {
                 .made
                 .get(path)
                 .is_some_and(|made| on_disk(&folder, path).as_ref() == Some(made))
-        })
+        });
+    Some(!as_made)
 }
 
 /// The SHA-256 of the plain file at `path` in the folder; `None` where there is none to read.

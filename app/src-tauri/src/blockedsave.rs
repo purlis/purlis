@@ -451,7 +451,8 @@ mod tests {
     /// Whether `text`, its comments left out, has a way to one of the core's acts. The app has a
     /// `crate::heldacts` of its own, which is another thing.
     fn names_an_act(text: &str) -> bool {
-        // The ones that only read what was marked, or stop offering its way back.
+        // Neither adds nor takes an entry: one reads what was marked, noting under the claim
+        // what a commit holds, and one stops offering its way back.
         const HARMLESS: [&str; 2] = ["::marked_here(", "::forget("];
         let code: String = text
             .lines()

@@ -400,6 +400,12 @@ fn marked_unsaved_said(path: &str) -> String {
     )
 }
 
+/// What is said of a value marked *Not a secret* that no commit was seen to hold and that the
+/// file no longer holds.
+fn marked_gone_said(path: &str) -> String {
+    format!("The entry for {path} is saved. The file no longer holds the value it is for.")
+}
+
 /// **One Notice for each value marked *Not a secret* here** whose entry stands, until it is
 /// dismissed: what the press did, and the way back.
 fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
@@ -418,6 +424,8 @@ fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
             subject: NOT_A_SECRET.to_owned(),
             detail: if one.saved {
                 marked_said(&one.path, here_alone)
+            } else if one.gone {
+                marked_gone_said(&one.path)
             } else {
                 marked_unsaved_said(&one.path)
             },
@@ -432,6 +440,7 @@ fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
                 },
                 id: one.id,
                 path: one.path,
+                saved: one.saved,
             },
         })
         .collect()

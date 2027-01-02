@@ -130,6 +130,53 @@ export const OutOfDate: Story = {
   },
 };
 
+/** The remote moved and nobody has edited the folder, which is kept: no Continue until a file in
+ *  it is settled. */
+export const OutOfDateUntouched: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, behind: 3 } } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/Settle the files in it and Continue appears/)).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Continue" })).toBeNull();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: "Resolve in a chat" })).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** Out of date, and kept as it is while the chat started to settle it is open. */
+export const KeptForItsChat: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, behind: 3, chatOpen: true } } },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText(/kept as it is while the chat you started/),
+    ).toBeVisible();
+  },
+};
+
+/** A save made here since the person settled the conflict changes the same lines: one side of a
+ *  key is what they settled, and Abort says what it drops. */
+export const AgainstWhatYouSettled: Story = {
+  args: {
+    saving: {
+      ...RESOLVING,
+      conflicts: ["purlis.toml"],
+      conflictKeys: { "purlis.toml": ["sandbox.mode"] },
+      resolving: {
+        ...OPEN,
+        settled: true,
+        keys: [{ file: "purlis.toml", key: "sandbox.mode", ours: '"workspace"', theirs: '"off"' }],
+      },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("radio", { name: 'What you settled: "off"' })).toBeVisible();
+    await expect(canvas.getByText(/Abort drops what you settled/)).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Skip" })).toBeNull();
+  },
+};
+
 /** Continue met a file the save holds back: that file first. */
 export const StoppedByAHeldFile: Story = {
   args: { saving: { ...RESOLVING, resolving: { ...OPEN, waitsOn: ["notes/theme.md"] } } },
