@@ -162,6 +162,8 @@ fn the_key_is_read_as_the_build_is_made_and_never_as_it_runs() {
             "crates/purlis-core/build.rs",
             "crates/purlis-core/build/usage_data_key.rs",
             "crates/purlis-core/src/usagedata.rs",
+            // It holds which step of a release may read the key.
+            "crates/release-manifest/tests/it/a_dev_build_compiles_before_the_gate_and_signs_after_it.rs",
         ]
     );
     let core = include_str!("../../src/usagedata.rs");

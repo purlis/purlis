@@ -658,8 +658,9 @@ jobs:
     # needs `keys` and not `gate`, so it compiles while this commit's `ci` is still running. The
     # step `Wait for this commit's ci on main, before anything is signed or uploaded` comes before
     # the first step that signs or uploads, and a red or cancelled `ci` stops the job there: it ends green, every later step skips. The
-    # compile reads one secret, the Report intake's address, which the shipped binary carries in
-    # the clear; the signing keys are read after the wait and not before.
+    # compile reads two secrets, the Report intake's address and the key Usage data is sent with,
+    # which the shipped binary carries in the clear; the signing keys are read after the wait and
+    # not before.
     needs: [plan, keys, operator-image]
     if: needs.keys.outputs.skip != 'true'
     # The job that reads the signing keys, so it runs in the `release` environment whenever
@@ -970,6 +971,10 @@ jobs:
           PURLIS_REPORT_INTAKE_DSN: ${{ secrets.PURLIS_REPORT_INTAKE_DSN }}
           # The cluster operator's image, read the same way: Pool setup installs it.
           PURLIS_OPERATOR_IMAGE: ${{ needs.operator-image.outputs.image }}
+          # The key Usage data is sent with (#10712, ADR 0083), which can send and cannot read. Empty
+          # where the secret is not set: the build succeeds, asks nobody and sends nothing. With it,
+          # the build stops while the privacy notice is unfinished.
+          PURLIS_USAGE_DATA_KEY: ${{ secrets.PURLIS_USAGE_DATA_KEY }}
           CARGO_TERM_VERBOSE: "true"
         run: npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/tools/auditable-cargo" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics
 
