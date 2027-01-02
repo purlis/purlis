@@ -109,6 +109,7 @@ import {
 import type { ListRowPlace } from "./place";
 import type { Tip } from "../tooltip/Tooltip";
 import { groupAtTop, tellsOnceAGroup, type GroupPlace } from "./groupAtTop";
+import { scrollerOf } from "./scroller";
 import { onAMac } from "../../mac";
 
 export type { Key, Selection };
@@ -599,19 +600,6 @@ export interface ListProps<T extends object>
  */
 export function listScroller() {
   return { "data-scope": "list", "data-part": "scroller" } as const;
-}
-
-/**
- * **The element `list` scrolls in**: itself where it scrolls (a list drawn in part given a
- * height), else its nearest ancestor that scrolls, else the page. React Aria's virtualizer lays
- * the rows out in whichever it is.
- */
-function scrollerOf(list: HTMLElement): HTMLElement {
-  for (let at: HTMLElement | null = list; at !== null; at = at.parentElement) {
-    const { overflowY } = getComputedStyle(at);
-    if (overflowY === "auto" || overflowY === "scroll") return at;
-  }
-  return (list.ownerDocument.scrollingElement ?? list.ownerDocument.documentElement) as HTMLElement;
 }
 
 /**

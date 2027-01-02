@@ -51,6 +51,9 @@ export type Revealing = {
   shut: (session: number) => boolean;
   /** Whether the filter, as it stands, would hide what `reveal` asks for. */
   hides: (reveal: Reveal) => boolean;
+  /** Has the row drawn where the list leaves it out of the page for being out of sight (#11109):
+   *  there on the next draw. False where the list has no such row, or draws them all. */
+  draw?: (reveal: Reveal) => boolean;
   /** Takes the filter off and says so, naming the chat it was taken off for. */
   unfilter: (name: string) => void;
   /** The row was found, scrolled to and given the keyboard. Told once for each asking. */
@@ -61,9 +64,10 @@ export type Revealing = {
 };
 
 /** How many draws a row is looked for across: one that takes a filter off, one that opens
- *  the rows above it, one that finds it, and one to spare, since a draw the list makes for a
- *  reason of its own between those is counted too. After that it is not there. */
-export const DRAWS_LOOKED = 4;
+ *  the rows above it, one that has it drawn where it is out of sight (#11109), one that finds it,
+ *  and one to spare, since a draw the list makes for a reason of its own between those is counted
+ *  too. After that it is not there. */
+export const DRAWS_LOOKED = 5;
 
 /** Whether the Chats list is on screen at all: with the left region shut there is no row to
  *  bring into view, and whoever asks for one is told so before asking (#1491). */
@@ -206,6 +210,7 @@ export function useRevealedTask(
           ? finishedRowById(section.current, reveal.id)
           : finishedRowOf(section.current, asker, reveal.task);
     if (row === null) {
+      how.draw?.(reveal);
       notYet();
       return;
     }

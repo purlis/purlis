@@ -212,6 +212,11 @@ export function isFinishedLineId(key: unknown): key is string {
 
 const FINISHED_LINE = "finished:";
 
+/** The key of a finished task's own row. */
+export function finishedRowId(task: FinishedTask): string {
+  return `task:${task.id}`;
+}
+
 /** One finished task: its name and how it ended, its report on a press, and Reopen. A row
  *  that stands alone has a Clear of its own; a folded one is cleared with its fold. */
 function FinishedRow({
@@ -279,7 +284,7 @@ function FinishedRow({
   const noted = task.reopens && task.not_reopened !== null;
   return (
     <TreeRow
-      id={`task:${task.id}`}
+      id={finishedRowId(task)}
       textValue={task.name}
       className="finished-task"
       data-how={task.how}
