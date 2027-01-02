@@ -1583,7 +1583,9 @@ fn a_record_that_cannot_be_read_keeps_the_copy() {
     use std::os::unix::fs::PermissionsExt;
     let two = behind_only();
     quit_mid_move(&two.mine, true);
-    let record = two.mine.join(RECORDS[2].0);
+    let record = two
+        .mine
+        .join(format!("{PLANE_WS}/sessions/{}", RECORDS[2].0));
     let mode = |mode| std::fs::set_permissions(&record, std::fs::Permissions::from_mode(mode));
     mode(0o000).unwrap();
     let came = inway::recover(&two.mine);
