@@ -372,6 +372,9 @@ fn a_head_its_pusher_was_given_is_carried_beyond_one_step_though_it_was_there_be
         from: OLD_OWNER.to_owned(),
     };
     let config = world.config.path();
+    let pushed = std::slice::from_ref(&branch);
+    createdbranches::record_via(config, PROJECT, OLD_OWNER, pushed, Some(Via::Route))
+        .expect("recorded");
     createdbranches::record_give(config, PROJECT, LOW, &given, &branch).expect("recorded");
     assert!(world.merges(TOP, true).is_carried(), "at the give");
     assert!(world.merges(LOW, true).is_carried(), "its own");

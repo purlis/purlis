@@ -12,7 +12,13 @@ import { expect } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { PolicyState, SettingsFile } from "../bindings";
 import { forgetPolicies } from "../projectPolicy";
-import { CARRIED_MERGES, ENDED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import {
+  CARRIED_MERGES,
+  ENDED_MERGES,
+  GIVEN_BRANCHES,
+  TWO_LINES,
+  WATCH,
+} from "../projectPolicy.fixture";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
 import { SettingGroup } from "./components";
 import type { LiveSetting } from "./groups";
@@ -142,6 +148,23 @@ export const CarriedMergesAndWhatBecameOfThem: Story = {
   play: async ({ canvas }) => {
     await expect(await canvas.findAllByText(/^Carried for #12/)).toHaveLength(5);
     await canvas.findByText(/It merged\.$/);
+  },
+};
+
+/** **Branches one chat gave another** (D-04): given, not given, and not known yet, each on one row. */
+export const GivenBranches: Story = {
+  render: () => (
+    <div style={{ inlineSize: 720 }}>
+      <span id="policy-label">Enforcement log</span>
+      <PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />
+    </div>
+  ),
+  beforeEach: () => {
+    mockIPC((cmd) => (cmd === "policy_log" ? GIVEN_BRANCHES : null));
+  },
+  play: async ({ canvas }) => {
+    await expect(await canvas.findAllByText(/^Gave /)).toHaveLength(3);
+    await canvas.findByText(/Not given\.$/);
   },
 };
 

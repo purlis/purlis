@@ -474,6 +474,34 @@ fn not_ready(chat: &str) -> Vouched {
     Vouched::NotReady(chat.to_owned())
 }
 
+/// D-04: what a chat said before it gave the branch counts for nothing, so the same said again is
+/// written and not taken to stand.
+#[test]
+fn a_vouch_that_is_void_is_written_again_and_one_that_stands_is_not() {
+    let config = tempfile::tempdir().expect("a config root");
+    let first = Vouch {
+        project_id: PROJECT.to_owned(),
+        host: "github.com".to_owned(),
+        repo_id: 7,
+        branch: "cut".to_owned(),
+        sha: "a".repeat(40),
+        request: 12,
+        base_ref: "main".to_owned(),
+        chat: "giver".to_owned(),
+        verdict: Verdict::Ready,
+        at: "2027-01-02T10:00:00Z".to_owned(),
+    };
+    let again = Vouch {
+        at: "2027-01-02T11:00:00Z".to_owned(),
+        ..first.clone()
+    };
+    let is_void = |vouch: &Vouch| vouch.at == first.at;
+    let said = |vouch| record_past(config.path(), vouch, &is_void).expect("recorded");
+    assert_eq!(said(&first), Recorded::Written);
+    assert_eq!(said(&again), Recorded::Written);
+    assert_eq!(said(&again), Recorded::Stood);
+}
+
 #[test]
 fn a_ready_vouch_counts_at_exactly_the_commit_merged_for_its_request_and_its_base() {
     let vouched = [line(CHAT, "ready")];
@@ -618,13 +646,13 @@ fn only_a_ready_asks_whether_its_chat_counts_now() {
         line(OTHER, "ready")
     ));
     let come =
-        |counts: &dyn Fn(&str) -> bool| at_merge(config.path(), Some(PROJECT), &head(), counts);
-    assert_eq!(come(&|chat| chat == OTHER), ready(OTHER));
+        |counts: &dyn Fn(&Vouch) -> bool| at_merge(config.path(), Some(PROJECT), &head(), counts);
+    assert_eq!(come(&|vouch| vouch.chat == OTHER), ready(OTHER));
     assert_eq!(come(&|_| false), Vouched::Nobody);
 
     let config = holding(format!("{}\n", line(CHAT, "not ready")));
-    let come = at_merge(config.path(), Some(PROJECT), &head(), &|chat| {
-        panic!("{chat} is not asked about: what it said stands")
+    let come = at_merge(config.path(), Some(PROJECT), &head(), &|vouch| {
+        panic!("{} is not asked about: what it said stands", vouch.chat)
     });
     assert_eq!(come, not_ready(CHAT));
 }

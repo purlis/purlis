@@ -692,6 +692,7 @@ fn the_crossing_rule_goes_by_the_persona_the_chat_s_grants_are_judged_by() {
         sandboxed: false,
         // As it was read, and as its grants are judged: to its own persona, which needs none.
         runs_with: Some("devops"),
+        config_root: None,
     };
     let ready = dispatchroad::ready(root, &asks, &who, &|_| Ok(()));
     assert!(

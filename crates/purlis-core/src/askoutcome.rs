@@ -111,6 +111,9 @@ pub enum About {
     /// that merged it and the chat that pushed its head are told the merge queue let it go. Nobody
     /// was asked.
     CarriedMerge { repo: String, number: u64 },
+    /// **A branch another chat gave this one** (#10674). Nobody was asked. `by` is what the chat that
+    /// gave it is called, where purlis knows.
+    GivenBranch { branch: String, by: Option<String> },
 }
 
 impl About {
@@ -221,6 +224,7 @@ impl About {
                 format!("your held merge of request {number} of {}", code(repo))
             }
             Self::CarriedMerge { repo, number } => format!("Request {number} of {}", code(repo)),
+            Self::GivenBranch { branch, .. } => format!("Branch {}", code(branch)),
         }
     }
 }
@@ -383,6 +387,8 @@ pub enum Answer {
     /// **A merge that went without the person was said not ready while it is in the merge queue**
     /// (#10670), at `head`.
     SaidNotReady { head: String },
+    /// The branch is this chat's to push, from commit `at` (#10674).
+    Given { at: String },
     /// **A held merge purlis no longer watches in `base`'s merge queue or train** (#9920): the
     /// person pressed Stop waiting, as the forge did not say where it stood, so the chat is told
     /// nothing more of it.
@@ -619,6 +625,7 @@ impl Outcome {
                 again,
             } => crate::forge::mergeending::let_go_said(head, *vouched, *again),
             Answer::SaidNotReady { head } => crate::forge::mergeending::said_not_ready(head),
+            Answer::Given { at } => format!("Given to this chat at {}.", code(at)),
             Answer::NoLongerWatched { base } => format!(
                 "No longer watched in {}'s merge queue: the person stopped waiting for the forge \
                  to say where it stands, so purlis tells you nothing more of it — check on the \
@@ -676,7 +683,13 @@ impl Outcome {
                                     they're back."
                 .to_owned(),
         };
-        // One sentence of its own, not an Ask's answer.
+        // Sentences of their own, not an Ask's answer.
+        if let (About::GivenBranch { branch, by }, Answer::Given { at }) =
+            (&self.about, &self.answer)
+        {
+            let told = crate::forge::branchgive::receiver_told(by.as_deref(), branch, at);
+            return format!("⬢ purlis: {told}");
+        }
         let joined = match self.about {
             About::CarriedMerge { .. } => " ",
             _ => " — ",

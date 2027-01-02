@@ -136,6 +136,27 @@ fn a_givers_vouch_is_void_after_its_give_and_one_for_a_later_head_counts() {
     }
 }
 
+/// D-04: what the giver said of a commit before its give is void though the record first has that commit
+/// after it, and the same said again counts.
+#[test]
+fn a_givers_vouch_from_before_its_give_is_void_for_a_head_pushed_after_it_until_it_is_said_again() {
+    let world = before_the_give();
+    let next = next_sha();
+    assert_eq!(world.vouches_at(STEWARD, &next), Ok(()));
+    world.gives();
+    world.confirmed(RECEIVER, &next);
+    for chat in [STEWARD, RECEIVER] {
+        let came = world.merges_at(chat, &Stands::at(&next));
+        assert!(has_no_vouch(&came), "{chat}: {came:?}");
+    }
+
+    assert_eq!(world.vouches_at(STEWARD, &next), Ok(()));
+    for chat in [STEWARD, RECEIVER] {
+        let came = world.merges_at(chat, &Stands::at(&next));
+        assert_eq!(came, Came::Carried, "{chat}: said again");
+    }
+}
+
 /// D4.5: only the giver's vouches are void.
 #[test]
 fn a_vouch_from_another_lineage_still_counts_after_a_give() {

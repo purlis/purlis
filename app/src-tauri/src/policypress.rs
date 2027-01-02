@@ -38,6 +38,42 @@ pub struct PolicyLogLine {
     pub host: Option<String>,
     /// The merge it was, where the forge route carried one without the person.
     pub carried: Option<CarriedMerge>,
+    /// The give it was, where a chat gave another a branch.
+    pub given: Option<GivenBranch>,
+    /// The folder taken off its branch, where a dispatch onto the branch took one.
+    pub freed: Option<FreedBranch>,
+}
+
+/// An ended task's folder taken off its branch for a new task on it, as its line of the log names it
+/// (#10674). Each chat is by its name, `null` where purlis knows none.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct FreedBranch {
+    pub branch: String,
+    /// The folder, as `<repo>/<piece>`.
+    pub folder: String,
+    /// The chat whose folder it is, which had ended.
+    pub holder: Option<String>,
+    /// The chat that started the new task.
+    pub asker: Option<String>,
+    /// Whether it was taken off; `null` where purlis stopped before it recorded that.
+    pub freed: Option<bool>,
+}
+
+/// A branch a chat gave another, as its line of the log names it (#10674). Each chat is by its name,
+/// `null` where purlis knows none.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct GivenBranch {
+    pub branch: String,
+    /// The chat that gave it.
+    pub giver: Option<String>,
+    /// The chat that had it before, which had ended.
+    pub owner: Option<String>,
+    /// The chat it went to.
+    pub receiver: Option<String>,
+    /// The commit it was at, as it is shown: its first 12 characters.
+    pub tip: String,
+    /// Whether it was given; `null` until that is recorded.
+    pub given: Option<bool>,
 }
 
 /// A merge the forge route carried without the person, as its line of the log names it (#10657).
@@ -150,7 +186,12 @@ fn as_purlis_writes(line: &enforcement::Logged, chat: &str) -> bool {
         && enforcement::known_rule(family, &line.rule)
         && line.host.as_deref().is_none_or(|host| {
             (short(host) && enforcement::is_host_and_port(host))
-                || (line.rule == enforcement::RULE_MERGE_HOLD && is_host_and_repo(host))
+                || (matches!(
+                    line.rule.as_str(),
+                    enforcement::RULE_MERGE_HOLD
+                        | enforcement::RULE_BRANCH_GIVE
+                        | enforcement::RULE_BRANCH_FREED
+                ) && is_host_and_repo(host))
         })
         && carried_as_purlis_writes(line)
         && jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%SZ", &line.at).is_ok()
@@ -176,8 +217,23 @@ fn is_host_and_repo(named: &str) -> bool {
 
 /// **Whether what `line` says of a carried merge is as the app writes it** (#10657): all of a
 /// merge or none of it, on the merge hold's own rule. A chat's id, a commit and a number are the
-/// only things it adds to the page.
+/// only things it adds to the page. A give's line is held to [its own](given_as_purlis_writes), as is
+/// [a folder's taken off its branch](freed_as_purlis_writes).
 fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    if line.rule == enforcement::RULE_BRANCH_GIVE {
+        return given_as_purlis_writes(line);
+    }
+    if line.rule == enforcement::RULE_BRANCH_FREED {
+        return freed_as_purlis_writes(line);
+    }
+    if line.branch.is_some()
+        || line.repo_id.is_some()
+        || line.given_from.is_some()
+        || line.given_to.is_some()
+        || line.folder.is_some()
+    {
+        return false;
+    }
     match (line.request, line.head.as_deref()) {
         (None, None) => line.voucher.is_none() && line.pushed_by.is_none() && line.ending.is_none(),
         (Some(request), Some(head)) => {
@@ -196,6 +252,93 @@ fn carried_as_purlis_writes(line: &enforcement::Logged) -> bool {
         }
         _ => false,
     }
+}
+
+/// **Whether `line` is a give's, whole, as the app writes it** (#10674), and says nothing of a merge.
+/// A branch's name, a commit and the ids of chats are the only things it adds to the page.
+pub(crate) fn given_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    of_a_branch_as_purlis_writes(line)
+        && line.folder.is_none()
+        && line.given_to.as_deref().is_some_and(is_a_chat)
+        && matches!(
+            line.ending.as_deref(),
+            None | Some(enforcement::GIVEN | enforcement::NOT_GIVEN)
+        )
+}
+
+/// Whether `line` is, whole, that of a folder taken off its branch, as the app writes it (#10674).
+fn freed_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    let is_folder = |folder: &str| {
+        folder.split_once('/').is_some_and(|(repo, piece)| {
+            [repo, piece]
+                .into_iter()
+                .all(|name| purlis_core::contain::mintable(name).is_ok())
+        })
+    };
+    of_a_branch_as_purlis_writes(line)
+        && line.given_to.is_none()
+        && line.folder.as_deref().is_some_and(is_folder)
+        && matches!(
+            line.ending.as_deref(),
+            None | Some(enforcement::FREED | enforcement::NOT_FREED)
+        )
+}
+
+fn is_a_chat(id: &str) -> bool {
+    purlis_core::contain::mintable(id).is_ok()
+}
+
+/// What the line of a give and that of a folder taken off its branch both say, and neither of a merge.
+fn of_a_branch_as_purlis_writes(line: &enforcement::Logged) -> bool {
+    line.request.is_none()
+        && line.voucher.is_none()
+        && line.pushed_by.is_none()
+        && line.repo_id.is_some()
+        && line.host.as_deref().is_some_and(is_host_and_repo)
+        && (line.head.as_deref())
+            .is_some_and(|head| purlis_core::forge::pr::whole_commit(head).is_some())
+        && (line.branch.as_deref()).is_some_and(purlis_core::worktree::name::plain_branch)
+        && line.given_from.as_deref().is_some_and(is_a_chat)
+}
+
+/// The give `line` says was made, as the window shows it.
+fn given_of(
+    line: &enforcement::Logged,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Option<GivenBranch> {
+    Some(GivenBranch {
+        branch: line.branch.clone()?,
+        giver: name_of(&line.chat),
+        owner: name_of(line.given_from.as_deref()?),
+        receiver: name_of(line.given_to.as_deref()?),
+        tip: line
+            .head
+            .as_deref()?
+            .chars()
+            .take(SHOWN_OF_A_COMMIT)
+            .collect(),
+        given: line
+            .ending
+            .as_deref()
+            .map(|ending| ending == enforcement::GIVEN),
+    })
+}
+
+/// The folder `line` says was taken off its branch, as the window shows it.
+fn freed_of(
+    line: &enforcement::Logged,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> Option<FreedBranch> {
+    Some(FreedBranch {
+        branch: line.branch.clone()?,
+        folder: line.folder.clone()?,
+        holder: name_of(line.given_from.as_deref()?),
+        asker: name_of(&line.chat),
+        freed: line
+            .ending
+            .as_deref()
+            .map(|ending| ending == enforcement::FREED),
+    })
 }
 
 /// The merge `line` says was carried, as the window shows it.
@@ -224,10 +367,12 @@ fn carried_of(
 }
 
 /// The log as the window is handed it: the count of every line, the newest [`MOST_LINES`], each
-/// with its chat's number where `session_of` names one open here.
+/// with its chat's number where `session_of` names one open here, and a give's chats as `name_of`
+/// names them.
 fn log_of(
     (logged, dropped): (Vec<enforcement::Logged>, usize),
     session_of: impl Fn(&str) -> Option<u32>,
+    name_of: impl Fn(&str) -> Option<String>,
 ) -> PolicyLog {
     let count = u32::try_from(logged.len()).unwrap_or(u32::MAX);
     let lines = logged
@@ -235,6 +380,8 @@ fn log_of(
         .take(MOST_LINES)
         .map(|line| PolicyLogLine {
             carried: carried_of(&line, &session_of),
+            given: given_of(&line, &name_of),
+            freed: freed_of(&line, &name_of),
             session: session_of(&line.chat),
             at: line.at,
             rule: line.rule,
@@ -260,8 +407,20 @@ pub async fn policy_log(
 ) -> Result<PolicyLog, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
-    let logged = crate::answer("policy_log", READING_POLICY, move || Ok(logged_at(&root))).await?;
-    Ok(log_of(logged, |chat| held.chats().session_of_id(chat)))
+    crate::answer("policy_log", READING_POLICY, move || {
+        // Each chat's name is read once: a closed one's is in the project's records.
+        let names = std::cell::RefCell::new(std::collections::HashMap::new());
+        let name_of = |id: &str| -> Option<String> {
+            let mut names = names.borrow_mut();
+            let named = names.entry(id.to_owned());
+            named
+                .or_insert_with(|| crate::carriedmerges::name_of(&held, id))
+                .clone()
+        };
+        let session_of = |chat: &str| held.chats().session_of_id(chat);
+        Ok(log_of(logged_at(&root), session_of, name_of))
+    })
+    .await
 }
 
 /// What the commands here name their work, off the window's thread.
@@ -975,11 +1134,15 @@ mod tests {
         };
         let vouched = of(&format!(",\"voucher\":\"{TWO}\""));
         let dir = logged(&[(ONE, of("") + &vouched + &of(",\"ending\":\"merged\""))]);
-        let log = log_of(logged_at(dir.path()), |chat| match chat {
-            ONE => Some(12),
-            TWO => Some(9),
-            _ => None,
-        });
+        let log = log_of(
+            logged_at(dir.path()),
+            |chat| match chat {
+                ONE => Some(12),
+                TWO => Some(9),
+                _ => None,
+            },
+            |_| None,
+        );
         assert_eq!((log.count, log.dropped), (2, 0));
         let lines = serde_json::to_value(&log.lines).expect("JSON");
         let merge = |vouched: bool, voucher: Option<u32>, ending: serde_json::Value| {
@@ -995,6 +1158,123 @@ mod tests {
         assert_eq!(lines[1]["session"], 12, "{lines}");
     }
 
+    /// A give's line in chat [`ONE`], its fields as `more` changes them.
+    fn given(more: &[(&str, Option<serde_json::Value>)]) -> String {
+        let mut line = serde_json::json!({
+            "at": "2027-01-02T09:00:00Z", "rule": enforcement::RULE_BRANCH_GIVE,
+            "family": "guards.merge", "chat": ONE, "host": "github.com/acme/app",
+            "head": "a".repeat(40), "branch": "work", "repo_id": 7, "given_from": TWO,
+            "given_to": ONE,
+        });
+        for (field, value) in more {
+            match value {
+                Some(value) => line[*field] = value.clone(),
+                None => {
+                    line.as_object_mut().expect("a line").remove(*field);
+                }
+            }
+        }
+        format!("{line}\n")
+    }
+
+    /// R-266: a give and its ending are one row, which names the branch, the chats and the commit.
+    #[test]
+    fn a_give_is_one_row_with_who_gave_it_to_whom_and_whether_it_was_given() {
+        let end = |said: &str| given(&[("ending", Some(said.into()))]);
+        let logs = [
+            (given(&[]), serde_json::Value::Null),
+            (given(&[]) + &end("given"), true.into()),
+            (given(&[]) + &end("not given"), false.into()),
+        ];
+        for (text, came) in logs {
+            let dir = logged(&[(ONE, text)]);
+            let log = log_of(
+                logged_at(dir.path()),
+                |_| None,
+                |id| (id == TWO).then(|| "add the parser".to_owned()),
+            );
+            assert_eq!((log.count, log.dropped), (1, 0), "{came}");
+            assert_eq!(log.lines[0].carried, None);
+            assert_eq!(
+                serde_json::to_value(&log.lines[0].given).expect("JSON"),
+                serde_json::json!({
+                    "branch": "work", "giver": null, "owner": "add the parser",
+                    "receiver": null, "tip": "aaaaaaaaaaaa", "given": came,
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_of_a_give_the_app_would_not_write_is_left_out_and_counted() {
+        let with = |field, value: serde_json::Value| given(&[(field, Some(value))]);
+        let bad = [
+            given(&[("branch", None)]),
+            given(&[("repo_id", None)]),
+            given(&[("given_from", None)]),
+            given(&[("given_to", None)]),
+            given(&[("head", None)]),
+            with("branch", "a\nb".into()),
+            with("head", "abc".into()),
+            with("given_to", "../x".into()),
+            with("host", "github.com".into()),
+            with("request", 7.into()),
+            with("ending", "merged".into()),
+            // Only a give names a branch.
+            with("rule", enforcement::RULE_MERGE_HOLD.into()),
+        ];
+        let dir = logged(&[(ONE, bad.concat() + &given(&[]))]);
+        let (lines, dropped) = logged_at(dir.path());
+        assert_eq!((lines.len(), dropped), (1, bad.len()));
+    }
+
+    /// #10674: a folder taken off its branch and how that ended are one row.
+    #[test]
+    fn a_folder_taken_off_its_branch_is_one_row_with_whose_it_was_and_who_wanted_the_branch() {
+        let freed = |more: &[(&str, Option<serde_json::Value>)]| {
+            let rule = Some(enforcement::RULE_BRANCH_FREED.into());
+            let mut fields = vec![
+                ("rule", rule),
+                ("given_to", None),
+                ("folder", Some("app/parser-1a2b3c4d".into())),
+            ];
+            fields.extend(more.iter().cloned());
+            given(&fields)
+        };
+        let end = |said: &str| freed(&[("ending", Some(said.into()))]);
+        let bad = [
+            freed(&[("folder", None)]),
+            freed(&[("folder", Some("../x".into()))]),
+            freed(&[("folder", Some("app".into()))]),
+            freed(&[("given_to", Some(ONE.into()))]),
+            freed(&[("ending", Some("given".into()))]),
+            given(&[("folder", Some("app/parser-1a2b3c4d".into()))]),
+        ];
+        let logs = [
+            (freed(&[]), serde_json::Value::Null),
+            (freed(&[]) + &end("freed"), true.into()),
+            (freed(&[]) + &end("not freed"), false.into()),
+        ];
+        for (text, came) in logs {
+            let dir = logged(&[(ONE, text + &bad.concat())]);
+            let log = log_of(
+                logged_at(dir.path()),
+                |_| None,
+                |id| (id == TWO).then(|| "add the parser".to_owned()),
+            );
+            let dropped = u32::try_from(bad.len()).expect("a few");
+            assert_eq!((log.count, log.dropped), (1, dropped), "{came}");
+            assert_eq!(log.lines[0].given, None);
+            assert_eq!(
+                serde_json::to_value(&log.lines[0].freed).expect("JSON"),
+                serde_json::json!({
+                    "branch": "work", "folder": "app/parser-1a2b3c4d",
+                    "holder": "add the parser", "asker": null, "freed": came,
+                })
+            );
+        }
+    }
+
     /// #10662: an ending closes the oldest line of its request and commit that has none, and is on
     /// that line's row.
     #[test]
@@ -1003,7 +1283,7 @@ mod tests {
         let of = |more: &str| carried("github.com/acme/app", &format!("{whole}{more}"));
         let log = |text: String| {
             let dir = logged(&[(ONE, text)]);
-            let log = log_of(logged_at(dir.path()), |_| None);
+            let log = log_of(logged_at(dir.path()), |_| None, |_| None);
             let lines = serde_json::to_value(&log.lines).expect("JSON");
             let endings: Vec<serde_json::Value> = lines
                 .as_array()
@@ -1071,7 +1351,11 @@ mod tests {
                 base: "main",
             };
             enforcement::write_carried(dir.path(), ONE, &merge).expect("its line");
-            let log = log_of(logged_at(dir.path()), |chat| (chat == TWO).then_some(9));
+            let log = log_of(
+                logged_at(dir.path()),
+                |chat| (chat == TWO).then_some(9),
+                |_| None,
+            );
             assert_eq!((log.count, log.dropped), (1, 0), "{repo}");
             let carried = log.lines[0].carried.as_ref().expect("a merge");
             assert_eq!(u64::from(carried.request), request);
@@ -1120,7 +1404,7 @@ mod tests {
             })
             .rev()
             .collect();
-        let log = log_of((lines, 3), |_| None);
+        let log = log_of((lines, 3), |_| None, |_| None);
         assert_eq!(log.count, 501);
         assert_eq!(log.lines.len(), 500);
         assert_eq!(log.lines[0].at, "2026-11-17T09:08:20Z");
@@ -1136,9 +1420,11 @@ mod tests {
             chat: chat.to_owned(),
             ..enforcement::Logged::default()
         };
-        let log = log_of((vec![of(ONE), of(TWO)], 0), |chat| {
-            (chat == ONE).then_some(12)
-        });
+        let log = log_of(
+            (vec![of(ONE), of(TWO)], 0),
+            |chat| (chat == ONE).then_some(12),
+            |_| None,
+        );
         let sessions: Vec<Option<u32>> = log.lines.iter().map(|line| line.session).collect();
         assert_eq!(sessions, [Some(12), None]);
     }

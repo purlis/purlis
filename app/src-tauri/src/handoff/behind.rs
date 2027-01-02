@@ -145,12 +145,18 @@ pub(super) fn dispatched(held: &Held, plane: &PlaneId, wanted: &Wanted) -> Outco
     };
     let shared = Arc::new(Shared::default());
     let start = StartId::mint();
+    #[cfg(test)]
+    let stood_in = purlis_core::enforcement::stood_in_on_this_thread();
     let spawned = std::thread::Builder::new()
         .name("purlis-dispatch-start".to_owned())
         .spawn({
             let (shared, plane) = (Arc::clone(&shared), plane.clone());
             let (wanted, start) = (wanted.clone(), start.clone());
-            move || starts(&owned, &plane, &wanted, start, &shared)
+            move || {
+                #[cfg(test)]
+                stood_in();
+                starts(&owned, &plane, &wanted, start, &shared);
+            }
         });
     if spawned.is_err() {
         // No thread to be had: started here, as every dispatch was.

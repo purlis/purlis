@@ -82,6 +82,7 @@ use purlis_core::secrets::keyring::Secret;
 pub use purlis_core::forge::{runobjects as objects, runprotection as protection};
 
 pub mod forwarded;
+pub mod giving;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
@@ -1090,6 +1091,8 @@ struct Live {
     /// with this run's own credential: what a vouch reads a head with ([`vouching`], #10645).
     allowed: Vec<AllowedRepo>,
     lookup: Arc<dyn objects::NodeRepos>,
+    /// How the run's merges go, as its proxy asks it: what a give is held to too ([`giving`]).
+    merges: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
     /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
     /// is still that start's.
     began: Option<u64>,
@@ -1515,9 +1518,10 @@ impl ForgeRoutes {
             repos.clone(),
             (self.seams.protection)(credentials.clone()),
         ));
+        let merges = (self.seams.merges)(project, floors);
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
-            .with_merge_stance((self.seams.merges)(project, floors))
+            .with_merge_stance(merges.clone())
             .with_refusals(refusals_counted_in(project.to_owned(), chat.to_owned()))
             .with_forge_rules({
                 let protection = protection.clone();
@@ -1727,6 +1731,7 @@ impl ForgeRoutes {
                 protection,
                 allowed: repos,
                 lookup,
+                merges,
                 began: under_way.starter.began,
             },
         );
@@ -3132,6 +3137,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::HeadPressed => {
             "the person's press is merging the branch's request at the forge now, so it is not \
              moved from a chat"
+        }
+        Refusal::HeadBeingGiven => {
+            "the branch is being given to another chat now, so it is not moved from a chat"
         }
         Refusal::QueueListUnread => {
             "purlis can't read its list of requests in a merge queue, and the branch has an open \

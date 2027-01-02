@@ -597,6 +597,15 @@ describe("noting, keeping and settling (#1693)", () => {
     expect(kindOfUpdate("merge-carried")).toBe("update");
   });
 
+  it.each([
+    ["branch-given", "Branch given"],
+    ["branch-freed", "Branch freed"],
+  ] as const)("lists %s From your chats, and marks no trouble (R-266)", (kind, said) => {
+    expect(KIND_SAID[kind]).toBe(said);
+    expect(fromOf(kind)).toBe("mine");
+    expect(kindOfUpdate(kind)).toBe("update");
+  });
+
   it("reads again in every window of the project once the app kept an update (#9491)", async () => {
     const kept: InboxUpdate[] = [];
     store(kept);

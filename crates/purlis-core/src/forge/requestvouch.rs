@@ -252,15 +252,15 @@ pub enum WhoCan {
 /// project's id, or for the request or the base in `head`, is one that could not be read, and then
 /// no vouch is.
 ///
-/// `counts(chat)` says whether that chat's *ready* counts now: whether it is open, and may still
-/// vouch. **It is asked of a *ready* alone.** A *not ready* was judged as it was recorded, and
+/// `counts(vouch)` says whether that *ready* counts now: whether its chat is open, and may still
+/// vouch, and gave the branch to no other since. **It is asked of a *ready* alone.** A *not ready* was judged as it was recorded, and
 /// stands until its chat says otherwise or the head moves, whatever became of the chat and
 /// whatever another one said, before or after.
 pub fn at_merge(
     config_root: &Path,
     project_id: Option<&str>,
     head: &HeadToMerge<'_>,
-    counts: &dyn Fn(&str) -> bool,
+    counts: &dyn Fn(&Vouch) -> bool,
 ) -> Vouched {
     // Read before anything is asked of `head`: a record that can't be read is said to be so.
     let every = match every(config_root) {
@@ -287,7 +287,7 @@ pub fn at_merge(
     if let Some(vouch) = said(Verdict::NotReady).next() {
         return Vouched::NotReady(vouch.chat.clone());
     }
-    if let Some(vouch) = said(Verdict::Ready).find(|vouch| counts(&vouch.chat)) {
+    if let Some(vouch) = said(Verdict::Ready).find(|vouch| counts(vouch)) {
         return Vouched::Ready(vouch.chat.clone());
     }
     if into_another.iter().any(|v| v.verdict == Verdict::Ready) {
@@ -464,6 +464,16 @@ fn parsed(path: &Path, bytes: &[u8]) -> Result<(Vec<Vouch>, usize), Unread> {
 /// that fails part way is taken back, so every finished line is as it was. What the chat's last
 /// vouch for the same head already says is not written again ([`Recorded::Stood`]).
 pub fn record(config_root: &Path, vouch: &Vouch) -> Result<Recorded, NotRecorded> {
+    record_past(config_root, vouch, &|_| false)
+}
+
+/// [`record`], where an earlier vouch that `is_void` counts for nothing any more, so the same said
+/// again is written.
+pub fn record_past(
+    config_root: &Path,
+    vouch: &Vouch,
+    is_void: &dyn Fn(&Vouch) -> bool,
+) -> Result<Recorded, NotRecorded> {
     for (field, usable) in [
         ("project", !vouch.project_id.is_empty()),
         ("repo", vouch.repo_id != 0),
@@ -479,7 +489,7 @@ pub fn record(config_root: &Path, vouch: &Vouch) -> Result<Recorded, NotRecorded
         .map_err(io::Error::other)
         .map_err(NotRecorded::Write)?;
     line.push(b'\n');
-    append(&file_in(config_root), vouch, &line)
+    append(&file_in(config_root), vouch, &line, is_void)
 }
 
 /// Whether two vouches are for one key of the record.
@@ -491,7 +501,12 @@ fn same_head(one: &Vouch, other: &Vouch) -> bool {
         && one.sha.eq_ignore_ascii_case(&other.sha)
 }
 
-fn append(path: &Path, vouch: &Vouch, line: &[u8]) -> Result<Recorded, NotRecorded> {
+fn append(
+    path: &Path,
+    vouch: &Vouch,
+    line: &[u8],
+    is_void: &dyn Fn(&Vouch) -> bool,
+) -> Result<Recorded, NotRecorded> {
     let (mut file, bytes) = opened(path).map_err(NotRecorded::Write)?;
     let (kept, finished) = parsed(path, &bytes).map_err(NotRecorded::Unread)?;
     // Judged under the lock, against the chat's last word on this head alone.
@@ -501,6 +516,7 @@ fn append(path: &Path, vouch: &Vouch, line: &[u8]) -> Result<Recorded, NotRecord
         .is_some_and(|last| {
             (last.verdict, last.request, &last.base_ref)
                 == (vouch.verdict, vouch.request, &vouch.base_ref)
+                && !is_void(last)
         })
     {
         return Ok(Recorded::Stood);

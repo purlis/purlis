@@ -115,6 +115,8 @@ fn the_tools_are_the_ones_charter_names_and_each_says_what_it_does() {
             "workspace_vision",
             "workspace_section",
             "change_status",
+            // A task's branch given to another task, added on purpose (#10674).
+            "worktree_give",
             // What a chat says of a request's head, added on purpose (#10645).
             "vouch",
             "forge_milestones",
@@ -1527,6 +1529,28 @@ fn a_removal_is_handed_to_the_app_by_the_server_and_never_run_by_call() {
     .unwrap_err();
     assert!(refused.contains("purlis's MCP server"), "{refused}");
     assert_eq!(snapshot(p.path()), before, "call wrote something");
+}
+
+#[test]
+fn a_give_names_a_folder_and_a_chat_and_never_the_branch_or_the_giver() {
+    let give = |given: Value| worktree_give_args(&args(given), 7);
+    let asked = crate::hookwire::GiveAsk {
+        chat: 7,
+        folder: "widget/p1".to_owned(),
+        to: "9".to_owned(),
+    };
+    let whole = json!({"repo": "widget", "piece": "p1", "to": "9"});
+    assert_eq!(give(whole), Ok(asked.clone()));
+    // A number, as a chat is often named, and words that are the app's to say.
+    let more = json!({"repo": " widget ", "piece": "p1", "to": 9, "chat": 2, "branch": "main"});
+    assert_eq!(give(more), Ok(asked));
+    for bad in [
+        json!({"repo": "widget", "piece": "p1"}),
+        json!({"repo": "widget", "to": "9"}),
+        json!({"repo": "", "piece": "p1", "to": "9"}),
+    ] {
+        assert!(give(bad.clone()).is_err(), "{bad}");
+    }
 }
 
 #[test]

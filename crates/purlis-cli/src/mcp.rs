@@ -258,6 +258,10 @@ impl ServerHandler for Server {
         if name == chattools::VOUCH {
             return Ok(done(blocking(move || crate::vouching::vouch(&args)).await));
         }
+        // An ended task's branch, given to another task (#10674): the app's to judge and record.
+        if name == chattools::WORKTREE_GIVE {
+            return Ok(done(blocking(move || crate::giving::by_tool(&args)).await));
+        }
         // The one tool that reads the forge (#6233): as this chat, on its own CLI login.
         if name == chattools::FORGE_MILESTONES {
             return Ok(done(blocking(move || forge_milestones(&args)).await));
