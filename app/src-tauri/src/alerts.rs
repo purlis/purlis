@@ -104,6 +104,7 @@ pub(crate) enum AlertWay {
         id: String,
         title: String,
         path: String,
+        saved: bool,
     },
 }
 
