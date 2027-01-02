@@ -1019,7 +1019,6 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     let bring_in = settled == prsave::Settled::Open
         && (plane.mode.value == Some(Mode::Pr)
             || prsave::known_merging(root).is_some_and(|m| m.state == MergeState::CannotMerge));
-    let cleared = settled == prsave::Settled::Open && !bring_in && prsave::waits(root, None);
     // What the settle above did is the look's answer whatever this comes to: a target that could
     // not be fetched is said, and the next look tries again.
     let (brought, said) = if bring_in {
@@ -1032,7 +1031,7 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     } else {
         (false, false)
     };
-    if said || cleared {
+    if said {
         touch(root);
     }
     let after = prsave::known_merging(root);
