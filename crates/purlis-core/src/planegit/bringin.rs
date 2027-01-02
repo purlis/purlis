@@ -121,6 +121,11 @@ pub(super) struct Conflicted {
 /// **Bring the remote-tracking target into the plane**, as far as it can go by itself. `target`
 /// is the branch, already fetched; the plane is on it.
 pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> BroughtIn {
+    // Before anything is counted: a move purlis quit in the middle of may have left nothing
+    // to bring in and files still without their lines.
+    if let Err(why) = inway::recover(root) {
+        return BroughtIn::Waiting(why);
+    }
     let theirs = format!("refs/remotes/origin/{target}");
     let behind = count(root, &format!("HEAD..{theirs}")).unwrap_or(0);
     if behind == 0 {

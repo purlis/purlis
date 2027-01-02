@@ -1365,6 +1365,10 @@ pub(super) fn settle(
             ),
         );
     }
+    // Before a move of either kind: one purlis quit in the middle of left files to give back.
+    if let Err(why) = super::bringin::inway::recover(root) {
+        return waiting(root, why);
+    }
     let newer = count(root, &format!("{head}..HEAD")).unwrap_or(0);
     if newer == 0 {
         // `--keep` keeps uncommitted work, and refuses rather than overwrite a file with some:

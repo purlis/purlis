@@ -8,42 +8,64 @@
 //! generates from them nearly always hold some, and a plane whose target moved would wait for
 //! ever on files nobody wrote.
 //!
-//! Such a file is put back to HEAD, the root moves, and the file is written again from its
-//! sources on disk, which hold what was committed on both sides and what is not committed yet.
+//! Such a file is put back to HEAD, the root moves, and the file is given its uncommitted
+//! lines again.
 //!
-//! **Only what purlis can write again is ever put back**, so a quit part-way costs no word a
-//! person wrote. In a `workspace.md` that is purlis's own line under `## Sessions`, and in a
-//! memory or todo index the lines that name a memory. A change to anything else, in those
-//! files or any other, stays where it is and the move waits, naming the file. Each file is
-//! put back only while it still reads as it was read, so what a chat writes in between is
-//! left and the move is tried again.
+//! # No line is lost
+//!
+//! - **A copy first.** Before any file is put back, its text and HEAD's are written to
+//!   [`ASIDE`] in the clone's own state, whole or not at all. With no copy, nothing is touched.
+//! - **One way back.** [`give_back`] is the only thing that gives a file its lines again, from
+//!   that copy and from **what the file holds at that moment**, under the lock its writers
+//!   take. A move that worked, one git refused, and one purlis quit in the middle of all end in
+//!   it. A line it cannot merge, such as one memory retitled twice, is kept beside the other
+//!   at the end of the file, never dropped. A file leaves the copy once it has its lines;
+//!   until they all have, no move is made.
+//! - **Their folders are locked while git moves**, so a chat's write waits and is not written
+//!   over.
+//! - **Only what is known to come back is put back** ([`rebuildable`]). That is asked before
+//!   anything moves: a file that would lose a line, or one changed in more than purlis writes,
+//!   stays where it is and the move waits, naming it.
 
 use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 
-use super::super::{WRITE, git, tail};
+use super::super::{git, tail};
 use super::{Generated, SET_ASIDE, blob, changed, generated};
 use crate::active::Place;
 use crate::sessionrecord;
 
+/// The copy of what is put back for a move, in the clone's state folder.
+pub(super) const ASIDE: &str = "set-aside.json";
+
 /// How many times a move is tried where a chat writes a generated file as it runs.
 const TRIES: usize = 3;
 
-/// How many files in the way a sentence names.
-const NAMED: usize = 5;
+/// The most bytes of file names a sentence holds, so what the standing keeps of it
+/// (`merging::bounded`) is all of it. One name is said whatever its length.
+const NAMES_BYTES: usize = 260;
 
 /// A generated file with an uncommitted change, as it was before the move.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Held {
     path: String,
-    what: Generated,
+    /// Its text at HEAD, where HEAD had it.
+    base: Option<String>,
     /// Its text on disk.
-    worktree: String,
-    /// Its text at HEAD, where HEAD has it.
-    head: Option<String>,
+    saved: String,
 }
 
-/// **Move the root from HEAD onto `onto`**, keeping all uncommitted work. `Err` is why not, as
-/// a sentence for the person; nothing has moved then.
+/// [`ASIDE`]'s shape.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Aside {
+    /// The project's folder: two projects can share one state folder (`$PURLIS_HOME`).
+    root: PathBuf,
+    files: Vec<Held>,
+}
+
+/// **Move the root from HEAD onto `onto`**, keeping all uncommitted work. `Err` is why not, or
+/// what could not be given back, as a sentence for the person.
 pub(in crate::planegit) fn move_onto(root: &Path, onto: &str, target: &str) -> Result<(), String> {
     // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
     move_with(root, onto, target, &mut || {
@@ -58,6 +80,7 @@ pub(super) fn move_with(
     target: &str,
     reset: &mut dyn FnMut() -> Result<git::Run, git::GitUnavailable>,
 ) -> Result<(), String> {
+    recover(root)?;
     let mut refused = String::new();
     for _ in 0..TRIES {
         let held = match held_in_the_way(root, onto, target) {
@@ -67,32 +90,295 @@ pub(super) fn move_with(
             // a person's: git's own refusal is the truth to say.
             Err(_) => break,
         };
-        if let Err(why) = set_back(root, &held) {
-            put_back(root, &held);
-            refused = why;
-            continue;
+        if let Err(why) = keep_aside(root, &held) {
+            return Err(format!(
+                "{target} is not brought in yet: purlis could not keep a copy of {} first, so \
+                 nothing was touched: {why}",
+                named(held.iter().map(|one| one.path.as_str()))
+            ));
         }
-        match reset() {
-            Ok(run) if run.ok() => {
-                rebuild(root, &held);
-                return Ok(());
+        // Locked until git has moved: a chat's write would otherwise land between git finding
+        // a file clean and git replacing it.
+        let run = match set_back(root, &held).and_then(|()| locked(root, &held)) {
+            Ok(_locks) => Some(reset()),
+            Err(why) => {
+                refused = why;
+                None
             }
-            Ok(run) => {
-                put_back(root, &held);
-                refused = tail(&run);
-            }
-            Err(unavailable) => {
-                put_back(root, &held);
+        };
+        // Whatever the reset came to, and from the copy: the one way back.
+        recover(root)?;
+        match run {
+            Some(Ok(run)) if run.ok() => return Ok(()),
+            Some(Ok(run)) => refused = tail(&run),
+            Some(Err(unavailable)) => {
                 return Err(format!(
                     "bringing {target} in did not finish: {unavailable}"
                 ));
             }
+            None => {}
         }
     }
     Err(format!(
-        "{target} is not brought in yet. purlis tries again at its next look: git would not \
-         move the project: {refused}"
+        "{target} is not brought in yet: git would not move the project: {refused}"
     ))
+}
+
+/// Where the copy of what is put back is kept.
+fn aside(root: &Path) -> PathBuf {
+    crate::plane::state_dir(root).join(ASIDE)
+}
+
+/// Write the copy of `held`, whole or not at all.
+fn keep_aside(root: &Path, held: &[Held]) -> Result<(), String> {
+    if held.is_empty() {
+        return Ok(());
+    }
+    let path = aside(root);
+    let bytes = serde_json::to_vec(&Aside {
+        root: root.to_owned(),
+        files: held.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
+    let dir = crate::plane::state_dir(root);
+    crate::profiletrust::private_dir(&dir).map_err(|e| e.to_string())?;
+    crate::rewrite::replace(&dir, &path, &bytes, crate::rewrite::Mode::Private)
+        .map_err(|e| e.to_string())
+}
+
+/// Whether files are put aside now: a move is running, or one did not give them all back.
+pub(in crate::planegit) fn left_aside(root: &Path) -> bool {
+    aside(root).exists()
+}
+
+/// **Give back what an earlier move put aside and did not**, if anything: asked before anything
+/// that moves or saves the project. `Err` names the files that still lack their lines; the copy
+/// is then kept.
+pub(in crate::planegit) fn recover(root: &Path) -> Result<(), String> {
+    let path = aside(root);
+    let shown = crate::shown::readable(&path.display().to_string(), crate::shown::DISPLAY_LIMIT);
+    let unread = |why: String| {
+        format!(
+            "purlis set files aside for a move and cannot read its copy, `{shown}`, so nothing \
+             is moved: {why}"
+        )
+    };
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(unread(e.to_string())),
+    };
+    if let Some(why) = crate::compat::read_only(root) {
+        return Err(unread(why.to_string()));
+    }
+    let kept: Aside = serde_json::from_slice(&bytes).map_err(|e| unread(e.to_string()))?;
+    // A folder that is gone is this project before it was moved.
+    if kept.root != root && kept.root.is_dir() {
+        return Err(unread(format!(
+            "it is the project at `{}`'s",
+            kept.root.display()
+        )));
+    }
+    let mut failed = Vec::new();
+    let mut why = String::new();
+    for one in &kept.files {
+        if let Err(e) = give_back(root, one) {
+            failed.push(one.clone());
+            why = e;
+        }
+    }
+    if failed.is_empty() {
+        return std::fs::remove_file(&path)
+            .map_err(|e| format!("purlis could not remove `{shown}`, its copy: {e}"));
+    }
+    // Only what still lacks its lines stays in the copy. Best effort: giving a file its lines
+    // twice changes nothing.
+    let _ = keep_aside(root, &failed);
+    Err(format!(
+        "purlis could not give {} back its unsaved lines, so nothing more is moved. They are \
+         kept in `{shown}`: {why}",
+        named(failed.iter().map(|one| one.path.as_str()))
+    ))
+}
+
+/// Give one file the lines it had, over what it holds now.
+fn give_back(root: &Path, one: &Held) -> Result<(), String> {
+    let what = match generated(&one.path) {
+        Some(Generated::Rules) | None => {
+            return Err(format!("{} is no file purlis generates", one.path));
+        }
+        Some(what) => what,
+    };
+    let file = root.join(&one.path);
+    crate::contain::writable(root, &file).map_err(|e| e.to_string())?;
+    if let Some(dir) = file.parent()
+        && !dir.is_dir()
+    {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    crate::rewrite::update(root, &file, |now| given(root, &what, one, now))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// What `one`'s file is to hold, where it holds `now`; `None` leaves it.
+fn given(
+    root: &Path,
+    what: &Generated,
+    one: &Held,
+    now: Option<&str>,
+) -> io::Result<Option<String>> {
+    if now == Some(one.saved.as_str()) {
+        return Ok(None);
+    }
+    // A copy purlis made differs from HEAD's text only in what purlis writes. One that says
+    // otherwise is not written over a file.
+    let base = one.base.as_deref().unwrap_or_default();
+    if !only_purlis_lines(root, what, base, &one.saved) {
+        return Err(io::Error::other(format!(
+            "the copy of `{}` holds more than purlis puts aside",
+            one.path
+        )));
+    }
+    // As it was put back: the move did not happen here.
+    if now == one.base.as_deref() {
+        return Ok(Some(one.saved.clone()));
+    }
+    Ok(match what {
+        Generated::Rules => None,
+        // The records are on disk, so the index is all of them. A line it would not write is
+        // somebody's: then it stays, and the lines put aside join it.
+        Generated::Sessions(ws) => {
+            let place = place_of(ws.as_deref());
+            let text = sessionrecord::index_text(&place, &sessionrecord::list(root, &place));
+            let now = now.unwrap_or_default();
+            let all = added(now, &text).next().is_none();
+            Some(if all {
+                text
+            } else {
+                with_lines(
+                    now,
+                    added(&one.saved, base).filter(|line| !now.lines().any(|at| at == *line)),
+                )
+            })
+        }
+        // Only purlis's line under `## Sessions`: every other line stays as the file has it.
+        Generated::Charter(ws) => now.map(|now| repointed(root, ws, now)),
+        Generated::Todos(ws) => Some(merged_back(
+            root,
+            &format!("workspaces/{ws}/todos"),
+            one,
+            now,
+        )),
+        Generated::Memory(store) => Some(merged_back(root, store, one, now)),
+    }
+    .filter(|next| Some(next.as_str()) != now))
+}
+
+fn place_of(ws: Option<&str>) -> Place {
+    ws.map_or(Place::PlaneRoot, |ws| Place::Workspace(ws.to_owned()))
+}
+
+/// `text` with each pointer line under `## Sessions` saying what `ws`'s records are now.
+fn repointed(root: &Path, ws: &str, text: &str) -> String {
+    let none_yet = sessionrecord::none_yet(root);
+    let now = sessionrecord::pointer(
+        root,
+        &sessionrecord::list(root, &Place::Workspace(ws.to_owned())),
+    );
+    let mut under_sessions = false;
+    text.split_inclusive('\n')
+        .map(|whole| {
+            let line = whole.trim_end_matches(['\n', '\r']);
+            if line.starts_with("## ") {
+                under_sessions = line.trim_end() == "## Sessions";
+            }
+            if under_sessions && is_pointer(line, &none_yet) {
+                format!("{now}{}", &whole[line.len()..])
+            } else {
+                whole.to_owned()
+            }
+        })
+        .collect()
+}
+
+/// The non-blank lines of `text` that `base` does not have.
+fn added<'a>(text: &'a str, base: &str) -> impl Iterator<Item = &'a str> {
+    let base: HashSet<String> = base.lines().map(str::to_owned).collect();
+    text.lines()
+        .filter(move |line| !line.trim().is_empty() && !base.contains(*line))
+}
+
+/// The memory files of `store` on disk.
+fn files_of(root: &Path, store: &str) -> BTreeSet<String> {
+    std::fs::read_dir(root.join(store))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name != crate::memstore::INDEX && name.ends_with(".md"))
+        .collect()
+}
+
+/// `text` with each of `lines` added at its end.
+fn with_lines<'a>(text: &str, lines: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = text.to_owned();
+    for line in lines {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+/// A memory or todo index merged of HEAD's before the move, the one on disk before it, and
+/// `theirs`, over `files`, with the lines the merge would not hold: each line either side
+/// added, and each both still have.
+fn merged<'a>(
+    store: &str,
+    base: &str,
+    [ours, theirs]: [&'a str; 2],
+    files: &BTreeSet<String>,
+) -> (String, Vec<&'a str>) {
+    let listed: Vec<(String, String)> = files
+        .iter()
+        .map(|name| (name.clone(), String::new()))
+        .collect();
+    // A workspace's todos and memories are named by the time they were written.
+    let text = crate::memstore::index_merged(
+        crate::memstore::INDEX_FALLBACK,
+        [base, ours, theirs],
+        &listed,
+        store.starts_with("workspaces/"),
+    );
+    let holds: HashSet<&str> = text.lines().collect();
+    let both: HashSet<&str> = theirs.lines().collect();
+    let mut seen = HashSet::new();
+    let lost = added(ours, base)
+        .chain(added(theirs, base))
+        .chain(
+            ours.lines()
+                .filter(|line| !line.trim().is_empty() && both.contains(line)),
+        )
+        .filter(|line| !holds.contains(line) && seen.insert(*line))
+        .collect();
+    (text, lost)
+}
+
+/// [`merged`] for [`given`]: over what the file holds now. A file that is gone changes
+/// nothing, and a line of a memory whose file is gone goes with it. Any other line the merge
+/// would not hold is added at the end.
+fn merged_back(root: &Path, store: &str, one: &Held, now: Option<&str>) -> String {
+    let base = one.base.as_deref().unwrap_or_default();
+    let files = files_of(root, store);
+    let (text, lost) = merged(store, base, [&one.saved, now.unwrap_or(base)], &files);
+    let kept = lost
+        .into_iter()
+        .filter(|line| !crate::memstore::memory_of(line).is_some_and(|name| !files.contains(name)));
+    with_lines(&text, kept)
 }
 
 /// The files with uncommitted changes, untracked ones included, among `paths`.
@@ -121,14 +407,39 @@ fn uncommitted(root: &Path, paths: &BTreeSet<String>) -> Result<Vec<String>, Str
         .collect())
 }
 
+/// The files whose mode differs from HEAD's, as git counts a mode here (`core.fileMode`).
+fn mode_changed(root: &Path) -> Result<BTreeSet<String>, String> {
+    let run = git::run(
+        root,
+        &["diff", "--raw", "-z", "--no-renames", "HEAD", "--"],
+        git::READ,
+    )
+    .map_err(|unavailable| unavailable.to_string())?;
+    if !run.ok() {
+        return Err(tail(&run));
+    }
+    let mut rows = run.out.split('\0');
+    let mut out = BTreeSet::new();
+    // `:<mode> <mode> <object> <object> <letter>` and then the path, each ended by a NUL.
+    while let (Some(row), Some(path)) = (rows.next(), rows.next()) {
+        let mut modes = row.trim_start_matches(':').split(' ');
+        let (was, now) = (modes.next(), modes.next());
+        if was != now && was != Some("000000") && now != Some("000000") {
+            out.insert(path.to_owned());
+        }
+    }
+    Ok(out)
+}
+
 /// What stands in the way of the move and can be written again. `Err` names what cannot.
 fn held_in_the_way(root: &Path, onto: &str, target: &str) -> Result<Vec<Held>, String> {
     let unread = |why: String| format!("{target} is not brought in yet: {why}");
     let moved = changed(root, "HEAD", onto).map_err(unread)?;
+    let modes = mode_changed(root).map_err(unread)?;
     let mut held = Vec::new();
     let mut persons = Vec::new();
     for path in uncommitted(root, &moved).map_err(unread)? {
-        match rebuildable(root, &path) {
+        match rebuildable(root, onto, &path).filter(|_| !modes.contains(&path)) {
             Some(one) => held.push(one),
             None => persons.push(path),
         }
@@ -136,35 +447,49 @@ fn held_in_the_way(root: &Path, onto: &str, target: &str) -> Result<Vec<Held>, S
     if persons.is_empty() {
         return Ok(held);
     }
-    let shown: Vec<String> = persons
-        .iter()
-        .take(NAMED)
-        .map(|path| {
-            format!(
-                "`{}`",
-                crate::shown::readable(path, crate::shown::DISPLAY_LIMIT)
-            )
-        })
-        .collect();
-    let more = persons.len() - shown.len();
-    let and_more = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
     Err(format!(
-        "{target} is not brought in yet. Save the project, or set the changes aside, and purlis \
-         brings it in at its next look. The remote also changed {}, with uncommitted changes in: \
-         {}{and_more}",
-        crate::counts::plural(persons.len(), "a file", "files"),
-        shown.join(", "),
+        "{target} is not brought in yet: {} with uncommitted changes, which it also changed: {}. \
+         Save the project, or set the changes aside, and purlis brings it in once the way is \
+         clear.",
+        crate::counts::plural(
+            persons.len(),
+            "a file is in the way",
+            "files are in the way"
+        ),
+        named(persons.iter().map(String::as_str)),
     ))
 }
 
-/// `path` as a file purlis may write again, or `None` where its uncommitted change may be a
-/// person's: a file purlis does not generate, one changed in more than purlis writes
-/// ([`beside`]), or one that is not a plain file of text on disk (deleted, a link) and at HEAD.
-fn rebuildable(root: &Path, path: &str) -> Option<Held> {
+/// `paths` as a sentence names them: as many as fit in [`NAMES_BYTES`], one at least, and how
+/// many more there are.
+fn named<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    let mut more = 0;
+    for path in paths {
+        let one = format!(
+            "`{}`",
+            crate::shown::readable(path, crate::shown::DISPLAY_LIMIT)
+        );
+        if out.is_empty() {
+            out = one;
+        } else if more == 0 && out.len() + one.len() < NAMES_BYTES {
+            out = format!("{out}, {one}");
+        } else {
+            more += 1;
+        }
+    }
+    if more > 0 {
+        out = format!("{out} and {more} more");
+    }
+    out
+}
+
+/// `path` as a file purlis may put back and give its lines again, or `None` where its
+/// uncommitted change may be a person's or would not come back: a file purlis does not
+/// generate, one changed in more than purlis writes, one whose lines would not all be in what
+/// is written after the move onto `onto`, or one that is not a plain file of text on disk
+/// (deleted, a link) and at HEAD.
+fn rebuildable(root: &Path, onto: &str, path: &str) -> Option<Held> {
     let what = generated(path)?;
     let file = root.join(path);
     if !crate::contain::within_plane(root, &file)
@@ -172,40 +497,122 @@ fn rebuildable(root: &Path, path: &str) -> Option<Held> {
     {
         return None;
     }
-    let worktree = std::fs::read_to_string(&file).ok()?;
-    // Absent from HEAD is asked apart from unreadable: a file that is there and cannot be
-    // read as text is a person's.
-    let head = blob(root, "HEAD", path);
-    if head.is_none() && exists(root, &format!("HEAD:{path}")) {
+    let saved = std::fs::read_to_string(&file).ok()?;
+    // Absent is asked apart from unreadable: a file that is there and cannot be read as text
+    // is a person's.
+    let text_at = |rev: &str| -> Option<Option<String>> {
+        let text = blob(root, rev, path);
+        (text.is_some() || !exists(root, &format!("{rev}:{path}"))).then_some(text)
+    };
+    let base = text_at("HEAD")?;
+    let staged = text_at("")?;
+    let was = base.clone().unwrap_or_default();
+    // Listed as changed with its text as HEAD has it: something that is not text changed.
+    if base.as_ref() == Some(&saved) && (staged.is_none() || staged == base) {
         return None;
     }
-    let staged = blob(root, "", path);
-    if staged.is_none() && exists(root, &format!(":{path}")) {
-        return None;
-    }
-    let was = beside(root, &what, head.as_deref().unwrap_or_default())?;
-    // What is staged is put back too, so it is held to the same rule.
-    for now in [Some(worktree.as_str()), staged.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let now = beside(root, &what, now)?;
-        // An index HEAD lacks may hold no more than purlis's headings beside its lines.
-        let theirs = if head.is_some() {
-            now != was
-        } else {
-            now.iter().any(|line| !line.starts_with('#'))
-        };
-        if theirs {
+    // Only the worktree comes back, so what is staged has to be in it. A pointer line is
+    // purlis's, and written afresh.
+    if let Some(staged) = &staged {
+        let none_yet = sessionrecord::none_yet(root);
+        let on_disk: HashSet<&str> = saved.lines().collect();
+        let only_staged =
+            added(staged, &was).any(|line| !on_disk.contains(line) && !is_pointer(line, &none_yet));
+        if only_staged {
             return None;
+        }
+    }
+    match &what {
+        Generated::Rules => return None,
+        // Wholly written from the records: held only where it is exactly what they say.
+        Generated::Sessions(ws) => {
+            let place = place_of(ws.as_deref());
+            if saved != sessionrecord::index_text(&place, &sessionrecord::list(root, &place)) {
+                return None;
+            }
+        }
+        Generated::Charter(_) => {
+            for now in [Some(&saved), staged.as_ref()].into_iter().flatten() {
+                if !only_purlis_lines(root, &what, &was, now) {
+                    return None;
+                }
+            }
+        }
+        Generated::Todos(ws) => {
+            index_keeps(
+                root,
+                onto,
+                &format!("workspaces/{ws}/todos"),
+                &what,
+                [&was, &saved],
+            )?;
+        }
+        Generated::Memory(store) => {
+            index_keeps(root, onto, store, &what, [&was, &saved])?;
         }
     }
     Some(Held {
         path: path.to_owned(),
-        what,
-        worktree,
-        head,
+        base,
+        saved,
     })
+}
+
+/// Whether `text` differs from HEAD's `base` only in lines purlis writes. A file HEAD lacks
+/// may hold no more than purlis's headings beside them.
+fn only_purlis_lines(root: &Path, what: &Generated, base: &str, text: &str) -> bool {
+    match (what, beside(root, what, text)) {
+        (_, None) => false,
+        (Generated::Sessions(_), _) => true,
+        (_, Some(own)) if base.is_empty() => own.iter().all(|line| line.starts_with('#')),
+        (_, own) => own == beside(root, what, base),
+    }
+}
+
+/// Whether an index's own lines are as HEAD has them and the merge the move will make holds
+/// every line either side added.
+fn index_keeps(
+    root: &Path,
+    onto: &str,
+    store: &str,
+    what: &Generated,
+    [base, saved]: [&str; 2],
+) -> Option<()> {
+    if !only_purlis_lines(root, what, base, saved) {
+        return None;
+    }
+    let path = format!("{store}/{}", crate::memstore::INDEX);
+    let theirs = blob(root, onto, &path).unwrap_or_default();
+    let [was, will] = ["HEAD", onto].map(|rev| listed(root, rev, store));
+    let (was, will) = (was?, will?);
+    // The files there will be: the ones here, less those the move takes away, plus its own.
+    let mut files = files_of(root, store);
+    files.retain(|name| !was.contains(name) || will.contains(name));
+    files.extend(will);
+    merged(store, base, [saved, &theirs], &files)
+        .1
+        .is_empty()
+        .then_some(())
+}
+
+/// The names `rev` has in `store`.
+fn listed(root: &Path, rev: &str, store: &str) -> Option<BTreeSet<String>> {
+    let folder = format!("{store}/");
+    let run = git::run(
+        root,
+        &["ls-tree", "--name-only", "-z", rev, "--", &folder],
+        git::READ,
+    )
+    .ok()
+    .filter(git::Run::ok)?;
+    Some(
+        run.out
+            .split('\0')
+            .filter_map(|path| path.rsplit('/').next())
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Whether git has an object named `name`.
@@ -219,7 +626,6 @@ fn beside(root: &Path, what: &Generated, text: &str) -> Option<Vec<String>> {
     let lines = text.trim_end().lines();
     match what {
         Generated::Rules => None,
-        // Wholly written from the records, as its own second line says.
         Generated::Sessions(_) => Some(Vec::new()),
         Generated::Charter(_) => {
             let none_yet = sessionrecord::none_yet(root);
@@ -259,20 +665,43 @@ fn is_pointer(line: &str, none_yet: &str) -> bool {
             && line.ends_with("(sessions/index.md)."))
 }
 
-/// Put each held file back to HEAD, or take it away where HEAD has none: each only while it
-/// still reads as it was read.
+/// The locks the writers of `held`'s folders take, each folder once.
+fn locked(root: &Path, held: &[Held]) -> Result<Vec<crate::rewrite::Lock>, String> {
+    let folders: BTreeSet<PathBuf> = held
+        .iter()
+        .filter_map(|one| root.join(&one.path).parent().map(Path::to_owned))
+        .filter(|dir| dir.is_dir())
+        .collect();
+    folders
+        .iter()
+        .map(|dir| crate::rewrite::Lock::bounded(dir).map_err(|e| e.to_string()))
+        .collect()
+}
+
+/// Put each held file back to HEAD, or take it away where HEAD has none: each under the lock
+/// its writers take, and only while it still reads as it was read.
 fn set_back(root: &Path, held: &[Held]) -> Result<(), String> {
-    let ran = |args: &[&str]| -> Result<(), String> {
-        let run = git::run(root, args, WRITE).map_err(|unavailable| unavailable.to_string())?;
-        if run.ok() { Ok(()) } else { Err(tail(&run)) }
-    };
     for one in held {
         let file = root.join(&one.path);
-        match &one.head {
-            Some(head) => replace(root, &file, &one.worktree, head)?,
+        let meanwhile = || format!("{} was written meanwhile", one.path);
+        match &one.base {
+            Some(base) => {
+                let mut wrote = false;
+                crate::rewrite::update(root, &file, |now| {
+                    wrote = now == Some(one.saved.as_str());
+                    Ok(wrote.then(|| base.clone()))
+                })
+                .map_err(|e| e.to_string())?;
+                // `update` answers whether the bytes changed, which they need not.
+                if !wrote {
+                    return Err(meanwhile());
+                }
+            }
             None => {
-                if std::fs::read_to_string(&file).ok().as_deref() != Some(one.worktree.as_str()) {
-                    return Err(format!("{} was written meanwhile", one.path));
+                let dir = file.parent().ok_or_else(meanwhile)?;
+                let _lock = crate::rewrite::Lock::bounded(dir).map_err(|e| e.to_string())?;
+                if std::fs::read_to_string(&file).ok().as_deref() != Some(one.saved.as_str()) {
+                    return Err(meanwhile());
                 }
                 std::fs::remove_file(&file).map_err(|e| e.to_string())?;
             }
@@ -284,99 +713,11 @@ fn set_back(root: &Path, held: &[Held]) -> Result<(), String> {
     // The index only: the files are as HEAD has them already, or gone.
     let mut args = vec!["--literal-pathspecs", "reset", "-q", "HEAD", "--"];
     args.extend(held.iter().map(|one| one.path.as_str()));
+    let ran = |args: &[&str]| -> Result<(), String> {
+        let run = git::run(root, args, super::super::WRITE)
+            .map_err(|unavailable| unavailable.to_string())?;
+        if run.ok() { Ok(()) } else { Err(tail(&run)) }
+    };
     ran(&args)?;
     ran(&["update-index", "-q", "--refresh"])
-}
-
-/// Write `text` over `file` if it still reads `was`, under the lock every writer of it takes.
-fn replace(root: &Path, file: &Path, was: &str, text: &str) -> Result<(), String> {
-    let mut wrote = false;
-    crate::rewrite::update(root, file, |now| {
-        wrote = now == Some(was);
-        Ok(wrote.then(|| text.to_owned()))
-    })
-    .map_err(|e| e.to_string())?;
-    // `update` answers whether the bytes changed, which they need not where they are alike.
-    if wrote {
-        Ok(())
-    } else {
-        Err(format!("{} was written meanwhile", file.display()))
-    }
-}
-
-/// Write `text` at `path`, through no link. Best effort: all it writes here is lines purlis
-/// made from files that are still there.
-fn write(root: &Path, path: &str, text: &str) {
-    let file = root.join(path);
-    if let Some(dir) = file.parent()
-        && crate::contain::writable(root, &file).is_ok()
-        && std::fs::create_dir_all(dir).is_ok()
-    {
-        let _ = crate::rewrite::update(root, &file, |_| Ok(Some(text.to_owned())));
-    }
-}
-
-/// Each held file as it was: the move did not happen. A file written since [`set_back`] is
-/// left as it is now.
-fn put_back(root: &Path, held: &[Held]) {
-    for one in held {
-        let now = std::fs::read_to_string(root.join(&one.path)).ok();
-        if now == one.head {
-            write(root, &one.path, &one.worktree);
-        }
-    }
-}
-
-/// Write each held file again from its sources on disk, now that the root has moved.
-fn rebuild(root: &Path, held: &[Held]) {
-    let mut records: HashSet<Option<&str>> = HashSet::new();
-    for one in held {
-        match &one.what {
-            Generated::Sessions(ws) => {
-                records.insert(ws.as_deref());
-            }
-            Generated::Charter(ws) => {
-                records.insert(Some(ws));
-            }
-            // A workspace's todos and memories are named by the time they were written.
-            Generated::Todos(ws) => index(root, one, &format!("workspaces/{ws}/todos"), true),
-            Generated::Memory(store) => {
-                index(root, one, store, store.starts_with("workspaces/"));
-            }
-            Generated::Rules => {}
-        }
-    }
-    for ws in records {
-        let place = ws.map_or(Place::PlaneRoot, |ws| Place::Workspace(ws.to_owned()));
-        let _ = sessionrecord::write_index(root, &place);
-        if let Some(ws) = ws {
-            let _ = sessionrecord::point(root, ws);
-        }
-    }
-}
-
-/// A memory or todo index, merged from HEAD's before the move, the one on disk before it, and
-/// the one the move brought, over the files the store holds now.
-fn index(root: &Path, held: &Held, store: &str, by_name: bool) {
-    let files: Vec<(String, String)> = std::fs::read_dir(root.join(store))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name != crate::memstore::INDEX && name.ends_with(".md"))
-        .filter_map(|name| {
-            let text = crate::memstore::read_text(&root.join(store).join(&name))?;
-            Some((name, text))
-        })
-        .collect();
-    let moved = std::fs::read_to_string(root.join(&held.path)).unwrap_or_default();
-    let base = held.head.as_deref().unwrap_or_default();
-    let text = crate::memstore::index_merged(
-        crate::memstore::INDEX_FALLBACK,
-        [base, &held.worktree, &moved],
-        &files,
-        by_name,
-    );
-    write(root, &held.path, &text);
 }

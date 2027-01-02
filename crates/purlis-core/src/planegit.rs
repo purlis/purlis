@@ -840,7 +840,8 @@ pub fn standing(root: &Path) -> Standing {
     conflict_keys.retain(|path, _| conflicts.contains(path));
     // Kept only while a request is open ([`prsave::fetched`]).
     let stale = prsave::known_stale(root);
-    let still_out = prsave::known_waiting(root).filter(|_| behind != Some(0));
+    let still_out = prsave::known_waiting(root)
+        .filter(|_| behind != Some(0) || bringin::inway::left_aside(root));
     Standing {
         stage,
         changed,
@@ -999,6 +1000,10 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
         return Ok(Looked::default());
     }
     let before = prsave::known_merging(root);
+    if let Err(why) = bringin::inway::recover(root) {
+        prsave::waits(root, Some(&why));
+        say(Say::Warn(why.into()));
+    }
     let fetch = prsave::fetch_for_a_look(root, &plane)?;
     let fetch = fetch
         .as_ref()
@@ -1014,8 +1019,6 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     let bring_in = settled == prsave::Settled::Open
         && (plane.mode.value == Some(Mode::Pr)
             || prsave::known_merging(root).is_some_and(|m| m.state == MergeState::CannotMerge));
-    // A request that merges as it is waits on nothing, whatever an earlier look met.
-    let cleared = settled == prsave::Settled::Open && !bring_in && prsave::waits(root, None);
     // What the settle above did is the look's answer whatever this comes to: a target that could
     // not be fetched is said, and the next look tries again.
     let (brought, said) = if bring_in {
@@ -1028,17 +1031,13 @@ pub fn look(root: &Path, caller: &forge::Caller, say: Sink) -> Result<Looked, St
     } else {
         (false, false)
     };
-    if said || cleared {
+    if said {
         touch(root);
     }
     let after = prsave::known_merging(root);
     Ok(Looked {
         open: prsave::knows_a_pr(root),
-        changed: moved
-            || said
-            || cleared
-            || before != after
-            || matches!(settled, prsave::Settled::Blocked(_)),
+        changed: moved || said || before != after || matches!(settled, prsave::Settled::Blocked(_)),
         moved: moved || brought,
     })
 }
@@ -3326,6 +3325,11 @@ fn save_staging(
         say(line);
     };
     let say: Sink = &mut heard;
+    // A move purlis quit in the middle of left files without their lines: they come back
+    // before anything is committed. What cannot is said, and stays in its copy.
+    if let Err(why) = bringin::inway::recover(request.root) {
+        say(Say::Warn(why.into()));
+    }
     // A commit changes the committed tree, so a project this purlis may not write is not
     // saved, whoever asks: the window, the auto-save a chat's end pokes, or the command
     // (FR-24, #826). Nothing is staged, committed or pushed.

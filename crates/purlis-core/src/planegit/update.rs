@@ -436,6 +436,10 @@ fn update_as(root: &Path, for_a_chat: Option<&Path>, say: Sink) -> Updated {
     if let Err(why) = super::git_files_refused(root) {
         return Updated::Left(Left::Linked(why));
     }
+    // Before the tree is asked whether anything in it is unsaved.
+    if let Err(why) = super::bringin::inway::recover(root) {
+        say(Say::Warn(why.into()));
+    }
     let plane = crate::planesave::Settings::read(root).plane;
     let here = git::run(root, &["rev-parse", "--abbrev-ref", "HEAD"], git::READ)
         .ok()
