@@ -443,7 +443,7 @@ p.phone-title {
 }
 
 /* Send or Don't send on its own page (`UsageDataPage.tsx`): each a finger's target. */
-.phone-choice label {
+.phone-choice [data-scope="radio"][data-part="root"] {
   min-block-size: 44px;
 }
 
