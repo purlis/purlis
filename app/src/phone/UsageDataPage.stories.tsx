@@ -54,7 +54,6 @@ type Story = StoryObj<typeof meta>;
 
 /** Tab reaches the answer, what can be read and Delete my data, each a finger's target. */
 const reachesAll: Story["play"] = async ({ canvas }) => {
-  await inAWindow(414, 873);
   await untilPageOpened("Usage data");
   await canvas.findByRole("row", { name: /^Next send/ });
   for (const one of [
@@ -72,9 +71,6 @@ const reachesAll: Story["play"] = async ({ canvas }) => {
     await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   }
   canvas.getByRole("radio", { name: "Send" }).scrollIntoView({ block: "center" });
-  // The picture's frame is larger than the window, so a document left scrolled moves the page
-  // inside the picture, by as much as that run happened to scroll it.
-  window.scrollTo(0, 0);
 };
 
 export const On: Story = { play: reachesAll };
