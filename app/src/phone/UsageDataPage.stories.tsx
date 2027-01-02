@@ -70,7 +70,10 @@ const reachesAll: Story["play"] = async ({ canvas }) => {
     const row = radio.closest("label") ?? radio;
     await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   }
-  canvas.getByRole("radio", { name: "Send" }).scrollIntoView({ block: "center" });
+  // The picture is of the answer. The row is scrolled to, not its hidden input, whose own place
+  // is not where the row is drawn.
+  const send = canvas.getByRole("radio", { name: "Send" });
+  (send.closest("label") ?? send).scrollIntoView({ block: "center" });
 };
 
 export const On: Story = { play: reachesAll };
