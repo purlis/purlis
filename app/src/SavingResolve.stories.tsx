@@ -122,7 +122,7 @@ export const MadeAgain: Story = {
 
 /** The remote moved and the folder holds edits: they are kept, and Continue keeps them too. */
 export const OutOfDate: Story = {
-  args: { saving: { ...RESOLVING, resolving: { ...OPEN, behind: 3 } } },
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, behind: 3, edited: true } } },
   play: async ({ canvasElement }) => {
     await expect(
       within(canvasElement).getByText(/out of date: main has 3 commits it does not hold/),
