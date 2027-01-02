@@ -9,6 +9,8 @@
 //! - **A key counts while it is the newest one made here for its cluster and no other has been
 //!   pinned** ([`counting`], [`another_key`]). One that no longer counts is pinned only with a
 //!   paste, as any other key.
+//! - **A draft an older purlis kept its key on is asked only where the list has none for the
+//!   cluster**: with one there, the newest decides alone, and drafts whose keys differ count as none.
 //! - **A key is kept before it is made**, and where it can't be, none is made: one the cluster
 //!   took without saying so is known all the same, and one it didn't take confirms nothing.
 //! - **No row is ever taken out or made to count again**: a new key in a cluster stands beside the
@@ -82,14 +84,22 @@ pub(crate) fn keep(config: &Path, key: MadeKey) -> Result<(), Refused> {
 }
 
 /// **The key made here that may be pinned in `cluster` without a paste**, where one may: the newest
-/// made here for it, unless another was pinned since. `before` is the one an older purlis kept,
-/// older than every key of the list.
-pub(super) fn counting(config: &Path, cluster: &str, before: Option<MadeKey>) -> Option<MadeKey> {
-    before
-        .into_iter()
-        .chain(read(config).ok()?)
-        .rfind(|made| made.cluster == cluster)
-        .filter(|made| !made.replaced)
+/// of the list made for it, unless another was pinned since. Only where the list has none for it,
+/// the one `on_drafts`, where purlises before the list kept each setup's: two that differ don't say
+/// which is newer, so neither counts.
+pub(super) fn counting(
+    config: &Path,
+    cluster: &str,
+    on_drafts: impl IntoIterator<Item = MadeKey>,
+) -> Option<MadeKey> {
+    let is_of_it = |made: &MadeKey| made.cluster == cluster;
+    let newest = read(config).ok()?.into_iter().rfind(is_of_it);
+    let made = newest.or_else(|| {
+        let mut kept = on_drafts.into_iter().filter(is_of_it);
+        let first = kept.next()?;
+        kept.all(|other| other == first).then_some(first)
+    })?;
+    (!made.replaced).then_some(made)
 }
 
 /// **Another key than one made here is now that of a cluster**, `now`: this machine pins it, or a

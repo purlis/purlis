@@ -188,6 +188,31 @@ fn a_key_on_any_draft_is_marked_once_another_is_pinned_for_its_cluster() {
     );
 }
 
+/// Two that differ don't say which is newer. One key counts on whichever draft it is.
+#[test]
+fn two_drafts_with_different_keys_ask_for_the_paste_until_the_list_says_which_is_newest() {
+    let config = tempfile::tempdir().unwrap();
+    a_draft_with(config.path(), 3);
+    drafts::start(config.path(), |_| Ok(())).unwrap();
+    assert!(counts(config.path(), 3), "on a draft Pool setup isn't on");
+    a_draft_with(config.path(), 4);
+    assert!(!counts(config.path(), 3) && !counts(config.path(), 4));
+
+    kept_as_made(config.path(), 5);
+    assert!(counts(config.path(), 5));
+    assert!(!counts(config.path(), 3) && !counts(config.path(), 4));
+}
+
+/// The list's newest row for a cluster decides alone, also where it was replaced.
+#[test]
+fn a_draft_never_makes_a_cluster_of_the_list_count_again() {
+    let config = tempfile::tempdir().unwrap();
+    kept_as_made(config.path(), 3);
+    kept_pinning(config.path(), "two", &a_key(4));
+    a_draft_with(config.path(), 3);
+    assert!(!counts(config.path(), 3));
+}
+
 /// A list that can't be read may say that the older record's key was replaced.
 #[test]
 fn a_list_that_cant_be_read_confirms_no_key() {

@@ -3260,13 +3260,15 @@ pub fn confirm_key(
 /// **Whether this machine made the signing key the Pool names (`named`), on `context`, in the
 /// cluster it names** (#4495), in this setup or an earlier one: then no paste is asked for. Only
 /// while it is the newest key made here for that cluster and no other has been pinned
-/// ([`keysmade::counting`]). The context's name alone is not enough: a context renamed, or pointed at another cluster since, names another
+/// ([`keysmade::counting`]). The context's name alone is not enough: a context renamed, or pointed at
+/// another cluster since, names another
 /// cluster's `kube-system` uid, and confirms nothing. Pool setup's Pool step, Settings' Add a
 /// pool and [`crate::pools::add_cluster`] all ask this, through [`confirm_key`].
 #[must_use]
 pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolPin) -> bool {
-    let before = read_choices(config).ok().and_then(|choices| choices.made);
-    keysmade::counting(config, &named.cluster, before).is_some_and(|made| {
+    let on_drafts = drafts::all(config).drafts.into_iter();
+    let on_drafts = on_drafts.filter_map(|draft| draft.made);
+    keysmade::counting(config, &named.cluster, on_drafts).is_some_and(|made| {
         made.context == context
             && !made.cluster.is_empty()
             && crate::clusterpool::OperatorKey::from_spelled(&made.key)
