@@ -19,7 +19,11 @@
 // reaches into and whose cluster runner modules it lists: purlis-core, purlis-cli (the runner
 // image's binary) and the app. Taking them whole would run the kind job on most pull requests.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { pullRequestPathsOf, workflowNeeded } from "./ci-scope.mjs";
@@ -151,6 +155,141 @@ test("every cargo command kind.sh runs beside a cluster is compiled before the f
     .filter((command) => !before.has(command));
   assert.deepEqual(missing, [], "kind.sh compiles these only once a cluster is up");
 });
+
+/** A function of kind.sh, from its name to the brace that closes it. */
+function shellFunction(name) {
+  const found = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?^\\}$`, "m").exec(KIND);
+  assert.ok(found, `kind.sh has no function ${name}`);
+  return found[0];
+}
+
+test("Pool setup's clusters run beside the operator's tests, on a kubeconfig of their own", () => {
+  const operator = shellFunction("operator_side");
+  const setup = shellFunction("setup_side");
+  assert.match(operator, /--test on_a_kind_cluster -- --ignored/);
+  assert.doesNotMatch(operator, /kind create cluster/);
+  for (const name of ["pool_setup_on_a_kind_cluster::", "an_older_cluster_operator_is_updated_on_a_kind_cluster::"]) {
+    assert.ok(setup.includes(name), `${name} is not on Pool setup's side`);
+    assert.equal(KIND.split(name).length, 2, `${name} runs once`);
+  }
+  // The operator's tests use the current context of theirs, which making a cluster changes.
+  const own = setup.indexOf("KUBECONFIG=$sides/kubeconfig");
+  assert.ok(own > 0 && own < setup.indexOf("kind create cluster"), "Pool setup's side makes its clusters in the other's kubeconfig");
+  // A push to main runs no more than it did.
+  const push = setup.indexOf('= push ]');
+  assert.ok(push > setup.indexOf("pool_setup_on_a_kind_cluster::") && push < setup.indexOf("an_older_cluster_operator"));
+});
+
+/**
+ * kind.sh's two sides run with these in their place, by its own functions and its own traps, with
+ * `kind`, `docker` and `kubectl` that only write down what they were asked. `during` may act on
+ * the process once both sides have started.
+ */
+async function sidesRun({ operator, setup, during }) {
+  const dir = mkdtempSync(join(tmpdir(), "kind-sides-"));
+  try {
+    for (const program of ["kind", "docker", "kubectl"]) {
+      writeFileSync(join(dir, program), `#!/bin/sh\necho "${program} $*" >>"$ASKED"\n`, { mode: 0o755 });
+    }
+    const traps = KIND.split("\n").filter((line) => /^trap /.test(line));
+    const script = [
+      "set -eu",
+      'cluster=e2e context=kind-e2e registry=e2e-registry stage=start operator_pid= setup_pid=',
+      'sides=$(mktemp -d "$DIR/sides.XXXXXX") helm_home=$(mktemp -d "$DIR/helm.XXXXXX") KUBECONFIG=$(mktemp "$DIR/kube.XXXXXX")',
+      ...["step", "memory", "annotate", "stop_side", "say_setup_side", "end", "in_side", "run_sides"].map(shellFunction),
+      ...traps,
+      `operator_side() {\n${operator}\n}`,
+      `setup_side() {\n${setup}\n}`,
+      "run_sides",
+      "echo both passed",
+    ].join("\n");
+    writeFileSync(join(dir, "script.sh"), script);
+    const child = spawn("sh", [join(dir, "script.sh")], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, DIR: dir, ASKED: join(dir, "asked"), GITHUB_ACTIONS: "true", KEEP: "" },
+    });
+    let said = "";
+    child.stdout.on("data", (data) => (said += data));
+    child.stderr.on("data", (data) => (said += data));
+    const ended = once(child, "close");
+    const there = (name) => existsSync(join(dir, name));
+    const pids = () => ["operator.pid", "setup.pid"].filter(there).map((name) => Number(readFileSync(join(dir, name), "utf8")));
+    if (during) {
+      while (pids().length < 2 || pids().includes(0)) await new Promise((next) => setTimeout(next, 50));
+      during(child);
+    }
+    const [code] = await ended;
+    const running = pids().filter((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    return { code, said, running, asked: there("asked") ? readFileSync(join(dir, "asked"), "utf8") : "", left: readdirSync(dir).filter((name) => /^(sides|helm|kube)\./.test(name)) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A program a side waits for, in a shell of its own as `tests-ran.sh` is, its pid written down. */
+const hangs = (side) => `sh -c 'sleep 300 & echo $! >"$DIR/${side}.pid"; wait'`;
+const CLUSTERS = ["e2e", "e2e-setup", "e2e-older"].map((name) => `kind delete cluster --name ${name}\n`);
+
+function allGone({ running, asked, left }) {
+  assert.deepEqual(running, [], "a side's processes still run");
+  for (const gone of CLUSTERS) assert.ok(asked.includes(gone), `not asked: ${gone}`);
+  assert.ok(asked.includes("docker rm -f e2e-registry"));
+  assert.deepEqual(left, [], "files of the run are left");
+}
+
+test("both sides pass: Pool setup's log is said whole, after the operator's", async () => {
+  const ran = await sidesRun({
+    operator: 'step "the tests"\nsleep 1\necho the operator ends',
+    setup: 'step "Pool setup"\necho setup one\necho setup two >&2',
+  });
+  assert.equal(ran.code, 0, ran.said);
+  assert.match(ran.said, /the operator ends[\s\S]*--- Pool setup[\s\S]*setup one\nsetup two\n[\s\S]*both passed/);
+  assert.doesNotMatch(ran.said, /::error/);
+  allGone(ran);
+});
+
+test("Pool setup's side fails: its exit code, its stage and its log, and the operator's side is ended", async () => {
+  const ran = await sidesRun({
+    operator: `step "the tests"\n${hangs("operator")}`,
+    setup: 'step "the older operator"\nuntil [ -s "$DIR/operator.pid" ]; do sleep 0.1; done\necho why it failed\n(exit 7)\necho never said',
+  });
+  assert.equal(ran.code, 7, ran.said);
+  assert.match(ran.said, /why it failed/);
+  assert.doesNotMatch(ran.said, /never said|both passed/);
+  assert.match(ran.said, /::error [^\n]*stopped with 7::during: [^\n]*the older operator/);
+  allGone(ran);
+});
+
+test("the operator's side fails while Pool setup's hangs: what it said is said, and it is ended", async () => {
+  const ran = await sidesRun({
+    operator: 'step "the tests"\nuntil [ -s "$DIR/setup.pid" ]; do sleep 0.1; done\n(exit 3)\necho never said',
+    setup: `step "Pool setup"\necho as far as it got\n${hangs("setup")}`,
+  });
+  assert.equal(ran.code, 3, ran.said);
+  assert.match(ran.said, /as far as it got/);
+  assert.doesNotMatch(ran.said, /never said/);
+  assert.match(ran.said, /::error [^\n]*stopped with 3::during: [^\n]*the tests/);
+  allGone(ran);
+});
+
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+  test(`cancelled by ${signal}, both sides and their clusters go`, async () => {
+    const ran = await sidesRun({
+      operator: `step "the tests"\n${hangs("operator")}`,
+      setup: `step "Pool setup"\necho as far as it got\n${hangs("setup")}`,
+      during: (child) => child.kill(signal),
+    });
+    assert.equal(ran.code, code, ran.said);
+    assert.match(ran.said, /as far as it got/);
+    allGone(ran);
+  });
+}
 
 test("the push filter is read from the push trigger, not the pull request's", () => {
   const text = "on:\n  pull_request:\n    paths:\n      - a/**\n  push:\n    paths:\n      - b/**\njobs:\n";
