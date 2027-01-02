@@ -890,7 +890,14 @@ fn save(root: &Path, old: &str, new: &str, say: Sink) {
         crate::planegit::Trigger::Rename,
         say,
     );
-    if code != 0 {
+    let after = (code != 0).then(|| crate::planegit::standing(root));
+    if after.is_some_and(|after| after.changed.is_empty() && !after.held.is_empty()) {
+        say(Say::Info(
+            "The rename is done on disk. What is held back is saved under its new name once it is \
+             settled."
+                .into(),
+        ));
+    } else if code != 0 {
         say(Say::Warn(
             "The rename is done on disk; the save did not finish, and the next save takes it."
                 .into(),
@@ -1173,6 +1180,12 @@ fn follow_in_links(
 fn rename_state(root: &Path, old: &str, new: &str) -> (Vec<String>, Option<String>) {
     let state = crate::names::state(root);
     let (mut left, mut reports_left) = (Vec::new(), None);
+    // Not said where it could not be written: a save knows a file held back by its file name too,
+    // once its old one is gone. A folder made again under the old name keeps what is held in it.
+    let folder = |name: &str| root.join("workspaces").join(name);
+    if !wscmd::workspace_dir_exists(root, old) || same_entry(&folder(old), &folder(new)) {
+        crate::planegit::workspace_renamed(root, old, new);
+    }
     for (from, to) in [
         (
             state.join("workspace-arrivals").join(old),

@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { SaveBlockedBySecret, SHOWN_FINDINGS, whereAndWhy } from "./SaveBlockedBySecret";
+import { holdsDefinite, SaveBlockedBySecret, whereAndWhy } from "./SaveBlockedBySecret";
 import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { forgetYourEditor, setYourEditor } from "./yourEditor";
 import type { SecretAt } from "./bindings";
@@ -20,9 +20,12 @@ const PLANE = "/home/dev/plane";
 
 const NOTE: SecretAt = {
   path: "personas/devops/memory/the-client-is-now-tofu.md",
-  line: 5,
-  kind: "credential assignment",
-  shown: "token = ********",
+  reason: "value",
+  why: "it looks like it holds a secret",
+  was: null,
+  findings: [
+    { line: 5, kind: "credential assignment", certainty: "guess", shown: "token = ********" },
+  ],
 };
 
 type Asked = { cmd: string; args: Record<string, unknown> };
@@ -42,11 +45,17 @@ describe("SaveBlockedBySecret", () => {
   it("names the file, the line, the kind and what it matched, never a value", () => {
     core();
     render(
-      <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={vi.fn()} />,
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={vi.fn()}
+      />,
     );
 
     const notice = screen.getByRole("status", {
-      name: "The save is blocked in personas/devops/memory/the-client-is-now-tofu.md",
+      name: "The save holds back personas/devops/memory/the-client-is-now-tofu.md",
     });
     expect(notice).toHaveTextContent(
       "personas/devops/memory/the-client-is-now-tofu.md, line 5: credential assignment (token = ********).",
@@ -57,8 +66,61 @@ describe("SaveBlockedBySecret", () => {
   });
 
   it("says a finding with no line was read through the file's escapes", () => {
-    expect(whereAndWhy({ path: "a.json", line: null, kind: "JWT", shown: null })).toBe(
+    const found = { line: null, kind: "JWT", certainty: "definite", shown: null };
+    expect(whereAndWhy({ ...NOTE, path: "a.json", findings: [found] })).toBe(
       "a.json, read through its escapes: JWT.",
+    );
+  });
+
+  it("says why a file is held back whole, and nothing of a credential", () => {
+    core();
+    const link: SecretAt = {
+      path: "personas/devops/memory/link.md",
+      reason: "link",
+      why: "it is a link",
+      was: null,
+      findings: [],
+    };
+    render(
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[link]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={vi.fn()}
+      />,
+    );
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("personas/devops/memory/link.md: it is a link.");
+    expect(notice).not.toHaveTextContent("credential");
+  });
+
+  it("says the size a new file is held back for, and its way out", () => {
+    core();
+    draw([
+      {
+        path: "exports/dump.bin",
+        reason: "large",
+        why: "it is new and 11.0 MB, and purlis reads no file over 10 MB",
+        was: null,
+        findings: [],
+      },
+    ]);
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("exports/dump.bin: it is new and 11.0 MB");
+    expect(notice).toHaveTextContent(
+      "Name it in the project's .gitignore, or move it out of the project, then save again.",
+    );
+  });
+
+  it("still draws a file held back for a reason this window does not know", () => {
+    core();
+    draw([{ path: "a.md", reason: "newer", why: "it waits", was: null, findings: [] }]);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "a.md: it waits. It stays on disk, and is not saved. Settle that, then save again.",
     );
   });
 
@@ -66,7 +128,13 @@ describe("SaveBlockedBySecret", () => {
     const asked = core();
     setYourEditor("zed");
     render(
-      <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={vi.fn()} />,
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={vi.fn()}
+      />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Open the file" }));
@@ -84,7 +152,13 @@ describe("SaveBlockedBySecret", () => {
     const links: SettingsAt[] = [];
     const heard = hearSettingsShown((at) => links.push(at));
     render(
-      <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={vi.fn()} />,
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={vi.fn()}
+      />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Open the file" }));
@@ -99,42 +173,92 @@ describe("SaveBlockedBySecret", () => {
   });
 
   it("says the core's refusal beside the file it refused", async () => {
-    core(new Error("purlis opens only a file the save is blocked in"));
+    core(new Error("purlis opens only a file the save holds back"));
     setYourEditor("zed");
     render(
-      <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={vi.fn()} />,
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={vi.fn()}
+      />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Open the file" }));
 
-    expect(await screen.findByText(/purlis opens only a file the save is blocked in/)).toBeTruthy();
+    expect(await screen.findByText(/purlis opens only a file the save holds back/)).toBeTruthy();
   });
 
   it("saves again on the press, and not while a save runs", async () => {
     core();
     const again = vi.fn();
     const { rerender } = render(
-      <SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy={false} onSaveAgain={again} />,
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy={false}
+        onSaveAgain={again}
+      />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Save again" }));
     expect(again).toHaveBeenCalledTimes(1);
 
-    rerender(<SaveBlockedBySecret plane={PLANE} secrets={[NOTE]} busy onSaveAgain={again} />);
+    rerender(
+      <SaveBlockedBySecret
+        plane={PLANE}
+        secrets={[NOTE]}
+        updatesWait={false}
+        busy
+        onSaveAgain={again}
+      />,
+    );
     const busy = screen.getByRole("button", { name: "Save again" });
     expect(busy).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(busy);
     expect(again).toHaveBeenCalledTimes(1);
   });
 
-  it("draws a Notice for the first few findings and counts the rest", () => {
+  it("draws a Notice for every held file, with every value in it", () => {
     core();
-    const many: SecretAt[] = Array.from({ length: SHOWN_FINDINGS + 2 }, (_, n) => ({
+    const second = { line: 9, kind: "JWT", certainty: "definite", shown: null };
+    const many: SecretAt[] = Array.from({ length: 7 }, (_, n) => ({
       ...NOTE,
       path: `notes/${n}.md`,
+      findings: [...NOTE.findings, second],
     }));
-    render(<SaveBlockedBySecret plane={PLANE} secrets={many} busy={false} onSaveAgain={vi.fn()} />);
+    draw(many);
 
-    expect(screen.getAllByRole("status")).toHaveLength(SHOWN_FINDINGS);
-    expect(screen.getByText(/And 2 more files the save is blocked in/)).toBeTruthy();
+    expect(screen.getAllByRole("status")).toHaveLength(7);
+    expect(
+      screen.getByText(
+        /notes\/6\.md, line 5: credential assignment \(token = \*{8}\); line 9: JWT\./,
+      ),
+    ).toBeInTheDocument();
+    expect(holdsDefinite(many)).toBe(true);
+    expect(holdsDefinite([NOTE])).toBe(false);
+  });
+
+  it("says that updates wait, and which name a moved file is still saved under", () => {
+    core();
+    draw([{ ...NOTE, was: "notes/old.md" }]);
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Until then it stays saved as notes/old.md.");
+    expect(notice).toHaveTextContent("purlis brings in no updates by itself until it is settled.");
   });
 });
+
+/** The Notices for `secrets`, in a project with a remote. */
+function draw(secrets: SecretAt[]) {
+  return render(
+    <SaveBlockedBySecret
+      plane={PLANE}
+      secrets={secrets}
+      updatesWait
+      busy={false}
+      onSaveAgain={vi.fn()}
+    />,
+  );
+}

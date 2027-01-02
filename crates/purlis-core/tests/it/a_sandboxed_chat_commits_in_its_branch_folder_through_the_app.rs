@@ -696,7 +696,11 @@ fn what_looks_like_a_secret_is_refused_by_the_scan_and_unstaged() {
     purlis_core::unsteered!();
     let p = project();
     let key = ["-----BEGIN RSA PRIV", "ATE KEY-----"].concat();
-    std::fs::write(p.piece.join("id"), format!("{key}\nMIIB\n")).unwrap();
+    std::fs::write(
+        p.piece.join("id"),
+        format!("{key}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"),
+    )
+    .unwrap();
     let before = p.head();
 
     let answer = p.asked(paths(&["id"]));

@@ -403,8 +403,8 @@ enum Command {
         /// Commit only; do not push.
         #[arg(long)]
         no_push: bool,
-        /// First bring in what the remote has, as the app does: fetch the target branch and
-        /// fast-forward a clean tree. Refuses, and saves nothing, when the tree has conflicts.
+        /// Bring in what the remote has too, in the same run: commit, bring the remote's commits
+        /// in, then push. Refuses, and saves nothing, when the tree has conflicts.
         #[arg(long)]
         pull: bool,
     },
@@ -3701,25 +3701,24 @@ fn plane_command(command: &Command) -> Option<ExitCode> {
             );
             if let Some(code) = asked {
                 code
-            // A pull that failed, or met conflicts, stops the save: it would stage the markers.
-            } else if *pull && purlis_core::planegit::pull(&root, &mut say) != 0 {
-                1
             } else {
                 // A chat's `charter save` is an agent run's, and carries its trailers (GL-8).
                 let provenance =
                     purlis_core::provenance::Provenance::in_chat(&root, &purlis_core::envvar::var);
-                purlis_core::planegit::save(
-                    &purlis_core::planegit::Request {
-                        root: &root,
-                        message: message.as_deref(),
-                        sign: *sign,
-                        no_push: *no_push,
-                        cwd: &cwd,
-                        provenance: provenance.as_ref(),
-                        for_a_chat: false,
-                    },
-                    &mut say,
-                )
+                let request = purlis_core::planegit::Request {
+                    root: &root,
+                    message: message.as_deref(),
+                    sign: *sign,
+                    no_push: *no_push,
+                    cwd: &cwd,
+                    provenance: provenance.as_ref(),
+                    for_a_chat: false,
+                };
+                if *pull {
+                    purlis_core::planegit::save_and_pull(&request, &mut say)
+                } else {
+                    purlis_core::planegit::save(&request, &mut say)
+                }
             }
         }
         Command::GitPolicy { apply } => purlis_core::gitpolicy::policy(&root, *apply, &mut say),

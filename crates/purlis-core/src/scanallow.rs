@@ -35,6 +35,9 @@ use sha2::{Digest, Sha256};
 /// [`spellings`] is every name it goes by.
 pub const FILE: &str = crate::names::SCAN_ALLOW.reads[0];
 
+/// The name purlis gives an allowlist it writes where the repository has none.
+pub(crate) const NEW_FILE: &str = crate::names::SCAN_ALLOW.write;
+
 /// Every name the allowlist goes by, the one that wins first.
 pub fn spellings() -> impl Iterator<Item = &'static str> {
     crate::names::SCAN_ALLOW.spellings()
@@ -261,9 +264,7 @@ fn entry(item: &toml::Value, n: usize) -> Result<Entry, String> {
         return Err("it names neither a `rule` nor a `fingerprint`".to_owned());
     }
     if let Some(rule) = &rule
-        && !crate::secretshape::leak_rules()
-            .iter()
-            .any(|(id, _)| id == rule)
+        && !crate::secretshape::is_a_rule(rule)
     {
         return Err(format!(
             "`{rule}` is not a rule purlis has (`purlis scan --explain` names them)"
@@ -315,6 +316,191 @@ pub fn is_the_file(path: &str) -> bool {
     crate::names::SCAN_ALLOW.recognises(path)
 }
 
+/// Why an entry *Not a secret* added is there, which is also how one is told from an entry a
+/// person wrote by hand ([`marked`]).
+const MARKED: &str = "marked not a secret in purlis";
+
+/// `text`, a committed allowlist or none, with the entry *Not a secret* adds (ADR 0141) at its end:
+/// one value, by its fingerprint, in the one file at `path`.
+pub(crate) fn with_entry(text: Option<&str>, path: &str, fingerprint: &str) -> String {
+    let mut out = text.unwrap_or_default().to_owned();
+    // Escaped, so a file named `[x].md` is itself and no pattern.
+    let glob = toml::Value::String(glob::Pattern::escape(path));
+    append(
+        &mut out,
+        &format!(
+            "[[allow]]\nfingerprint = \"{fingerprint}\"\npaths = [{glob}]\nreason = \"{MARKED}\"\n"
+        ),
+    );
+    out
+}
+
+/// Adds `entry` to the end of `text`, after an empty line.
+fn append(text: &mut String, entry: &str) {
+    if !text.is_empty() {
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push('\n');
+    }
+    text.push_str(entry);
+}
+
+/// One value the person marked *Not a secret*: the file it is in, and its fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marked {
+    pub path: String,
+    pub fingerprint: String,
+}
+
+/// The entries of `text` that *Not a secret* added, in their order.
+fn marked_in(text: &str) -> Vec<Option<Marked>> {
+    Allowlist::parse(text)
+        .entries
+        .into_iter()
+        .map(|entry| match (entry.paths.as_slice(), entry.fingerprint) {
+            ([one], Some(fingerprint)) if entry.reason == MARKED && entry.rule.is_none() => {
+                Some(Marked {
+                    path: unescaped(one.as_str()),
+                    fingerprint,
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The values the person marked *Not a secret* in the project at `root`, as `HEAD` has them: what
+/// *Remove the entry* can take back.
+pub fn marked(root: &std::path::Path) -> Vec<Marked> {
+    crate::diffscan::allowlist_file_at(root, "HEAD")
+        .map(|(_, text)| marked_in(&text).into_iter().flatten().collect())
+        .unwrap_or_default()
+}
+
+/// A pattern [`glob::Pattern::escape`] wrote, as the path it was written from: each character a
+/// pattern reads is alone in brackets.
+fn unescaped(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        let alone = rest
+            .strip_prefix('[')
+            .and_then(|inner| inner.chars().next().map(|one| (one, inner)))
+            .and_then(|(one, inner)| Some((one, inner[one.len_utf8()..].strip_prefix(']')?)));
+        match alone {
+            Some((one, after)) => {
+                out.push(one);
+                rest = after;
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
+}
+
+/// `text` without each entry *Not a secret* added for the value of `fingerprint` in the file at
+/// `path`, or `None` where it has none.
+pub(crate) fn without_entry(text: &str, path: &str, fingerprint: &str) -> Option<String> {
+    let table: toml::Table = text.parse().ok()?;
+    let gone: Vec<bool> = table
+        .get("allow")?
+        .as_array()?
+        .iter()
+        .map(|item| {
+            entry(item, 1).is_ok_and(|entry| {
+                entry.reason == MARKED
+                    && entry.fingerprint.as_deref() == Some(fingerprint)
+                    && matches!(entry.paths.as_slice(), [one] if unescaped(one.as_str()) == path)
+            })
+        })
+        .collect();
+    gone.contains(&true).then(|| without(text, &gone))?
+}
+
+/// `text` without the `[[allow]]` entries `gone` says, counted from the first. `None` where its
+/// entries are not `[[allow]]` tables.
+fn without(text: &str, gone: &[bool]) -> Option<String> {
+    let mut doc: toml_edit::DocumentMut = text.parse().ok()?;
+    if gone.contains(&true) {
+        let entries = doc.get_mut("allow")?.as_array_of_tables_mut()?;
+        for at in (0..gone.len()).rev().filter(|at| gone[*at]) {
+            entries.remove(at);
+        }
+    }
+    Some(doc.to_string())
+}
+
+/// **Two sides' changes of one allowlist, merged as a set of entries** (ADR 0141): what either
+/// side has, less what either took out since `base`, so two machines that each add an entry both
+/// save. The rest of the file (`[builtin]`) is of the side that changed it, and the remote's where
+/// both did. A side that removed the file took out every entry it had.
+///
+/// **It always answers**, so no resolve folder ever holds this file: a side that is not TOML with
+/// its entries as `[[allow]]` tables lets nothing through as it is, and the other side stands.
+pub(crate) fn merged(base: &str, ours: &str, theirs: &str) -> String {
+    let (Some(mine), Some(new)) = (Parts::of(ours), Parts::of(theirs)) else {
+        let stands = if Parts::of(theirs).is_none() && Parts::of(ours).is_some() {
+            ours
+        } else {
+            theirs
+        };
+        return stands.to_owned();
+    };
+    let was = Parts::of(base).unwrap_or_default();
+    // The text kept is that of the side whose own part of the file stands.
+    let (text, kept, other) = if new.rest == was.rest || new.rest == mine.rest {
+        (ours, mine.entries, new.entries)
+    } else {
+        (theirs, new.entries, mine.entries)
+    };
+    let gone: Vec<bool> = kept
+        .iter()
+        .map(|entry| was.entries.contains(entry) && !other.contains(entry))
+        .collect();
+    let mut out = without(text, &gone).unwrap_or_else(|| text.to_owned());
+    let mut added: Vec<toml::Value> = Vec::new();
+    for entry in other {
+        if !was.entries.contains(&entry) && !kept.contains(&entry) && !added.contains(&entry) {
+            added.push(entry);
+        }
+    }
+    for entry in added {
+        let alone = toml::Table::from_iter([("allow".to_owned(), toml::Value::Array(vec![entry]))]);
+        if let Ok(entry) = toml::to_string(&alone) {
+            append(&mut out, &entry);
+        }
+    }
+    out
+}
+
+/// An allowlist's file as [`merged`] reads it: its entries, and everything else in it.
+#[derive(Default)]
+struct Parts {
+    entries: Vec<toml::Value>,
+    rest: toml::Table,
+}
+
+impl Parts {
+    /// `None` for a text that is not TOML, or whose `allow` is not `[[allow]]` tables, which no
+    /// entry can be added to or taken from by its text.
+    fn of(text: &str) -> Option<Self> {
+        let mut rest: toml::Table = text.parse().ok()?;
+        let entries = match rest.remove("allow") {
+            None => Vec::new(),
+            Some(entries) => {
+                let doc: toml_edit::DocumentMut = text.parse().ok()?;
+                doc.get("allow")?.as_array_of_tables()?;
+                entries.as_array()?.clone()
+            }
+        };
+        Some(Self { entries, rest })
+    }
+}
+
 /// The entry `charter scan --explain` offers for a finding: its rule in its file.
 pub fn suggested(rule: &str, path: &str) -> String {
     let quoted = glob::Pattern::escape(path)
@@ -327,6 +513,76 @@ pub fn suggested(rule: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_entry_names_any_rule_a_save_reports_and_a_path_that_reads_as_a_pattern() {
+        for rule in ["credential-assignment", "jwt", "forge-token"] {
+            let text = format!("[[allow]]\nrule = \"{rule}\"\npaths = [\"a\"]\nreason = \"x\"\n");
+            let read = super::Allowlist::parse(&text);
+            assert!(read.problems.is_empty(), "{rule}: {:?}", read.problems);
+        }
+        let print = super::fingerprint("one");
+        for path in ["notes/[x].md", "a \"b\" *?.md", "plain.md"] {
+            let text = super::with_entry(None, path, &print);
+            let read = super::Allowlist::parse(&text);
+            let seen = |path| super::Seen {
+                rule: "jwt",
+                path,
+                fingerprint: &print,
+            };
+            assert!(read.allowing(seen(path)).is_some(), "{text}");
+            assert!(read.allowing(seen("notes/x.md")).is_none(), "{text}");
+            let marked: Vec<_> = super::marked_in(&text).into_iter().flatten().collect();
+            assert_eq!(marked[0].path, path);
+            assert_eq!(
+                super::without_entry(&text, path, &print).as_deref(),
+                Some("")
+            );
+        }
+    }
+
+    #[test]
+    fn two_sides_entries_merge_as_a_set_and_a_removal_holds() {
+        let one = |value: &str| super::with_entry(None, "a.md", &super::fingerprint(value));
+        let base = [one("kept"), one("dropped")].join("\n");
+        let ours = [one("kept"), one("dropped"), one("mine"), one("both")].join("\n");
+        let theirs = [
+            &one("kept"),
+            &one("both"),
+            &one("theirs"),
+            "[builtin]\nenabled = false\n",
+        ]
+        .join("\n");
+        for (ours, theirs) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = super::merged(&base, ours, theirs);
+            let read = super::Allowlist::parse(&merged);
+            assert!(read.problems.is_empty(), "{merged}");
+            assert!(!read.builtin, "{merged}");
+            let mut prints: Vec<_> = read
+                .entries
+                .into_iter()
+                .filter_map(|e| e.fingerprint)
+                .collect();
+            let mut want = ["kept", "mine", "both", "theirs"]
+                .map(super::fingerprint)
+                .to_vec();
+            prints.sort();
+            want.sort();
+            assert_eq!(prints, want, "{merged}");
+        }
+        // Both changed the rest, each its own way: the remote's. A side that is not TOML, or that
+        // spells its entries another way, lets nothing through, and the other side stands.
+        let off = "[builtin]\nenabled = false\n";
+        let on = "[builtin]\nenabled = true\n";
+        assert_eq!(super::merged("", off, on), on);
+        for broken in ["not toml", "allow = [{ rule = \"jwt\" }]\n"] {
+            assert_eq!(super::merged("", broken, &ours), ours);
+            assert_eq!(super::merged("", &ours, broken), ours);
+        }
+        // A side that removed the file took out what it had, and the other's new entry stands.
+        let left = super::merged(&base, "", &[base.as_str(), &one("new")].join("\n"));
+        assert_eq!(super::Allowlist::parse(&left).entries.len(), 1, "{left}");
+    }
+
     use super::*;
 
     fn seen<'a>(rule: &'a str, path: &'a str, print: &'a str) -> Seen<'a> {
@@ -488,6 +744,23 @@ reason = "a key rule with no paths"
                 .first()
                 .is_some_and(|p| p.contains("not TOML"))
         );
+    }
+
+    #[test]
+    fn an_entry_can_cover_a_rule_only_a_save_asks() {
+        for rule in ["credential-assignment", "jwt"] {
+            let file = Allowlist::parse(&format!(
+                "[[allow]]\nrule = \"{rule}\"\npaths = [\"docs/**\"]\nreason = \"examples\"\n"
+            ));
+            assert_eq!(file.problems, Vec::<String>::new(), "{rule}");
+            let seen = |path| Seen {
+                rule,
+                path,
+                fingerprint: "sha256:any",
+            };
+            assert!(file.allowing(seen("docs/a.md")).is_some(), "{rule}");
+            assert!(file.allowing(seen("notes/a.md")).is_none(), "{rule}");
+        }
     }
 
     #[test]

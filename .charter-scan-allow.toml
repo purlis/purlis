@@ -2,3 +2,8 @@
 reason = "The recorded tests' made-up forge token: a fixture value every row lists as text that must never be printed."
 fingerprint = "sha256:99041bcad5bc73b82096efd118632a674723b3b9b60b40747989b5335fd964fc"
 paths = ["tests/fixtures/recorded/behaviour.jsonl"]
+
+[[allow]]
+reason = "The recorded save test's made-up forge token, which its row lists as text that must never be printed."
+fingerprint = "sha256:6675cd0c365d2c7d9027a150ec24850631369632248b4b346210ebdf1a59d6b7"
+paths = ["tests/fixtures/recorded/behaviour.jsonl"]

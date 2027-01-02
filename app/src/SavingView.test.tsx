@@ -273,29 +273,34 @@ describe("SavingView", () => {
     expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("says where a save blocked by a secret-shaped value is, and saves again from there", async () => {
+  it("says which file the save holds back and why, and saves again from there", async () => {
     const asked = core([
       standing({
-        stage: "blocked",
-        blocked: "a secret-shaped value in personas/…/note.md, line 5",
-        changed: ["personas/devops/memory/note.md"],
+        stage: "changed",
+        changed: [],
         secrets: [
           {
             path: "personas/devops/memory/note.md",
-            line: 5,
-            kind: "credential assignment",
-            shown: "token = ********",
+            reason: "value",
+            why: "it looks like it holds a secret",
+            was: null,
+            findings: [
+              {
+                line: 5,
+                kind: "credential assignment",
+                certainty: "guess",
+                shown: "token = ********",
+              },
+            ],
           },
         ],
       }),
     ]);
     render(<SavingView plane={PLANE} />);
 
-    expect(
-      await screen.findByText("Blocked: a secret-shaped value in personas/…/note.md, line 5"),
-    ).toBeTruthy();
+    expect(await screen.findByText("1 held back")).toBeTruthy();
     const where = screen.getByRole("status", {
-      name: "The save is blocked in personas/devops/memory/note.md",
+      name: "The save holds back personas/devops/memory/note.md",
     });
     expect(where).toHaveTextContent(
       "personas/devops/memory/note.md, line 5: credential assignment (token = ********).",

@@ -5,8 +5,8 @@
 //! (#433).
 //!
 //! A chat the app did not start has no auto-save and no incoming loop: outside the app the
-//! plane is saved only through `charter save`. `--pull` is that loop's fetch-and-fast-forward
-//! half, run from a terminal, before the save.
+//! plane is saved only through `purlis save`. `--pull` commits what is unsaved, brings in what
+//! the remote has, then pushes, in one run (ADR 0141).
 //!
 //! **The stand-in forge**, as `repo_commands.rs` builds it: `origin` is GitHub's SSH form, and
 //! the test's own `$HOME/.gitconfig` rewrites the HTTPS URL charter builds onto a local bare
@@ -152,23 +152,26 @@ fn save_pull_fast_forwards_a_clean_plane_onto_what_came_in() {
 }
 
 #[test]
-fn save_pull_in_a_plane_with_unsaved_work_leaves_what_came_in_and_still_saves() {
+fn save_pull_in_a_plane_with_unsaved_work_commits_it_and_brings_in_what_came() {
     let world = World::new();
     std::fs::write(world.root.join("mine.md"), "mine\n").unwrap();
-    let before = world.head();
 
-    let (code, said) = world.charter(&["save", "--pull", "--no-push"]);
+    let (code, said) = world.charter(&["save", "--pull"]);
 
     assert_eq!(code, 0, "{said}");
-    assert!(!world.root.join("theirs.md").exists(), "{said}");
-    assert!(said.contains("not brought in"), "{said}");
-    assert!(said.contains("unsaved changes"), "{said}");
+    assert!(world.root.join("theirs.md").is_file(), "{said}");
+    assert!(said.contains("Brought in 1 incoming commit"), "{said}");
     assert_eq!(
-        world.git(&world.root, &["rev-parse", "HEAD~1"]),
-        before,
-        "the work was committed: {said}"
+        world.git(&world.root, &["log", "-1", "--format=%s", "HEAD~1"]),
+        "theirs",
+        "the work sits on what came in: {said}"
     );
     assert_eq!(world.git(&world.root, &["status", "--porcelain"]), "");
+    assert_eq!(
+        world.git(&world.root, &["rev-parse", "refs/remotes/origin/main"]),
+        world.head(),
+        "and it was pushed: {said}"
+    );
 }
 
 impl World {
