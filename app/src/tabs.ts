@@ -426,6 +426,14 @@ export type Tabs = {
    * used last that could take it ({@link opensAt}). Stamped by {@link noteUsed}.
    */
   used?: Readonly<Record<number, number>>;
+  /**
+   * **The tabs that have been in front, the latest last, each once** (#11176): what a close of
+   * the front tab goes back through ({@link closeTab}). By tab and not read off {@link used},
+   * whose panes move between tabs. A closed tab's id stays, so the tab Undo puts back has its
+   * place again; ids are never reused. Written by {@link noteUsed}. In memory only, so after a
+   * launch it starts at the tab in front.
+   */
+  fronted?: readonly number[];
   /** **The last layout change, which Undo and ⌘Z put back** (#4763), while the tabs are still
    *  as it left them. Never told to the core. */
   undo?: LayoutUndo;
@@ -1004,13 +1012,14 @@ export function refileViews(
 }
 
 /**
- * Closes a tab. **The tab beside it IN ITS OWN WORKSPACE** comes to the front if it was the
- * one in front, and nothing is in front when its workspace held nothing else.
+ * Closes a tab. If it was the one in front, **the tab that was in front before it IN ITS OWN
+ * WORKSPACE** comes back (#11176), or else the tab beside it, and nothing is in front when its
+ * workspace held nothing else.
  *
  * The workspace is what the strip shows (ADR 0036), so a close that reached across to a tab
  * on another strip would move the operator to a workspace they did not ask for — and leave
  * the strip they are looking at with no selected tab. A plane charter has not read yet files
- * every chat the same way, and then this is the old rule exactly: the tab to the left.
+ * every chat the same way, and then the whole strip is one.
  *
  * **"Beside" means beside ON THE STRIP**, which is why this takes `pinned` too: a pin draws a
  * tab first, and an operator closing the third tab means the tab they can see to its left,
@@ -1080,8 +1089,10 @@ export function closeLayout(
 }
 
 /**
- * **Where the front goes when tab `id` leaves it**: the tab before it on its strip as the strip
- * draws it, or the first one after it when it was first, or nothing when it was the only one.
+ * **Where the front goes when tab `id` leaves it**: the tab of its strip that was in front most
+ * recently ({@link Tabs.fronted}). Where none of them has been, the tab before it on the strip
+ * as the strip draws it, or the first one after it when it was first, or nothing when it was
+ * the only one.
  */
 function frontWithout(
   tabs: Tabs,
@@ -1092,7 +1103,8 @@ function frontWithout(
   const strip = tabsIn(tabs, workspaceOf(tabs, id, filedIn), filedIn, pinned);
   const at = strip.indexOf(id);
   const beside = strip.filter((tab) => tab !== id);
-  return at > 0 ? strip[at - 1] : beside[0];
+  const from = [...(tabs.fronted ?? [])].reverse().find((tab) => beside.includes(tab));
+  return from ?? (at > 0 ? strip[at - 1] : beside[0]);
 }
 
 /**
@@ -1630,15 +1642,21 @@ function takenBy(tabs: Tabs, id: number): Lands | undefined {
  * **The pane in front now was used** (#4757): the focused pane of the tab in front is stamped
  * as the most recent, which is what a press with a view focused reads ({@link press}). The
  * window calls it on every change; it answers `tabs` itself when that pane is already the
- * latest, so a change that moved nothing stays one.
+ * latest, so a change that moved nothing stays one. The tab is noted with it
+ * ({@link Tabs.fronted}).
  */
 export function noteUsed(tabs: Tabs): Tabs {
   const tab = frontTab(tabs);
   if (tab === undefined) return tabs;
   const used = tabs.used ?? {};
   const latest = Math.max(0, ...Object.values(used));
-  if (latest > 0 && used[tab.focused] === latest) return tabs;
-  return { ...tabs, used: { ...used, [tab.focused]: latest + 1 } };
+  const fronted = tabs.fronted ?? [];
+  if (latest > 0 && used[tab.focused] === latest && fronted.at(-1) === tab.id) return tabs;
+  return {
+    ...tabs,
+    used: { ...used, [tab.focused]: latest + 1 },
+    fronted: [...fronted.filter((id) => id !== tab.id), tab.id],
+  };
 }
 
 /**

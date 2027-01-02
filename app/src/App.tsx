@@ -976,7 +976,7 @@ function App() {
         // core say `plane-closed` about the same project (#1242).
         if (at < 0) return was;
         const left = was.filter((held) => held !== plane);
-        // The tab beside it comes to the front, which is `closeTab`'s rule one scope up. With
+        // The project beside it comes to the front. With
         // nothing left, the opener — the window has to stay useful with no project (#111).
         setShowing((on) =>
           on.at === "plane" && on.plane === plane

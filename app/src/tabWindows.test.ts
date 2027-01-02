@@ -7,6 +7,7 @@ import { layoutOf, type Reopening, type Saying, tabsOf } from "./laidOut";
 import { movedBetweenWindows, tornOff } from "./tabWindows";
 import {
   noTabs,
+  noteUsed,
   openTab,
   openView,
   selectTab,
@@ -116,6 +117,23 @@ describe("what a window does when the core moves tabs between windows (#4768)", 
 
     expect(moved.changed).toBe(true);
     expect(shown(moved.tabs)).toEqual([[1]]);
+    expect(inFrontOf(moved.tabs)).toEqual([1]);
+  });
+
+  it("the front tab moved to another window gives the front back to the one come from (#11176)", () => {
+    let tabs = noteUsed(openTab(noTabs(), 1, "1"));
+    tabs = noteUsed(openTab(tabs, 2, "2"));
+    tabs = noteUsed(openTab(tabs, 3, "3"));
+    tabs = noteUsed(selectTab(tabs, tabs.order[0]));
+    tabs = noteUsed(selectTab(tabs, tabs.order[2]));
+    const laid: LaidOut = {
+      strip: "ops",
+      tabs: [tab(0, false, chat(1)), tab(0, false, chat(2)), tab(1, true, chat(3))],
+    };
+
+    const moved = movedBetweenWindows(laid, tabs, 0, allBack, () => "ops");
+
+    expect(shown(moved.tabs)).toEqual([[1], [2]]);
     expect(inFrontOf(moved.tabs)).toEqual([1]);
   });
 

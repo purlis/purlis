@@ -171,9 +171,9 @@ export const chatsElsewhere = (laid: LaidOut, window: number): ReadonlySet<numbe
 
 /**
  * **What window `window` holds once the core moved tabs between the project's windows**: each
- * of its tabs the core now has in another window leaves (the tab beside it coming forward, as
- * a close sends it), each pane it has there leaves its split to the pane beside it, and each tab the core has in this window that this window does not draw
- * arrives. One the core says is in front comes forward (Move to window); one that is not goes
+ * of its tabs the core now has in another window leaves (the front going where a close
+ * sends it, `closeTab`), each pane it has there leaves its split to the pane beside it, and each
+ * tab the core has in this window that this window does not draw arrives. One the core says is in front comes forward (Move to window); one that is not goes
  * just behind the tab in front, and nothing it holds comes forward (a closed tab window's tabs
  * sent back). Answers `tabs` itself, unchanged, when nothing moved.
  */
