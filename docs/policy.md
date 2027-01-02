@@ -178,7 +178,8 @@ decides what to file.
   nothing of it, and what you last accepted holds.
 - **Set the key only once every purlis that opens the project has it.** An older one that reads
   `[policy]` takes a key it doesn't know for a mistake and runs the project as `strict`, dropping
-  the project's other overrides.
+  the project's other overrides. That machine keeps `strict` as what you accepted, so it stays
+  after the key is gone or purlis is updated, until you press Accept on the looser policy.
 
 **What it does not stop.** It is a guard on purlis's forge route, so it does not see a bot or CI
 that opens an issue, a forge call that does not pass the route (a token a persona's tool is given,

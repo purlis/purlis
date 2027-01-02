@@ -882,9 +882,9 @@ impl HeldSinks for OneTask {
 }
 
 #[test]
-fn a_runners_chat_is_told_whether_it_works_for_a_task_from_this_apps_record_of_it() {
+fn a_chats_route_is_told_whether_it_works_for_a_task_desktop_or_runner() {
     // The rest of a runner's floors are the strict ones, which call every chat a task's.
-    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let told: Arc<Mutex<Vec<(bool, bool)>>> = Arc::default();
     let kept = told.clone();
     let stubs = Seams::stubs();
     let scene = Scene::made(
@@ -892,8 +892,9 @@ fn a_runners_chat_is_told_whether_it_works_for_a_task_from_this_apps_record_of_i
         stubs.pin,
         Arc::new(
             move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
-                assert!(floors.away, "a runner's chat runs elsewhere");
-                kept.lock().unwrap().push((floors.for_a_task)());
+                kept.lock()
+                    .unwrap()
+                    .push((floors.away, (floors.for_a_task)()));
                 Arc::new(purlis_core::forge::mergestance::HoldMerges)
             },
         ),
@@ -911,7 +912,15 @@ fn a_runners_chat_is_told_whether_it_works_for_a_task_from_this_apps_record_of_i
         assert!(matches!(forwarded, RunnerForward::Desktop(_)));
     }
 
-    assert_eq!(*told.lock().unwrap(), [true, false]);
+    for (chat, run) in [("chat-task", "run-dt"), ("chat-mine", "run-dm")] {
+        let _route = scene.routes.guard(chat, run, Path::new("/p/one"), None);
+    }
+
+    // `(on a runner, works for a task)`.
+    assert_eq!(
+        *told.lock().unwrap(),
+        [(true, true), (true, false), (false, true), (false, false)]
+    );
 }
 
 // ---- lifecycle ----

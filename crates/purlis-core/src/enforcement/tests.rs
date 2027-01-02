@@ -4273,6 +4273,9 @@ fn the_chains_guards_issues_holds_where_the_projects_is_looser() {
         root.path(),
         ChatFloors {
             for_a_task: Box::new(|| true),
+            // The person's press lifts the start's floor, which holds the chain too: what is
+            // left to refuse by is the chain itself.
+            pressed: Box::new(|| true),
             ..ChatFloors::fixed(Some(&chain))
         },
     );
