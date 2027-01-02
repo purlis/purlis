@@ -263,7 +263,7 @@ pub fn cut_on(
     piece: &str,
     on: (&str, &str),
     base: &str,
-    (vet, frees): (worktree::Vet<'_>, worktree::Frees<'_>),
+    judges: (worktree::Vet<'_>, worktree::Frees<'_>),
 ) -> Result<Cut, Refusal> {
     let lock = clone_lock(plane, ws, repo);
     let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -272,7 +272,7 @@ pub fn cut_on(
     } else {
         BranchWas::OnTheRemote
     };
-    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet, frees);
+    let added = worktree::add_on(plane, ws, repo, piece, on, base, judges);
     taken_back_unless_recorded(plane, ws, repo, piece, was, added)
 }
 

@@ -91,8 +91,7 @@ fn in_a_docker_pool() {
         PIECE,
         ("origin", BRANCH),
         "main",
-        &|_, _, _| Ok(()),
-        &purlis_core::worktree::frees_none,
+        (&|_, _, _| Ok(()), &purlis_core::worktree::frees_none),
     )
     .expect("a folder on the branch");
     assert_eq!(git(&added.path, &["rev-parse", "HEAD"]), theirs);

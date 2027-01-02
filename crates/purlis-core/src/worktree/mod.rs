@@ -1519,8 +1519,7 @@ pub fn add_on(
     piece: &str,
     (remote, branch): (&str, &str),
     base: &str,
-    vet: Vet<'_>,
-    frees: Frees<'_>,
+    (vet, frees): (Vet<'_>, Frees<'_>),
 ) -> Result<Added, Refusal> {
     let stuck = |why: String| Refusal::Stuck {
         what: "worktree add".to_owned(),
