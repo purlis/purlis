@@ -59,3 +59,6 @@ A phone tells only what it sees for itself. Its events say `"device":"phone"` an
   is sent still holds the day and never the time.
 - **A phone opened seldom tells less.** What has waited 7 days is dropped, so a day's summary is lost
   when the app is not opened again within a week.
+- **A team iPhone is not marked.** A computer of the purlis team is marked by a machine setting. The
+  phone has no such setting, so a team phone's events count as anyone's. Adding one would add to what
+  a phone sends, and is a decision of its own.

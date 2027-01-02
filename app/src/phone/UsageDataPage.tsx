@@ -25,7 +25,6 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel } from "../ui/list/Row";
 import {
-  addressSays,
   cameOf,
   deletedSays,
   DELETION_ADDRESS,
@@ -39,7 +38,13 @@ import {
 import { when } from "../when";
 import { PhonePage, type Back } from "./Page";
 import type { PhoneUsageData } from "./usageData";
-import { ONLY_THIS_IPHONE, SEE_WHAT_IS_SENT, WHAT_IS_SENT } from "./UsageDataQuestion";
+import {
+  MAY_SEND,
+  ONLY_THIS_IPHONE,
+  SampleBody,
+  SEE_WHAT_IS_SENT,
+  WHAT_IS_SENT,
+} from "./UsageDataQuestion";
 
 const USAGE_DATA = "Usage data";
 
@@ -145,7 +150,7 @@ function Answer({ usage }: { usage: PhoneUsageData }) {
   return (
     <Card as="section" aria-labelledby={`${id}-name`}>
       <CardTitle as="h3" id={`${id}-name`}>
-        {why?.title ?? "May this iPhone send usage data?"}
+        {why?.title ?? MAY_SEND}
       </CardTitle>
       {why && <p className="ui-text-body">{why.says}</p>}
       <p id={`${id}-says`} className="ui-text-body">
@@ -209,8 +214,7 @@ export function UsageDataPage({ usage, back }: { usage: PhoneUsageData; back: Ba
   if (opened?.at === "sample" && question !== undefined)
     return (
       <PhonePage key="sample" title={WHAT_IS_SENT} back={toHere}>
-        <p className="ui-text-secondary">{`${NEVER_SENT} ${addressSays(question.terms)}`}</p>
-        <CodeBlock touch label="Usage data, with made-up values" text={question.sample} />
+        <SampleBody question={question} />
       </PhonePage>
     );
   if (opened?.at === "privacy")
@@ -264,7 +268,6 @@ export function UsageDataPage({ usage, back }: { usage: PhoneUsageData; back: Ba
           <Button size="touch" variant="ghost" onPress={() => setOpened({ at: "sample" })}>
             {SEE_WHAT_IS_SENT}
           </Button>
-          {/* Its text is a draft until a build has somebody to send to. */}
           <Button size="touch" variant="ghost" onPress={() => setOpened({ at: "privacy" })}>
             {READ_PRIVACY_NOTICE}
           </Button>

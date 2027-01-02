@@ -20,6 +20,7 @@ import { Card, CardTitle } from "../ui/card/Card";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { Dialog } from "../ui/dialog/Dialog";
 import { addressSays, NEVER_SENT, notKeptSays, usageSays } from "../usageDataWords";
+import type { UsageDataQuestion as UsageDataAsked } from "../bindings";
 import type { PhoneUsageData } from "./usageData";
 
 export const ONLY_THIS_IPHONE =
@@ -28,9 +29,20 @@ export const ONLY_THIS_IPHONE =
 /** What opens a sample, and its title. */
 export const SEE_WHAT_IS_SENT = "See exactly what's sent…";
 export const WHAT_IS_SENT = "What usage data sends";
+export const MAY_SEND = "May this iPhone send usage data?";
+
+/** The sample, as it is read: what is never in it, who it goes to and its exact bytes. */
+export function SampleBody({ question }: { question: UsageDataAsked }) {
+  return (
+    <>
+      <p className="ui-text-secondary">{`${NEVER_SENT} ${addressSays(question.terms)}`}</p>
+      <CodeBlock touch label="Usage data, with made-up values" text={question.sample} />
+    </>
+  );
+}
 
 /** Whether the phone is to ask now. */
-export const asksNow = ({ standing }: PhoneUsageData): boolean => standing?.question?.asks === true;
+const asksNow = ({ standing }: PhoneUsageData): boolean => standing?.question?.asks === true;
 
 /** A sheet to read, over the page it was opened from. */
 function Sheet({
@@ -88,7 +100,7 @@ export function UsageDataQuestion({ usage }: { usage: PhoneUsageData }) {
       {question && (
         <Card as="section" aria-labelledby={title}>
           <CardTitle as="h3" id={title}>
-            May this iPhone send usage data?
+            {MAY_SEND}
           </CardTitle>
           <p className="ui-text-body">{usageSays(question.terms)}</p>
           <p className="ui-text-secondary">{`${NEVER_SENT} ${ONLY_THIS_IPHONE}`}</p>
@@ -123,8 +135,7 @@ export function UsageDataQuestion({ usage }: { usage: PhoneUsageData }) {
       )}
       {question && reads === "sample" && (
         <Sheet title={WHAT_IS_SENT} onClose={close}>
-          <p className="ui-text-secondary">{`${NEVER_SENT} ${addressSays(question.terms)}`}</p>
-          <CodeBlock touch label="Usage data, with made-up values" text={question.sample} />
+          <SampleBody question={question} />
         </Sheet>
       )}
       {question && reads === "privacy" && (

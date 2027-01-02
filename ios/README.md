@@ -11,8 +11,8 @@ into is designed in [`docs/phone-app-design.md`](../docs/phone-app-design.md) (#
 | Where | What |
 |---|---|
 | `web/` | The page. It is built from the window's own theme, stylesheet and component families in `app/src`, with an entry and a layout of its own |
-| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`) and of a paired phone's link (`phone_link.rs`), and its client of the home (`client.rs`), and this phone's own Usage data (`usage_data.rs`), each tested against the home's own end. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
-| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`), the pairing's connection (`Pairer.swift`) the live link (`Linker.swift`), and Usage data's folder and HTTP client (`UsageData.swift`) |
+| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`) and of a paired phone's link (`phone_link.rs`), and its client of the home (`client.rs`), each tested against the home's own end; and this phone's own Usage data (`usage_data.rs`). A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
+| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`), the pairing's connection (`Pairer.swift`), the live link (`Linker.swift`), and Usage data's folder and HTTP client (`UsageData.swift`) |
 | `Tests/` | Unit tests of the native half: the bridge's answers, from Rust |
 | `UITests/` | The app as a person meets it, on a simulator |
 | `build.sh` | Makes `dist/`: the page and its licence notices, the launch screen's colour, the Rust library and the Swift that UniFFI generates |
