@@ -672,7 +672,7 @@ fn a_save_here_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resol
     assert!(marked.contains("one, both"), "{marked}");
     assert!(marked.contains("one, mine again"), "{marked}");
     assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-a"]);
-    let_go_by(&two.mine, "chat-a", Duration::ZERO);
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
 
     // The remote moves before anybody edits it: what was settled is still in it.
     remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
@@ -749,13 +749,13 @@ fn a_resolve_folder_a_chat_was_started_for_is_kept_until_that_chat_closes() {
     assert_eq!(newer(&two.mine), 1, "and it is said to be out of date");
 
     // One of the two is still at it, and a chat it was not given to changes nothing.
-    let_go_by(&two.mine, "chat-a", Duration::ZERO);
-    let_go_by(&two.mine, "chat-c", Duration::ZERO);
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert!(let_go_by(&two.mine, "chat-c", Duration::ZERO));
     follow(&two.mine);
     assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-b"]);
     assert_eq!(newer(&two.mine), 1);
 
-    let_go_by(&two.mine, "chat-b", Duration::ZERO);
+    assert!(let_go_by(&two.mine, "chat-b", Duration::ZERO));
     follow(&two.mine);
     assert_eq!(read(&folder(&two.mine), "newer.md"), "newer\n");
     assert_eq!(newer(&two.mine), 0);
@@ -778,6 +778,56 @@ fn a_folder_kept_for_its_chat_still_continues_with_the_newer_commits() {
     assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
     assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
     assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+/// A save that runs on is no reason to leave the chat noted for good.
+#[test]
+fn a_chat_that_closes_while_a_save_runs_is_asked_about_again() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let claim = Claim::of(&two.mine).unwrap();
+    given_to(&claim, &two.mine, "chat-a").unwrap();
+
+    assert!(!let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-a"]);
+
+    drop(claim);
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert!(resolving(&two.mine).unwrap().chats.is_empty());
+}
+
+/// The second resolve has the person's own settled value on one side: taking it everywhere keeps
+/// the save made since in the history, and Skip, which would drop that save, is refused.
+#[test]
+fn a_resolve_against_what_was_settled_never_drops_the_save_made_since() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    assert!(!resolving(&two.mine).unwrap().settled);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(
+        &two.mine,
+        "shared.md",
+        &SHARED.replace("one", "one, mine again"),
+    );
+    commit(&two.mine, "later");
+    let later = two.head();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+    assert!(resolving(&two.mine).unwrap().settled);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    assert!(matches!(skip(&two.mine), Settled::Refused(why) if why.contains("drop")));
+    assert_eq!(two.head(), later);
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    let range = format!("HEAD..{later}");
+    assert_eq!(crate::planegit::count(&two.mine, &range), Some(0));
 }
 
 /// Any trace of work keeps the folder: a settled line, a file staged, a file added, a file purlis
@@ -851,6 +901,29 @@ fn a_resolve_the_newer_commits_settle_is_closed_when_nobody_edited_it() {
     assert!(!folder(&two.mine).exists());
     root_is_as_it_was(&two, &before);
     assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+}
+
+/// Working the newer merge out takes a while: an edit begun then keeps the folder, though the
+/// newer commits leave nothing to settle.
+#[test]
+fn an_edit_made_while_the_newer_merge_is_worked_out_keeps_the_folder() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "shared.md", &SHARED.replace("one", "one, mine"));
+    });
+
+    crate::planegit::tests::doing_at(
+        &crate::planegit::tests::ONCE_THE_FOLLOWED_MERGE_IS_KNOWN,
+        |root| write(&folder(root), "shared.md", "one, both\ntwo\nthree\n"),
+        || follow(&two.mine),
+    );
+
+    assert!(resolving(&two.mine).is_some());
+    assert_eq!(
+        read(&folder(&two.mine), "shared.md"),
+        "one, both\ntwo\nthree\n"
+    );
 }
 
 /// Ruling 18 (#10573): a file a save holds back stops Continue where the merge changes it too,

@@ -387,6 +387,15 @@ fn marked_said(path: &str, here_alone: bool) -> String {
     format!("{who} If it was real, revoke it: removing the entry does not take the value back.")
 }
 
+/// What is said of a value marked *Not a secret* while no commit holds it in that file: nothing
+/// of it is shared, so nothing is to be revoked.
+fn marked_unsaved_said(path: &str) -> String {
+    format!(
+        "The entry for {path} is saved, and the file is not: it stays unsaved here until a save \
+         takes it."
+    )
+}
+
 /// **One Notice for each value marked *Not a secret* here** whose entry stands, until it is
 /// dismissed: what the press did, and the way back.
 fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
@@ -403,12 +412,20 @@ fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
         .map(|one| AlertRow {
             severity: "warn".to_owned(),
             subject: NOT_A_SECRET.to_owned(),
-            detail: marked_said(&one.path, here_alone),
+            detail: if one.saved {
+                marked_said(&one.path, here_alone)
+            } else {
+                marked_unsaved_said(&one.path)
+            },
             workspaces: Vec::new(),
             #[allow(clippy::cast_precision_loss)]
             since: Some(one.at as f64),
             way: AlertWay::NotASecret {
-                title: format!("{} saved as not a secret", file_name(&one.path)),
+                title: if one.saved {
+                    format!("{} saved as not a secret", file_name(&one.path))
+                } else {
+                    format!("{} marked as not a secret", file_name(&one.path))
+                },
                 id: one.id,
             },
         })

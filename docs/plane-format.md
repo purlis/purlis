@@ -7051,8 +7051,10 @@ always does. Two differences show (#1413):
   #10581 also `made` (each conflicted path with the SHA-256 of the file as purlis left it),
   `remade` (epoch seconds: when purlis last made the folder again, or `null`) and `waits_on` (the
   held-back paths that stopped the last Continue), and `chats` (the lasting ids of the chats started
-  to settle it that are still open: while there is one, the folder is not made again). A record without them reads as before: with no
-  `made`, the folder is never made again.
+  to settle it that are still open: while there is one, the folder is not made again), and
+  `settled` (whether `theirs` is what the person settled and `ours` a save made here since: Skip
+  is then refused). A record without them reads as before: with no `made`, the folder is never
+  made again.
 - **Status:** **internal** — what the window's Resolve holds about the resolve folder it cut
   (#5824 F7, D2). Written once the folder is ready, read by the standing, Continue, Skip and
   Abort, and removed with the folder. It is what lets a resolve outlive a quit: the next look
@@ -10294,7 +10296,9 @@ rewritten.
 ### `not-a-secret.json`
 - **Format:** a JSON array, the oldest first, capped at the newest 100: `path` (the file, from the
   top of the project), `id` (the first 16 bytes, in hex, of the SHA-256 of that path, a zero byte
-  and the value's fingerprint) and `at` (epoch seconds). Never the value.
+  and the value's fingerprint), `at` (epoch seconds) and `saved` (whether a commit has been seen
+  to hold the value in that file; until then the window says the entry is saved and the file is
+  not). Never the value.
 - **Status:** **internal**. The values this clone's person marked *Not a secret* (ADR 0141,
   #10580), so the window can say what a press did and offer *Remove the entry*. The entry itself is
   in the project's committed allowlist, and one that is gone from there is not shown. Deleted ⇒

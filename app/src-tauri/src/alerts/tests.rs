@@ -675,3 +675,40 @@ fn measure_the_alerts() {
         );
     }
 }
+
+/// The entry is committed before the file is. While the file is held for another value, nobody
+/// else can read the marked one, and nothing says to revoke it.
+#[test]
+fn a_marked_value_whose_file_is_still_held_is_not_said_to_be_shared() {
+    let dir = blocked_plane("an earlier save's", now());
+    let root = dir.path();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    for args in [
+        &["config", "user.name", "t"][..],
+        &["config", "user.email", "t@example.invalid"],
+        &["config", "commit.gpgsign", "false"],
+        &["commit", "-q", "-m", "how it saves", "--", "charter.toml"],
+    ] {
+        git_in(root, args);
+    }
+    std::fs::write(
+        root.join("a.md"),
+        "password: hunter2is\npassword: correcthorse9\n",
+    )
+    .unwrap();
+    let mark = purlis_core::planegit::standing(root).held[0].found[0]
+        .mark
+        .clone();
+    let pressed = purlis_core::planegit::heldacts::not_a_secret(root, "a.md", &mark, &mut |_| {});
+    assert!(pressed.is_some(), "the entry was added");
+
+    let rows = marked_not_a_secret(root);
+
+    assert_eq!(rows.len(), 1);
+    assert!(matches!(
+        &rows[0].way,
+        AlertWay::NotASecret { title, .. } if title == "a.md marked as not a secret"
+    ));
+    assert!(rows[0].detail.contains("the file is not"));
+    assert!(!rows[0].detail.contains("revoke"));
+}

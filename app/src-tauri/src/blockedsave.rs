@@ -165,7 +165,7 @@ fn mark(root: &Path, path: &str, mark: &str) -> SecretSettled {
     }
     let mut lines = Vec::new();
     // The person's own press, so its push confirms the remote, as Save's does.
-    let code = crate::forgeaccounts::window_git(|| {
+    let pressed = crate::forgeaccounts::window_git(|| {
         gitcredential::confirmed_if(true, || {
             planegit::heldacts::not_a_secret(root, path, mark, &mut |line| {
                 lines.push(line.to_string());
@@ -174,14 +174,31 @@ fn mark(root: &Path, path: &str, mark: &str) -> SecretSettled {
     });
     planegit::touch(root);
     let after = planegit::standing(root);
-    // A save that ends on another value of the file has marked this one all the same.
-    match has(&after.held) {
-        Some(true) => answer("refused", lines),
-        Some(false) => answer("more", lines),
-        None if code != 0 => answer("unsaved", lines),
+    answer(
+        mark_outcome(pressed, has(&after.held), stopped_short(&after)),
+        lines,
+    )
+}
+
+/// What *Not a secret* came to. `pressed` is the core's answer: `None` where it added no entry,
+/// and otherwise the save's code. `held` is the file now: `None` where it is not held back, and
+/// otherwise whether it still holds the value pressed.
+fn mark_outcome(pressed: Option<u8>, held: Option<bool>, stopped_short: bool) -> &'static str {
+    let Some(code) = pressed else {
+        return match held {
+            Some(true) => "refused",
+            Some(false) => "changed",
+            None => "clean",
+        };
+    };
+    match held {
+        Some(true) => "refused",
+        // A save that ends on another value of the file has marked this one all the same.
+        Some(false) => "more",
+        None if code != 0 => "unsaved",
         // A push that did not land leaves a save's code at 0: only the standing says so.
-        None if stopped_short(&after) => answer("unpushed", lines),
-        None => answer("saved", lines),
+        None if stopped_short => "unpushed",
+        None => "saved",
     }
 }
 
@@ -405,6 +422,16 @@ pub async fn remove_not_a_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The core's answer says whether an entry was added: a file held for another value since is
+    /// not a value marked.
+    #[test]
+    fn a_press_that_added_no_entry_is_never_reported_as_marked() {
+        assert_eq!(mark_outcome(None, Some(false), false), "changed");
+        assert_eq!(mark_outcome(None, Some(true), false), "refused");
+        assert_eq!(mark_outcome(None, None, false), "clean");
+        assert_eq!(mark_outcome(Some(0), Some(false), false), "more");
+    }
 
     /// Every Rust file under `dir`, but for tests' own.
     fn sources(dir: &Path, into: &mut Vec<std::path::PathBuf>) {

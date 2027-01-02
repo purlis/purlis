@@ -18,7 +18,7 @@
 use std::path::Path;
 
 pub use super::resolvefolder::{
-    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, folder, given_to, let_go_by,
+    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, edited, folder, given_to, let_go_by,
     markers_in, newer, resolving, said_by_hand,
 };
 use super::{Claim, PushResult, changed_paths, git, rebase_in_progress, resolvefolder, tail};

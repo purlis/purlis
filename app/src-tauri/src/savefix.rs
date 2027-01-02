@@ -176,7 +176,9 @@ const CLAIM_WITHIN: Duration = Duration::from_secs(10);
 /// again. On a thread of its own, since a close waits on no save and no git.
 pub(crate) fn chat_closed(root: &Path, chat: &str) {
     let (root, chat) = (root.to_path_buf(), chat.to_owned());
-    std::thread::spawn(move || planegit::resolve::let_go_by(&root, &chat, CLAIM_WITHIN));
+    // Asked again for as long as a save holds the project, or the folder would never follow the
+    // remote again.
+    std::thread::spawn(move || while !planegit::resolve::let_go_by(&root, &chat, CLAIM_WITHIN) {});
 }
 
 /// [`fix_save_request`], without a runtime.

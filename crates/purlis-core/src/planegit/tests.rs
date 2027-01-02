@@ -6591,7 +6591,7 @@ mod held_back {
             crate::planegit::heldacts::not_a_secret(&fixture.root, "b.md", &mark, &mut |line| {
                 said.push_str(&format!("{line}\n"));
             });
-        assert_eq!(code, 0, "{said}");
+        assert_eq!(code, Some(0), "{said}");
 
         let (_, said) = fixture.save_with("a.md", b"\0\0\x01 not text now");
 
@@ -8155,6 +8155,9 @@ thread_local! {
     /// What a test does once Continue has the tree it commits, before it reads a file of it.
     pub(super) static BEFORE_THE_TREE_IS_READ: std::cell::RefCell<Option<Then>> =
         const { std::cell::RefCell::new(None) };
+    /// What a test does once a followed resolve knows the newer merge, before it acts on it.
+    pub(super) static ONCE_THE_FOLLOWED_MERGE_IS_KNOWN: std::cell::RefCell<Option<Then>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Whether a status of a repository fails, asked each time one is about to run.
@@ -8214,6 +8217,10 @@ pub(super) fn before_the_held_lock(root: &Path) {
 
 pub(super) fn before_the_tree_is_read(folder: &Path) {
     reached(&BEFORE_THE_TREE_IS_READ, folder);
+}
+
+pub(super) fn once_the_followed_merge_is_known(root: &Path) {
+    reached(&ONCE_THE_FOLLOWED_MERGE_IS_KNOWN, root);
 }
 
 /// `run`, with `then` done at `point`.
@@ -9270,12 +9277,56 @@ mod marking {
         blockedby::mark_of(path, &found[0])
     }
 
+    /// The press's code, 1 where it added no entry, and what it said.
     fn press(fixture: &Fixture, path: &str, mark: &str) -> (u8, String) {
         let mut said = String::new();
         let code = not_a_secret(&fixture.root, path, mark, &mut |line| {
             said.push_str(&format!("{line}\n"));
         });
-        (code, said)
+        (code.unwrap_or(1), said)
+    }
+
+    /// The press answers for the entry itself, whatever the file holds afterwards.
+    #[test]
+    fn a_press_on_a_value_that_changed_answers_that_it_added_nothing() {
+        let fixture = committing();
+        std::fs::write(fixture.root.join("a.md"), "password: hunter2is\n").unwrap();
+        let shown = mark(&fixture, "a.md");
+        std::fs::write(fixture.root.join("a.md"), "password: correcthorse9\n").unwrap();
+
+        assert_eq!(
+            not_a_secret(&fixture.root, "a.md", &shown, &mut |_| {}),
+            None
+        );
+        assert_eq!(marked_here(&fixture.root), []);
+    }
+
+    /// The entry is committed before the file is: until the file is too, nobody else can read
+    /// the value from it.
+    #[test]
+    fn a_marked_value_is_saved_only_once_a_commit_holds_it_in_that_file() {
+        let fixture = committing();
+        let both = "password: hunter2is\npassword: correcthorse9\n";
+        std::fs::write(fixture.root.join("a.md"), both).unwrap();
+        let found = super::super::secrets_on_disk(&fixture.root, "a.md");
+        let [first, second] = [&found[0], &found[1]].map(|one| blockedby::mark_of("a.md", one));
+        let saved = || -> Vec<bool> {
+            marked_here(&fixture.root)
+                .iter()
+                .map(|one| one.saved)
+                .collect()
+        };
+
+        press(&fixture, "a.md", &first);
+        assert_eq!(saved(), [false]);
+
+        press(&fixture, "a.md", &second);
+        assert_eq!(saved(), [true, true]);
+
+        // Taken out of the file later, and still in its history.
+        std::fs::write(fixture.root.join("a.md"), "nothing now\n").unwrap();
+        fixture.just_save();
+        assert_eq!(saved(), [true, true]);
     }
 
     fn at_head(fixture: &Fixture, path: &str) -> String {

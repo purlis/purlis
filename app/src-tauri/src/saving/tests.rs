@@ -370,3 +370,28 @@ fn a_conflicts_step_is_one_of_three_and_none_runs_where_no_resolve_is_open() {
         );
     }
 }
+
+/// A push that stopped on a conflict has put nothing on the remote.
+#[test]
+fn a_conflicted_push_is_never_said_to_be_on_the_remote() {
+    let said = push_said(Some((planegit::Outcome::Conflict, "shared.md")));
+
+    assert!(said.contains("committed here only"), "{said}");
+    assert!(!said.contains("on the remote's"), "{said}");
+    assert!(said.ends_with(": shared.md"), "{said}");
+}
+
+#[test]
+fn a_second_resolve_that_is_refused_says_why_after_the_push() {
+    use planegit::resolve::Settled;
+    for again in [
+        Settled::Refused("An ignored file is in the way.".to_owned()),
+        Settled::Waits("An ignored file is in the way.".to_owned()),
+    ] {
+        let (outcome, said, files) = not_replayed_again(again, "Committed here.".to_owned());
+
+        assert_eq!(outcome, "saved");
+        assert_eq!(said, "Committed here. An ignored file is in the way.");
+        assert!(files.is_empty());
+    }
+}

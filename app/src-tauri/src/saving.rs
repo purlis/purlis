@@ -219,6 +219,13 @@ pub struct SaveResolving {
     pub remade: Option<u32>,
     /// The files a save still holds back that stopped the last Continue.
     pub waits_on: Vec<String>,
+    /// Whether one side is what the person settled, and the other a save made here since.
+    pub settled: bool,
+    /// Whether anything in the folder was edited. Asked only where it is out of date, and false
+    /// otherwise.
+    pub edited: bool,
+    /// Whether a chat started to settle it is still open.
+    pub chat_open: bool,
 }
 
 /// A settings key both machines changed, with both values as TOML writes them (#5852).
@@ -378,26 +385,32 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
             .resolve_offered
             .then(|| planegit::TO_RESOLVE.to_owned()),
         stopped_by: standing.stopped_by.map(str::to_owned),
-        resolving: planegit::resolve::resolving(root).map(|resolving| SaveResolving {
-            folder: planegit::resolve::folder(root).display().to_string(),
-            behind: planegit::resolve::newer(root),
-            since: seconds(resolving.at),
-            remade: resolving.remade.map(seconds),
-            waits_on: resolving
-                .waits_on
-                .into_iter()
-                .filter(|path| standing.held.iter().any(|one| &one.path == path))
-                .collect(),
-            keys: resolving
-                .keys
-                .into_iter()
-                .map(|key| SaveKey {
-                    file: key.file,
-                    key: key.key,
-                    ours: key.ours,
-                    theirs: key.theirs,
-                })
-                .collect(),
+        resolving: planegit::resolve::resolving(root).map(|resolving| {
+            let behind = planegit::resolve::newer(root);
+            SaveResolving {
+                folder: planegit::resolve::folder(root).display().to_string(),
+                behind,
+                settled: resolving.settled,
+                edited: behind > 0 && planegit::resolve::edited(root),
+                chat_open: !resolving.chats.is_empty(),
+                since: seconds(resolving.at),
+                remade: resolving.remade.map(seconds),
+                waits_on: resolving
+                    .waits_on
+                    .into_iter()
+                    .filter(|path| standing.held.iter().any(|one| &one.path == path))
+                    .collect(),
+                keys: resolving
+                    .keys
+                    .into_iter()
+                    .map(|key| SaveKey {
+                        file: key.file,
+                        key: key.key,
+                        ours: key.ours,
+                        theirs: key.theirs,
+                    })
+                    .collect(),
+            }
         }),
         stale: standing.stale.clone().map(|stale| SaveStale {
             since: seconds(stale.since),
@@ -705,6 +718,19 @@ fn after_replay(
     };
     planegit::touch(root);
     match again {
+        Settled::Replayed => ("saved", pushed_after(root, lines).1, Vec::new()),
+        again => not_replayed_again(again, said),
+    }
+}
+
+/// What the automatic second resolve came to where it did not finish by itself. `said` is what
+/// the push before it came to, and a refusal's reason goes after it.
+fn not_replayed_again(
+    again: planegit::resolve::Settled,
+    said: String,
+) -> (&'static str, String, Vec<String>) {
+    use planegit::resolve::Settled;
+    match again {
         Settled::Stopped(files) => (
             "stopped",
             "What you settled is committed here. Newer commits from the remote change the same \
@@ -712,10 +738,42 @@ fn after_replay(
                 .to_owned(),
             files,
         ),
-        Settled::Replayed => ("saved", pushed_after(root, lines).1, Vec::new()),
-        Settled::Empty | Settled::Aborted | Settled::Refused(_) | Settled::Waits(_) => {
-            ("saved", said, Vec::new())
+        Settled::Refused(why) | Settled::Waits(why) => {
+            ("saved", format!("{said} {why}"), Vec::new())
         }
+        Settled::Replayed | Settled::Empty | Settled::Aborted => ("saved", said, Vec::new()),
+    }
+}
+
+/// What the push after a replay came to, as a sentence: `None` where none was tried. A push that
+/// stopped on a conflict has put nothing on the remote, and is never said as if it had.
+fn push_said(pushed: Option<(planegit::Outcome, &str)>) -> String {
+    let after = |detail: &str| {
+        if detail.is_empty() {
+            ".".to_owned()
+        } else {
+            format!(": {detail}")
+        }
+    };
+    match pushed {
+        Some((planegit::Outcome::Pushed, _)) => {
+            "Resolved: the project's own commits are on the remote's, and they are pushed."
+                .to_owned()
+        }
+        Some((planegit::Outcome::Conflict, detail)) => format!(
+            "Resolved and committed here only: the push after it stopped on a conflict, so \
+             nothing new is on the remote{}",
+            after(detail)
+        ),
+        Some((outcome, detail)) => format!(
+            "Resolved: the project's own commits are on the remote's. The push after it did \
+             not land ({}){}",
+            outcome.word(),
+            after(detail)
+        ),
+        None => "Resolved: the project's own commits are on the remote's, and nothing was \
+                 pushed: this project's saves stop at the commit, or a save was running."
+            .to_owned(),
     }
 }
 
@@ -732,25 +790,11 @@ fn pushed_after(root: &Path, lines: &mut Vec<String>) -> (bool, String) {
     let conflicts = pushed
         .as_ref()
         .is_some_and(|res| res.outcome == planegit::Outcome::Conflict);
-    let first = match pushed {
-        Some(res) if res.outcome == planegit::Outcome::Pushed => {
-            "Resolved: the project's own commits are on the remote's, and they are pushed."
-                .to_owned()
-        }
-        Some(res) => format!(
-            "Resolved: the project's own commits are on the remote's. The push after it did \
-             not land ({}){}",
-            res.outcome.word(),
-            if res.detail.is_empty() {
-                ".".to_owned()
-            } else {
-                format!(": {}", res.detail)
-            }
-        ),
-        None => "Resolved: the project's own commits are on the remote's, and nothing was \
-                 pushed: this project's saves stop at the commit, or a save was running."
-            .to_owned(),
-    };
+    let first = push_said(
+        pushed
+            .as_ref()
+            .map(|res| (res.outcome, res.detail.as_str())),
+    );
     if left.is_empty() {
         return (conflicts, first);
     }

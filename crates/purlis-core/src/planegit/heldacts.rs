@@ -66,9 +66,13 @@ fn save_as_pressed(root: &Path, message: &str, claim: &Claim, staging: Staging, 
 /// in that one file and by its fingerprint, commits the entry as the person's act, and saves the
 /// file. `mark` is [`blockedby::mark_of`] as the window was given it, so a value that changed
 /// since is never the one let through. Another value in the file is judged on its own.
-pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> u8 {
+///
+/// Answers `None` where no entry was added, and what was said is why. `Some` is the code of the
+/// save after it.
+pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> Option<u8> {
     let Some(claim) = Claim::of(root) else {
-        return refuse(super::ALREADY_SAVING, say);
+        refuse(super::ALREADY_SAVING, say);
+        return None;
     };
     let named = shown::readable(path, shown::DISPLAY_LIMIT);
     let found = super::secrets_on_disk(root, path);
@@ -78,7 +82,8 @@ pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> u8 {
         .into_iter()
         .find(|one| blockedby::mark_of(path, one) == mark)
     else {
-        return refuse(format!("{named} {LOOK_AGAIN}"), say);
+        refuse(format!("{named} {LOOK_AGAIN}"), say);
+        return None;
     };
     let message = format!("Not a secret: a value in {}", blockedby::short_path(path));
     let added = committed_as(root, &message, say, |before| {
@@ -99,11 +104,16 @@ pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> u8 {
             )
     });
     if let Err(why) = added {
-        return refuse(why, say);
+        refuse(why, say);
+        return None;
     }
     remember(root, path, &one.fingerprint);
     let message = format!("Save {}", blockedby::short_path(path));
-    save_one(root, path, &message, &claim, say)
+    let code = save_one(root, path, &message, &claim, say);
+    // Noted while the commit that may hold the value is the newest: a later edit takes it out of
+    // the file and not out of the history.
+    marked_here(root);
+    Some(code)
 }
 
 /// **Remove the entry**: takes back [`not_a_secret`] for the value of `fingerprint` in the file at
@@ -136,6 +146,10 @@ pub struct MarkedHere {
     pub id: String,
     /// When, in seconds since the epoch.
     pub at: u64,
+    /// Whether a commit has been seen to hold the value in that file. Until one has, the entry is
+    /// saved and the file is not, and nobody else can read the value from it.
+    #[serde(default)]
+    pub saved: bool,
 }
 
 /// The most presses remembered; the oldest goes first.
@@ -178,6 +192,7 @@ fn remember(root: &Path, path: &str, fingerprint: &str) {
         path: path.to_owned(),
         id,
         at,
+        saved: false,
     });
     all.drain(..all.len().saturating_sub(REMEMBERED));
     keep(root, &all);
@@ -210,12 +225,37 @@ pub fn marked_here(root: &Path) -> Vec<MarkedHere> {
     if all.is_empty() {
         return all;
     }
-    let standing: std::collections::HashSet<String> = scanallow::marked(root)
-        .iter()
-        .map(|one| id_of(&one.path, &one.fingerprint))
+    let standing: std::collections::HashMap<String, String> = scanallow::marked(root)
+        .into_iter()
+        .map(|one| (id_of(&one.path, &one.fingerprint), one.fingerprint))
         .collect();
-    all.retain(|one| standing.contains(&one.id));
+    let mut newly = Vec::new();
+    all.retain_mut(|one| {
+        let Some(fingerprint) = standing.get(&one.id) else {
+            return false;
+        };
+        if !one.saved && head_holds(root, &one.path, fingerprint) {
+            one.saved = true;
+            newly.push(one.id.clone());
+        }
+        true
+    });
+    if !newly.is_empty() {
+        // Read again, so that a press no longer shown here is not forgotten by this write.
+        let mut kept = remembered(root);
+        for one in &mut kept {
+            one.saved |= newly.contains(&one.id);
+        }
+        keep(root, &kept);
+    }
     all
+}
+
+/// Whether the file at `path`, as `HEAD` has it, holds the value of `fingerprint`.
+fn head_holds(root: &Path, path: &str, fingerprint: &str) -> bool {
+    super::at_head(root, path)
+        .and_then(|bytes| super::found_in(path, &bytes).ok())
+        .is_some_and(|found| found.iter().any(|one| one.fingerprint == fingerprint))
 }
 
 /// **Remove the entry** ([`remove_entry`]) for the value [`marked_here`] names `id`.

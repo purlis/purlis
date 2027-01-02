@@ -21520,6 +21520,15 @@ export type SaveResolving = {
 	remade: number | null,
 	/**  The files a save still holds back that stopped the last Continue. */
 	waitsOn: string[],
+	/**  Whether one side is what the person settled, and the other a save made here since. */
+	settled: boolean,
+	/**
+	 *  Whether anything in the folder was edited. Asked only where it is out of date, and false
+	 *  otherwise.
+	 */
+	edited: boolean,
+	/**  Whether a chat started to settle it is still open. */
+	chatOpen: boolean,
 };
 
 /**  How a press of Resolve, Continue or Abort on a save's conflict ended (qw382). */

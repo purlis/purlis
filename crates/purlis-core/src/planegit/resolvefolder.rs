@@ -167,6 +167,10 @@ pub struct Resolving {
     /// The lasting ids of the chats started to settle it that are still open ([`given_to`]).
     #[serde(default)]
     pub chats: Vec<String>,
+    /// Whether [`Resolving::theirs`] is what the person settled, and [`Resolving::ours`] a save
+    /// made here since ([`settled_against_newer`]): Skip would drop that save, so it is refused.
+    #[serde(default)]
+    pub settled: bool,
 }
 
 /// A settings key both sides changed, each its own way, with both values as TOML writes them.
@@ -352,16 +356,18 @@ pub(super) fn follow(root: &Path) {
     let Ok(merge) = Merge::of(root, &held.target) else {
         return;
     };
+    #[cfg(test)]
+    super::tests::once_the_followed_merge_is_known(root);
+    // Asked again as late as it can be: working the merge out takes a while, and somebody may
+    // have begun meanwhile. Both ways on from here write over the folder or remove it.
+    if !untouched(root, &held) {
+        return;
+    }
     // The newer commits leave nothing a person has to settle.
     if merge.plan.person.is_empty() {
         clear(root);
         forget_replayed_push(root);
         super::touch(root);
-        return;
-    }
-    // Asked again as late as it can be: working the merge out takes a while, and somebody may
-    // have begun meanwhile.
-    if !untouched(root, &held) {
         return;
     }
     let moved = succeeded(git::run(
@@ -393,21 +399,23 @@ pub fn given_to(_claim: &Claim, root: &Path, chat: &str) -> Result<(), String> {
 }
 
 /// The chat of the lasting id `chat` closed: where it was started to settle the open resolve, the
-/// next fetch may make the folder again. Waits up to `bound` for a save that is running; one that
-/// runs longer leaves the folder kept, which loses nobody's work.
-pub fn let_go_by(root: &Path, chat: &str, bound: Duration) {
+/// next fetch may make the folder again. Waits up to `bound` for a save that is running. Answers
+/// false where one ran longer, so the chat is still noted and the caller asks again.
+#[must_use]
+pub fn let_go_by(root: &Path, chat: &str, bound: Duration) -> bool {
     let given = |held: &Resolving| held.chats.iter().any(|one| one == chat);
     if !resolving(root).is_some_and(|held| given(&held)) {
-        return;
+        return true;
     }
     let Some(_claim) = Claim::within(root, bound) else {
-        return;
+        return false;
     };
     // Read again under the claim: a Continue may have made another folder since.
     if let Some(mut held) = resolving(root).filter(given) {
         held.chats.retain(|one| one != chat);
         let _ = write_record(root, &held);
     }
+    true
 }
 
 /// Whether the side merged in is one settled here and not the remote's own: making the folder
@@ -418,6 +426,12 @@ fn holds_a_settled_merge(root: &Path, resolving: &Resolving) -> bool {
         resolving.target, resolving.theirs
     );
     super::count(root, &range) != Some(0)
+}
+
+/// **Whether the open resolve's folder has been edited** since purlis made it: false where none
+/// is open. It runs git in the folder.
+pub fn edited(root: &Path) -> bool {
+    resolving(root).is_some_and(|held| !untouched(root, &held))
 }
 
 /// **Whether the resolve folder is exactly as purlis made it**: on the commit it was cut from,
@@ -675,6 +689,7 @@ fn filled(
             made,
             waits_on: Vec::new(),
             chats: Vec::new(),
+            settled: false,
         },
     )
 }
@@ -843,12 +858,15 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
         Err(refused) => return refused,
     };
     // Settled as the remote has it: nothing of this machine's is left, and Skip is the way on.
-    if line_of(
-        root,
-        &["rev-parse", &format!("{}^{{tree}}", resolving.theirs)],
-    )
-    .as_deref()
-        == Some(tree.as_str())
+    // Where the side merged in is what was settled here, the save since is not dropped: it is
+    // committed as a merge, whatever values were kept.
+    if !resolving.settled
+        && line_of(
+            root,
+            &["rev-parse", &format!("{}^{{tree}}", resolving.theirs)],
+        )
+        .as_deref()
+            == Some(tree.as_str())
     {
         return Settled::Empty;
     }
@@ -942,6 +960,7 @@ fn settled_against_newer(
         // The chat that settles it may go on in the folder.
         let mut made = resolving_or_why(root)?;
         made.chats.clone_from(&resolving.chats);
+        made.settled = true;
         write_record(root, &made)
     });
     if let Err(why) = made {
@@ -970,6 +989,13 @@ pub fn skip(root: &Path) -> Settled {
         Open::NotOurs(why) => return Settled::Refused(why),
         Open::None => return Settled::Refused(NONE_OPEN.into()),
     };
+    if resolving.settled {
+        return Settled::Refused(
+            "Skip would drop the save made here since you settled the conflict. Continue keeps \
+             both, or Abort."
+                .into(),
+        );
+    }
     let folder = folder(root);
     // Skip keeps this machine's value for no key: each stands as the remote's.
     let keys: Vec<Chosen> = resolving
