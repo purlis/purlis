@@ -90,6 +90,14 @@ fn a_new_issue_is_refused_by_rest_on_both_forges_and_by_graphql() {
         let out = mutation(&s, query);
         assert!(refused(&out), "{query}: {out:?}");
     }
+    let query = r#"mutation{createIssue(input:{projectPath:"group/proj",title:"t"}){issue{id}}}"#;
+    let out = s.send(
+        "POST",
+        "gitlab.com",
+        "/api/graphql",
+        &graphql(query, serde_json::json!({})),
+    );
+    assert!(refused(&out), "{query}: {out:?}");
 }
 
 #[test]

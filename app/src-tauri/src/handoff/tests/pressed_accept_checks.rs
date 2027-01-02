@@ -355,3 +355,19 @@ fn a_lifted_chats_route_reads_the_press_and_the_cleared_chain_and_the_orphans_ke
     assert!((orphan_route.pressed)());
     assert_eq!((orphan_route.chain)(), Some(strict()));
 }
+
+/// `guards.issues` refuses a task's new issue, so the route is told which chat works for one,
+/// from the app's own record of it, as [`crate::forgewiring`] makes its floors.
+#[test]
+fn a_chats_forge_route_is_told_it_works_for_a_task_for_a_task_and_not_for_the_persons_chat() {
+    let host = Pretend::default();
+    let world = a_world(&host);
+    let held = &world.held;
+    let works_for_a_task = |chat: u32| {
+        let id = held.chats().id_of(chat).expect("its id");
+        let floors = crate::forgewiring::floors_in(Some(held.clone()), &id, None);
+        (floors.for_a_task)()
+    };
+    assert!(works_for_a_task(world.task), "a task");
+    assert!(!works_for_a_task(world.parent), "the person's own chat");
+}

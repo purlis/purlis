@@ -849,6 +849,71 @@ fn a_runners_chat_is_made_its_merge_stance_with_the_strict_chain() {
     );
 }
 
+/// A chat's floors as the app reads them: `chat-task` works for a task, no other does.
+struct OneTask;
+
+impl HeldSinks for OneTask {
+    fn sink(&self, _: &Path, _: Arc<dyn SessionOfRun>) -> Option<Box<dyn HeldSink>> {
+        None
+    }
+    fn push_gate(
+        &self,
+        _: &Path,
+        _: Arc<dyn SessionOfRun>,
+        _: Arc<ForgeProxy>,
+    ) -> Option<Arc<dyn PushGate>> {
+        None
+    }
+    fn open_chats(&self, _: &Path) -> Option<Vec<purlis_core::reopen::Chat>> {
+        None
+    }
+    fn floors(
+        &self,
+        _: &Path,
+        chat: &str,
+        chain: Option<&str>,
+    ) -> purlis_core::forge::mergestance::ChatFloors {
+        let task = chat == "chat-task";
+        purlis_core::forge::mergestance::ChatFloors {
+            for_a_task: Box::new(move || task),
+            ..purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+        }
+    }
+}
+
+#[test]
+fn a_runners_chat_is_told_whether_it_works_for_a_task_from_this_apps_record_of_it() {
+    // The rest of a runner's floors are the strict ones, which call every chat a task's.
+    let told: Arc<Mutex<Vec<bool>>> = Arc::default();
+    let kept = told.clone();
+    let stubs = Seams::stubs();
+    let scene = Scene::made(
+        None,
+        stubs.pin,
+        Arc::new(
+            move |_, floors: purlis_core::forge::mergestance::ChatFloors| {
+                assert!(floors.away, "a runner's chat runs elsewhere");
+                kept.lock().unwrap().push((floors.for_a_task)());
+                Arc::new(purlis_core::forge::mergestance::HoldMerges)
+            },
+        ),
+        Arc::new(OneTask),
+        stubs.protection,
+    );
+    for (chat, run) in [("chat-task", "run-t"), ("chat-mine", "run-m")] {
+        scene
+            .pairing
+            .runs
+            .lock()
+            .unwrap()
+            .insert(run.to_owned(), PathBuf::from("/p/one"));
+        let forwarded = scene.routes.for_runner(&runner(), chat, run);
+        assert!(matches!(forwarded, RunnerForward::Desktop(_)));
+    }
+
+    assert_eq!(*told.lock().unwrap(), [true, false]);
+}
+
 // ---- lifecycle ----
 
 #[test]

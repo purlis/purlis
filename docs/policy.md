@@ -176,6 +176,9 @@ decides what to file.
   other family is enforced, and this one follows what can still be read.
 - **A value purlis can't read** for this key is `enforce`. A settings file that is not TOML says
   nothing of it, and what you last accepted holds.
+- **Set the key only once every purlis that opens the project has it.** An older one that reads
+  `[policy]` takes a key it doesn't know for a mistake and runs the project as `strict`, dropping
+  the project's other overrides.
 
 **What it does not stop.** It is a guard on purlis's forge route, so it does not see a bot or CI
 that opens an issue, a forge call that does not pass the route (a token a persona's tool is given,

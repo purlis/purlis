@@ -4261,3 +4261,24 @@ fn a_task_chats_new_issue_is_refused_only_under_enforce_and_logged_only_under_lo
     assert!(!refused(&mine), "a chat the person started is not affected");
     assert_eq!(lines(), 1);
 }
+
+/// A task keeps what the chat that asked for it ran under, whatever the project says now.
+#[test]
+fn the_chains_guards_issues_holds_where_the_projects_is_looser() {
+    use crate::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
+    let _home = OwnConfigHome::new();
+    let root = an_accepted_plane("");
+    let chain = Resolved::parse("guards.issues=enforce").spelled();
+    let stance = PolicyMergeStance::for_chat(
+        root.path(),
+        ChatFloors {
+            for_a_task: Box::new(|| true),
+            ..ChatFloors::fixed(Some(&chain))
+        },
+    );
+    let refused = || stance.refuses_new_issue(CHAT, "github.com", "acme/app");
+
+    assert!(refused(), "the project says nothing");
+    commit_file(root.path(), "[policy]\nguards.issues = \"log\"\n");
+    assert!(refused(), "log is looser than the chain's enforce");
+}
