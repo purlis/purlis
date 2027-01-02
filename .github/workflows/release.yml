@@ -598,6 +598,58 @@ jobs:
           fi
           exit $fail
 
+  # **The cluster operator's image this release is compiled with**: the newest published one whose
+  # operator files are this commit's (`tools/operator-image-for-release.mjs`). Most commits publish
+  # none. One that changes the operator publishes its own about an hour after its push, so a stable
+  # release waits for it, and stops where there is none: its app would ask each person for an image.
+  # Every other build waits for nothing and goes on without one: its app asks for the image. The job
+  # holds no secret and writes nothing. `attestations: read` is for checking the image's provenance.
+  operator-image:
+    name: operator image this release names
+    needs: plan
+    if: needs.plan.outputs.skip != 'true'
+    runs-on: ubuntu-24.04
+    # A stable release waits up to 100 minutes for the image.
+    timeout-minutes: 110
+    permissions:
+      attestations: read
+      contents: read
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+          # Without the story baselines, as every checkout here (see `plan`).
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !**/__screenshots__/
+      - name: The newest published operator image that fits
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/purlis-cluster-operator
+          SHA: ${{ needs.plan.outputs.sha }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANNEL" = stable ]; then minutes=100; else minutes=0; fi
+          if image=$(node tools/operator-image-for-release.mjs "$SHA" "$minutes"); then
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+            echo "Cluster operator: this build installs \`$image\`." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$CHANNEL" = stable ]; then
+            echo "Cluster operator: no image to name, so this release stops. The step's log says why." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=No operator image for this release::The log above says why."
+            exit 1
+          else
+            echo "image=" >> "$GITHUB_OUTPUT"
+            echo "Cluster operator: this build names no image, and its app asks the person for one. The step's log says why." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=This build names no operator image::Its app asks the person for one. The log above says why."
+          fi
+
   build:
     # The platform and the bundles this run makes of it: a dev channel build makes no `.dmg`
     # (`plan`'s `dmg`), so its job does not say it does (#1433).
@@ -608,7 +660,7 @@ jobs:
     # the first step that signs or uploads, and a red or cancelled `ci` stops the job there: it ends green, every later step skips. The
     # compile reads one secret, the Report intake's address, which the shipped binary carries in
     # the clear; the signing keys are read after the wait and not before.
-    needs: [plan, keys]
+    needs: [plan, keys, operator-image]
     if: needs.keys.outputs.skip != 'true'
     # The job that reads the signing keys, so it runs in the `release` environment whenever
     # it builds something that is published — and only then (see `keys`).
@@ -916,8 +968,23 @@ jobs:
           # compiles. Empty where the secret is not set, which is no address: the build succeeds
           # and sends nothing.
           PURLIS_REPORT_INTAKE_DSN: ${{ secrets.PURLIS_REPORT_INTAKE_DSN }}
+          # The cluster operator's image, read the same way: Pool setup installs it.
+          PURLIS_OPERATOR_IMAGE: ${{ needs.operator-image.outputs.image }}
           CARGO_TERM_VERBOSE: "true"
         run: npx tauri build --no-bundle --config src-tauri/tauri.compile.conf.json --runner "$GITHUB_WORKSPACE/tools/auditable-cargo" -- --profile "$PROFILE" --locked -p purlis-app -p purlis-cli -p persona-statistics
+
+      # The app counts a malformed value as none and asks the person for one, so it is looked for
+      # here, where the release can still stop. A build that isn't stable may name none.
+      - name: The app names the operator's image
+        if: needs.plan.outputs.channel == 'stable' || needs.operator-image.outputs.image != ''
+        env:
+          OPERATOR_IMAGE: ${{ needs.operator-image.outputs.image }}
+        run: |
+          set -euo pipefail
+          [[ "$OPERATOR_IMAGE" =~ ^ghcr\.io/purlis/purlis-cluster-operator@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error::operator-image handed back '$OPERATOR_IMAGE'"; exit 1; }
+          grep -qaF "$OPERATOR_IMAGE" "target/$PROFILE/purlis-app" \
+            || { echo "::error::the app doesn't hold the operator's image it was compiled with"; exit 1; }
 
       # `purlis` is the command line; `charter` is its alias for the rename's window, a small
       # program that runs the `purlis` beside it (RN-3). Both ship, each as a file of its own.
@@ -2314,6 +2381,8 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-auditable@0.7.6
+      # Without `build`'s PURLIS_OPERATOR_IMAGE: this binary runs inside a runner, and Pool setup
+      # installs the operator from the person's own machine.
       - name: The purlis binary
         env:
           # The Report intake's address, as `build` compiles it in (#5687).

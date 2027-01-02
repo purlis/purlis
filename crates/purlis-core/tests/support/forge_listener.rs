@@ -145,6 +145,7 @@ fn own_push_at(
             Standing::Own(OwnedTip {
                 tip: tip.clone(),
                 fast_forward_only: false,
+                given: false,
             })
         });
         AtMerge::vouched_by(standing, "01JB0000000000000000000009")
@@ -571,7 +572,7 @@ impl World {
                         let Some(project) = stands_dispatches.as_ref() else {
                             return purlis_core::dispatchrecord::Link::Unsaid;
                         };
-                        purlis_core::dispatchrecord::link_on(
+                        purlis_core::dispatchrecord::link_to(
                             project,
                             "chat-listener",
                             owner,

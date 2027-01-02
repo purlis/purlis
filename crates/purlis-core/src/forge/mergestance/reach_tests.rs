@@ -127,7 +127,8 @@ impl World {
         let (root, config) = (self.root().to_owned(), self.config.path().to_owned());
         let standing = move |head: &HeadToMerge<'_>| {
             let dispatches = Dispatches::of(&root);
-            let link = |owner: &str| dispatches.link_on(chat, owner, head.branch);
+            let link =
+                |owner: &createdbranches::Owner| dispatches.link_to(chat, owner, head.branch);
             let stands = createdbranches::merge_standing(&config, Some(PROJECT), chat, head, &link);
             AtMerge {
                 vouched: if vouched {
@@ -348,6 +349,40 @@ fn a_head_purlis_did_not_cut_for_the_task_is_held_beyond_one_step() {
     let world = World::under(&format!("{LOG}{KEY}"));
     world.changes(LOW, there_before);
     assert!(world.merges(MIDDLE, true).is_carried(), "one step");
+}
+
+/// R-232: a branch that was there before is the head owner's where a give names it the receiver, at
+/// the give and after its own next push.
+#[test]
+fn a_head_its_pusher_was_given_is_carried_beyond_one_step_though_it_was_there_before() {
+    const OLD_OWNER: &str = "01K6R00T00000000000000000D";
+    let world = World::under(&format!("{LOG}{KEY}"));
+    world.changes(LOW, |tree| tree.there_before = true);
+    assert!(!world.merges(TOP, true).is_carried(), "not given");
+    let branch = CreatedBranch {
+        host: "github.com".into(),
+        repo: "acme/app".into(),
+        repo_id: Some(7),
+        branch: HEAD.into(),
+        tip: "1".repeat(40),
+        fast_forward_only: false,
+    };
+    let given = createdbranches::Given {
+        by: TOP.to_owned(),
+        from: OLD_OWNER.to_owned(),
+    };
+    let config = world.config.path();
+    createdbranches::record_give(config, PROJECT, LOW, &given, &branch).expect("recorded");
+    assert!(world.merges(TOP, true).is_carried(), "at the give");
+    assert!(world.merges(LOW, true).is_carried(), "its own");
+    createdbranches::record_via(config, PROJECT, LOW, &[branch], Some(Via::Route))
+        .expect("recorded");
+    assert!(world.merges(TOP, true).is_carried(), "after its push");
+    world.changes(LOW, |tree| tree.branch = Some("another".to_owned()));
+    assert!(
+        !world.merges(TOP, true).is_carried(),
+        "its task is on another"
+    );
 }
 
 /// R-045: a dispatch record on the way that does not read holds the merge, at any distance.

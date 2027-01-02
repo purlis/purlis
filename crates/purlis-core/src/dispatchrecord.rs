@@ -74,7 +74,7 @@ pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
 pub use lineage::{
-    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, task_on,
+    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, link_to, task_on,
 };
 
 /// The record's version: a file of another is listed by nobody and left as it is.

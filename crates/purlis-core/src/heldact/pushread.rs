@@ -142,18 +142,18 @@ fn read(
         .take_in_known(pack, tip, &base, from)
         .map_err(|why| not_sent(&format!("git did not take its objects in ({why}).")))?;
     // **No force push onto a branch that was someone else's** (floor item 6 of ADR 0125's
-    // 2026-11-27 amendment; #7841): a branch the chat holds by the person's Allow moves only
-    // forward. The new tip must descend from the branch's tip on the forge, read as the
-    // person just now, by git over the forge's objects and the push's own. Refused with no
-    // ask: no level or press reaches the floor.
+    // 2026-11-27 amendment; #7841): a branch the chat holds by the person's Allow, or by a give
+    // (#10672), moves only forward. The new tip must descend from the branch's tip on the
+    // forge, read as the person just now, by git over the forge's objects and the push's own.
+    // Refused with no ask: no level or press reaches the floor.
     if fast_forward_only && !created {
         match quarantine.descends(&base, tip) {
             Ok(true) => {}
             Ok(false) => {
                 return Err(not_sent(&format!(
-                    "{} was not this chat's before the person let it push it, so it may only \
-                     add to the branch's history, and this push replaces it. Fetch the \
-                     branch, put your commits on top of it, and push again.",
+                    "{} was not this chat's from the start, so it may only add to the \
+                     branch's history, and this push replaces it. Fetch the branch, put your \
+                     commits on top of it, and push again.",
                     branch.as_str()
                 )));
             }
