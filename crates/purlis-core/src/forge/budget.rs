@@ -97,7 +97,8 @@ pub trait Time: Send + Sync {
 
 /// The system's clock. Its readings and its waits are the only real time the effort reads:
 /// `SystemTime::now` for the wall, `Instant::now` for the monotonic clock, and a condition
-/// variable's `wait_timeout` to wait.
+/// variable's `wait_timeout` to wait. (The test clock's [`VirtualClock::until_waiting`] also
+/// times itself, only to fail a test that hangs.)
 #[derive(Debug)]
 pub struct SystemClock {
     /// When it was built: the monotonic clock's zero.
@@ -179,7 +180,8 @@ impl Time for SystemClock {
 /// [`VirtualClock::set_monotonic`] one each, so a test can make them disagree), and a thread
 /// waiting through [`Time::wait_until`] wakes when they pass its time, never before.
 /// [`VirtualClock::until_waiting`] holds the test until a thread has reached its wait, so no
-/// test sleeps to let it get there. As a [`Clock`] it reads the wall in seconds.
+/// test sleeps to let it get there, and fails the test if none does within `HUNG_AFTER`. As a
+/// [`Clock`] it reads the wall in seconds.
 ///
 /// Behind `e2e-clock`, which `test-support` implies: no release build has it.
 #[cfg(any(test, feature = "e2e-clock"))]
@@ -190,6 +192,16 @@ pub struct VirtualClock {
     moved: std::sync::Condvar,
 }
 
+/// How long [`VirtualClock::until_waiting`] blocks, in real time, before it calls the test hung.
+///
+/// Real time, because the virtual clock stands still while the test waits. It decides only when
+/// a hung test fails, never what a passing one sees. Three minutes, because it must sit between
+/// two limits of `.config/nextest.toml`: an ordinary test takes under a minute there, so a slow
+/// machine has three times that before it is called hung, and nextest ends a test after five,
+/// saying nothing of what it waited for.
+#[cfg(any(test, feature = "e2e-clock"))]
+const HUNG_AFTER: std::time::Duration = std::time::Duration::from_secs(180);
+
 #[cfg(any(test, feature = "e2e-clock"))]
 #[derive(Debug, Default)]
 struct Readings {
@@ -198,6 +210,11 @@ struct Readings {
     waits_begun: usize,
     /// How many times [`Time::wake`] was called.
     wakes: usize,
+    /// The real time [`VirtualClock::until_waiting`] has blocked since the test last moved a
+    /// reading.
+    blocked: std::time::Duration,
+    /// Whether that ran out: every wait on this clock then ends in a panic.
+    hung: bool,
     /// The time each wait under way waits for.
     waiting: Vec<u64>,
 }
@@ -213,6 +230,8 @@ impl VirtualClock {
                 monotonic,
                 waits_begun: 0,
                 wakes: 0,
+                blocked: std::time::Duration::ZERO,
+                hung: false,
                 waiting: Vec::new(),
             }),
             moved: std::sync::Condvar::new(),
@@ -225,9 +244,17 @@ impl VirtualClock {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn moving(&self, change: impl FnOnce(&mut Readings)) {
+    fn changing(&self, change: impl FnOnce(&mut Readings)) {
         change(&mut self.readings());
         self.moved.notify_all();
+    }
+
+    /// Moves a reading, which gives [`VirtualClock::until_waiting`] its whole bound again.
+    fn moving(&self, change: impl FnOnce(&mut Readings)) {
+        self.changing(|r| {
+            change(r);
+            r.blocked = std::time::Duration::ZERO;
+        });
     }
 
     /// Moves both readings `ms` forward.
@@ -262,13 +289,42 @@ impl VirtualClock {
     }
 
     /// Blocks until `n` waits have begun on this clock.
+    ///
+    /// # Panics
+    ///
+    /// When it has blocked for `HUNG_AFTER` since the test last moved the clock, all its calls
+    /// together, so a loop over it is bounded too. It says what it waited for and which waits
+    /// are under way, and ends those in a panic as well: a `thread::scope` joins its threads
+    /// before it passes a panic on, so one left waiting here would hang the test after all.
+    #[track_caller]
     pub fn until_waiting(&self, n: usize) {
+        self.until_waiting_at_most(n, HUNG_AFTER);
+    }
+
+    #[track_caller]
+    fn until_waiting_at_most(&self, n: usize, at_most: std::time::Duration) {
         let mut readings = self.readings();
         while readings.waits_begun < n {
+            let left = at_most.saturating_sub(readings.blocked);
+            if left.is_zero() {
+                readings.hung = true;
+                let said = format!(
+                    "waited {at_most:?} of real time for wait {n} to begin on the virtual clock, \
+                     and {} had; the waits under way are until {:?} ms, and its monotonic \
+                     clock reads {} ms",
+                    readings.waits_begun, readings.waiting, readings.monotonic
+                );
+                drop(readings);
+                self.moved.notify_all();
+                panic!("{said}");
+            }
+            let from = std::time::Instant::now();
             readings = self
                 .moved
-                .wait(readings)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .wait_timeout(readings, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+            readings.blocked += from.elapsed();
         }
     }
 }
@@ -301,6 +357,10 @@ impl Time for VirtualClock {
         self.moved.notify_all();
         let mut came = true;
         while readings.monotonic < at {
+            if readings.hung {
+                drop(readings);
+                panic!("a wait until {at} ms was given up: the test on this virtual clock hung");
+            }
             // Asked again only for a wake, never for a move of the clock alone.
             if readings.wakes != asked {
                 asked = readings.wakes;
@@ -321,7 +381,7 @@ impl Time for VirtualClock {
     }
 
     fn wake(&self) {
-        self.moving(|r| r.wakes = r.wakes.wrapping_add(1));
+        self.changing(|r| r.wakes = r.wakes.wrapping_add(1));
     }
 }
 
@@ -910,6 +970,57 @@ mod tests {
         waiter.join().expect("the waiter");
         assert_eq!(clock.waits_begun(), 1, "one wait, however often woken");
         assert!(clock.waiting_for().is_empty(), "the wait is over");
+    }
+
+    /// What `work` panicked with.
+    fn said_by(work: impl FnOnce()) -> String {
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .expect_err("the wait ran out");
+        *panic.downcast::<String>().expect("a message")
+    }
+
+    #[test]
+    fn a_wait_that_never_begins_fails_the_test_and_says_what_it_waited_for() {
+        let clock = VirtualClock::new(1_000_000, 0);
+        clock.advance(250);
+        let at_most = std::time::Duration::from_millis(50);
+        // In a scope, which ends only once its threads have: the one still waiting on the clock
+        // is let go of too, or the failure would hang there and never be heard.
+        let said = said_by(|| {
+            std::thread::scope(|scope| {
+                scope.spawn(|| clock.wait_until(60_000));
+                clock.until_waiting(1);
+                clock.until_waiting_at_most(2, at_most);
+            });
+        });
+        assert_eq!(
+            said,
+            "waited 50ms of real time for wait 2 to begin on the virtual clock, and 1 had; \
+             the waits under way are until [60000] ms, and its monotonic clock reads 250 ms"
+        );
+    }
+
+    #[test]
+    fn a_loop_of_waits_has_one_bound_until_the_test_moves_the_clock() {
+        let clock = VirtualClock::new(1_000_000, 0);
+        let at_most = std::time::Duration::from_millis(50);
+        // What a loop's earlier turns blocked for counts against its next one.
+        clock.readings().blocked = at_most;
+        let said = said_by(|| clock.until_waiting_at_most(1, at_most));
+        assert!(said.contains("for wait 1 to begin"), "{said}");
+
+        for moves in [
+            (|clock| clock.advance(1)) as fn(&VirtualClock),
+            |clock| clock.set_wall(5),
+            |clock| clock.set_monotonic(5),
+        ] {
+            let clock = VirtualClock::new(0, 0);
+            clock.readings().blocked = at_most;
+            clock.wake();
+            assert_eq!(clock.readings().blocked, at_most, "a wake moves no reading");
+            moves(&clock);
+            assert_eq!(clock.readings().blocked, std::time::Duration::ZERO);
+        }
     }
 
     #[test]

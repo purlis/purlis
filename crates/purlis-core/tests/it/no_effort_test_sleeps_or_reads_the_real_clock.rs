@@ -16,7 +16,7 @@
 //!
 //! It fails on each of [`BANNED`] in any of them, however the path is imported (`thread::sleep`,
 //! `sleep(` after a `use`, `time::Instant::now`), naming the file, the line and the call. The
-//! one allowance is the real clock's three reads, in [`ALLOWED`], read from its file and held
+//! one allowance is the real clock's three reads and the two that bound a hung test, in [`ALLOWED`], read from its file and held
 //! exactly as `seven_unsafe_blocks.rs` holds its audited blocks, so a second real-time read is a
 //! visible change to this test. The calls already there are [`DEBTS`], by file and count, each
 //! with its reason: one more fails, and a debt is paid off by the next ticket that edits its
@@ -84,10 +84,12 @@ const BANNED_METHODS: [&str; 4] = [
     "recv_deadline",
 ];
 
-/// **The allowance**: the real clock's two real reads and its wait, all three in
-/// `forge::budget::SystemClock` (T1, R-605), as `(call, the line as written)`. This file is read
-/// too, and must hold exactly these.
-const ALLOWED: (&str, [(&str, &str); 3]) = (
+/// **The allowance**, as `(call, the line as written)`, in the order written: the real clock's
+/// two real reads and its wait, all three in `forge::budget::SystemClock` (T1, R-605), and then
+/// the read and the wait that bound `VirtualClock::until_waiting` (#11123). Those two only
+/// decide when a hung test fails, never what a test sees. This file is read too, and must hold
+/// exactly these.
+const ALLOWED: (&str, [(&str, &str); 5]) = (
     "crates/purlis-core/src/forge/budget.rs",
     [
         (
@@ -99,6 +101,11 @@ const ALLOWED: (&str, [(&str, &str); 3]) = (
             "wait_timeout",
             ".wait_timeout(guard, std::time::Duration::from_millis(left))",
         ),
+        (
+            "std::time::Instant::now",
+            "let from = std::time::Instant::now();",
+        ),
+        ("wait_timeout", ".wait_timeout(readings, left)"),
     ],
 );
 
@@ -676,7 +683,7 @@ fn no_effort_test_sleeps_or_reads_the_real_clock() {
         .collect();
     assert_eq!(
         allowed, allowance,
-        "{} no longer holds exactly the real clock's three reads: a second real-time read is \
+        "{} no longer holds exactly the allowed real-time reads: another real-time read is \
          a change to ALLOWED, with its reason",
         ALLOWED.0
     );
