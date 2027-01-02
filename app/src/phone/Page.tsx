@@ -31,6 +31,7 @@ import {
 } from "react";
 import { ChevronLeft } from "lucide-react";
 import { Button } from "../ui/button/Button";
+import { GettingStuck, leftUnfinished, WAY_OUT, type UsageDataScreen } from "../ui/gettingStuck";
 
 export interface Back {
   /** Where it goes: "Inbox", or a chat's name. */
@@ -65,7 +66,7 @@ const BACK_POINT = 1 / 3;
  * across is the page's scroll, and a mouse or a pen never swipes: Back is their way. **A swipe
  * that starts on a row or a button does not press it** (#10128).
  */
-function useEdgeSwipe(back: Back | undefined) {
+function useEdgeSwipe(back: Back | undefined, onSwiped: () => void) {
   const [moved, setMoved] = useState<number>();
   const from = useRef<{ x: number; y: number; id: number; across?: boolean; dx: number }>(
     undefined,
@@ -113,7 +114,10 @@ function useEdgeSwipe(back: Back | undefined) {
     const width = event.currentTarget.clientWidth;
     const gone = event.type === "pointerup" && start.dx > width * BACK_POINT;
     setMoved(undefined);
-    if (gone) back?.go();
+    if (gone) {
+      onSwiped();
+      back?.go();
+    }
   };
   return {
     moved,
@@ -139,6 +143,8 @@ export function PhonePage({
   end,
   foot,
   heading: headingRef,
+  screen,
+  done,
   children,
 }: {
   title: string;
@@ -156,6 +162,11 @@ export function PhonePage({
   foot?: ReactNode;
   /** Its heading, for an owner that puts the keyboard there again (a tab's first screen). */
   heading?: (element: HTMLHeadingElement | null) => void;
+  /** Which of Usage data's screens it is, so where a person gets stuck on it is seen
+   *  (`ui/gettingStuck.ts`). None for any other. */
+  screen?: UsageDataScreen;
+  /** What it is for is done or under way, so leaving it leaves nothing unfinished. */
+  done?: boolean;
   children: ReactNode;
 }) {
   const id = useId();
@@ -166,7 +177,8 @@ export function PhonePage({
   useEffect(() => {
     if (!large) heading.current?.focus({ preventScroll: true });
   }, [large]);
-  const { moved, handlers } = useEdgeSwipe(back);
+  const root = useRef<HTMLElement>(null);
+  const { moved, handlers } = useEdgeSwipe(back, () => leftUnfinished(screen, done));
   const Heading = large ? "h1" : "h2";
   const headingElement = (
     <Heading
@@ -183,12 +195,14 @@ export function PhonePage({
   );
   return (
     <section
+      ref={root}
       className="phone-page"
       aria-labelledby={id}
       data-moved={moved === undefined ? undefined : ""}
       style={moved === undefined ? undefined : { transform: `translateX(${moved}px)` }}
       {...handlers}
     >
+      <GettingStuck screen={screen} root={root} done={done} />
       <header className="phone-head" data-scrolled={scrolled || undefined}>
         <div className="phone-head-start">
           {back !== undefined && (
@@ -198,6 +212,7 @@ export function PhonePage({
               className={back.toTab === true ? "phone-back to-tab" : "phone-back"}
               icon={<ChevronLeft aria-hidden size={24} strokeWidth={2.25} />}
               aria-label={`Back to ${back.to}`}
+              {...WAY_OUT}
               onPress={back.go}
             >
               {backSaid(back.to)}

@@ -52,6 +52,10 @@ a new one, the day but never the time, your purlis version and channel, your ope
 its main version, whether this is a computer or a phone, and the version of the format it is written
 in. On the purlis team's own devices, a mark says so.
 
+On an iPhone, what is due is sent while the app is open, often just as you open it. A computer that
+was off when a send was due waits a short random time first. An iPhone does not, so the moment a send
+arrives can say when the app was open.
+
 ## What is never in it
 
 Your code, prompts, chats, file paths, error text, and the names of your projects, workspaces and

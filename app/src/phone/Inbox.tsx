@@ -198,6 +198,7 @@ export function PhoneInbox({
   heading,
   end,
   standing,
+  question,
   onAsk,
   onChat,
 }: {
@@ -216,6 +217,8 @@ export function PhoneInbox({
   end?: ReactNode;
   /** What stands under the title: the computer's reach, Quiet and away (`Standing`). */
   standing?: ReactNode;
+  /** What this phone asks for itself, under that (`UsageDataQuestion`). */
+  question?: ReactNode;
   onAsk: (ask: string) => void;
   onChat: (chat: string) => void;
 }) {
@@ -288,6 +291,7 @@ export function PhoneInbox({
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
       {standing}
+      {question}
       {hasKeyStep(shown.approval) && (
         <Card as="section" aria-label="This phone's approvals">
           <KeyStep approval={shown.approval} ways={ways} />

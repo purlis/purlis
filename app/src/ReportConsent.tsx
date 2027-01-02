@@ -9,6 +9,7 @@ import { Dialog } from "./ui/dialog/Dialog";
 import { Choice, SettingRow } from "./settings/components";
 import type { RowIds } from "./settings/components";
 import { answerReports, useReportConsent, type Consent } from "./reportAnswers";
+import { NEVER_SENT } from "./usageDataWords";
 
 /**
  * **Asking once whether purlis may send reports** (#5688, spec #5683, the prototype's variant
@@ -30,8 +31,6 @@ export const CRASH_SAYS =
   "When purlis crashes, it sends where it crashed, the error, and the purlis and OS versions to purlis's crash service in the EU.";
 export const DRAFTS_SAYS =
   "When an agent finds purlis misbehaving, it writes a report draft for you to read. Nothing is sent until you file it.";
-export const NEVER_SENT =
-  "Never sent: your code, your chats, file paths, project or workspace names, or secrets.";
 
 /** An answer as a radio choice holds it: nothing chosen while it is unanswered. */
 const chosen = (said: boolean | null, yes: string, no: string): string | undefined =>

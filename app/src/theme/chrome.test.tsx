@@ -157,6 +157,10 @@ import { PhoneSettings } from "../phone/Settings";
 import { PhoneInbox } from "../phone/Inbox";
 import { INSTALL, NESTED, sampleHome, withAsks } from "../phone/sample";
 import { ChatTasks } from "../phone/Tasks";
+import type { PhoneUsageData } from "../phone/usageData";
+import { ON, UNASKED } from "../phone/usageData.testkit";
+import { UsageDataPage } from "../phone/UsageDataPage";
+import { UsageDataQuestion } from "../phone/UsageDataQuestion";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -761,6 +765,15 @@ const SWITCHING: SwitchProject[] = [
 ];
 const SWITCHED: SwitchDoes = { go: nothing, choose: nothing, pin: nothing, create: nothing };
 
+/** An iPhone that sends its Usage data, as its page holds it. */
+const PHONE_USAGE: PhoneUsageData = {
+  standing: ON,
+  deleted: [],
+  answer: () => Promise.resolve(true),
+  reread: nothing,
+  forgetDeleted: nothing,
+};
+
 const DIALOGS: Opened[] = [
   {
     // The families' own files are left out of the glob below, so its entry is its way in (#8118).
@@ -876,6 +889,23 @@ const DIALOGS: Opened[] = [
       const chat = NESTED.snapshot.chats[0];
       render(<ChatTasks chat={chat} shown={NESTED} onSwitch={nothing} />);
       await userEvent.click(screen.getByRole("button", { name: /^9 tasks/ }));
+    },
+  },
+  {
+    name: "what usage data sends, before a phone's answer (#10713)",
+    file: "phone/UsageDataQuestion.tsx",
+    open: async () => {
+      render(<UsageDataQuestion usage={{ ...PHONE_USAGE, standing: UNASKED }} />);
+      await userEvent.click(screen.getByRole("button", { name: "See exactly what's sent…" }));
+    },
+  },
+  {
+    name: "a phone's ID and where to write to have what it sent deleted (#10714)",
+    file: "phone/UsageDataPage.tsx",
+    open: async () => {
+      const back = { to: "Settings", go: nothing };
+      render(<UsageDataPage usage={PHONE_USAGE} back={back} />);
+      await userEvent.click(screen.getByRole("button", { name: "Delete my data…" }));
     },
   },
   {

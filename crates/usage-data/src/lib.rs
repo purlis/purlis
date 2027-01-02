@@ -65,7 +65,7 @@ use std::time::Duration;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ToSpan};
+use jiff::{SignedDuration, ToSpan};
 use serde_json::Map;
 use uuid::Uuid;
 
@@ -74,6 +74,8 @@ pub use fact::{
     Fact, Feature, GetProjectReason, GitReason, Happened, LocalProjectReason, Milestone, Os, Range,
     Screen, SignInReason, StartChatReason, Stuck, Thing, Used, Version,
 };
+/// The time every call here is told, so that a caller needs no clock crate of its own.
+pub use jiff::Timestamp;
 pub use kept::{Agreed, Answer, FILE, LOCK_FILE, Outcome, SENT_FILE, Sent, WATCH_FILE};
 pub use recipient::{Carried, Carrier, Recipient, Request, Terms};
 
@@ -101,6 +103,7 @@ pub const LOOK_EVERY: Duration = Duration::from_secs(10 * 60);
 const ASLEEP: SignedDuration = SignedDuration::from_mins(12);
 
 /// A send that came due while purlis was closed or asleep leaves up to this long after, at random.
+/// A phone's does not wait: see [`UsageData::wait_again_if_back`].
 const DELAY_ONCE_BACK: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long something has to have been too old before it is deleted: a clock that is wrong is put
@@ -213,6 +216,38 @@ impl From<io::Error> for NotKept {
     fn from(why: io::Error) -> NotKept {
         NotKept::Disk(why)
     }
+}
+
+/// **The bytes `build` would send**, made as a real send's are: a device of its own, in a folder
+/// that goes again at once, says yes, has `day_before` as a day that is over, and then records
+/// `today`. Its IDs are drawn for this and for nothing else, and nothing carries it.
+pub fn sample(
+    build: &Build,
+    random: Random,
+    day_before: &[Fact],
+    today: &[Fact],
+    now: Timestamp,
+) -> io::Result<String> {
+    let folder = tempfile::tempdir()?;
+    let host = Host {
+        build: Some(build.clone()),
+        do_not_track: false,
+        random,
+    };
+    let device = UsageData::at(folder.path(), host);
+    let yesterday = now - SignedDuration::from_hours(24);
+    device.say_yes(&[], yesterday).map_err(io::Error::other)?;
+    for fact in day_before {
+        device.record(*fact, yesterday)?;
+    }
+    device.record(Fact::PersonActed, now)?;
+    for fact in today {
+        device.record(*fact, now)?;
+    }
+    device
+        .standing(now)?
+        .waiting
+        .ok_or_else(|| io::Error::other("nothing was recorded"))
 }
 
 impl UsageData {
@@ -461,7 +496,7 @@ impl UsageData {
                 let none_of_ours = can_send(kept).is_empty();
                 if !none_of_ours {
                     // Whatever comes of the fact: the next look finds purlis awake.
-                    self.wait_again_if_back(kept, was_awake, now)?;
+                    self.wait_again_if_back(kept, build.about.device, was_awake, now)?;
                 }
                 if is_behind(kept, day(now)) {
                     // Its day would be wrong, and dropped for it: it is not taken as told.
@@ -523,7 +558,7 @@ impl UsageData {
         let Some(DeviceId { id, .. }) = kept.id else {
             return Ok(());
         };
-        if let Some((day, summary)) = counted::take_ended_day(kept, day(now)) {
+        if let Some((day, summary)) = counted::take_ended_day(kept, build.about.device, day(now)) {
             self.wait(kept, build, id, Happened::DailySummary(summary), day, now)?;
         }
         Ok(())
@@ -566,7 +601,7 @@ impl UsageData {
                 if !is_behind(kept, day(now)) {
                     self.end_the_day(kept, build, now)?;
                 }
-                if !self.is_due(kept, was_awake, now)? {
+                if !self.is_due(kept, build.about.device, was_awake, now)? {
                     return Ok(None);
                 }
                 let events = can_send(kept);
@@ -717,13 +752,19 @@ impl UsageData {
 
     /// Draws a random wait again for a send that came due while purlis was closed or asleep, so
     /// that it does not say when purlis was opened. Answers whether it did.
+    ///
+    /// **Never on a phone** (ADR 0083, amended 2027-01-01), where purlis is open for minutes: the
+    /// wait would start again at each opening, and next to nothing would ever leave. So there a send
+    /// does say that purlis was open as it left.
     fn wait_again_if_back(
         &self,
         kept: &mut Kept,
+        device: Device,
         was_awake: bool,
         now: Timestamp,
     ) -> io::Result<bool> {
-        let again = !was_awake && kept.send_at.is_some_and(|due| due <= now);
+        let again =
+            device == Device::Computer && !was_awake && kept.send_at.is_some_and(|due| due <= now);
         if again {
             kept.send_at = Some(now + self.random_wait(DELAY_ONCE_BACK)?);
         }
@@ -732,7 +773,13 @@ impl UsageData {
 
     /// Whether a send leaves now. If so it is noted before it does, so that a crash in the middle
     /// of one never makes a second that day.
-    fn is_due(&self, kept: &mut Kept, was_awake: bool, now: Timestamp) -> io::Result<bool> {
+    fn is_due(
+        &self,
+        kept: &mut Kept,
+        device: Device,
+        was_awake: bool,
+        now: Timestamp,
+    ) -> io::Result<bool> {
         let today = day(now);
         // By a clock known to be wrong, what is sent would be listed on a day it did not leave. And
         // what a newer build has waiting is that build's to send.
@@ -740,7 +787,7 @@ impl UsageData {
             return Ok(false);
         }
         self.schedule(kept, now)?;
-        if self.wait_again_if_back(kept, was_awake, now)?
+        if self.wait_again_if_back(kept, device, was_awake, now)?
             || kept.send_at.is_none_or(|due| now < due)
         {
             return Ok(false);

@@ -7,6 +7,7 @@
  * question is refused.
  */
 
+import type { UsageDataDeleted, UsageDataStanding } from "../../app/src/bindings";
 import type {
   Acted,
   ChatCursor,
@@ -19,6 +20,7 @@ import type {
   ScreenSaid,
   Unlocked,
 } from "../../app/src/phone/home";
+import type { UsageDataWays } from "../../app/src/phone/usageData";
 
 /** What the native half answers `hello` with. */
 export interface Hello {
@@ -298,4 +300,24 @@ export const link: Link = {
       unfollow();
     };
   },
+};
+
+/** **What the page may ask of this phone's own Usage data** (#10713), and what it tells it: that the
+ *  person opened what a chat changed, and that they got stuck on a screen. Each is counted under a
+ *  standing yes alone, and nothing waits on it. */
+export interface UsageData extends UsageDataWays {
+  lookedAtChanges(what: string): void;
+  gotStuck(screen: string, stuck: string): void;
+}
+
+const tell = (message: Record<string, unknown>) => void ask(message).catch(() => undefined);
+
+/** The native half's. Rust says what is held and what a no deleted in JSON. */
+export const usageData: UsageData = {
+  standing: async () =>
+    JSON.parse((await ask({ ask: "usage_data" })) as string) as UsageDataStanding,
+  answer: async (yes) =>
+    JSON.parse((await ask({ ask: "usage_data_answer", yes })) as string) as UsageDataDeleted,
+  lookedAtChanges: (what) => tell({ ask: "usage_data_looked_at_changes", what }),
+  gotStuck: (screen, stuck) => tell({ ask: "usage_data_stuck", screen, stuck }),
 };

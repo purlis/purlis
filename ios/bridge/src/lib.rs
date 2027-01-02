@@ -3,7 +3,8 @@
 
 //! **What the iPhone app's Swift calls of the client protocol** (#9910): functions over
 //! `purlis-client-protocol`, the crate the home itself links, and the phone's end of a pairing
-//! (#9911, [`pairing`]), and its client of the home it is paired with (#9912, [`client`]). No socket and no key of the phone's is kept here: Swift holds the
+//! (#9911, [`pairing`]), and its client of the home it is paired with (#9912, [`client`]), and its own Usage data (#10713,
+//! [`usage_data`]). No socket and no key of the phone's is kept here: Swift holds the
 //! connection and the Keychain, and hands in only what a pairing needs while it runs.
 //!
 //! The C interface is UniFFI's. Nothing here writes `unsafe`; `#[uniffi::export]`, the derives and
@@ -18,6 +19,7 @@ mod kept;
 mod link;
 pub mod pairing;
 mod phone_link;
+pub mod usage_data;
 mod websocket;
 
 uniffi::setup_scaffolding!();

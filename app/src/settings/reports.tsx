@@ -8,11 +8,11 @@ import {
   CRASH_SAYS,
   CrashReportsChoice,
   DRAFTS_SAYS,
-  NEVER_SENT,
   WhatReportsSend,
 } from "../ReportConsent";
 import { answerReports, useReportConsent } from "../reportAnswers";
 import { useMembersMayAlwaysSend } from "../reportProjectRule";
+import { NEVER_SENT } from "../usageDataWords";
 import { REPORTS_ALSO } from "./catalogue";
 import { SentReports } from "./SentReports";
 import type { LiveSetting, SettingsGroup } from "./groups";

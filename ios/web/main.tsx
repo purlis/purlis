@@ -7,7 +7,8 @@ import "./phone.css";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { lookOf, type Look } from "../../app/src/phone/look";
-import { hello, keepLook, link, pairing, type Hello } from "./bridge";
+import { hearWhereStuck } from "../../app/src/ui/gettingStuck";
+import { hello, keepLook, link, pairing, usageData, type Hello } from "./bridge";
 import { Inbox } from "./Inbox";
 import { drawLook } from "./look";
 import { followTextSize } from "./textSize";
@@ -19,6 +20,7 @@ function Phone({ said }: { said?: Hello }) {
       hello={said}
       pairing={pairing}
       link={link}
+      usageData={usageData}
       look={look}
       onLook={(to) => {
         setLook(to);
@@ -43,5 +45,7 @@ function begin(said?: Hello) {
 }
 
 followTextSize();
+// Counted under a standing yes to this phone's own Usage data, and dropped otherwise (#10713).
+hearWhereStuck(usageData.gotStuck);
 // Outside the app nothing answers, and what it would say is left out.
 hello().then(begin, () => begin());
