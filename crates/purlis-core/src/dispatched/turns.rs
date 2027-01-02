@@ -305,7 +305,7 @@ pub enum Kind {
         state: Delivery,
     },
     /// A prompt: typed at the computer, or, at level 3, the one purlis sent. A prompt nobody
-    /// typed is not kept ([`Masked::asked`]).
+    /// typed is not sent here ([`crate::hookwire::Output::of_prompt`]).
     Asked { text: String },
     /// A command run, on one line, or at level 3 a tool call's title.
     Ran {
@@ -625,16 +625,6 @@ impl Masked {
     pub fn may_be_cut(kind: Kind, cut: bool) -> Self {
         let known = Known::now();
         Self::under(vouched_for(kind, cut, known), known.generation, cut)
-    }
-
-    /// **The prompt a hook reported, as what was asked**: none for a prompt nobody typed
-    /// ([`crate::harness::claude::is_a_task_notification`]), which is not the person's words.
-    pub fn asked(text: String) -> Option<Self> {
-        let cut = crate::hookwire::Output::may_be_cut(&text);
-        if crate::harness::claude::is_a_task_notification(&text, cut) {
-            return None;
-        }
-        Some(Self::may_be_cut(Kind::Asked { text }, cut))
     }
 
     /// **[`Self::of`] of words that were masked, then cut or put on one line, before they came**, as

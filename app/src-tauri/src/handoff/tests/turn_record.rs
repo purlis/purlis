@@ -97,33 +97,6 @@ fn until(held: &Held, chat: u32, looks: impl Fn(&[Kind]) -> bool) {
     }
 }
 
-/// #10300: Claude Code reports a prompt of its own as a background command ends.
-#[test]
-fn a_task_notification_is_not_kept_as_what_the_person_asked() {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, chat) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-
-    let nobodys = Output::Prompt {
-        text: "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
-               </task-notification>"
-            .to_owned(),
-    };
-    puts_out(&held, chat, nobodys);
-    reports_event(&held, chat, Event::UserPromptSubmit);
-    let last = Output::last_message("The build passed.").expect("a message");
-    puts_out(&held, chat, last);
-    reports_event(&held, chat, Event::Stop);
-
-    assert_eq!(
-        kept(&held, chat),
-        [Kind::Answered {
-            text: "The build passed.".to_owned()
-        }]
-    );
-}
-
 #[test]
 fn a_turn_reads_as_what_was_asked_what_it_ran_and_what_it_answered() {
     let plane = a_plane_with_personas();

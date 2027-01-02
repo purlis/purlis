@@ -3774,6 +3774,52 @@ fn a_stop_s_last_message_is_read_from_the_payload_the_harness_hands_its_hook() {
     }
 }
 
+/// Claude Code's own prompt as a background command ends, which nobody typed.
+fn a_task_notification(summary: &str) -> String {
+    format!(
+        "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+         <summary>{summary}</summary>\n</task-notification>"
+    )
+}
+
+fn the_prompt_sent_for(prompt: &str) -> Option<Output> {
+    Output::of_prompt(&serde_json::json!({"prompt": prompt}).to_string())
+}
+
+/// #10300.
+#[test]
+fn a_prompt_nobody_typed_is_not_sent_as_what_was_asked() {
+    let one = a_task_notification("Background command \"make\" completed");
+    // Judged whole, however long: before the cut that would take its closing line.
+    let long = a_task_notification(&"x".repeat(Output::MOST_BYTES));
+    for nobodys in [format!("{one}\n"), format!("{one}\n{one}"), long] {
+        assert!(the_prompt_sent_for(&nobodys).is_none());
+    }
+}
+
+/// In doubt the words are the person's.
+#[test]
+fn typed_words_with_a_notification_among_them_are_still_sent() {
+    let block = a_task_notification("done");
+    let unclosed = "<task-notification>\n<task-id>b1</task-id>";
+    for typed in [
+        "check the build".to_owned(),
+        "<task-notification>".to_owned(),
+        "what is <task-notification>?".to_owned(),
+        format!("{block}\nwhat does this mean?"),
+        format!("what does this mean?\n{block}"),
+        format!("{block}\nmy question\n{block}"),
+        format!("{unclosed}\nmy question\n{block}"),
+        format!("{block}\n{}", "why? ".repeat(Output::MOST_BYTES)),
+    ] {
+        assert!(
+            the_prompt_sent_for(&typed).is_some(),
+            "{} bytes",
+            typed.len()
+        );
+    }
+}
+
 #[test]
 fn a_command_s_end_is_read_with_the_status_each_harness_says() {
     let claude = |word: &str, more: serde_json::Value| {

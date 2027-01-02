@@ -90,10 +90,8 @@ pub(crate) fn heard(held: &Held, output: &TurnOutput) {
             if held.tasks().ledger().background_turn(chat, false) {
                 return;
             }
-            // Nor is one its harness wrote itself.
-            let Some(prompt) = Masked::asked(text.clone()) else {
-                return;
-            };
+            let kind = Kind::Asked { text: text.clone() };
+            let prompt = Masked::may_be_cut(kind, Output::may_be_cut(text));
             in_its_run(held, chat, |turns, run| {
                 turns.prompted(chat, run, now(), prompt);
             });
