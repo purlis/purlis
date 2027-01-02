@@ -121,6 +121,49 @@ impl PartialEq for Within {
 
 impl Eq for Within {}
 
+/// **Asked to end**: what a run looks at while it goes on, so a person's Stop ends it. Its clones
+/// are the same asking, and it is never taken back.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Stop {
+    pub fn ask(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn asked(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// [`run_within`], **ended too once `stop` is asked**, and not started where it was asked before:
+/// answered [`Unanswered::NotFinished`], its error of kind `Interrupted`.
+pub fn run_stoppable(
+    command: &mut Command,
+    input: Option<&str>,
+    most: u64,
+    most_said: u64,
+    within: Option<std::time::Duration>,
+    stop: &Stop,
+) -> Result<Ran, Unanswered> {
+    if stop.asked() {
+        return Err(stopped("it was stopped before it started"));
+    }
+    run_until_giving(
+        command,
+        input.map(str::as_bytes),
+        most,
+        most_said,
+        within.map(Within::After).as_ref(),
+        Some(stop),
+    )
+}
+
+fn stopped(how: &str) -> Unanswered {
+    Unanswered::NotFinished(std::io::Error::new(std::io::ErrorKind::Interrupted, how))
+}
+
 /// [`run`], and **ended once `within` is up** where it is given one: a command still running
 /// then is killed and answered [`Unanswered::NotFinished`], its error of kind `TimedOut`. A
 /// command that answers in time is read exactly as [`run`] reads it. On unix it leads a group of
@@ -150,6 +193,7 @@ pub fn run_within_giving(
         most,
         most_said,
         within.map(Within::After).as_ref(),
+        None,
     )
 }
 
@@ -161,7 +205,14 @@ pub fn run_until(
     most_said: u64,
     within: Option<&Within>,
 ) -> Result<Ran, Unanswered> {
-    run_until_giving(command, input.map(str::as_bytes), most, most_said, within)
+    run_until_giving(
+        command,
+        input.map(str::as_bytes),
+        most,
+        most_said,
+        within,
+        None,
+    )
 }
 
 fn run_until_giving(
@@ -170,7 +221,10 @@ fn run_until_giving(
     most: u64,
     most_said: u64,
     within: Option<&Within>,
+    stop: Option<&Stop>,
 ) -> Result<Ran, Unanswered> {
+    // Looked at while it goes on, for its time or for a Stop.
+    let watched = within.is_some() || stop.is_some();
     command
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -180,7 +234,7 @@ fn run_until_giving(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
-    if within.is_some() {
+    if watched {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
@@ -207,7 +261,7 @@ fn run_until_giving(
     });
     let deadline = within.map(|within| std::time::Instant::now() + within.said());
     let mut printed = Vec::new();
-    if let (Some(within), Some(deadline)) = (within, deadline) {
+    if watched {
         // Read beside the clock: a command still running when its time is up is ended, which
         // closes what it prints, and the reading ends with it.
         let mut reading = child.stdout.take().map(|stdout| {
@@ -244,7 +298,15 @@ fn run_until_giving(
                     }
                 }
             }
-            if within.is_up(child.id(), deadline) {
+            if stop.is_some_and(Stop::asked) {
+                ended_with_its_group(&mut child);
+                return Err(stopped(
+                    "it was stopped before it finished, and what it was doing may be done",
+                ));
+            }
+            if let (Some(within), Some(deadline)) = (within, deadline)
+                && within.is_up(child.id(), deadline)
+            {
                 ended_with_its_group(&mut child);
                 return Err(Unanswered::NotFinished(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
@@ -260,7 +322,7 @@ fn run_until_giving(
         let _ = stdout.take(most + 1).read_to_end(&mut printed);
     }
     if printed.len() as u64 > most {
-        if within.is_some() {
+        if watched {
             ended_with_its_group(&mut child);
         } else {
             let _ = child.kill();

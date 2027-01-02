@@ -274,11 +274,12 @@ case "$*" in
   *"get secrets"*) printf '%s' '{secret}' ;;
   *"create secret"*) cat > '{handed}' ;;
   *"-f -"*) cat > /dev/null ;;
-  *"get namespace"*) ;;
+  *" get deployment/"*) printf '%s' '{up}' ;;
   *) ;;
 esac
 "#,
             ran = dir.join("ran").display(),
+            up = rollout::tests::rolled(serde_json::json!({})),
             handed = dir.join("handed").display(),
         ),
     )
@@ -374,11 +375,13 @@ fn upstream_is_applied_from_the_release_this_build_carries_and_waited_on() {
     let ran = std::fs::read_to_string(dir.path().join("ran")).unwrap();
     let lines: Vec<&str> = ran.lines().collect();
     assert!(
-        lines[0].starts_with("--context kind-team apply --server-side -k /"),
+        lines[1].starts_with("--context kind-team apply --server-side -k /"),
         "{ran}"
     );
     assert!(
-        lines[1].contains("rollout status deployment/agent-sandbox-controller"),
+        lines[2].contains(
+            "--namespace agent-sandbox-system get deployment/agent-sandbox-controller --output json"
+        ),
         "{ran}"
     );
     // The kustomization names the controller by the digest doctor checks for.
@@ -517,6 +520,8 @@ fn applying_over_one_that_changes(
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name);
     std::fs::write(at("there"), deployment).unwrap();
+    let applied = serde_json::from_str(deployment).unwrap_or_else(|_| serde_json::json!({}));
+    std::fs::write(at("up"), rollout::tests::rolled(applied).to_string()).unwrap();
     std::fs::write(at("conflicts"), conflicts.to_string()).unwrap();
     std::fs::write(at("changed"), changed).unwrap();
     std::fs::write(
@@ -534,13 +539,15 @@ case "$*" in
       echo 'Error from server (Conflict): the object has been modified' >&2
       exit 1
     fi ;;
-  *" get deployment/"*) cat '{there}' ;;
+  *" get deployment/"*"--show-managed-fields"*) cat '{there}' ;;
+  *" get deployment/"*) cat '{up}' ;;
   *" get pods "*) printf '%s' '{{"items":[{{"metadata":{{"name":"o"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true}}]}}}}]}}' ;;
   *"-f -"*) cat >> '{handed}' ;;
 esac
 "#,
             ran = at("ran").display(),
             there = at("there").display(),
+            up = at("up").display(),
             conflicts = at("conflicts").display(),
             changed = at("changed").display(),
             handed = at("handed").display(),
@@ -563,10 +570,13 @@ esac
 fn the_operator_is_applied_once_with_its_image_in_the_manifest() {
     let (ran, manifest, answer) = applying_over(PartId::Operator, "", NOTHING);
     answer.unwrap();
-    // The look before, the apply, the rollout, and two looks at its pod.
+    // The look before, the apply, the wait, and two looks at its pod.
     assert_eq!(ran.len(), 5, "{ran:?}");
     assert!(ran[1].ends_with("apply --server-side -f -"), "{ran:?}");
-    assert!(ran[2].contains("rollout status"), "{ran:?}");
+    assert!(
+        ran[2].ends_with("get deployment/purlis-cluster-operator --output json"),
+        "{ran:?}"
+    );
     assert_eq!(
         manifest.matches(&format!("image: {IMAGE}\n")).count(),
         1,
@@ -717,14 +727,47 @@ fn a_refused_run_is_said_by_what_it_was_for() {
     let script = dir.path().join("kubectl");
     std::fs::write(
         &script,
-        "#!/bin/sh\ncase \"$*\" in *rollout*) echo 'timed out' >&2; exit 1 ;; esac\ncat > /dev/null\n",
+        "#!/bin/sh\ncase \"$*\" in *' --show-managed-fields '*) exit 0 ;; *' get deployment/'*) echo 'timed out' >&2; exit 1 ;; esac\ncat > /dev/null\n",
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
     let refused = apply(&Kubectl::at(&script), PartId::Operator, Some(IMAGE), NO_KEY).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        "the operator was applied, and it isn't running: kubectl couldn't see the operator start: \
-         timed out. Try again."
+        "the operator was applied, and whether it runs couldn't be read: kubectl couldn't see the \
+         operator start: timed out. Try again."
+    );
+}
+
+/// The namespace is made with its label in one request, before the key: a run that ends in
+/// between leaves none that can't be told from somebody else's.
+#[cfg(unix)]
+#[test]
+fn the_operators_namespace_is_made_with_its_label_in_one_request_that_forces_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = stand_in::program(
+        dir.path(),
+        "kubectl",
+        &format!(
+            "#!/bin/sh\ncd '{}' || exit 9\nprintf '%s\\n' \"$*\" >> ran\n\
+             case \"$*\" in *' -f -') cat > applied; echo conflict >&2; exit 1 ;; esac\n",
+            dir.path().display()
+        ),
+    );
+    let kubectl = Kubectl::at(script).with_context("kind-team");
+    // Refused there, nothing more is done: no key goes into a namespace that isn't as it must be.
+    let refused = apply(&kubectl, PartId::SigningKey, None, NO_KEY).unwrap_err();
+    assert!(refused.to_string().contains("conflict"), "{refused}");
+    let at = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+    assert_eq!(
+        at("ran"),
+        "--context kind-team apply --server-side -f -\n",
+        "one request, and not forced"
+    );
+    // As the operator's manifest has it, so applying that later changes nothing.
+    assert!(
+        OPERATOR.contains(&format!("\n{}---\n", at("applied"))),
+        "{}",
+        at("applied")
     );
 }

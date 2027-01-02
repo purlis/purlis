@@ -423,7 +423,7 @@ fn a_cluster_with_no_pool_offers_to_create_one() {
     assert!(see.text.contains("kind: Pool"), "{see:?}");
     assert!(
         see.text
-            .starts_with("kubectl --context kind-team apply --server-side"),
+            .starts_with("kubectl --context kind-team create -f - "),
         "{see:?}"
     );
 }
@@ -653,8 +653,8 @@ fn the_pool_made_names_its_image_by_digest_and_nothing_else() {
     );
     let dir = tempfile::tempdir().unwrap();
     let kubectl = fresh_kind(dir.path());
-    assert!(create_pool(&kubectl, "team", "ghcr.io/purlis/purlis-runner:latest").is_err());
-    assert!(create_pool(&kubectl, "Team!", &image).is_err());
+    assert!(create_pool(&kubectl, "team", "ghcr.io/purlis/purlis-runner:latest", &[]).is_err());
+    assert!(create_pool(&kubectl, "Team!", &image, &[]).is_err());
     // Nothing reached the cluster.
     assert!(!dir.path().join("ran").exists());
 }
@@ -1017,11 +1017,14 @@ case "$*" in
   *"get namespace kube-system"*) printf '%s' '{{"metadata":{{"uid":"5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f"}}}}' ;;
   *"get pods --selector app.kubernetes.io/name="*) printf '%s' '{{"items":[{{"metadata":{{"name":"operator-1"}},"status":{{"containerStatuses":[{{"name":"operator","ready":true,"restartCount":0}}]}}}}]}}' ;;
   *" -f -"*) cat > /dev/null ;;
+  *"get deployment/"*"--show-managed-fields"*) ;;
+  *"get deployment/"*) printf '%s' '{up}' ;;
 esac
 exit 0
 "#,
             ran = dir.join("ran").display(),
             file = file.display(),
+            up = r#"{"status":{"replicas":1,"updatedReplicas":1,"availableReplicas":1}}"#,
         ),
     )
     .unwrap();
@@ -1051,14 +1054,18 @@ fn each_part_of_the_install_reads_the_kubeconfig_chosen_on_where() {
         install_part(config.path(), &kubectl, part).unwrap_or_else(|why| panic!("{part:?}: {why}"));
         // The key it made is kept with the cluster it was made in, asked of the same file.
         assert_eq!(
-            read_choices(config.path())
+            keysmade::read(config.path())
                 .unwrap()
-                .made
-                .map(|made| (made.context, made.cluster)),
-            (part == PartId::SigningKey).then(|| (
-                "team".to_owned(),
-                "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
-            )),
+                .into_iter()
+                .map(|made| (made.context, made.cluster))
+                .collect::<Vec<_>>(),
+            (part == PartId::SigningKey)
+                .then(|| (
+                    "team".to_owned(),
+                    "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f".to_owned()
+                ))
+                .into_iter()
+                .collect::<Vec<_>>(),
             "{part:?}"
         );
     }
@@ -1605,4 +1612,132 @@ fn check_the_cluster_says_which_kubectl_is_used_and_why_not_the_one_before() {
         "purlis uses the kubectl at /usr/bin/kubectl"
     );
     assert_eq!(checks[0].more.as_deref(), Some("/opt is open"));
+}
+
+/// A stand-in kubectl in `dir` on a cluster that has the Pool `there` and nothing else of its name:
+/// it makes one only with `create`, and keeps what it was handed in `handed`.
+#[cfg(unix)]
+fn with_the_pool(dir: &Path, there: Option<&serde_json::Value>) -> Kubectl {
+    if let Some(there) = there {
+        std::fs::write(dir.join("pool"), there.to_string()).unwrap();
+    }
+    let script = stand_in::program(
+        dir,
+        "kubectl",
+        &format!(
+            r#"#!/bin/sh
+cd '{dir}' || exit 9
+case "$*" in
+  "create -f -")
+    cat > handed
+    if [ -e pool ]; then
+      echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
+      exit 1
+    fi
+    if [ -e races ]; then
+      mv races pool
+      echo 'Error from server (AlreadyExists): pools.runners.purlis.dev "team" already exists' >&2
+      exit 1
+    fi
+    if [ -e lands ]; then mv lands pool; echo 'the answer was lost' >&2; exit 1; fi
+    if [ -e refuses ]; then cat refuses >&2; exit 1; fi ;;
+  "get pools.runners.purlis.dev team --ignore-not-found --output json") [ -e pool ] && cat pool ;;
+  *) echo "unexpected: $*" >&2; exit 3 ;;
+esac
+exit 0
+"#,
+            dir = dir.display()
+        ),
+    );
+    Kubectl::at(script)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pool_that_is_there_is_never_changed_and_is_said_with_whose_it_is() {
+    const CLUSTER: &str = "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f";
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let theirs = format!("registry.example.com/runner@sha256:{}", "b".repeat(64));
+    let there = serde_json::json!({
+        "kind": "Pool", "metadata": {"name": "team"},
+        "spec": {"image": theirs}, "status": {"cluster": CLUSTER},
+    });
+    let pool_of = |cluster: &str| {
+        let pin = crate::clusterpool::PoolPin {
+            key: crate::clusterpool::OperatorKey::of_public([7; 32]),
+            cluster: cluster.into(),
+        };
+        let file = Path::new("/nowhere/kubeconfig");
+        crate::runners::ClusterPool::new("mine", file, "oke", "team", "ada", pin).unwrap()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), Some(&there));
+    let refused = |kept: &[crate::runners::ClusterPool]| {
+        create_pool(&kubectl, "team", &image, kept)
+            .unwrap_err()
+            .to_string()
+    };
+    let said = refused(&[]);
+    assert!(said.contains("has a pool named team already"), "{said}");
+    assert!(said.contains("registry.example.com/runner"), "{said}");
+    assert!(!dir.path().join("handed").exists(), "nothing was asked for");
+    assert!(
+        refused(&[pool_of(CLUSTER)]).contains("Your pool mine on this machine uses it"),
+        "{said}"
+    );
+    // A pool here of the same name in another cluster isn't it.
+    let another = pool_of("00000000-8a4b-4c1d-9e2f-3a5b7c9d1e0f");
+    assert!(refused(&[another]).contains("No pool on this machine uses it"));
+
+    // Where there is none, it is made, and another refusal is said in the cluster's words.
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    create_pool(&kubectl, "team", &image, &[]).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("handed")).unwrap(),
+        pool_definition("team", &image)
+    );
+    std::fs::write(dir.path().join("refuses"), "a policy says no").unwrap();
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("a policy says no"), "{said}");
+}
+
+/// A create that failed here and was taken there isn't said to have made nothing.
+#[cfg(unix)]
+#[test]
+fn a_pool_the_cluster_took_without_an_answer_is_said_to_be_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    std::fs::write(dir.path().join("lands"), r#"{"kind": "Pool"}"#).unwrap();
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("the answer was lost"), "{said}");
+    assert!(said.contains("has a pool named team now"), "{said}");
+    assert!(!said.contains("nothing was made"), "{said}");
+}
+
+/// One that somebody else made between the look and the create isn't said to be this run's, and one
+/// that doesn't say its cluster yet isn't said to be no pool's here.
+#[cfg(unix)]
+#[test]
+fn a_pool_made_by_somebody_else_meanwhile_is_said_as_one_that_was_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let kubectl = with_the_pool(dir.path(), None);
+    let theirs = format!("registry.example.com/runner@sha256:{}", "b".repeat(64));
+    let there = serde_json::json!({"kind": "Pool", "spec": {"image": theirs}});
+    std::fs::write(dir.path().join("races"), there.to_string()).unwrap();
+    let image = format!("ghcr.io/purlis/purlis-runner@sha256:{}", "a".repeat(64));
+    let said = create_pool(&kubectl, "team", &image, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("nothing was made"), "{said}");
+    assert!(said.contains("registry.example.com/runner"), "{said}");
+    assert!(!said.contains("may have made"), "{said}");
+    assert!(said.contains("can't tell whether"), "{said}");
+    assert!(!said.contains("No pool on this machine"), "{said}");
 }

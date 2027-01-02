@@ -1542,12 +1542,12 @@ pub(super) fn see_of(id: super::StepId, facts: &Facts, choices: &Choices) -> Opt
         }),
         StepId::Pool if facts.pool.is_none() => Some(See {
             note:
-                "Creating the pool applies this, with your own sign-in. Adding it here then pins \
-                   the operator's key and claims your runner, which only the window does: \
+                "Creating the pool runs this, with your own sign-in. It never changes a pool that \
+                   is there. Adding it here then pins the operator's key and claims your runner, which only the window does: \
                    there's no command for it."
                     .to_owned(),
             text: format!(
-                "kubectl{on} apply --server-side -f - <<'POOL'\n{}POOL",
+                "kubectl{on} create -f - <<'POOL'\n{}POOL",
                 pool_definition("<name>", "ghcr.io/purlis/purlis-runner@sha256:<digest>")
             ),
         }),
@@ -1854,11 +1854,14 @@ pub fn pool_definition(name: &str, image: &str) -> String {
 }
 
 /// **Makes the Pool `name` in the cluster `kubectl` is pointed at**, of runner image `image` by
-/// digest, with the person's own sign-in. Refused for a name or an image the cluster would refuse.
+/// digest, with the person's own sign-in. Refused for a name or an image the cluster would refuse,
+/// and for a name that is taken: a pool that is there is never changed, and is said with the one
+/// of `kept`, this machine's pools, that uses it.
 pub fn create_pool(
     kubectl: &Kubectl,
     name: &str,
     image: &str,
+    kept: &[crate::runners::ClusterPool],
 ) -> Result<(), crate::runners::Refused> {
     use crate::runners::Refused;
     if !crate::clusterpool::is_subdomain(name) {
@@ -1873,19 +1876,90 @@ pub fn create_pool(
             "nothing was made: name the runner image by its digest, <repository>@sha256:…".into(),
         ));
     }
-    let answer = kubectl
-        .asked(
-            &["apply", "--server-side", "-f", "-"],
-            Some(&pool_definition(name, image)),
-        )
-        .map_err(|why| Refused::Other(why.to_string()))?;
-    if !answer.ok {
-        return Err(Refused::Other(format!(
+    // Looked for first, so "nothing was made" is said only where nothing was asked to be.
+    if let Some(there) = pool_there(kubectl, name) {
+        return Err(Refused::Other(taken(name, &there, kept)));
+    }
+    let why = match kubectl.asked(&["create", "-f", "-"], Some(&pool_definition(name, image))) {
+        Ok(answer) if answer.ok => return Ok(()),
+        // Somebody else made it since the look: this create made nothing.
+        Ok(answer)
+            if answer.said.contains("(AlreadyExists)")
+                && let Some(there) = pool_there(kubectl, name) =>
+        {
+            return Err(Refused::Other(taken(name, &there, kept)));
+        }
+        Ok(answer) if answer.said.contains("(AlreadyExists)") => {
+            return Err(Refused::Other(format!(
+                "nothing was made: {}",
+                crate::shown::short(&answer.said)
+            )));
+        }
+        Ok(answer) => format!(
             "the cluster didn't take the pool: {}",
             crate::shown::short(&answer.said)
-        )));
-    }
-    Ok(())
+        ),
+        Err(why) => why.to_string(),
+    };
+    // A create whose answer was lost, or that was ended, may have been taken all the same.
+    let kubectl = kubectl.clone().finishing();
+    Err(Refused::Other(if pool_there(&kubectl, name).is_some() {
+        format!(
+            "{}. The cluster has a pool named {name} now, which this may have made. Look at it \
+             before you use it or choose another name.",
+            why.trim_end_matches('.')
+        )
+    } else {
+        why
+    }))
+}
+
+/// The cluster's Pool `name`, where there is one and it may be read.
+fn pool_there(kubectl: &Kubectl, name: &str) -> Option<serde_json::Value> {
+    let answer = kubectl
+        .asked(
+            &[
+                "get",
+                DEFINITIONS[0],
+                name,
+                "--ignore-not-found",
+                "--output",
+                "json",
+            ],
+            None,
+        )
+        .ok()
+        .filter(|answer| answer.ok)?;
+    serde_json::from_str(&answer.printed).ok()
+}
+
+/// That the pool `there` has the name already, and whose it is as far as that can be read: a Pool
+/// says its image and its cluster, and not who made it.
+fn taken(name: &str, there: &serde_json::Value, kept: &[crate::runners::ClusterPool]) -> String {
+    let said = |at: &str| there.pointer(at).and_then(serde_json::Value::as_str);
+    let ours = said("/status/cluster").and_then(|cluster| {
+        kept.iter()
+            .find(|pool| pool.pool() == name && pool.pin().is_ok_and(|pin| pin.cluster == cluster))
+    });
+    let whose = if let Some(ours) = ours {
+        format!("Your pool {} on this machine uses it", ours.name())
+    } else {
+        // Its cluster is what tells it from a pool of the same name elsewhere.
+        let none = if said("/status/cluster").is_some() {
+            "No pool on this machine uses it"
+        } else {
+            "It doesn't say its cluster yet, so purlis can't tell whether a pool on this machine \
+             uses it"
+        };
+        said("/spec/image").map_or_else(
+            || none.to_owned(),
+            |image| format!("{none}. Its runners are of {}", crate::shown::short(image)),
+        )
+    };
+    format!(
+        "nothing was made: the cluster has a pool named {name} already, and it was left as it \
+         is. {whose}. Choose another name, or use that pool."
+    )
 }
 
 /// **What making the agent's tokens in the cluster takes, by hand** (#4494, B on #4469): the

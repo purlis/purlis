@@ -10,7 +10,7 @@
 
 use serde_json::Value;
 
-use super::{OPERATOR_REPOSITORY, ROLLOUT, SET_IMAGE_MANAGER, is_by_digest};
+use super::{OPERATOR_REPOSITORY, SET_IMAGE_MANAGER, is_by_digest, rollout};
 use crate::poolsetup::cluster::{OPERATOR_DEPLOYMENT, SYSTEM_NAMESPACE};
 use crate::runners::Refused;
 
@@ -22,7 +22,7 @@ pub const VERSION_ANNOTATION: &str = "runners.purlis.dev/purlis-version";
 const STEADY: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 
 /// The most of a cluster's own reason that is shown.
-const MOST_OF_A_REASON: usize = 600;
+pub(super) const MOST_OF_A_REASON: usize = 600;
 
 /// One run of kubectl: what it is for, its words, and what it is handed.
 pub(super) type Run<'a> = dyn Fn(&str, &[&str], Option<&str>) -> Result<String, Refused> + 'a;
@@ -251,10 +251,22 @@ enum Stands {
 
 /// **Waits until the operator runs**, or says why it doesn't: the cluster's reason, its own last
 /// words where it ended, and, where it took the place of one from `before`, that the cluster has
-/// none now. The Deployment stops the old one before the new one starts.
-pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), Refused> {
-    let Err((why, ended)) = runs(run) else {
-        return Ok(());
+/// none now. The Deployment stops the old one before the new one starts. `refused_before` is
+/// [`rollout::Awaited`]'s.
+pub(super) fn until_it_runs(
+    run: &Run<'_>,
+    before: Option<&str>,
+    refused_before: bool,
+) -> Result<(), Refused> {
+    let (why, ended) = match runs(run, refused_before) {
+        Ok(()) => return Ok(()),
+        Err(NotRunning::Down(why, ended)) => (why, ended),
+        Err(NotRunning::Unread(why)) => {
+            return Err(Refused::Other(format!(
+                "the operator was applied, and whether it runs couldn't be read: {}. Try again.",
+                why.trim_end_matches('.')
+            )));
+        }
     };
     let said = ended
         .and_then(|pod| last_words(run, &pod))
@@ -272,36 +284,55 @@ pub(super) fn until_it_runs(run: &Run<'_>, before: Option<&str>) -> Result<(), R
     )))
 }
 
+/// Why the operator isn't said to run.
+enum NotRunning {
+    /// It doesn't, why, and the pod where the operator in it ended.
+    Down(String, Option<String>),
+    /// That couldn't be read, and why.
+    Unread(String),
+}
+
 /// Waits for the rollout, then for [`STEADY`] more with the same pod up and not started again: the
 /// operator has no readiness probe, so its pod is ready the moment its program starts. Else why
-/// not, and the pod where the operator in it ended.
-fn runs(run: &Run<'_>) -> Result<(), (String, Option<String>)> {
-    let rolled = run(
-        "see the operator start",
-        &[
-            "--namespace",
-            SYSTEM_NAMESPACE,
-            "rollout",
-            "status",
-            &format!("deployment/{OPERATOR_DEPLOYMENT}"),
-            ROLLOUT,
-        ],
-        None,
-    )
-    .map_err(|why| (why.to_string(), None));
-    let look = || stands(run).map_err(|why| (why.to_string(), None));
+/// not. One that is up only after the wait counts as one that was up in it.
+fn runs(run: &Run<'_>, refused_before: bool) -> Result<(), NotRunning> {
+    let operator = rollout::Awaited {
+        namespace: SYSTEM_NAMESPACE,
+        deployment: OPERATOR_DEPLOYMENT,
+        step: "see the operator start",
+        refused_before,
+    };
+    let rolled = rollout::until_up(run, &operator).map_err(|why| match why {
+        rollout::NotUp::Down(why) => NotRunning::Down(why, None),
+        rollout::NotUp::Unread(why) => NotRunning::Unread(why),
+    });
+    let look = || stands(run).map_err(|why| NotRunning::Unread(why.to_string()));
     let first = match look() {
-        Ok(Stands::Not { why, ended }) => return Err((why, ended)),
+        Ok(Stands::Not { why, ended }) => {
+            // Where the wait said the same and more, its words are kept.
+            return Err(match rolled {
+                Err(NotRunning::Down(more, _)) if more.contains(why.trim_end_matches('.')) => {
+                    NotRunning::Down(more, ended)
+                }
+                _ => NotRunning::Down(why, ended),
+            });
+        }
         Ok(first) => first,
         // The rollout's own refusal says more than a second one.
         Err(why) => return Err(rolled.err().unwrap_or(why)),
     };
-    rolled?;
+    // A pod that is ready may be the one before this apply: only the Deployment says.
+    if rolled.is_err() && !rollout::is_up(run, &operator) {
+        return rolled;
+    }
     std::thread::sleep(STEADY);
     match look()? {
         last if last == first => Ok(()),
-        Stands::Not { why, ended } => Err((why, ended)),
-        Stands::Ready(pod, _) => Err(("it stopped and was started again".to_owned(), Some(pod))),
+        Stands::Not { why, ended } => Err(NotRunning::Down(why, ended)),
+        Stands::Ready(pod, _) => Err(NotRunning::Down(
+            "it stopped and was started again".to_owned(),
+            Some(pod),
+        )),
     }
 }
 
@@ -334,7 +365,7 @@ fn stands(run: &Run<'_>) -> Result<Stands, Refused> {
 }
 
 /// The message of `object`'s condition `kind`, where it stands at `status`.
-fn condition(object: &Value, kind: &str, status: &str) -> Option<String> {
+pub(super) fn condition(object: &Value, kind: &str, status: &str) -> Option<String> {
     let is = |one: &Value, field: &str, value: &str| {
         one.get(field).and_then(Value::as_str) == Some(value)
     };

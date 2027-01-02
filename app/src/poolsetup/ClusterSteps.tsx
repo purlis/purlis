@@ -486,7 +486,7 @@ const PASTE_FIRST =
 /**
  * **The key a person confirms before it is pinned** (#4495, F on #4469): a box for the key their
  * cluster's admin gave them, and the key the Pool names only once the core found it the same,
- * so the box is never filled from what the cluster says. A key this machine made in this setup
+ * so the box is never filled from what the cluster says. A key this machine made
  * is shown at once, and needs no paste.
  */
 function KeyToCheck({
@@ -515,7 +515,7 @@ function KeyToCheck({
         {pinned !== undefined
           ? `Pool ${pool} now names another key than the one pinned here. Your cluster's admin knows whether they changed it. Paste the key they give you, and purlis pins it only if it is the same.`
           : madeHere
-            ? `Pool ${pool} names the key this machine made in this setup. purlis pins it and links only to runners its operator vouches for with it.`
+            ? `Pool ${pool} names a key this machine made. purlis pins it and links only to runners its operator vouches for with it.`
             : named === null
               ? `Paste the key your cluster's admin gave you. purlis compares it with the key pool ${pool} names, and shows that key only if it is the same.`
               : `Pool ${pool} names the key your admin gave you. purlis pins it and links only to runners its operator vouches for with it.`}
@@ -539,7 +539,7 @@ function KeyToCheck({
  * **The Pool step on a cluster** (#4494, #4495): makes a Pool in the cluster where it has none, on
  * its own button, then claims this person's runner of one. The key the Pool names is confirmed
  * against the one the cluster's admin gave, pasted, and shown only once it is the same; only a
- * key this machine made in this setup needs no paste. Then a press pins it and claims the runner,
+ * key this machine made needs no paste. Then a press pins it and claims the runner,
  * which becomes the pool this setup goes on with. A teammate joining types the pool's name where
  * they can't list the pools. A key that changed since it was pinned is pinned again only against
  * a paste, and the new key isn't shown before it.

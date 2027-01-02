@@ -2952,6 +2952,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             ] {
                 deny(Class::HumanPowers, home.join(kept), Access::ReadWrite);
             }
+            // The signing keys this machine made in clusters (#4495): denied as the files beside it
+            // are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::poolsetup::keysmade::FILE),
+                Access::ReadWrite,
+            );
             // Pool setup's files: what each pool proved or had skipped, each pool being set up, and
             // the pool it is open on. Denied as they are. The drafts' lock is in the session host's
             // folder, denied whole above.

@@ -858,6 +858,8 @@ pub struct Kubectl {
     within: Option<std::time::Duration>,
     /// When every run of a check is up, where they share a time ([`Kubectl::all_within`]).
     until: Option<std::time::Instant>,
+    /// What ends its runs when the person asks ([`Kubectl::stopped_by`]).
+    stop: Option<crate::boundedrun::Stop>,
     /// The other programs its runs may start ([`Kubectl::holding`]).
     holds: Vec<PathBuf>,
     /// Whether it and `holds` are trusted, once asked: its clones hold the same programs.
@@ -989,6 +991,7 @@ impl Kubectl {
             cache_dir: None,
             within: None,
             until: None,
+            stop: None,
             holds: Vec::new(),
             trusted: std::sync::Arc::default(),
             ran_out: std::sync::Arc::default(),
@@ -1066,6 +1069,22 @@ impl Kubectl {
     pub fn all_within(mut self, all: std::time::Duration) -> Kubectl {
         self.until = Some(std::time::Instant::now() + all);
         self.ran_out = std::sync::Arc::default();
+        self
+    }
+
+    /// **This kubectl, each run ended and refused once `stop` is asked**, and none started after:
+    /// what a person's Stop ends. A cluster may have taken what a run that was ended had sent.
+    #[must_use]
+    pub fn stopped_by(mut self, stop: &crate::boundedrun::Stop) -> Kubectl {
+        self.stop = Some(stop.clone());
+        self
+    }
+
+    /// **This kubectl, whose runs no Stop ends**: for a write that is let finish, and for what is
+    /// cleaned up after a Stop.
+    #[must_use]
+    pub fn finishing(mut self) -> Kubectl {
+        self.stop = None;
         self
     }
 
@@ -1481,13 +1500,18 @@ impl Kubectl {
             command.env_remove(name);
         }
         command.args(args);
-        let ran = crate::boundedrun::run_within(
-            &mut command,
-            input,
-            most,
-            MOST_SAID,
-            self.time_left(),
-        )
+        let within = self.time_left();
+        let ran = match &self.stop {
+            Some(stop) => crate::boundedrun::run_stoppable(
+                &mut command,
+                input,
+                most,
+                MOST_SAID,
+                within,
+                stop,
+            ),
+            None => crate::boundedrun::run_within(&mut command, input, most, MOST_SAID, within),
+        }
         .map_err(|why| {
             use crate::boundedrun::Unanswered;
             if matches!(&why, Unanswered::NotFinished(why) if why.kind() == std::io::ErrorKind::TimedOut)

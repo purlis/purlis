@@ -90,6 +90,7 @@ fn a_draft_is_read_back_with_every_answer_it_was_given() {
             context: "team".into(),
             cluster: "uid-1".into(),
             key: format!("ed25519:{}", "b".repeat(64)),
+            replaced: true,
         });
         draft.refused = Some(Declined {
             pool: "builds".into(),

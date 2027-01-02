@@ -1720,6 +1720,22 @@ fn a_check_of_several_runs_answers_within_one_time() {
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
+/// **A Stop holds for every run of a kubectl, and for none of the same kubectl told to finish**:
+/// a write under way and what is cleaned up go through the second.
+#[cfg(unix)]
+#[test]
+fn a_stopped_kubectl_starts_nothing_and_one_told_to_finish_still_runs() {
+    let stop = crate::boundedrun::Stop::default();
+    let kubectl = Kubectl::at("/bin/echo").stopped_by(&stop);
+    let run = |kubectl: &Kubectl| kubectl.run(&["ran".to_owned()], None, 1024);
+    assert!(run(&kubectl).is_ok(), "nobody asked it to stop yet");
+    stop.ask();
+    let why = run(&kubectl).expect_err("it is stopped").to_string();
+    assert!(why.contains("it was stopped"), "{why}");
+    assert!(!kubectl.ran_out(), "a Stop is not a time that ran out");
+    assert!(run(&kubectl.clone().finishing()).is_ok());
+}
+
 /// **kubectl's own preferences file is off** for a kubectl found on this machine.
 #[test]
 fn a_found_kubectl_runs_with_its_preferences_file_off() {

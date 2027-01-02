@@ -46,6 +46,7 @@ pub mod doctoring;
 pub mod drafts;
 pub mod help;
 pub mod install;
+pub mod keysmade;
 pub mod native;
 pub mod pinchange;
 pub mod plugin;
@@ -623,7 +624,8 @@ pub struct Choices {
     pub tried_from_chats: Option<u64>,
     /// That the person sent the words to their cluster's admin, and waits (#4496).
     pub admin: Option<admin::Asked>,
-    /// The signing key this setup made, by its public half (#4495).
+    /// The signing key this setup made, by its public half (#4495), as a purlis before
+    /// [`keysmade`] kept it: read, and never written anew.
     pub made: Option<MadeKey>,
     /// **The machine Connect read, and the pin the person trusted there** (#6266), for a pool on
     /// another machine before it is made.
@@ -3148,8 +3150,9 @@ pub fn install_part<'a>(
         let reaching =
             cluster::reaching(on.config, kubectl, cluster::way_of(&own), home.as_deref());
         let cluster = reaching.on(own.context())?.within(reaching.within());
-        // It pins its operator's key already, and a key made here is a draft's to keep.
-        return install::apply(&cluster, part, image, &|_| Ok(()));
+        return install::apply(&cluster, part, image, &|key| {
+            keep_before_it_is_made(on.config, &cluster, own.context(), key, || Ok(()))
+        });
     }
     let (Some(Kind::Cluster), Some(context)) = (choices.kind, choices.context.as_deref()) else {
         return Err(Refused::Other(
@@ -3165,31 +3168,45 @@ pub fn install_part<'a>(
         |draft| {
             let reaching = cluster::reaching(on.config, kubectl, choices.way(), home.as_deref());
             let cluster = reaching.on(context)?.within(reaching.within());
-            // The signing key this setup makes (#4495): its own Pools' key is then pinned without a
-            // paste, in this cluster only. Kept before the key is made, and left there where making
-            // it fails: the cluster may have taken it all the same, and one it didn't take confirms
-            // nothing. On the draft the key is made for: one discarded since is not brought back,
-            // and no key is made for it.
-            let keep = |key: &crate::clusterpool::OperatorKey| {
-                let uid = cluster.cluster_uid().map_err(|why| {
-                    Refused::Other(format!(
-                        "no signing key was made: purlis couldn't tell which cluster this is. {why}"
-                    ))
-                })?;
-                let mut choices = draft.again()?.choices()?;
-                choices.made = Some(MadeKey {
-                    context: context.to_owned(),
-                    cluster: uid,
-                    key: key.spelled(),
-                });
-                write_choices(draft.config, choices)
-            };
-            install::apply(&cluster, part, image, &keep)
+            install::apply(&cluster, part, image, &|key| {
+                // None is made for a draft discarded since.
+                keep_before_it_is_made(on.config, &cluster, context, key, || {
+                    draft.again().map(drop)
+                })
+            })
         },
     )?
 }
 
-/// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
+/// **Keeps the public half of `key`, about to be made in `cluster`**, reached on `context`
+/// (#4495), in the list every setup knows ([`keysmade`]): the cluster's Pools' key is then pinned
+/// without a paste. It is left there where making it fails: the cluster may have taken it all the
+/// same, and one it didn't take confirms nothing. Refused, with nothing kept, where `still` is.
+fn keep_before_it_is_made(
+    config: &Path,
+    cluster: &crate::clusterpool::Kubectl,
+    context: &str,
+    key: &crate::clusterpool::OperatorKey,
+    still: impl FnOnce() -> Result<(), Refused>,
+) -> Result<(), Refused> {
+    let uid = cluster.cluster_uid().map_err(|why| {
+        Refused::Other(format!(
+            "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+        ))
+    })?;
+    still()?;
+    keysmade::keep(
+        config,
+        MadeKey {
+            context: context.to_owned(),
+            cluster: uid,
+            key: key.spelled(),
+            replaced: false,
+        },
+    )
+}
+
+/// **A signing key this machine made** (#4495): on which context, in which cluster (the uid of
 /// its `kube-system` namespace, as a Pool's `status.cluster` names it), and its public half, as
 /// `ed25519:` and 64 hex digits. Only the public half: the key itself went to the cluster alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3199,12 +3216,15 @@ pub struct MadeKey {
     #[serde(default)]
     pub cluster: String,
     pub key: String,
+    /// Whether another key was pinned or named for its cluster since ([`keysmade::another_key`]):
+    /// then it confirms nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced: bool,
 }
 
 /// **How the cluster operator key a Pool names (`named`, with its cluster) is confirmed before it
 /// is pinned** (#4495): by the key the person `pasted`, as their cluster's admin gave it, which
-/// must be the same; or, with nothing pasted, only where this machine made the signing key in
-/// this setup, on `context`, in the same cluster, and `named` names its public half
+/// must be the same; or, with nothing pasted, only where this machine made the signing key
 /// ([`made_here`]). Anything else pins nothing.
 pub fn confirm_key(
     config: &Path,
@@ -3237,23 +3257,23 @@ pub fn confirm_key(
     ))
 }
 
-/// **Whether this machine made the signing key the Pool names (`named`), in this setup, on
-/// `context`, in the cluster it names** (#4495): then no paste is asked for. The context's name
-/// alone is not enough: a context renamed, or pointed at another cluster since, names another
+/// **Whether this machine made the signing key the Pool names (`named`), on `context`, in the
+/// cluster it names** (#4495), in this setup or an earlier one: then no paste is asked for. Only
+/// while it is the newest key made here for that cluster and no other has been pinned
+/// ([`keysmade::counting`]). The context's name alone is not enough: a context renamed, or pointed at
+/// another cluster since, names another
 /// cluster's `kube-system` uid, and confirms nothing. Pool setup's Pool step, Settings' Add a
 /// pool and [`crate::pools::add_cluster`] all ask this, through [`confirm_key`].
 #[must_use]
 pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolPin) -> bool {
-    read_choices(config)
-        .ok()
-        .and_then(|choices| choices.made)
-        .is_some_and(|made| {
-            made.context == context
-                && !made.cluster.is_empty()
-                && made.cluster == named.cluster
-                && crate::clusterpool::OperatorKey::from_spelled(&made.key)
-                    .is_ok_and(|key| key == named.key)
-        })
+    let on_drafts = drafts::all(config).drafts.into_iter();
+    let on_drafts = on_drafts.filter_map(|draft| draft.made);
+    keysmade::counting(config, &named.cluster, on_drafts).is_some_and(|made| {
+        made.context == context
+            && !made.cluster.is_empty()
+            && crate::clusterpool::OperatorKey::from_spelled(&made.key)
+                .is_ok_and(|key| key == named.key)
+    })
 }
 
 /// **Makes the Pool `name` in the cluster chosen on Where** (#4494), of runner image `image` by
@@ -3280,7 +3300,8 @@ pub fn create_cluster_pool<'a>(
         |_| {
             let reaching = cluster::reaching(on.config, kubectl, choices.way(), home.as_deref());
             let cluster = reaching.on(context)?.within(reaching.within());
-            Ok(cluster::create_pool(&cluster, name, image))
+            let kept = runners::cluster_pools(on.config)?;
+            Ok(cluster::create_pool(&cluster, name, image, &kept))
         },
     )??;
     // A refused add keeps the pool, as Refused, with its reason (#7191).

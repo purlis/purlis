@@ -1038,7 +1038,7 @@ fn a_made_cluster_pools_install_goes_through_the_pools_own_kubeconfig() {
         let before = drafts_of(config.path());
         let ran = folder.path().join("ran");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in *' -f -'*|*/dev/stdin*) cat > /dev/null ;; esac\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \"$*\" in *' -f -'*|*/dev/stdin*) cat > /dev/null ;; *kube-system*) printf '{{\"metadata\":{{\"uid\":\"uid-1\"}}}}' ;; esac\n",
             ran.display()
         );
         let kubectl =
@@ -1056,6 +1056,13 @@ fn a_made_cluster_pools_install_goes_through_the_pools_own_kubeconfig() {
             assert!(run.contains(&format!("--kubeconfig {own} ")), "{run}");
             assert!(run.contains("--context team "), "{run}");
         }
+        let [made] = &keysmade::read(config.path()).unwrap()[..] else {
+            panic!("the one key made")
+        };
+        assert_eq!(
+            (made.context.as_str(), made.cluster.as_str()),
+            ("team", "uid-1")
+        );
         assert_eq!(
             drafts_of(config.path()),
             before,
@@ -1196,11 +1203,11 @@ esac
     crate::clusterpool::Kubectl::at(stand_in::program(folder, "kubectl", &script))
 }
 
-/// The cluster may have taken it all the same. It is on the draft it was made for, also where
-/// another was started meanwhile.
+/// The cluster may have taken it all the same. Every setup knows it, and no draft holds it, also
+/// where another was started meanwhile.
 #[cfg(unix)]
 #[test]
-fn a_signing_keys_public_half_is_on_its_draft_where_making_the_key_fails() {
+fn a_signing_keys_public_half_is_in_the_list_where_making_the_key_fails() {
     let (config, folder) = (config(), tempfile::tempdir().unwrap());
     choose_cluster(config.path(), "team").unwrap();
     let on = on_the_one_shown(config.path());
@@ -1211,15 +1218,15 @@ fn a_signing_keys_public_half_is_on_its_draft_where_making_the_key_fails() {
     let why = install_part(on, &kubectl, install::PartId::SigningKey).unwrap_err();
 
     assert!(why.to_string().contains("timed out"), "{why}");
+    let [made] = &keysmade::read(config.path()).unwrap()[..] else {
+        panic!("one key")
+    };
+    assert_eq!(made.context, "team");
+    assert_eq!(made.cluster, "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f");
     let [first, last] = &drafts_of(config.path())[..] else {
         panic!("two drafts")
     };
-    let made = first
-        .made
-        .as_ref()
-        .expect("kept on the draft it was made for");
-    assert_eq!(made.context, "team");
-    assert_eq!(made.cluster, "5f0c1d2e-3a4b-4c5d-8e6f-7a8b9c0d1e2f");
+    assert_eq!(first.made, None, "no draft is given a key any more");
     assert!(first.work().is_empty(), "the work ended");
     assert_eq!(last, &second);
 }
@@ -1242,6 +1249,7 @@ fn a_draft_discarded_as_its_key_is_made_is_not_brought_back_and_no_key_is_made()
 
     assert!(drafts_of(config.path()).is_empty());
     let ran = std::fs::read_to_string(folder.path().join("ran")).unwrap();
+    assert_eq!(keysmade::read(config.path()).unwrap(), []);
     assert!(ran.contains("kube-system"), "{ran}");
     assert!(!ran.contains("create secret"), "{ran}");
 }

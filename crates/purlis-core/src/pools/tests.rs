@@ -2628,6 +2628,19 @@ mod cluster {
             PinNow::Holds
         );
         let other = crate::clusterpool::tests::Operator::new().key();
+        // The key pinned was made here, and counts until the Pool names another.
+        crate::poolsetup::keysmade::keep(
+            config.path(),
+            crate::poolsetup::MadeKey {
+                context: "team".to_owned(),
+                cluster: cluster.pin().cluster,
+                key: cluster.pin().key.spelled(),
+                replaced: false,
+            },
+        )
+        .unwrap();
+        let counts = || crate::poolsetup::made_here(config.path(), "team", &cluster.pin());
+        assert!(counts());
         cluster.names_key(&other);
         assert_eq!(
             pin_now(config.path(), &kubectl, "team", runners::now()),
@@ -2635,6 +2648,7 @@ mod cluster {
                 named: other.spelled()
             }
         );
+        assert!(!counts(), "added again, the pool asks for the paste");
         cluster.write(
             "pool.json",
             &serde_json::json!({"status": {
@@ -2647,7 +2661,7 @@ mod cluster {
             pin_now(config.path(), &kubectl, "team", runners::now()),
             PinNow::OtherCluster
         );
-        // Reading changes nothing kept.
+        // Reading leaves the pin.
         assert_eq!(
             runners::cluster_pools(config.path()).unwrap()[0]
                 .pin()

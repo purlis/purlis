@@ -2145,6 +2145,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/sign-in-programs.key"),
+            // The signing keys this machine made in clusters (#4495).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/cluster-keys-made.json"),
             // Pool setup's files.
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-setup.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-drafts"),
@@ -2183,6 +2185,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/sign-in-programs.key"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-keys-made.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-setup.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-drafts"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-setup-on.json"),

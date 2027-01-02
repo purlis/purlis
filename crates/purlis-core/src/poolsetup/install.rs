@@ -25,6 +25,7 @@ use crate::clusterpool::{Kubectl, OperatorKey};
 use crate::runners::Refused;
 
 pub mod operator;
+mod rollout;
 
 pub use operator::image_for;
 
@@ -43,11 +44,9 @@ const OPERATOR: &str = include_str!("../../../../operator/deploy/operator.yaml")
 /// Where the operator's image is published (`docs/cluster-operator.md`, "Its image").
 pub const OPERATOR_REPOSITORY: &str = "ghcr.io/purlis/purlis-cluster-operator";
 
-/// How long a rollout is waited for, as the install's docs wait.
+/// How long a rollout is waited for by hand, as the install's docs wait ([`rollout`] is purlis's
+/// own wait).
 const ROLLOUT: &str = "--timeout=180s";
-
-/// How long the run that waits for a rollout may take: the wait itself, then a sign-in before it.
-const ROLLOUT_WITHIN: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// How long one apply may take: it sends each of its objects in turn, over a link that may be slow.
 const APPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
@@ -513,14 +512,11 @@ pub fn apply(
 ) -> Result<(), Refused> {
     // `step` is what the run is for, in the words an error says it with.
     let run = |step: &str, args: &[&str], input: Option<&str>| {
-        let within = if args.contains(&"rollout") {
-            Some(ROLLOUT_WITHIN)
-        } else if args.first() == Some(&"apply") {
-            Some(APPLY_WITHIN)
+        let on = if args.first() == Some(&"apply") {
+            kubectl.clone().within(APPLY_WITHIN)
         } else {
-            None
+            kubectl.clone()
         };
-        let on = within.map_or_else(|| kubectl.clone(), |within| kubectl.clone().within(within));
         on.asked(args, input)
             .map_err(|why| Refused::Other(format!("kubectl couldn't {step}: {why}")))
             .and_then(|answer| {
@@ -551,58 +547,58 @@ pub fn apply(
             })
             .map_err(|why| Refused::Other(format!("the release's files: {why}")))?;
             let at = folder.path().display().to_string();
+            let before = run(
+                "look for agent-sandbox",
+                &[
+                    "--namespace",
+                    "agent-sandbox-system",
+                    "get",
+                    "deployment/agent-sandbox-controller",
+                    "--ignore-not-found",
+                    "--output",
+                    "json",
+                ],
+                None,
+            )?;
+            let refused_before = serde_json::from_str(&before)
+                .is_ok_and(|deployment| rollout::refuses_its_pod(&deployment));
             run(
                 "apply agent-sandbox",
                 &["apply", "--server-side", "-k", &at],
                 None,
             )?;
-            run(
-                "see agent-sandbox start",
-                &[
-                    "--namespace",
-                    "agent-sandbox-system",
-                    "rollout",
-                    "status",
-                    "deployment/agent-sandbox-controller",
-                    ROLLOUT,
-                ],
-                None,
-            )?;
+            rollout::until_up(
+                &run,
+                &rollout::Awaited {
+                    namespace: "agent-sandbox-system",
+                    deployment: "agent-sandbox-controller",
+                    step: "see agent-sandbox start",
+                    refused_before,
+                },
+            )
+            .map_err(|why| {
+                let (said, why) = match &why {
+                    rollout::NotUp::Down(why) => ("it isn't running", why),
+                    rollout::NotUp::Unread(why) => ("whether it runs couldn't be read", why),
+                };
+                Refused::Other(format!(
+                    "agent-sandbox was applied, and {said}: {}. Try again.",
+                    why.trim_end_matches('.')
+                ))
+            })?;
         }
         PartId::Definitions => {
             operator::may_change(operator::there(&run)?.as_ref(), image)?;
             define(&run)?;
         }
         PartId::SigningKey => {
-            let namespace = run(
-                "look for the namespace",
-                &[
-                    "get",
-                    "namespace",
-                    SYSTEM_NAMESPACE,
-                    "--ignore-not-found",
-                    "--output",
-                    "name",
-                ],
-                None,
-            )?;
-            if namespace.trim().is_empty() {
-                run(
-                    "make the namespace",
-                    &["create", "namespace", SYSTEM_NAMESPACE],
-                    None,
-                )?;
-            }
+            // One request, so nothing can stop between making it and labelling it: a namespace
+            // purlis made always says so. Never forced: another label somebody gave it stays, and
+            // the cluster says who holds it.
             run(
-                "label the namespace",
-                &[
-                    "label",
-                    "namespace",
-                    SYSTEM_NAMESPACE,
-                    "pod-security.kubernetes.io/enforce=restricted",
-                    "--overwrite",
-                ],
-                None,
+                "make the namespace",
+                &["apply", "--server-side", "-f", "-"],
+                Some(&system_namespace()),
             )?;
             // Looked for by its table alone, never read (`cluster::installed`).
             let there = run(
@@ -723,10 +719,20 @@ pub fn apply(
             let replaced = before
                 .map(|before| before.image)
                 .filter(|before| !operator::same_image(before, image));
-            operator::until_it_runs(&run, replaced.as_deref())?;
+            let refused_before = there.as_ref().is_some_and(rollout::refuses_its_pod);
+            operator::until_it_runs(&run, replaced.as_deref(), refused_before)?;
         }
     }
     Ok(())
+}
+
+/// The operator's namespace, as its manifest makes it: only pods that meet the restricted Pod
+/// Security Standard are admitted in it.
+fn system_namespace() -> String {
+    format!(
+        "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: {SYSTEM_NAMESPACE}\n  labels:\n    \
+         pod-security.kubernetes.io/enforce: restricted\n"
+    )
 }
 
 /// Applies purlis's policies, then its definitions.

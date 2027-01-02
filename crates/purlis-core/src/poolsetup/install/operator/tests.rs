@@ -184,10 +184,10 @@ fn waited(looks: &[Value], before: Option<&str>) -> Result<(), Refused> {
         } else if args.contains(&"logs") {
             "\u{1b}[31mERROR\u{1b}[0m no signing key\n".to_owned()
         } else {
-            String::new()
+            rollout::tests::rolled(json!({})).to_string()
         })
     };
-    until_it_runs(&run, before)
+    until_it_runs(&run, before, false)
 }
 
 #[test]
@@ -209,4 +209,32 @@ fn an_operator_that_starts_and_stops_is_not_ready_and_its_own_words_say_why() {
         why.contains("this cluster's pools have no operator"),
         "{why}"
     );
+}
+
+/// The Deployment can't be read for the whole wait. Found up and steady right after, the operator
+/// runs; else that couldn't be read, and nothing is said of it or of the one before it.
+#[test]
+fn an_operator_that_couldnt_be_read_is_not_said_to_be_down() {
+    for read_after in [true, false] {
+        let waited = std::cell::Cell::new(false);
+        let run = |_: &str, args: &[&str], _: Option<&str>| {
+            if args.contains(&"pods") {
+                waited.set(true);
+                return Ok(container(true, 0, &json!({})).to_string());
+            }
+            if waited.get() && read_after {
+                return Ok(rollout::tests::rolled(json!({})).to_string());
+            }
+            Err(Refused::Other("no route to the cluster".to_owned()))
+        };
+        let answer = until_it_runs(&run, Some(OLD), false);
+        if read_after {
+            answer.unwrap();
+        } else {
+            let why = answer.unwrap_err().to_string();
+            assert!(why.contains("couldn't be read: no route"), "{why}");
+            assert!(!why.contains("isn't running"), "{why}");
+            assert!(!why.contains("has stopped"), "{why}");
+        }
+    }
 }
