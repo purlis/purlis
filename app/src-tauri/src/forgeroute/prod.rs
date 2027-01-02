@@ -964,12 +964,18 @@ impl Recorded for ConfirmedRecorded {
         let (pushes, dispatches) = (Pushes::read(&self.config_root), Dispatches::of(project));
         let judged = Judged::by(&project_id, open, &pushes, &dispatches);
         let owner_id = judged.may_vouch(chat, head, request)?;
+        let pushed = pushes.pushers(head.host, head.repo_id, head.branch).ok();
+        // A chat given the branch at this head holds it, and did not push it.
+        let pusher = pushed
+            .as_ref()
+            .and_then(|pushed| pushed.pusher_of(head.sha));
+        let pusher = pusher.unwrap_or(&owner_id);
         // Before anything is recorded, so a text that can't be posted leaves nothing behind.
         let comment = vouch_comment(&Comment {
             chat,
             title: judged.title_of(chat).as_deref(),
-            owner: judged.title_of(&owner_id).as_deref(),
-            owner_id: &owner_id,
+            owner: judged.title_of(pusher).as_deref(),
+            owner_id: pusher,
             verdict: said.verdict,
             sha: head.sha,
             summary: said.summary,
@@ -989,7 +995,6 @@ impl Recorded for ConfirmedRecorded {
             at: jiff::Timestamp::now().to_string(),
         };
         // One from before the chat's give of the branch counts for nothing, so this one is written.
-        let pushed = pushes.pushers(head.host, head.repo_id, head.branch).ok();
         let is_void = |earlier: &Vouch| {
             pushed
                 .as_ref()

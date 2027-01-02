@@ -163,8 +163,10 @@ export const GivenBranches: Story = {
     mockIPC((cmd) => (cmd === "policy_log" ? GIVEN_BRANCHES : null));
   },
   play: async ({ canvas }) => {
-    await expect(await canvas.findAllByText(/^Gave /)).toHaveLength(3);
-    await canvas.findByText(/Not given\.$/);
+    await expect(
+      await canvas.findAllByText(/^(Gave|Could not give|Started to give) /),
+    ).toHaveLength(3);
+    await canvas.findByText(/^Could not give /);
   },
 };
 

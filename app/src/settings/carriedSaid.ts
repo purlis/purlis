@@ -48,7 +48,7 @@ export function freedSaid(freed: FreedBranch): string {
 /** **A branch one chat gave another** (#10674), as its row of the enforcement log says it, and what
  *  came of the give where that is known. */
 export function givenSaid(given: GivenBranch): string {
-  const gave = `Gave \`${given.branch}\` from ${named(given.owner)} to ${named(given.receiver)} for ${named(given.giver)}, at \`${given.tip}\`.`;
-  if (given.given === null) return gave;
-  return given.given ? `${gave} Given.` : `${gave} Not given.`;
+  const of = `\`${given.branch}\` from ${named(given.owner)} to ${named(given.receiver)} for ${named(given.giver)}, at \`${given.tip}\`.`;
+  if (given.given === null) return `Started to give ${of}`;
+  return given.given ? `Gave ${of}` : `Could not give ${of}`;
 }

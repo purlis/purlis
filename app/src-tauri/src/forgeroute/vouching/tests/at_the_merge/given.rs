@@ -235,6 +235,23 @@ fn a_damaged_give_never_falls_back_to_the_old_owner() {
     }
 }
 
+/// R-074: a receiver that has not pushed since the give is not named as the one that did.
+#[test]
+fn the_comment_on_a_given_branchs_head_names_the_chat_that_pushed_that_head() {
+    let world = before_the_give();
+    world.gives();
+    let named = |chat: &str, sha: &str| {
+        let vouched = world.vouched(chat, &head_at(sha), Verdict::Ready, "Read it through.");
+        vouched.expect("it may vouch").comment
+    };
+    let pushed = |chat: &str| format!("The chat that pushed it: `{chat}`. ");
+    let said = named(ANOTHER, &head_sha());
+    assert!(said.contains(&pushed(TASK)), "{said}");
+    world.confirmed(RECEIVER, &next_sha());
+    let said = named(STEWARD, &next_sha());
+    assert!(said.contains(&pushed(RECEIVER)), "{said}");
+}
+
 /// R-109: the first task, and a chat resumed from it, find who gave the branch and who has it now; no
 /// other chat does, and no doubt is said as a give.
 #[test]

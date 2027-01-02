@@ -8,3 +8,6 @@
   held because its branch moved since the push purlis recorded says what may have moved it. Where a new
   task did not start after purlis took the ended task's folder off the branch, the refusal and the
   Update say that the folder stays off it (#10675).
+- **A branch that changed hands is described as it is.** A merge waiting for you names the chat that
+  holds its branch, a vouch's comment names the chat that pushed the head, and the enforcement log no
+  longer says a branch was given where the give failed (#10675).

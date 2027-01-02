@@ -734,6 +734,17 @@ pub fn owner_of(
     owner_line(config_root, host, repo_id, branch).map(|o| (o.project, o.chat, o.tip))
 }
 
+/// **The line by which `chat` of the project `project_id` holds a branch `branch` it was given**, in
+/// whichever repo that is: for a reader that knows the chat's folder and not the forge's repo. `None`
+/// where it holds none so, and where the record does not read.
+pub fn given_to(config_root: &Path, project_id: &str, chat: &str, branch: &str) -> Option<Owner> {
+    let text = text_of(config_root).ok()?;
+    standing_of(&text, project_id)
+        .into_iter()
+        .find(|(owner, at)| owner.chat == chat && at.branch == branch && owner.was_given_it())
+        .map(|(owner, _)| owner)
+}
+
 /// The last line for a branch, as [`owner_of`] reads it, with how it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
@@ -943,11 +954,16 @@ impl Pushes {
                     Some(GivenRead::Whole(given)) => Some(given.from.clone()),
                     _ => None,
                 },
+                pushed_by: None,
             });
+            let by = line.pushed_by.unwrap_or_else(|| line.chat.clone());
             if line.given.is_some() {
                 receivers.push(line.chat);
             } else {
-                chats.push(line.pushed_by.unwrap_or(line.chat));
+                if let Some(head) = heads.last_mut() {
+                    head.pushed_by = Some(by.clone());
+                }
+                chats.push(by);
             }
         }
         let owner = standing(text, host, repo_id, Some(branch))
@@ -1057,6 +1073,8 @@ struct Head {
     given_at: Option<String>,
     /// The chat it was given from, where the line is a give.
     given_from: Option<String>,
+    /// The chat that pushed it, where the line is a push.
+    pushed_by: Option<String>,
 }
 
 impl Pushers {
@@ -1073,6 +1091,15 @@ impl Pushers {
     /// Whether chat `chat` pushed the branch.
     pub fn pushed(&self, chat: &str) -> bool {
         self.chats.iter().any(|pushed| pushed == chat)
+    }
+
+    /// **The chat that last pushed the head `sha`**, which a chat the branch was given to since did
+    /// not. `None` where no line says.
+    pub fn pusher_of(&self, sha: &str) -> Option<&str> {
+        let of_it = self.heads.iter().rev();
+        of_it
+            .filter(|head| head.tip.eq_ignore_ascii_case(sha))
+            .find_map(|head| head.pushed_by.as_deref())
     }
 
     /// **The give that holds the branch now, where `chat` had the branch before it** or before an
@@ -3089,6 +3116,38 @@ mod tests {
 
     /// R-109: whoever had the branch before the give that holds it now is told of that give, and nobody
     /// who may push it is.
+    #[test]
+    fn a_heads_pusher_is_the_chat_that_pushed_it_and_not_one_given_the_branch_at_it() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        // In flight at the give, then the receiver's own.
+        record_via(dir.path(), PROJECT, "old-owner", &[cut_at("b")], ROUTE).unwrap();
+        record_via(dir.path(), PROJECT, "receiver", &[cut_at("c")], ROUTE).unwrap();
+        let pushed = Pushes::read(dir.path())
+            .pushers("github.com", REPO_ID, "cut")
+            .unwrap();
+        for (at, by) in [
+            ("a", Some("old-owner")),
+            ("b", Some("old-owner")),
+            ("c", Some("receiver")),
+            ("d", None),
+        ] {
+            assert_eq!(pushed.pusher_of(&at.repeat(40)), by, "{at}");
+        }
+    }
+
+    #[test]
+    fn the_branch_a_chat_was_given_is_found_by_its_name_for_that_chat_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let given = |chat: &str, branch: &str| given_to(dir.path(), PROJECT, chat, branch);
+        assert_eq!(given("receiver", "cut"), None, "no record");
+        a_given_branch(dir.path());
+        assert!(given("receiver", "cut").is_some_and(|owner| owner.was_given_it()));
+        assert_eq!(given("old-owner", "cut"), None);
+        assert_eq!(given("receiver", "another"), None);
+        assert_eq!(given_to(dir.path(), "another", "receiver", "cut"), None);
+    }
+
     #[test]
     fn a_chat_that_had_the_branch_before_a_give_finds_who_gave_it_and_to_whom() {
         let dir = tempfile::tempdir().unwrap();

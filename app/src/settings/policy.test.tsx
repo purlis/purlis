@@ -485,12 +485,12 @@ describe("the project's policy in Settings", () => {
     core(WATCH, GIVEN_BRANCHES);
     render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
     const items = await screen.findAllByRole("listitem");
-    const said =
-      "branch-give Gave add-the-parser from add the parser to finish the parser for steward, at 1234567890ab.";
+    const it =
+      "add-the-parser from add the parser to finish the parser for steward, at 1234567890ab.";
     expect(items.map((one) => one.textContent)).toEqual([
-      `${said} Given. 2027-01-02T11:00:00Z`,
-      `${said} Not given. 2027-01-02T11:00:00Z`,
-      `${said} 2027-01-02T11:00:00Z`,
+      `branch-give Gave ${it} 2027-01-02T11:00:00Z`,
+      `branch-give Could not give ${it} 2027-01-02T11:00:00Z`,
+      `branch-give Started to give ${it} 2027-01-02T11:00:00Z`,
     ]);
   });
 

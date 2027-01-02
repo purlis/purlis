@@ -43,7 +43,8 @@ export function PushesUnread({ path }: { path: string }) {
   );
 }
 
-/** **Which chat pushed the head** (#10656), by purlis's own record. */
+/** **Which chat holds the head's branch** (#10656), by purlis's own record: one given it may not have
+ * pushed the head (#10675). */
 export function OwnerSaid({ owner }: { owner: string }) {
-  return <Inert text={`${owner} pushed this head.`} />;
+  return <Inert text={`${owner} holds this branch.`} />;
 }
