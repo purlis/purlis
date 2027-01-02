@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleSlash, GitCompare, LoaderCircle } from "lucide-react";
 import { ChatAsk } from "./ChatAsk";
 import { EmptyState } from "./ui/empty-state/EmptyState";
@@ -31,6 +31,7 @@ import { List, ListRow } from "./ui/list/List";
 import { RowLabel, RowLead, RowTrail } from "./ui/list/Row";
 import { useRowsChanged } from "./planeChanged";
 import { useChangesLookedAt } from "./changesLookedAt";
+import { useBranchesHeard } from "./editor/branchMoved";
 
 /** A file's mark, as the explorer says it. */
 const MARKS: Record<TaskFile["mark"], string> = {
@@ -59,6 +60,9 @@ const MARKS: Record<TaskFile["mark"], string> = {
  * refusal that says why, and changes nothing when refused. Both are commands of the window
  * alone: no chat reaches either. The asks are `taskBranchActs.tsx`'s, which the finished row's
  * menu and the Dispatches tab's row ask through too (#1534).
+ *
+ * **It follows the task as it works.** The tab has the branches it lists listened to, and reads
+ * again behind what is drawn as their files change.
  *
  * Everything the task wrote (its name, file names, its own words for what it changed) is drawn
  * as text.
@@ -94,21 +98,37 @@ export function TaskChangesTab({
   // The task's record changing, which no file of the project announces: a merge's tidy taking
   // its folder away, or keeping it, after the merge has answered (#8021).
   const rowsChanged = useRowsChanged([plane]);
+  /** How often a branch listed moved and was read again for it. */
+  const [moved, setMoved] = useState(0);
+  /** The read in flight, and whether a branch listed moved during it: one more read after it,
+   *  and never one that drops the read under way. */
+  const flight = useRef<{ again: boolean }>(undefined);
+  useBranchesHeard(plane, said?.read?.places ?? [], () => {
+    if (flight.current !== undefined) flight.current.again = true;
+    else setMoved((n) => n + 1);
+  });
   useEffect(() => {
     let gone = false;
+    const now = { again: false };
+    flight.current = now;
+    const told = (got: { read?: TaskChanges; trouble?: string }) => {
+      if (gone) return;
+      flight.current = undefined;
+      // A read that failed keeps the last good one beside why: the list, what is asked over it
+      // and the following all stand until a read succeeds.
+      setSaid((was) => (got.read === undefined ? { read: was?.read, trouble: got.trouble } : got));
+      if (now.again) setMoved((n) => n + 1);
+    };
     void commands
       .taskChanges(plane, id)
-      .then((answer) => {
-        if (gone) return;
-        setSaid(answer.status === "error" ? { trouble: answer.error } : { read: answer.data });
-      })
-      .catch((err: unknown) => {
-        if (!gone) setSaid({ trouble: String(err) });
-      });
+      .then((answer) =>
+        told(answer.status === "error" ? { trouble: answer.error } : { read: answer.data }),
+      )
+      .catch((err: unknown) => told({ trouble: String(err) }));
     return () => {
       gone = true;
     };
-  }, [plane, id, changed, again, rowsChanged]);
+  }, [plane, id, changed, again, rowsChanged, moved]);
 
   const askToMerge = () => {
     setTold(undefined);
@@ -138,7 +158,7 @@ export function TaskChangesTab({
         Reading what the task changed…
       </p>
     );
-  if (said.trouble !== undefined || said.read === undefined)
+  if (said.read === undefined)
     return (
       <Notice
         cause={`task-changes-unread:${id}`}
@@ -152,6 +172,15 @@ export function TaskChangesTab({
   const own = read.own;
   return (
     <div className="task-changes" data-testid="task-changes">
+      {said.trouble !== undefined && (
+        <Notice
+          cause={`task-changes-stale:${id}`}
+          tone="trouble"
+          fixes={[{ label: "Read again", onPress: () => setAgain((was) => was + 1) }]}
+        >
+          {`purlis could not read what this task changed just now: ${said.trouble}. This is the list from before.`}
+        </Notice>
+      )}
       <p className="honest">{own === null ? SHARED_SAID : ownSaid(own)}</p>
       {read.running && (
         <p className="honest">It is still working: this is what it has changed so far.</p>

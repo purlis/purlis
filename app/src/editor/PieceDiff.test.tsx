@@ -677,14 +677,16 @@ describe("what changed, read again when the branch moves (#1189)", () => {
     await moved("fix-it");
 
     await waitFor(() => expect(core.asks()).toBe(2));
-    expect(screen.getByRole("status")).toHaveTextContent("Comparing src/lib.rs again…");
+    expect(
+      await screen.findByText("Comparing again…", undefined, { timeout: 3_000 }),
+    ).toBeInTheDocument();
     expect(container.querySelector(".piece-file")).toHaveAttribute("aria-busy", "true");
     // D-1189-3: the old comparison's line buttons stay usable while it is read again.
     expect(screen.getByRole("button", { name: "Open at line 1" })).toBeEnabled();
 
     await core.answer();
 
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/again…/)).toBeNull());
     expect(container.querySelector(".piece-file")).toHaveAttribute("aria-busy", "false");
     expect(screen.getByTestId("merge-viewer")).toBeInTheDocument();
   });

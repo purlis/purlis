@@ -843,12 +843,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "core's sentence says what to do, and the comparison beside it is drawn regardless",
   },
   "editor/PieceDiff.tsx": {
-    count: 6,
+    count: 5,
     why:
       "the comparison tab's whole answer when it draws no merge view: reading, the core's " +
       "refusal, or why no line is drawn (#1189). The tab's own Compare again and Open in your " +
-      "editor, at its top, are the way out. And the line that says the comparison drawn is " +
-      "being read again after the branch moved, which goes when the new one comes",
+      "editor, at its top, are the way out",
   },
   "editor/ToYourEditor.tsx": { count: 1, why: "the piece files' read refusal, inside the editor" },
   "keys/ShortcutsView.tsx": {
