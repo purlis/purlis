@@ -218,6 +218,13 @@ impl Lineage {
                 .any(|(_, text)| super::may_be_worked_by(text, &self.chat))
     }
 
+    /// Every dispatch the chat this was loaded for worked; `None` where the store does not say
+    /// ([`Self::reads`]).
+    pub(crate) fn worked(&self) -> Option<Vec<&Record>> {
+        self.reads()
+            .then(|| super::worked_in(&self.records, &self.chat).collect())
+    }
+
     /// **Whether no dispatch in the store started the chat this was loaded for**, and the store says
     /// so whole ([`Self::reads`]).
     pub fn started_by_no_dispatch(&self) -> bool {

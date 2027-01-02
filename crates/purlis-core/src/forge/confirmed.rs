@@ -1086,6 +1086,18 @@ pub fn repos_of_clone(config_root: &Path, clone: &Path) -> Result<Vec<ConfirmedR
         .collect())
 }
 
+/// **The one repo `clone` is of now**: the confirmed one at the address the person trusts the clone
+/// at. `None` where the clone is not trusted, or where the list holds no such repo, more than one,
+/// or does not read.
+pub fn repo_of_clone_now(config_root: &Path, clone: &Path) -> Option<ConfirmedRepo> {
+    let place = super::gitcredential::vouch::recorded_remote(config_root, clone)?;
+    let mut there = repos_of_clone(config_root, clone)
+        .ok()?
+        .into_iter()
+        .filter(|repo| trusted_address_is(&place, &repo.host, &repo.path));
+    there.next().filter(|_| there.next().is_none())
+}
+
 /// What the list says of a request that names `path` on `host`, whose repo the forge says has
 /// `id_of_path` (the proxy asks, and a request's own words are never trusted for it).
 #[derive(Debug, Clone, PartialEq, Eq)]

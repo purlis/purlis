@@ -784,6 +784,18 @@ impl Pushes {
         owner_that_stands(text, host, repo_id, branch).map_err(|_| NewestUnread)
     }
 
+    /// **The head owner of `branch`** ([`Owner::is_head_owner`]), for a give: unread as it is for a
+    /// merge, where the branch's newest push can't be told.
+    pub(super) fn head_owner(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Result<Option<Owner>, NewestUnread> {
+        let owner = self.newest_owner(host, repo_id, branch)?;
+        Ok(owner.filter(Owner::is_head_owner))
+    }
+
     /// **What holds the base of the merge of `head` from `chat` of `project_id`** (#10663): the
     /// line that stands for it is any other chat's, a task of this one's included, or it can't be
     /// told whose it is. `None` where it is this chat's own, or no chat's. `name_of` says what a
@@ -881,7 +893,7 @@ impl Pushes {
 }
 
 /// The branch's newest push can't be told ([`Pushes::newest_owner`]).
-struct NewestUnread;
+pub(super) struct NewestUnread;
 
 /// Who the line of `text` that stands for `branch` makes its owner: an error where it is a give
 /// that does not read whole.
@@ -975,6 +987,11 @@ struct Head {
 }
 
 impl Pushers {
+    /// Every chat that pushed the branch, standing or not: not one that was only given it.
+    pub(super) fn chats(&self) -> impl Iterator<Item = &str> {
+        self.chats.iter().map(String::as_str)
+    }
+
     /// Whether chat `chat` pushed the branch, or was given it, whoever's it is now.
     pub fn has(&self, chat: &str) -> bool {
         self.pushed(chat) || self.receivers.iter().any(|given| given == chat)
