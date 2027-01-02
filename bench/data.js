@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798905548790,
+  "lastUpdate": 1798907798706,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97524,6 +97524,48 @@ window.BENCHMARK_DATA = {
             "value": 101.09839500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.731, 100.805, 101.098, 102.765, 102.779 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "19f90693dd1b9a506ed4f76b757d026ca83501ae",
+          "message": "Closing a tab goes back to the tab you came from (#11285)\n\n* Closing the front tab goes back to the tab you came from (#11176)\n\nThe tab that was in front before comes back, and the neighbour only where\nnone was. The history is kept on the tabs' own state, by tab.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBB495R96KCAH5EHEC4FAV6W\nPurlis-Persona: steward\n\n* The amendment says where a dragged pane leaves the front (#11176)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBB495R96KCAH5EHEC4FAV6W\nPurlis-Persona: steward\n\n* Tests hold every way the front goes back, and the one that did not bite (#11176)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBB495R96KCAH5EHEC4FAV6W\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T14:50:40Z",
+          "tree_id": "5ad9dede12edf9bb9d8d6635dd90e3e9fd5f9ecc",
+          "url": "https://github.com/purlis/purlis/commit/19f90693dd1b9a506ed4f76b757d026ca83501ae"
+        },
+        "date": 1798907779378,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6906235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.679, 0.688, 0.691, 0.692, 0.696 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.525405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.300, 16.522, 16.525, 16.641, 16.658 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.61233849999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.822, 101.438, 101.612, 101.658, 101.787 ms"
           }
         ]
       }
