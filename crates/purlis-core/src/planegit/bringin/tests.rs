@@ -1454,3 +1454,85 @@ fn a_dead_link_both_sides_still_list_is_not_dropped() {
     assert!(why.contains(&format!("`{MEMORIES}`")), "{why}");
     assert_eq!(read(&two.mine, MEMORIES), mine);
 }
+
+/// A move that quit, before its reset or after it: its copy is still there.
+fn quit_mid_move(mine: &Path, after: bool) {
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        inway::move_with(mine, ONTO, "release", &mut || {
+            if after {
+                let _ = reset(mine);
+            }
+            panic!("quit")
+        })
+    }));
+    assert!(died.is_err());
+}
+
+/// Recovery from a copy while `folder` can be written and not listed: it waits, says what to
+/// do and keeps the copy, and once the folder reads again every line comes back.
+#[cfg(unix)]
+fn waits_while_unlisted(two: &Two, folder: &str, path: &str, wanted: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = two.mine.join(folder);
+    let mode = |mode| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode));
+    mode(0o300).unwrap();
+    let came = inway::recover(&two.mine);
+    mode(0o755).unwrap();
+
+    let why = came.expect_err("a folder that cannot be listed is not an empty one");
+    assert!(why.contains(path), "{why}");
+    assert!(why.contains("copy your lines out"), "{why}");
+    assert!(inway::left_aside(&two.mine), "the copy is kept");
+    assert_eq!(inway::recover(&two.mine), Ok(()));
+    holds(&two.mine, path, wanted);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_memory_folder_that_cannot_be_listed_keeps_the_copy() {
+    let two = behind_only();
+    quit_mid_move(&two.mine, true);
+
+    waits_while_unlisted(&two, &format!("{PLANE_WS}/memory"), MEMORIES, &ALL_MEMORIES);
+}
+
+#[test]
+fn recovery_does_not_restore_the_line_of_a_memory_forgotten_since() {
+    let two = behind_only();
+    // Quit with the project not moved, so the index is as HEAD has it.
+    quit_mid_move(&two.mine, false);
+    std::fs::remove_file(two.mine.join(format!("{PLANE_WS}/memory/unsaved.md"))).unwrap();
+
+    assert_eq!(inway::recover(&two.mine), Ok(()));
+
+    let index = read(&two.mine, MEMORIES);
+    assert!(index.contains("- [seed](seed.md)"), "{index}");
+    assert!(!index.contains("(unsaved.md)"), "{index}");
+}
+
+#[test]
+fn an_unreadable_copy_says_what_to_do() {
+    let two = behind_only();
+    let state = crate::names::state(&two.mine);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join(inway::ASIDE), "not json").unwrap();
+
+    let why = inway::recover(&two.mine).expect_err("it cannot be read");
+
+    assert!(why.contains("copy your lines out"), "{why}");
+    assert!(why.contains("delete"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_records_folder_that_cannot_be_listed_keeps_the_copy() {
+    let two = behind_only();
+    quit_mid_move(&two.mine, true);
+
+    waits_while_unlisted(
+        &two,
+        &format!("{PLANE_WS}/sessions"),
+        SESSIONS,
+        &["[unsaved]", "[theirs]"],
+    );
+}
