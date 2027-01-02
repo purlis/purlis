@@ -53,6 +53,8 @@ export function createDrafts() {
     // box alone and never the list.
     if (holdsWords(text) && !has) held = [...held, { ask, gone: false }];
     else if (!holdsWords(text) && has) held = held.filter((one) => askKey(one.ask) !== key);
+    // A reason is about the words: none outlives them, to be said of the next box.
+    if (!holdsWords(text)) refusals.delete(key);
     changed();
   };
   const textOf = (ask: Listed) => texts.get(askKey(ask)) ?? "";
@@ -74,10 +76,10 @@ export function createDrafts() {
       changed();
     },
     busy: (ask: Listed) => flights.has(askKey(ask)),
-    /** The send was refused, and why: the words stay. */
+    /** The send was refused, and why: the words stay, and with none there is no reason to keep. */
     refused: (ask: Listed, why: string) => {
       flights.delete(askKey(ask));
-      refusals.set(askKey(ask), why);
+      if (holdsWords(textOf(ask))) refusals.set(askKey(ask), why);
       changed();
     },
     /** The refusal is done with. */

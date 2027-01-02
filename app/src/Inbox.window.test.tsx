@@ -2959,6 +2959,33 @@ describe("a half-written reply is never lost (#11265)", () => {
     expect(await screen.findByText(NOT_COPIED, { exact: false })).toBeTruthy();
   });
 
+  it("forgets why a send was refused once its box is emptied", async () => {
+    core({ asks_waiting: { asks: [] } });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+    await userEvent.clear(replyBox());
+    again([]);
+    again([QUESTION]);
+
+    expect(screen.queryByText(MOVED_ON)).toBeNull();
+  });
+
+  it("keeps no reason for a box emptied while its send was on the way", async () => {
+    let answer = () => {};
+    core({
+      asks_waiting: () => new Promise((done) => (answer = () => done({ asks: [] }))),
+    });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await userEvent.clear(replyBox());
+    await act(async () => answer());
+    again([]);
+    again([QUESTION]);
+
+    expect(screen.queryByText(MOVED_ON)).toBeNull();
+  });
+
   it("keeps what was typed while a reply was being sent", async () => {
     let arrive = () => {};
     const calls = core({
