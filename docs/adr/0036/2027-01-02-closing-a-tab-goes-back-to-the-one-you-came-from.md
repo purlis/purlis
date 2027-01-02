@@ -9,8 +9,8 @@ Closing several walks back through them. Where no tab left there has been in fro
 beside it, as before. Closing a tab that is not in front moves nothing, and a close still never
 leaves the workspace.
 
-The same holds for every way the front tab goes: its program ending, its last pane moving into
-another tab, and its move to another window.
+The same holds where the front tab goes because its program ended, or because it moved to another
+window. A pane dragged into another tab brings that tab to the front, as before.
 
 **The history is the window's own and is not recorded.** After a launch it starts at the tab in
 front, so the first closes there go to the tab beside, until the person has moved between tabs.
