@@ -520,9 +520,7 @@ impl<'a> Judged<'a> {
     /// other chat since it said so (#10674).
     fn vouch_counts(&self, vouch: &requestvouch::Vouch, head: &HeadToMerge<'_>) -> bool {
         let pushed = self.pushes.pushers(head.host, head.repo_id, head.branch);
-        // PROBE, taken out by the next commit: the plain build counts a voided vouch.
-        pushed
-            .is_ok_and(|pushed| cfg!(not(feature = "e2e")) || !pushed.voids(&vouch.chat, &vouch.at))
+        pushed.is_ok_and(|pushed| !pushed.voids(&vouch.chat, &vouch.at))
             && self.counts(&vouch.chat, head)
     }
 
@@ -970,10 +968,7 @@ impl Recorded for ConfirmedRecorded {
         let is_void = |earlier: &Vouch| {
             pushed
                 .as_ref()
-                // PROBE, taken out by the next commit: the e2e build records no voided vouch anew.
-                .is_some_and(|pushed| {
-                    cfg!(not(feature = "e2e")) && pushed.voids(&earlier.chat, &earlier.at)
-                })
+                .is_some_and(|pushed| pushed.voids(&earlier.chat, &earlier.at))
         };
         let recorded =
             record_past(&self.config_root, &vouch, &is_void).map_err(NotVouched::NotRecorded)?;
