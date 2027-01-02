@@ -108,9 +108,10 @@ function WhatToWrite({ ids }: { ids: readonly string[] }) {
   );
 }
 
-/** It is off, and this is the last anyone sees of the IDs: they are gone once this closes. */
+/** It is off, and this is the last anyone sees of the IDs: they are gone once this
+ *  or the window closes. */
 function DeletedIdsOffer({ ids }: { ids: readonly string[] }) {
-  const says = deletedSays(ids);
+  const says = deletedSays(ids, "the window");
   return (
     <Dialog
       title="Usage data is off"

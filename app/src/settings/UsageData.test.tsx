@@ -310,6 +310,9 @@ describe("having what was sent deleted", () => {
     const offer = await screen.findByRole("dialog", { name: "Usage data is off" });
     expect(core.answers).toEqual([false]);
     expect(bytesIn(offer, "Your IDs")).toBe(`${OLD_ID}\n${ID}`);
+    expect(offer).toHaveTextContent(
+      "purlis offers these IDs once, until you close this or the window, whichever comes first",
+    );
 
     await userEvent.click(within(offer).getByRole("button", { name: "Close" }));
 
