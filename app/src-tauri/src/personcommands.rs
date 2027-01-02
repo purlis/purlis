@@ -99,7 +99,11 @@ pub(crate) const REGISTRY: &[Entry] = &[
         ..act("folder_restore")
     },
     act("folders_restore"),
-    act("folder_recut"),
+    // R2.2's (#8153): New folder, carried out by the project's sweeper as a Restore is.
+    Entry {
+        core: Some("folder_recut"),
+        ..act("folder_recut")
+    },
     act("folder_forget"),
     act("folder_try_again"),
     act("branch_delete"),

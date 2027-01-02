@@ -23,6 +23,8 @@
 //!   disk is low the folders on it are read again for it ([`Pressing`]): at once as it comes to a
 //!   level that clears, then every [`Limits::timer`]. Nothing goes until this computer's clock has
 //!   been steady for a while ([`super::clocks`]).
+//! - **What purlis keeps of its removals expires after a run** (R1.2, [`Steps::expire`]), once a
+//!   day at most, by the same clocks.
 //! - **A due the timer alone caused starts no run** until phase 3's B5 (R-624, D24.1): it is
 //!   passed over ([`Pending::timer_only`]). One a project's open is merged into runs.
 //!
@@ -44,7 +46,11 @@ use crate::reposmodel::{Found, Pressure, Stays, Went};
 use crate::worktree::git;
 
 mod applying;
+#[cfg(unix)]
+mod restoring;
 pub use applying::{Applying, WorksIn};
+#[cfg(unix)]
+pub use restoring::{BringBack, BroughtBack, Tell};
 
 use super::clocks::Steady;
 use super::{
@@ -651,6 +657,14 @@ pub trait Steps: Send + Sync {
         Swept::default()
     }
 
+    /// **Brings back the folder the person asked for** (R2.2): a Restore, or a New folder. Steps
+    /// that bring none back answer so.
+    #[cfg(unix)]
+    fn bring_back(&self, what: &BringBack) -> BroughtBack {
+        let _ = what;
+        Err(super::restore::RestoreStop::NoSuchRemoval)
+    }
+
     /// **The measure pass** (D2): hands the measure worker what the sweep read of each folder,
     /// its `--ignored` reading, so its `du` runs through the same limiter and starts no git.
     fn measure(&self, pending: &Pending, swept: &Swept, limiter: &Limiter) {
@@ -669,6 +683,18 @@ pub trait Steps: Send + Sync {
     ) -> Vec<(Folder, Again)> {
         let _ = (pending, swept, clocks_agree, stopped);
         Vec::new()
+    }
+    /// **The expiry of what purlis keeps of its removals** (R1.2, #8161, design §3.6), after each
+    /// run: at most once a day, and only where `expiring` and `steady` say an age can be told.
+    /// None by default.
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        let _ = (expiring, steady, stopped);
     }
     /// **What the run that answered `swept` found of each folder's build outputs** (#10750), as they
     /// are now: what the list for Clear build outputs is made from. Cut short once `stopped`
@@ -775,6 +801,11 @@ impl Steps for Real {
         self.recover_marks();
     }
 
+    #[cfg(unix)]
+    fn bring_back(&self, what: &BringBack) -> BroughtBack {
+        self.carried_out(what)
+    }
+
     fn sweep(
         &self,
         pending: &Pending,
@@ -836,6 +867,36 @@ impl Steps for Real {
             return self.clear_outputs(with, worker, pending, swept, clocks_agree, stopped);
         }
         Vec::new()
+    }
+
+    #[cfg(unix)]
+    fn expire(
+        &self,
+        expiring: &mut super::Expiring,
+        steady: &mut Steady,
+        stopped: &(dyn Fn() -> bool + Sync),
+    ) {
+        // As recovery: nothing is read or written in a state a move has yet to carry (R-147).
+        if !self.arrival_followed.load(Ordering::SeqCst) {
+            return;
+        }
+        let limits = Limits::default();
+        let Some(at) = expiring.ran(&self.state, steady, &*self.time, &limits) else {
+            return;
+        };
+        let expired = super::expiry::run(
+            &super::expiry::Expires {
+                plane: &self.plane,
+                records: &self.records(),
+                limits: &limits,
+                isolation: &self.isolation,
+                stopped: &stopped,
+            },
+            at,
+        );
+        if expired != super::expiry::Expired::default() {
+            tracing::info!(?expired, "purlis: what it keeps of its removals expired");
+        }
     }
 
     #[cfg(unix)]
@@ -1143,6 +1204,7 @@ impl Real {
             return;
         };
         let limits = Limits::default();
+        let who = this_machine();
         let restore = |ws: &str, id: ulid::Ulid| {
             let with = super::restore::Restoring {
                 plane: &self.plane,
@@ -1150,6 +1212,7 @@ impl Real {
                 volume: &crate::measure::volume::ThisMachine,
                 now,
                 limits: &limits,
+                who: &who,
             };
             if let Err(why) = super::restore::recover(&with, ws, id) {
                 tracing::warn!(
@@ -1539,6 +1602,28 @@ fn scan_marks(state: &Path, plane: &Path, wss: &[String]) -> io::Result<Scanned>
     }
 }
 
+/// Whether the person asked for a folder back that no turn of the thread has taken yet.
+fn asked_back(shared: &Shared) -> bool {
+    #[cfg(unix)]
+    return !lock(&shared.restoring).is_empty();
+    #[cfg(not(unix))]
+    {
+        let _ = shared;
+        false
+    }
+}
+
+/// This machine, as the log of what the window itself does names it: no chat. Every recovery asks
+/// it, so a fenced (test) build that pinned no store of its own is named by its host alone.
+#[cfg(unix)]
+fn this_machine() -> Who {
+    Who::here(
+        crate::machine::config_root_a_start_may_change().as_deref(),
+        None,
+        None,
+    )
+}
+
 /// The wall time `time` reads now.
 fn wall(time: &dyn Time) -> jiff::Timestamp {
     i64::try_from(time.wall())
@@ -1557,6 +1642,9 @@ struct Shared {
     handed: Mutex<Vec<(Trigger, Scope)>>,
     /// The lists a person said yes to that no turn of the thread has taken yet.
     applying: Mutex<Vec<Applying>>,
+    /// The folders the person asked to have back that no turn of the thread has taken yet.
+    #[cfg(unix)]
+    restoring: Mutex<Vec<restoring::Asked>>,
     /// The branch folders of the chats that ended since the thread last looked: `None` for one
     /// that stood in none.
     left: Mutex<Vec<Option<Folder>>>,
@@ -1637,6 +1725,8 @@ impl Sweeper {
             viewed: AtomicBool::new(false),
             handed: Mutex::default(),
             applying: Mutex::default(),
+            #[cfg(unix)]
+            restoring: Mutex::default(),
             left: Mutex::default(),
             waiting: Mutex::default(),
             seen: Mutex::default(),
@@ -2178,6 +2268,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
     // The clearing of build outputs (D4.2, #8207): when an age can be told, and which disks are
     // low.
     let mut steady = Steady::begun(time, &built.limits);
+    #[cfg(unix)]
+    let mut expiring = super::Expiring::default();
     let mut pressing = Pressing::default();
     let mut leaving = Leaving::default();
     let measure = built.measure.as_deref();
@@ -2265,10 +2357,34 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                     (act.tell)(outcome);
                 }
             }
+            // The person's act is a run too (D25.2).
+            #[cfg(unix)]
+            if let Some(steps) = &steps
+                && held.standing() == Standing::Sweeps
+            {
+                counts.enter(|| steps.expire(&mut expiring, &mut steady, &stopped));
+            }
             if let Some(data) = &built.data {
                 keep(shared, data, &built.plane, &mut kept);
             }
             continue;
+        }
+        // A folder the person asked to have back is the person's act too, and is read as any
+        // other is once it is there.
+        #[cfg(unix)]
+        for restoring::Asked { what, tell } in restoring::taken(shared) {
+            let came_to = if held.standing() == Standing::Sweeps {
+                let steps =
+                    steps.get_or_insert_with(|| (built.steps)(state.clone().unwrap_or_default()));
+                counts.enter(|| steps.bring_back(&what))
+            } else {
+                Err(super::restore::RestoreStop::AnotherWindow)
+            };
+            if let Ok(back) = &came_to {
+                let scope = Scope::Folders(vec![back.folder.clone()]);
+                schedule.told(Trigger::You, scope, now);
+            }
+            tell(came_to);
         }
         // The Repos view's StateCache asks (R-281): only while a window holds it open, on
         // this thread, in its count scope.
@@ -2367,6 +2483,8 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                 clocks_agree = steady.agree(time, &built.limits);
                 lock(&shared.seen).ages_from = Some(steady.at());
                 let again = steps.clear(&pending, &swept, clocks_agree, &stopped);
+                #[cfg(unix)]
+                steps.expire(&mut expiring, &mut steady, &stopped);
                 // After the clearing: what it took is no longer there to go.
                 let outputs = steps.outputs(&swept, &stopped);
                 (swept, again, outputs)
@@ -2395,6 +2513,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
         let handed = || {
             !lock(&shared.handed).is_empty()
                 || !lock(&shared.applying).is_empty()
+                || asked_back(shared)
                 || !lock(&shared.left).is_empty()
         };
         // The pressure is read as a number, under no lock: the clock asks this under its own.

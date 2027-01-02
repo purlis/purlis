@@ -6921,6 +6921,76 @@ fn a_chat_mid_turn_in(held: &Held, cwd: &Path, name: &str) -> u32 {
     session
 }
 
+/// #10618: a chat the project's home runs, which this window does not hold, refuses the rename too.
+#[cfg(unix)]
+#[test]
+fn a_rename_waits_for_a_chat_the_projects_home_runs_that_the_window_does_not_hold() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    let (planes, _told) = planes_telling();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("it is held");
+    let file = purlis_core::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let process = purlis_core::homechats::Process::running(std::process::id());
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": "01K6W0RKER000000000000000A", "number": 7, "began": true,
+        "cwd": root.join("workspaces/alpha"), "process": process,
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+
+    let refused = crate::workspaces::rename_in(&held, None, "alpha", "beta")
+        .expect_err("a chat of the home runs in alpha");
+
+    assert!(refused.contains("chat 7"), "{refused}");
+    assert!(root.join("workspaces/alpha").is_dir());
+    std::fs::remove_file(&file).unwrap();
+    crate::workspaces::rename_in(&held, None, "alpha", "beta").expect("renamed");
+}
+
+/// #10618: this window recorded it and could not start it, and the project's home runs it all the same.
+#[cfg(unix)]
+#[test]
+fn a_rename_waits_for_a_chat_the_home_runs_that_the_window_recorded_and_has_not_open() {
+    const ITS_ID: &str = "01K6W0RKER000000000000000A";
+    let dir = tempfile::tempdir().expect("a directory");
+    let (planes, _config) = planes_with_a_config_home(dir.path());
+    planes.stop_every_agent(Actor::Window).expect("kept");
+    let root = a_plane(&dir.path().join("one"));
+    let alpha = root.join("workspaces/alpha");
+    std::fs::create_dir_all(&alpha).unwrap();
+    let plane = planes.open(&root);
+    let held = planes.held(&plane).expect("held");
+    let mut chat = an_agent_that_will_not_go_quietly();
+    chat.identity.id = Some(ITS_ID.to_owned());
+    chat.number = Some(7);
+    chat.cwd = Some(alpha.clone());
+    held.chats().put_back(
+        &reopen::Record {
+            chats: vec![chat],
+            ..one_chat_on("/bin/sh")
+        },
+        A_PANE,
+    );
+    assert!(held.chats().open_now().is_empty(), "the premise: not open");
+    let recorded = held.chats().recorded_chats();
+    assert_eq!(recorded[0].identity.id.as_deref(), Some(ITS_ID));
+    let file = purlis_core::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let process = purlis_core::homechats::Process::running(std::process::id());
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": ITS_ID, "number": 7, "began": true, "cwd": alpha, "process": process,
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+
+    let refused = crate::workspaces::rename_in(&held, None, "alpha", "beta")
+        .expect_err("a chat of the home runs in alpha");
+
+    assert!(refused.contains("chat 7"), "{refused}");
+    assert!(alpha.is_dir());
+}
+
 /// charter#367: a chat running in a workspace refuses its rename, named as its tab
 /// names it; once it is closed the rename goes through, and the window's own view tabs
 /// follow in what the record is written from, so the next write does not put the old name back.
@@ -13677,6 +13747,9 @@ mod browser_answers;
 /// What Usage data is told was used today, and what of it the person did (#10711).
 mod what_was_used_today;
 
+/// The lines that tell it of what was done on a phone, or answered in the window (#11042).
+mod what_is_used_from_elsewhere;
+
 // ----- a task waiting on its request ----------------------------------------------------
 
 /// A chat and a task it dispatched, waiting on its request: both heard at rest, their programs
@@ -14381,6 +14454,9 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
 /// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
 #[cfg(unix)]
 mod wake_rights;
+
+/// A push and an enqueue at one head, as their project closes or opens again (#11229).
+mod moving_heads;
 
 /// What becomes of a waiting task as the chats above it end, and who is told (#10649).
 #[cfg(unix)]

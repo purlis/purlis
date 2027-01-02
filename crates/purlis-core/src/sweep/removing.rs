@@ -1432,7 +1432,7 @@ pub(crate) fn unlock_ended(plane: &Path, ws: &str, records: &dyn Records) {
 /// been followed, so a move's marks are read where they now are.
 ///
 /// It runs at every recovery, not only a copy's first: it also takes off the lock of a mark
-/// whose record has gone (R1.2's expiry, once it deletes) or that a move's carry left behind.
+/// whose record has gone ([`super::expiry`]) or that a move's carry left behind.
 /// Each is a registration whose folder purlis no longer removes, so only the lock goes.
 pub(crate) fn unlock_not_held(plane: &Path, ws: &str, records: &dyn Records) {
     unlock_where(plane, ws, records, &|steps| steps.is_none());
@@ -1593,14 +1593,8 @@ fn marked_of(
 ) -> Marked {
     let folder = &one.folder;
     let branch = one.branch.clone().unwrap_or_default();
-    let base = if branch.is_empty() {
-        String::new()
-    } else {
-        worktree::clone_dir(plane, &folder.ws, &folder.repo)
-            .ok()
-            .and_then(|clone| worktree::recorded_base(&clone, &branch))
-            .unwrap_or_default()
-    };
+    let (base, upstream) =
+        worktree::upstream::base_and_upstream(plane, &folder.ws, &folder.repo, &branch);
     let fate = match (
         unrecorded,
         super::its_branch(one.commits, asked.branches_of(&one.folder)),
@@ -1617,6 +1611,7 @@ fn marked_of(
         branch,
         judged_tip: tip.clone(),
         base,
+        upstream,
         fate,
         last_commit: LastCommit {
             sha: tip,

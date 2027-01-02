@@ -15,8 +15,9 @@
 //! - **A Docker that isn't on this machine, or a runner that ran a chat without the sandbox, is
 //!   asked nothing about its runners**, as for a sign-in. What Docker or a runner says is shown
 //!   only as escaped text ([`crate::shown::short`]).
-//! - **Only a person's choices are stored** ([`Choices`], `<config>/pool-setup.json`): the kind
-//!   they chose and the steps they skipped. What is found always wins over a skip.
+//! - **Only a person's choices are stored** ([`Choices`]): a pool being set up is a draft
+//!   ([`drafts`]), and what each pool proved or had skipped is kept apart, in
+//!   `<config>/pool-setup.json`. What is found always wins over a skip.
 //!
 //! What the facts mean is one pure function ([`of`]); what reads them is [`read`].
 //!
@@ -37,15 +38,19 @@ use crate::runners::{self, Refused};
 pub mod admin;
 pub mod asked;
 pub mod cluster;
+pub mod clusterlook;
 pub mod codesize;
 pub mod connecting;
 pub mod declined;
 pub mod doctoring;
+pub mod drafts;
 pub mod help;
 pub mod install;
 pub mod native;
 pub mod pinchange;
 pub mod plugin;
+mod proved;
+pub(crate) mod setup_on;
 pub mod signin;
 pub mod signins;
 pub mod timing;
@@ -55,7 +60,7 @@ pub mod trying;
 pub use signin::{Part, Question, Shown, Yes};
 
 /// The file a person's choices are kept in, in this machine's folder.
-const CHOICES_FILE: &str = "pool-setup.json";
+pub(crate) const CHOICES_FILE: &str = "pool-setup.json";
 
 /// Where a pool's chats run. Only what is built is here (Q46).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -608,7 +613,8 @@ pub struct Choices {
     pub name: Option<String>,
     /// That no pool had `name` when it was typed: one that has it now was made since, by hand.
     pub name_free: bool,
-    /// The pool this setup made, which it goes on with. A name typed never picks a pool.
+    /// The pool this setup made, which it goes on with, its draft gone ([`setup_on`]). A name typed
+    /// never picks a pool.
     pub pool: Option<String>,
     /// The steps skipped on each pool.
     pub skipped: BTreeMap<String, Vec<StepId>>,
@@ -630,6 +636,127 @@ pub struct Choices {
     /// **The pool whose add was refused, and why** (#7191): kept, as Refused, until an add of it
     /// works or the person starts over.
     pub declined: Option<declined::Declined>,
+    /// The draft all but the pools' own answers were read from, as it was then: what a write of
+    /// these is held to.
+    draft: Option<drafts::Draft>,
+}
+
+/// **The draft a function of Pool setup acts on, as the window showed it.** A config home alone is
+/// the draft Pool setup is on, as it is now ([`drafts::current`]): what the window and `purlis pool
+/// setup` name while they show one.
+#[derive(Debug, Clone)]
+pub struct On<'a> {
+    config: &'a Path,
+    shown: Option<Option<drafts::Draft>>,
+}
+
+impl<'a> From<&'a Path> for On<'a> {
+    fn from(config: &'a Path) -> Self {
+        On {
+            config,
+            shown: None,
+        }
+    }
+}
+
+impl<'a> From<&'a PathBuf> for On<'a> {
+    fn from(config: &'a PathBuf) -> Self {
+        config.as_path().into()
+    }
+}
+
+/// The draft shown, or none where none was.
+impl<'a> From<(&'a Path, Option<drafts::Draft>)> for On<'a> {
+    fn from((config, shown): (&'a Path, Option<drafts::Draft>)) -> Self {
+        On {
+            config,
+            shown: Some(shown),
+        }
+    }
+}
+
+impl<'a> On<'a> {
+    /// **The draft `id` names**, or none where none was shown, as it is on file now. What a press in
+    /// a window acts on, whichever draft Pool setup is on by the time it ends. Refused where that
+    /// draft is gone.
+    pub fn named(config: &'a Path, id: Option<&str>) -> Result<On<'a>, Refused> {
+        let shown = match id {
+            // One there is by now is one the window hasn't shown.
+            None if drafts::current(config).is_some() => return Err(drafts::moved_since_shown()),
+            None => None,
+            Some(id) => Some(drafts::read(config, &draft_id(id)?)?),
+        };
+        Ok(On {
+            config,
+            shown: Some(shown),
+        })
+    }
+
+    /// This draft for the whole of a press: where a config home alone was given, the one Pool setup
+    /// is on now, and no other later.
+    #[must_use]
+    pub fn kept(self) -> On<'a> {
+        let shown = self.shown.unwrap_or_else(|| drafts::current(self.config));
+        On {
+            config: self.config,
+            shown: Some(shown),
+        }
+    }
+
+    /// The same draft as it is on file now, for a later write of the same press. Refused where it
+    /// was discarded since.
+    fn again(&self) -> Result<On<'a>, Refused> {
+        let shown = match &self.shown {
+            Some(Some(draft)) => Some(Some(drafts::read(self.config, draft.id())?)),
+            Some(None) => Some(None),
+            None => None,
+        };
+        Ok(On {
+            config: self.config,
+            shown,
+        })
+    }
+
+    /// Its answers, which a write holds to what was shown.
+    pub fn choices(&self) -> Result<Choices, Refused> {
+        let draft = match &self.shown {
+            Some(shown) => shown.clone(),
+            None => drafts::current(self.config),
+        };
+        let kept = read_kept(self.config)?;
+        // The old file says it where a setup kept there is not moved yet.
+        let pool = setup_on::read(self.config).or_else(|| kept.pool.clone());
+        Ok(Choices::of(draft, pool, proved::Proved::of(&kept)))
+    }
+}
+
+fn draft_id(id: &str) -> Result<drafts::DraftId, Refused> {
+    drafts::DraftId::parse(id)
+        .ok_or_else(|| Refused::Other("that is no pool draft of this machine's".to_owned()))
+}
+
+impl Choices {
+    fn of(draft: Option<drafts::Draft>, pool: Option<String>, proved: proved::Proved) -> Choices {
+        let answers = draft.clone().unwrap_or_else(drafts::Draft::new);
+        Choices {
+            kind: answers.place,
+            context: answers.cluster.context,
+            kubeconfig: answers.cluster.kubeconfig,
+            plugin_dir: answers.cluster.plugin_dir,
+            operator_image: answers.cluster.image,
+            name: answers.name,
+            name_free: answers.name_free,
+            pool,
+            admin: answers.admin,
+            made: answers.made,
+            connect: answers.machine,
+            declined: answers.refused,
+            skipped: proved.skipped,
+            tried: proved.tried,
+            tried_from_chats: proved.tried_from_chats,
+            draft,
+        }
+    }
 }
 
 impl Choices {
@@ -1820,19 +1947,10 @@ pub fn read_pressed(
     // A cluster pool already made is reached by its own record, whatever the setup under way
     // chose (#11086).
     let own = match pool.as_ref().filter(|pool| pool.cluster.is_some()) {
-        Some(pool) => runners::cluster_pools(here.config)?
-            .into_iter()
-            .find(|one| one.name() == pool.name),
+        Some(pool) => cluster_pool_named(here.config, &pool.name)?,
         None => None,
     };
-    let way = match &own {
-        Some(own) => cluster::Way {
-            kubeconfig: Some(own.kubeconfig()),
-            context: Some(own.context()),
-            plugin_dir: choices.plugin_dir.as_deref(),
-        },
-        None => choices.way(),
-    };
+    let way = own.as_ref().map_or_else(|| choices.way(), cluster::way_of);
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
     let kubectl_named = here
         .kubectl
@@ -1930,6 +2048,12 @@ pub fn read_pressed(
         cluster,
     };
     Ok(of(kind, &facts, &choices))
+}
+
+/// The cluster pool `name` this machine keeps, where there is one.
+fn cluster_pool_named(config: &Path, name: &str) -> Result<Option<runners::ClusterPool>, Refused> {
+    let mut pools = runners::cluster_pools(config)?.into_iter();
+    Ok(pools.find(|one| one.name() == name))
 }
 
 /// **What a finding of Connect says**, in Pool setup's words: the same wherever it is shown.
@@ -2222,8 +2346,8 @@ pub const CANNOT_START_IN_THE_PICKER: &str =
 /// reads only Docker pools so far.
 pub fn in_the_picker(config: &Path, pools: &[String]) -> Vec<(String, InThePicker)> {
     let kept = runners::pools(config).unwrap_or_default();
-    let skipped = read_choices(config)
-        .map(|choices| choices.skipped)
+    let skipped = proved::read(config)
+        .map(|proved| proved.skipped)
         .unwrap_or_default();
     let mut identity = None;
     pools
@@ -2264,9 +2388,16 @@ fn in_the_picker_by(identity: &Identity) -> InThePicker {
     }
 }
 
-/// **The choices kept on this machine.** None where nothing was chosen; refused where the file
-/// can't be read or isn't what purlis wrote, so a choice is never silently lost.
+/// **The choices kept on this machine**: those of the draft Pool setup is on, and what each pool
+/// proved or had skipped. None where nothing was chosen; refused where a file can't be read or
+/// isn't what purlis wrote, so a choice is never silently lost.
 pub fn read_choices(config: &Path) -> Result<Choices, Refused> {
+    On::from(config).choices()
+}
+
+/// **`pool-setup.json` as it is**: what each pool proved or had skipped, and, where an older
+/// purlis wrote it, the one setup it kept, which [`drafts::all`] moves out.
+fn read_kept(config: &Path) -> Result<Choices, Refused> {
     let path = crate::machine::dir(config).join(CHOICES_FILE);
     let text = match purlis_same_user::read_private_file(&path) {
         Ok(text) => text,
@@ -2308,6 +2439,7 @@ pub fn read_choices(config: &Path) -> Result<Choices, Refused> {
             None => None,
             Some(connect) => Some(chosen_from(connect).ok_or_else(unreadable)?),
         },
+        draft: None,
     })
 }
 
@@ -2394,128 +2526,114 @@ fn chosen_from(held: HeldConnect) -> Option<Chosen> {
 }
 
 /// `connect`, as the file holds it.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HeldConnect {
     route: String,
     /// The TLS files, spelled as a pool's `tls` in `runners.json` (#6267).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     tls: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     identity: Option<String>,
     /// A pin, as a pool's `pin` in `runners.json` ([`crate::sshroute::Pin::to_json`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     trusted: Option<serde_json::Value>,
     /// The Docker context the route was read from (#6268).
-    #[serde(
-        rename = "dockerContext",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(rename = "dockerContext", default)]
     docker_context: Option<String>,
     /// Connect's last answer (#6271): `true` alone, and only beside `trusted`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     owned: bool,
 }
 
 /// The file's form. Its fields are spelled out and not flattened from [`Choices`]: flattening
 /// reads a number as something else under serde_json's `arbitrary_precision`.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct Held {
     version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     kind: Option<Kind>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     context: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     kubeconfig: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     plugin_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     operator_image: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     name: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     name_free: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pool: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default)]
     skipped: BTreeMap<String, Vec<StepId>>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default)]
     tried: BTreeMap<String, u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     tried_from_chats: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     admin: Option<admin::Asked>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     made: Option<MadeKey>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     declined: Option<declined::Declined>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     connect: Option<HeldConnect>,
 }
 
+/// **Keeps `choices` in the draft they were read from**, or in a new one where there was none.
+/// Refused where an answer they change is not on file as it was read. What pools proved or had
+/// skipped is not written here ([`proved::change`]).
 fn write_choices(config: &Path, choices: Choices) -> Result<(), Refused> {
-    let held = Held {
-        version: 1,
-        kind: choices.kind,
+    let before = choices
+        .draft
+        .as_ref()
+        .and_then(|draft| draft.machine.as_ref());
+    let machine_moved = before != choices.connect.as_ref();
+    let mut draft = choices.draft.clone().unwrap_or_else(drafts::Draft::new);
+    draft.place = choices.kind;
+    draft.cluster = drafts::Cluster {
         context: choices.context,
-        kubeconfig: choices.kubeconfig.map(|path| path.display().to_string()),
-        plugin_dir: choices.plugin_dir.map(|path| path.display().to_string()),
-        operator_image: choices.operator_image,
-        name: choices.name,
-        name_free: choices.name_free,
-        pool: choices.pool,
-        skipped: choices.skipped,
-        tried: choices.tried,
-        tried_from_chats: choices.tried_from_chats,
-        admin: choices.admin,
-        made: choices.made,
-        declined: choices.declined,
-        connect: choices.connect.map(|chosen| HeldConnect {
-            route: chosen.route,
-            tls: chosen.tls.as_ref().map(runners::tls_to_row),
-            identity: chosen.identity.map(|path| path.display().to_string()),
-            // A host key's pin over SSH, as a pool's; a CA's over Docker's TLS API (#6267).
-            trusted: match (chosen.trusted, chosen.trusted_tls) {
-                (Some(pin), _) => Some(pin.to_json()),
-                (None, Some(pin)) => Some(pin.to_json()),
-                (None, None) => None,
-            },
-            docker_context: chosen.docker_context,
-            owned: chosen.owned,
-        }),
+        kubeconfig: choices.kubeconfig,
+        plugin_dir: choices.plugin_dir,
+        image: choices.operator_image,
     };
-    let text = serde_json::to_string_pretty(&held)
-        .map_err(|why| Refused::Other(format!("your Pool setup choices: {why}")))?;
-    purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config))
-        .and_then(|folder| folder.replace_file(CHOICES_FILE, format!("{text}\n").as_bytes()))
-        .map_err(|why| {
-            Refused::Other(format!(
-                "your Pool setup choices could not be written: {why}"
-            ))
-        })
+    draft.name = choices.name;
+    draft.name_free = choices.name_free;
+    draft.admin = choices.admin;
+    draft.made = choices.made;
+    draft.machine = choices.connect;
+    draft.refused = choices.declined;
+    drafts::save(config, choices.draft.as_ref(), draft)?;
+    if machine_moved {
+        // What was kept of the machine before it.
+        drafts::copies::sweep(config);
+    }
+    Ok(())
 }
 
 /// **Keeps the kind chosen on Where.** It changes nothing else on this machine.
-pub fn choose_kind(config: &Path, kind: Kind) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn choose_kind<'a>(on: impl Into<On<'a>>, kind: Kind) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
     choices.kind = Some(kind);
     // Another kind on Where forgets the machine Connect read.
     if kind != Kind::RemoteDocker {
         choices.connect = None;
     }
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps the machine picked or typed on Connect** (#6266), or forgets it (`None`): never a pin,
 /// which only [`trusted`] keeps. Refused for an address too long to be one.
-pub fn choose_machine(
-    config: &Path,
+pub fn choose_machine<'a>(
+    on: impl Into<On<'a>>,
     route: Option<&str>,
     identity: Option<&Path>,
 ) -> Result<(), Refused> {
+    let on = on.into();
     let route = route.map(str::trim).filter(|route| !route.is_empty());
     if route.is_some_and(|route| route.len() > 512) {
         return Err(Refused::Other(
@@ -2531,8 +2649,7 @@ pub fn choose_machine(
         }
         _ => None,
     };
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     choices.kind = Some(Kind::RemoteDocker);
     // The TLS files named stay with another tcp:// machine typed (#6267): they are where the
     // person keeps them, not the machine's.
@@ -2546,24 +2663,24 @@ pub fn choose_machine(
         docker_context: None,
         owned: false,
     });
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps the TLS files named under Connect's Options** (#6267), or forgets them (`None`), for
 /// the `tcp://` machine chosen: their paths and a vault entry's names, never what they hold. A
 /// trust kept before is forgotten with them, since it was of the files as they were.
-pub fn choose_tls_files(
-    config: &Path,
+pub fn choose_tls_files<'a>(
+    on: impl Into<On<'a>>,
     files: Option<crate::tlsroute::Files>,
 ) -> Result<(), Refused> {
+    let on = on.into();
     if let Some(crate::tlsroute::KeyFrom::Vault { vault, key, .. }) =
         files.as_ref().map(|files| &files.key)
         && let Some(why) = crate::secrets::pasted(&[vault, key])
     {
         return Err(Refused::Other(why));
     }
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     let Some(chosen) = choices.connect.as_mut() else {
         return Err(Refused::Other(
             "type the machine's tcp:// address before its TLS files".to_owned(),
@@ -2580,7 +2697,7 @@ pub fn choose_tls_files(
     }
     chosen.tls = files;
     chosen.trusted_tls = None;
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps who the person said can sign in to the machine Connect trusted** (#6271, ADR 0123 §5):
@@ -2588,9 +2705,13 @@ pub fn choose_tls_files(
 /// sure. The window's alone (`pool_setup_choose_owned`). Refused where no machine is trusted yet,
 /// since the answer is for the machine as pinned, and for `shown`, a pin that is no longer the
 /// one trusted.
-pub fn choose_owned(config: &Path, owned: bool, shown: &serde_json::Value) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn choose_owned<'a>(
+    on: impl Into<On<'a>>,
+    owned: bool,
+    shown: &serde_json::Value,
+) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
     let Some(chosen) = choices
         .connect
         .as_mut()
@@ -2607,33 +2728,40 @@ pub fn choose_owned(config: &Path, owned: bool, shown: &serde_json::Value) -> Re
         return Ok(());
     }
     chosen.owned = owned;
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Forgets the machine Connect read** (#6266), once a pool is made on it.
-pub fn forget_machine(config: &Path) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn forget_machine<'a>(on: impl Into<On<'a>>) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
     if choices.connect.take().is_some() {
-        write_choices(config, choices)?;
+        write_choices(on.config, choices)?;
     }
     Ok(())
 }
 
 /// **Puts the machine Connect read back as it was** (#7191): what `before` held, trust and who
 /// can sign in included, once a press that trusted it on the way to a pool made nothing.
-pub fn restore_machine(config: &Path, before: &Chosen) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn restore_machine<'a>(on: impl Into<On<'a>>, before: &Chosen) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
+    // A draft discarded since is not brought back, nor is a machine chosen since replaced.
+    let another = choices.connect.as_ref().is_none_or(|now| {
+        now.route != before.route && !crate::dockercontext::same_route(&before.route, &now.route)
+    });
+    if choices.draft.is_none() || another {
+        return Ok(());
+    }
     choices.connect = Some(before.clone());
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps what the person trusted on Connect** (#6266): the route with its socket, and the pin
 /// the Pool step's pool is made with.
-pub fn trusted(config: &Path, remote: &crate::runners::Remote) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn trusted<'a>(on: impl Into<On<'a>>, remote: &crate::runners::Remote) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
     choices.kind = Some(Kind::RemoteDocker);
     let route = remote.route.spelled();
     let docker_context = context_kept(choices.connect.as_ref(), &route);
@@ -2646,24 +2774,27 @@ pub fn trusted(config: &Path, remote: &crate::runners::Remote) -> Result<(), Ref
         docker_context,
         owned: false,
     });
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps what the person trusted on Connect over Docker's TLS API** (#6267): the route, its
 /// files and the CA pin the Pool step's pool is made with.
-pub fn trusted_tls(config: &Path, remote: &crate::tlsroute::Remote) -> Result<(), Refused> {
-    trusted_tls_read_from(config, remote, &remote.files)
+pub fn trusted_tls<'a>(
+    on: impl Into<On<'a>>,
+    remote: &crate::tlsroute::Remote,
+) -> Result<(), Refused> {
+    trusted_tls_read_from(on, remote, &remote.files)
 }
 
 /// [`trusted_tls`], for a remote whose files are purlis's own copies of `read_from`, the files
 /// Connect kept (#6268): the Docker context they were read from stays kept with them.
-pub fn trusted_tls_read_from(
-    config: &Path,
+pub fn trusted_tls_read_from<'a>(
+    on: impl Into<On<'a>>,
     remote: &crate::tlsroute::Remote,
     read_from: &crate::tlsroute::Files,
 ) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let on = on.into();
+    let mut choices = on.choices()?;
     choices.kind = Some(Kind::RemoteDocker);
     let route = remote.route.spelled();
     let docker_context = context_kept(choices.connect.as_ref(), &route).filter(|_| {
@@ -2682,7 +2813,7 @@ pub fn trusted_tls_read_from(
         docker_context,
         owned: false,
     });
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **The Docker context kept with what Connect chose** (#6268), where what is trusted now is
@@ -2698,19 +2829,19 @@ fn context_kept(chosen: Option<&Chosen>, route: &str) -> Option<String> {
 /// or TLS route its endpoint names, with its TLS material's paths, and its name beside them. One
 /// on this machine's own socket is the local kind, chosen as such; one purlis doesn't use is
 /// refused in its own words and keeps nothing.
-pub fn choose_docker_context(
-    config: &Path,
+pub fn choose_docker_context<'a>(
+    on: impl Into<On<'a>>,
     context: &crate::dockercontext::DockerContext,
 ) -> Result<(), Refused> {
     use crate::dockercontext::Endpoint;
+    let on = on.into();
     let (route, tls) = match &context.endpoint {
-        Endpoint::Here => return choose_kind(config, Kind::Docker),
+        Endpoint::Here => return choose_kind(on, Kind::Docker),
         Endpoint::Refused(why) => return Err(Refused::Other(why.clone())),
         Endpoint::Ssh(route) => (route.spelled(), None),
         Endpoint::Tls { route, files } => (route.spelled(), Some(files.clone())),
     };
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     choices.kind = Some(Kind::RemoteDocker);
     choices.connect = Some(Chosen {
         route,
@@ -2721,7 +2852,7 @@ pub fn choose_docker_context(
         docker_context: Some(context.name.clone()),
         owned: false,
     });
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **What Set up Docker on another machine opens Connect with** (#6268, ADR 0123 §6): the
@@ -2760,18 +2891,19 @@ pub fn prefill_of(
 /// **Keeps that the person chose their team's cluster on Where, through kubeconfig context
 /// `context`** (#4492): its name alone, nothing of what it signs in with. Refused for a name no
 /// context could have.
-pub fn choose_cluster(config: &Path, context: &str) -> Result<(), Refused> {
-    choose_cluster_in(config, None, context)
+pub fn choose_cluster<'a>(on: impl Into<On<'a>>, context: &str) -> Result<(), Refused> {
+    choose_cluster_in(on, None, context)
 }
 
 /// **Keeps the cluster chosen on Where, with the one kubeconfig file its context is read from**
 /// (#7192): `None` is kubectl's own default file. The file is named, never inherited from
 /// `KUBECONFIG` (#3292), and never several merged: an absolute path to a file that exists.
-pub fn choose_cluster_in(
-    config: &Path,
+pub fn choose_cluster_in<'a>(
+    on: impl Into<On<'a>>,
     kubeconfig: Option<&Path>,
     context: &str,
 ) -> Result<(), Refused> {
+    let on = on.into();
     if let Some(file) = kubeconfig {
         let text = file.display().to_string();
         if text.contains(':') || text.contains('\n') || !file.is_absolute() {
@@ -2794,18 +2926,18 @@ pub fn choose_cluster_in(
             crate::shown::short(context)
         )));
     }
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     choices.kind = Some(Kind::Cluster);
     choices.context = Some(context.to_owned());
     choices.kubeconfig = kubeconfig.map(Path::to_path_buf);
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps the folder a context's credential plugin is in** (#7192), named where purlis found it
 /// in none of the usual install folders. Only this folder is added to a run's `PATH`. Refused
 /// unless it is an absolute folder that exists, with no `:` in it, which would add several.
-pub fn choose_plugin_folder(config: &Path, folder: &Path) -> Result<(), Refused> {
+pub fn choose_plugin_folder<'a>(on: impl Into<On<'a>>, folder: &Path) -> Result<(), Refused> {
+    let on = on.into();
     let text = folder.display().to_string();
     if text.contains(':') || text.contains('\n') || !folder.is_absolute() || !folder.is_dir() {
         return Err(Refused::Other(format!(
@@ -2813,10 +2945,9 @@ pub fn choose_plugin_folder(config: &Path, folder: &Path) -> Result<(), Refused>
             crate::shown::short(&text)
         )));
     }
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     choices.plugin_dir = Some(folder.to_path_buf());
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **The folder a person typed for a credential plugin** (#7192): `~/` is the home folder, which
@@ -2857,12 +2988,32 @@ pub fn plugin_folder_typed(typed: &str, home: Option<&Path>) -> Result<PathBuf, 
 
 /// **Keeps the folder typed for a context's credential plugin** ([`plugin_folder_typed`], then
 /// [`choose_plugin_folder`]).
-pub fn choose_plugin_folder_typed(
-    config: &Path,
+pub fn choose_plugin_folder_typed<'a>(
+    on: impl Into<On<'a>>,
     typed: &str,
     home: Option<&Path>,
 ) -> Result<(), Refused> {
-    choose_plugin_folder(config, &plugin_folder_typed(typed, home)?)
+    choose_plugin_folder(on, &plugin_folder_typed(typed, home)?)
+}
+
+/// Does `work` with the draft `choices` were read from saying it is under way, or with a new one
+/// where there was none. `work` is given that draft, for all it writes later.
+fn under_way<'a, T>(
+    config: &'a Path,
+    choices: &Choices,
+    (kind, part): (drafts::WorkKind, Option<&str>),
+    work: impl FnOnce(On<'a>) -> T,
+) -> Result<T, Refused> {
+    let started;
+    let draft = if let Some(draft) = &choices.draft {
+        draft
+    } else {
+        started = drafts::start(config, |_| Ok(()))?;
+        &started
+    };
+    drafts::under_way(config, draft, kind, part, |draft| {
+        work(On::from((config, Some(draft.clone()))))
+    })
 }
 
 /// **A context to reach a cluster by, held whole**: the setup's under way, a pool's own copy, or
@@ -2901,17 +3052,17 @@ impl Named {
             };
             return Named::of(config, choices.kubeconfig.clone(), context);
         };
-        let pool = runners::cluster_pools(config)?
-            .into_iter()
-            .find(|one| one.name() == name)
-            .ok_or_else(|| {
-                Refused::Other(format!("no cluster pool named {name} is on this machine"))
-            })?;
-        Named::of(
-            config,
-            Some(pool.kubeconfig().to_path_buf()),
-            pool.context(),
-        )
+        let pool = cluster_pool_named(config, name)?.ok_or_else(|| {
+            Refused::Other(format!("no cluster pool named {name} is on this machine"))
+        })?;
+        // The way the pool's own steps go, so the yes is to the program they run: a draft's folder
+        // is no part of it.
+        let way = cluster::way_of(&pool);
+        Ok(Named {
+            kubeconfig: way.kubeconfig.map(Path::to_path_buf),
+            context: pool.context().to_owned(),
+            plugin_dir: way.plugin_dir.map(Path::to_path_buf),
+        })
     }
 
     fn reaching(&self, config: &Path, kubectl: &crate::clusterpool::Kubectl) -> cluster::Reaching {
@@ -3013,43 +3164,64 @@ fn not_kept(why: &signin::Not) -> Refused {
 
 /// **Applies part `part` of the install to the cluster chosen on Where** (#4493), with the
 /// person's own sign-in through `kubectl`, on Install's own button. Refused where no cluster was
-/// chosen, so nothing is applied to a context the person didn't pick.
-pub fn install_part(
-    config: &Path,
+/// chosen, so nothing is applied to a context the person didn't pick. Where Pool setup is on a
+/// cluster pool already made, it is that pool's cluster, by the copy of its kubeconfig's context it
+/// keeps, whatever a draft chose.
+pub fn install_part<'a>(
+    on: impl Into<On<'a>>,
     kubectl: &crate::clusterpool::Kubectl,
     part: install::PartId,
 ) -> Result<(), Refused> {
-    let choices = read_choices(config)?;
+    let on = on.into();
+    let choices = on.choices()?;
+    let image = install::image_for(choices.operator_image.as_deref());
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let kept = kept_pools(on.config)?;
+    if let Some(name) = pool_of(&choices, &kept)
+        && let Some(own) = cluster_pool_named(on.config, name)?
+    {
+        let reaching =
+            cluster::reaching(on.config, kubectl, cluster::way_of(&own), home.as_deref());
+        let cluster = reaching.on(own.context())?.within(reaching.within());
+        // It pins its operator's key already, and a key made here is a draft's to keep.
+        return install::apply(&cluster, part, image, &|_| Ok(()));
+    }
     let (Some(Kind::Cluster), Some(context)) = (choices.kind, choices.context.as_deref()) else {
         return Err(Refused::Other(
             "nothing was applied: choose your team's cluster on Where first".to_owned(),
         ));
     };
-    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
-    let on = reaching.on(context)?.within(reaching.within());
-    // The signing key this setup makes (#4495): its own Pools' key is then pinned without a paste,
-    // in this cluster only. Kept before the key is made, and left there where making it fails: the
-    // cluster may have taken it all the same, and one it didn't take confirms nothing. #11117
-    // moves `made` onto the setup's draft: write it there from here, before the make, and drop
-    // its write after it.
-    let keep = |key: &crate::clusterpool::OperatorKey| {
-        let cluster = on.cluster_uid().map_err(|why| {
-            Refused::Other(format!(
-                "no signing key was made: purlis couldn't tell which cluster this is. {why}"
-            ))
-        })?;
-        let _locked = runners::lock(config);
-        let mut choices = read_choices(config)?;
-        choices.made = Some(MadeKey {
-            context: context.to_owned(),
-            cluster,
-            key: key.spelled(),
-        });
-        write_choices(config, choices)
-    };
-    let image = install::image_for(choices.operator_image.as_deref());
-    install::apply(&on, part, image, &keep)
+    let word = serde_json::to_value(part).ok();
+    let word = word.as_ref().and_then(serde_json::Value::as_str);
+    under_way(
+        on.config,
+        &choices,
+        (drafts::WorkKind::Install, word),
+        |draft| {
+            let reaching = cluster::reaching(on.config, kubectl, choices.way(), home.as_deref());
+            let cluster = reaching.on(context)?.within(reaching.within());
+            // The signing key this setup makes (#4495): its own Pools' key is then pinned without a
+            // paste, in this cluster only. Kept before the key is made, and left there where making
+            // it fails: the cluster may have taken it all the same, and one it didn't take confirms
+            // nothing. On the draft the key is made for: one discarded since is not brought back,
+            // and no key is made for it.
+            let keep = |key: &crate::clusterpool::OperatorKey| {
+                let uid = cluster.cluster_uid().map_err(|why| {
+                    Refused::Other(format!(
+                        "no signing key was made: purlis couldn't tell which cluster this is. {why}"
+                    ))
+                })?;
+                let mut choices = draft.again()?.choices()?;
+                choices.made = Some(MadeKey {
+                    context: context.to_owned(),
+                    cluster: uid,
+                    key: key.spelled(),
+                });
+                write_choices(draft.config, choices)
+            };
+            install::apply(&cluster, part, image, &keep)
+        },
+    )?
 }
 
 /// **The signing key this setup made** (#4495): on which context, in which cluster (the uid of
@@ -3122,34 +3294,47 @@ pub fn made_here(config: &Path, context: &str, named: &crate::clusterpool::PoolP
 /// **Makes the Pool `name` in the cluster chosen on Where** (#4494), of runner image `image` by
 /// digest, with the person's own sign-in, on the Pool step's own button. Refused where no
 /// cluster was chosen.
-pub fn create_cluster_pool(
-    config: &Path,
+pub fn create_cluster_pool<'a>(
+    on: impl Into<On<'a>>,
     kubectl: &crate::clusterpool::Kubectl,
     name: &str,
     image: &str,
 ) -> Result<(), Refused> {
-    let choices = read_choices(config)?;
+    let on = on.into();
+    let choices = on.choices()?;
     let (Some(Kind::Cluster), Some(context)) = (choices.kind, choices.context.as_deref()) else {
         return Err(Refused::Other(
             "nothing was made: choose your team's cluster on Where first".to_owned(),
         ));
     };
     let home = crate::envvar::var_os("HOME").map(PathBuf::from);
-    let reaching = cluster::reaching(config, kubectl, choices.way(), home.as_deref());
-    let on = reaching.on(context)?.within(reaching.within());
+    let made = under_way(
+        on.config,
+        &choices,
+        (drafts::WorkKind::MakePool, None),
+        |_| {
+            let reaching = cluster::reaching(on.config, kubectl, choices.way(), home.as_deref());
+            let cluster = reaching.on(context)?.within(reaching.within());
+            Ok(cluster::create_pool(&cluster, name, image))
+        },
+    )??;
     // A refused add keeps the pool, as Refused, with its reason (#7191).
     declined::kept_after(
-        config,
+        (on.config, choices.draft.clone()),
         name,
         &format!("cluster:{context}"),
-        cluster::create_pool(&on, name, image),
+        made,
         |()| true,
     )
 }
 
 /// **Keeps the cluster operator's image named under Install's Options** (#4493), or none. Refused
 /// for an image not named by its digest, so the operator runs only what was checked.
-pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), Refused> {
+pub fn choose_operator_image<'a>(
+    on: impl Into<On<'a>>,
+    image: Option<&str>,
+) -> Result<(), Refused> {
+    let on = on.into();
     if let Some(image) = image
         && !install::is_by_digest(image)
     {
@@ -3161,25 +3346,24 @@ pub fn choose_operator_image(config: &Path, image: Option<&str>) -> Result<(), R
     if let Some(why) = image.and_then(install::operator::another_than_released) {
         return Err(Refused::Other(why));
     }
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let mut choices = on.choices()?;
     choices.operator_image = image.map(str::to_owned);
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Keeps the name given on the Pool step**, or none, so a person who comes back finds it.
 ///
 /// Refused for a name no pool could have, so the file stays small and what it holds stays a name.
-pub fn choose_name(config: &Path, name: Option<&str>) -> Result<(), Refused> {
+pub fn choose_name<'a>(on: impl Into<On<'a>>, name: Option<&str>) -> Result<(), Refused> {
+    let on = on.into();
     if let Some(name) = name {
         runners::usable_pool_name(name).map_err(Refused::Other)?;
     }
-    let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    let kept = runners::pool_names(config)?;
+    let mut choices = on.choices()?;
+    let kept = runners::pool_names(on.config)?;
     choices.name_free = name.is_some_and(|name| !kept.iter().any(|pool| pool == name));
     choices.name = name.map(str::to_owned);
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// The names of the pools this machine keeps, Docker's and clusters' (#4494): those a setup is
@@ -3197,22 +3381,48 @@ fn kept_pools(config: &Path) -> Result<Vec<String>, Refused> {
     Ok(names)
 }
 
-/// **Keeps that this setup goes on with pool `name`**, once it has made it. Refused for a pool
-/// this machine doesn't keep.
-pub fn choose_pool(config: &Path, name: &str) -> Result<(), Refused> {
-    let _locked = runners::lock(config);
+/// **Keeps the name typed on the Pool step in the draft `draft`**, or in a new one where the window
+/// showed none, and answers which draft holds it. Refused, with nothing written, where that draft's
+/// name is no longer `shown`, the one the window has.
+pub fn rename(
+    config: &Path,
+    draft: Option<&str>,
+    shown: Option<&str>,
+    name: Option<&str>,
+) -> Result<Option<String>, Refused> {
+    let on = On::named(config, draft)?;
+    if on.choices()?.name.as_deref() != shown {
+        return Err(drafts::moved_since_shown());
+    }
+    choose_name(on, name)?;
+    Ok(match draft {
+        Some(draft) => Some(draft.to_owned()),
+        None => drafts::current(config).map(|draft| draft.id().to_string()),
+    })
+}
+
+/// **Keeps that this setup goes on with pool `name`**, once it has made it: its draft goes, and the
+/// pool's own row takes over. Refused for a pool this machine doesn't keep.
+pub fn choose_pool<'a>(on: impl Into<On<'a>>, name: &str) -> Result<(), Refused> {
+    let on = on.into().kept();
+    let draft = on.shown.as_ref().and_then(Option::as_ref);
+    made_from(on.config, draft.map(drafts::Draft::id), name)
+}
+
+/// **[`choose_pool`], for the draft a window names**, which may be gone by the time its pool is
+/// made: then the pool stands, on its own row, and Pool setup is left on what it shows.
+pub fn go_on_with(config: &Path, draft: Option<&str>, name: &str) -> Result<(), Refused> {
+    let draft = draft.map(draft_id).transpose()?;
+    made_from(config, draft.as_ref(), name)
+}
+
+fn made_from(config: &Path, draft: Option<&drafts::DraftId>, name: &str) -> Result<(), Refused> {
     if !kept_pools(config)?.iter().any(|one| one == name) {
         return Err(Refused::Other(format!(
             "there is no pool named {name} on this machine"
         )));
     }
-    let mut choices = read_choices(config)?;
-    choices.pool = Some(name.to_owned());
-    choices.name = None;
-    choices.name_free = false;
-    // What Connect kept is the pool's now (#6266).
-    choices.connect = None;
-    write_choices(config, choices)
+    drafts::made(config, draft, name)
 }
 
 /// **Where the person stopped** ([`resumed`]).
@@ -3225,6 +3435,11 @@ pub struct Resumed {
     pub noticed: bool,
     /// The name a new pool is recommended: one no pool here has.
     pub recommended: String,
+    /// The draft its answers are in, for the window to name in what it asks for next.
+    pub draft: Option<String>,
+    /// Each file of a pool being set up that can't be read. It stops nothing else, and the person
+    /// starts another.
+    pub not_read: Vec<drafts::NotRead>,
 }
 
 /// **Where the person stopped**: the setup of the pool it made where that is still kept, else of a
@@ -3237,21 +3452,30 @@ pub fn resumed(here: &Here<'_>) -> Result<Resumed, Refused> {
 
 /// **[`resumed`], with what a press of Connect just found** laid over Connect's facts (#6266).
 pub fn resumed_pressed(here: &Here<'_>, pressed: Option<Pressed>) -> Result<Resumed, Refused> {
-    let choices = read_choices(here.config)?;
+    let mut found = drafts::all(here.config);
+    let choices = On::from((here.config, found.drafts.pop())).choices()?;
     let kept = kept_pools(here.config)?;
+    // A pool gone by another way counts as none, and so does the next one of its name.
+    if let Some(gone) = choices.pool.as_ref().filter(|pool| !kept.contains(pool)) {
+        setup_on::leave(here.config, gone)?;
+    }
     let on = pool_of(&choices, &kept);
     let mut setup = read_pressed(here, on, pressed)?;
     let noticed = on.is_some() && on != choices.pool.as_deref();
     let recommended = recommended_name(&kept);
+    // What an earlier sweep left, as too new or in use.
+    drafts::copies::sweep(here.config);
     setup.others = kept
         .into_iter()
         .filter(|name| setup.pool.as_ref() != Some(name))
         .collect();
     Ok(Resumed {
         setup,
+        draft: choices.draft.map(|draft| draft.id().to_string()),
         name: choices.name,
         noticed,
         recommended,
+        not_read: found.not_read,
     })
 }
 
@@ -3306,17 +3530,17 @@ fn pool_of<'a>(choices: &'a Choices, kept: &[String]) -> Option<&'a str> {
 ///
 /// Starting new forgets what this setup chose, and nothing of any pool's: each pool keeps its
 /// skips and its proof. The answer is what it forgot ([`Left`]), for the windows to say.
-pub fn start_adding(config: &Path) -> Result<Option<Left>, Refused> {
-    let _locked = runners::lock(config);
-    let choices = read_choices(config)?;
-    let left = left_by(&choices, &kept_pools(config)?);
+pub fn start_adding<'a>(on: impl Into<On<'a>>) -> Result<Option<Left>, Refused> {
+    let on = on.into().kept();
+    let choices = on.choices()?;
+    let left = left_by(on.config, &choices, &kept_pools(on.config)?)?;
     // Before the pool this setup made is forgotten, so it stays the one left unfinished.
-    let first = choices.tried_from_chats.is_none();
-    let choices = counted_from_chats(config, choices)?;
-    if first {
-        write_choices(config, choices.clone())?;
+    proved_since_chats(on.config, choices.pool.as_deref())?;
+    let pool = choices.pool.clone();
+    replace_the_draft(on.config, choices)?;
+    if let Some(pool) = pool {
+        setup_on::leave(on.config, &pool)?;
     }
-    forget_the_new_one(config, choices)?;
     Ok(left)
 }
 
@@ -3334,18 +3558,30 @@ pub struct Left {
 }
 
 /// What a new setup would replace of `choices`, where anything was chosen.
-fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
+fn left_by(config: &Path, choices: &Choices, kept: &[String]) -> Result<Option<Left>, Refused> {
     if let Some(pool) = pool_of(choices, kept) {
-        return Some(Left {
+        return Ok(Some(Left {
             pool: Some(pool.to_owned()),
             name: None,
-            kind: choices.kind,
-        });
+            kind: Some(kind_kept(config, pool)?),
+        }));
     }
-    (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
-        pool: None,
-        name: choices.name.clone(),
-        kind: choices.kind,
+    Ok(
+        (choices.name.is_some() || choices.kind.is_some()).then(|| Left {
+            pool: None,
+            name: choices.name.clone(),
+            kind: choices.kind,
+        }),
+    )
+}
+
+/// The kind of pool `pool`, which this machine keeps.
+fn kind_kept(config: &Path, pool: &str) -> Result<Kind, Refused> {
+    let docker = runners::pools(config)?;
+    Ok(match docker.iter().find(|one| one.name() == pool) {
+        Some(one) if one.on_another_machine() => Kind::RemoteDocker,
+        Some(_) => Kind::Docker,
+        None => Kind::Cluster,
     })
 }
 
@@ -3353,69 +3589,84 @@ fn left_by(choices: &Choices, kept: &[String]) -> Option<Left> {
 /// was seen to start on ([`tried`], [`chat_started_on`]), the proof a setup ends on. Read from
 /// what is kept alone, so Docker being down never makes a finished setup look unfinished.
 pub fn unfinished(config: &Path) -> Result<BTreeSet<String>, Refused> {
-    let mut choices = read_choices(config)?;
-    if choices.tried_from_chats.is_none() {
-        let _locked = runners::lock(config);
-        choices = counted_from_chats(config, read_choices(config)?)?;
-        write_choices(config, choices.clone())?;
-    }
+    // An older purlis's setup says which pool it made, and is counted as it is moved.
+    let _ = drafts::all(config);
+    let proved = proved_since_chats(config, setup_on::read(config).as_deref())?;
     Ok(kept_pools(config)?
         .into_iter()
-        .filter(|pool| !choices.tried.contains_key(pool))
+        .filter(|pool| !proved.tried.contains_key(pool))
         .collect())
 }
 
-/// **`choices`, as read, with each pool kept before chats counted as tried** (#9925), where that
-/// was never done: every pool this machine keeps with no proof, but the one the setup on file
-/// made, ran its chats before a chat's start was proof, so it counts as tried from now. Done once,
-/// under the pools' lock: [`Choices::tried_from_chats`] says when. The caller writes it.
-fn counted_from_chats(config: &Path, mut choices: Choices) -> Result<Choices, Refused> {
-    if choices.tried_from_chats.is_some() {
-        return Ok(choices);
+/// **Counts each pool kept before chats counted as tried** (#9925), where that was never done:
+/// every pool this machine keeps with no proof, but `made`, the one the setup under way made, ran
+/// its chats before a chat's start was proof, so it counts as tried from now. Done once:
+/// [`Choices::tried_from_chats`] says when.
+fn counted_from_chats(
+    config: &Path,
+    proved: &mut proved::Proved,
+    made: Option<&str>,
+) -> Result<(), Refused> {
+    if proved.tried_from_chats.is_some() {
+        return Ok(());
     }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     for pool in kept_pools(config)? {
-        if choices.pool.as_ref() != Some(&pool) {
-            choices.tried.entry(pool).or_insert(now);
+        if made != Some(pool.as_str()) {
+            proved.tried.entry(pool).or_insert(now);
         }
     }
-    choices.tried_from_chats = Some(now);
-    Ok(choices)
+    proved.tried_from_chats = Some(now);
+    Ok(())
 }
 
-/// Forgets the kind, the context, the name and the pool this setup chose, writing only where one
-/// was. The operator's image stays: it names what the person checked, whatever setup is next.
-fn forget_the_new_one(config: &Path, choices: Choices) -> Result<(), Refused> {
-    if choices.kind.is_none()
-        && choices.context.is_none()
-        && choices.name.is_none()
-        && choices.pool.is_none()
-        && choices.made.is_none()
-        && choices.declined.is_none()
-        && choices.kubeconfig.is_none()
-        && choices.plugin_dir.is_none()
+/// What each pool proved, [`counted_from_chats`] first where that was never done.
+fn proved_since_chats(config: &Path, made: Option<&str>) -> Result<proved::Proved, Refused> {
+    let mut proved = proved::read(config)?;
+    if proved.tried_from_chats.is_some() {
+        return Ok(proved);
+    }
+    // An older purlis that runs beside this one writes the file under the pools' lock. While that
+    // is held, they are counted for this answer, and kept by a later one.
+    let Some(_pools) = crate::machine::Lock::named_within(
+        config,
+        crate::machine::RUNNERS_LOCK,
+        std::time::Duration::ZERO,
+    ) else {
+        counted_from_chats(config, &mut proved, made)?;
+        return Ok(proved);
+    };
+    proved::change(config, |proved| counted_from_chats(config, proved, made))
+}
+
+/// Discards the draft `choices` were read from, where anything was chosen in it that a new pool
+/// starts without. **The machine, the wait for an admin and the operator's image are carried into
+/// the new one**, as they name what the person checked, whatever pool is next. While a pool is being
+/// added from it, what that add keeps of the machine is its own until it is over, so the machine is
+/// carried as it is before it is trusted.
+fn replace_the_draft(config: &Path, choices: Choices) -> Result<(), Refused> {
+    let Some(old) = choices.draft else {
+        return Ok(());
+    };
+    let mut carried = drafts::Draft::new();
+    carried.machine.clone_from(&old.machine);
+    let is_adding = |work: &drafts::Work| work.kind == drafts::WorkKind::AddPool;
+    if let Some(machine) = carried.machine.as_mut()
+        && old.work().iter().any(is_adding)
     {
+        machine.trusted = None;
+        machine.trusted_tls = None;
+        machine.owned = false;
+    }
+    carried.admin.clone_from(&old.admin);
+    carried.cluster.image.clone_from(&old.cluster.image);
+    if carried.has_the_answers_of(&old) {
         return Ok(());
     }
-    write_choices(
-        config,
-        Choices {
-            kind: None,
-            context: None,
-            kubeconfig: None,
-            plugin_dir: None,
-            name: None,
-            name_free: false,
-            pool: None,
-            // A key made in this setup confirms nothing in the next one.
-            made: None,
-            // A refusal belongs to the setup it was made in.
-            declined: None,
-            ..choices
-        },
-    )
+    // The new one first, so a machine it carries is never one no draft has.
+    drafts::replace(config, &old, carried)
 }
 
 /// **The name a new pool is recommended** (#6256): `docker`, else the first `docker-<n>` no pool
@@ -3450,12 +3701,14 @@ pub fn skip(config: &Path, pool: &str, step: StepId) -> Result<(), Refused> {
             "there is no pool named {pool} on this machine"
         )));
     }
-    let mut choices = read_choices(config)?;
-    let skipped = choices.skipped.entry(pool.to_owned()).or_default();
-    if !skipped.contains(&step) {
-        skipped.push(step);
-    }
-    write_choices(config, choices)
+    proved::change(config, |proved| {
+        let skipped = proved.skipped.entry(pool.to_owned()).or_default();
+        if !skipped.contains(&step) {
+            skipped.push(step);
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// **Keeps that a real chat was seen to start on pool `pool` at `at`** (#4483): what Try it ends
@@ -3467,9 +3720,10 @@ pub fn tried(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
             "there is no pool named {pool} on this machine"
         )));
     }
-    let mut choices = read_choices(config)?;
-    choices.tried.insert(pool.to_owned(), at);
-    write_choices(config, choices)?;
+    proved::change(config, |proved| {
+        proved.tried.insert(pool.to_owned(), at);
+        Ok(())
+    })?;
     drop(locked);
     told_of_tried();
     Ok(())
@@ -3498,17 +3752,23 @@ fn told_of_tried() {
 pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused> {
     // Read first without the pools' lock, which an add or an update holds for minutes: a pool
     // already tried, as nearly every one a chat starts on is, waits on nothing.
-    if read_choices(config)?.tried.contains_key(pool) {
+    if proved::read(config)?.tried.contains_key(pool) {
         return Ok(());
     }
     let locked = runners::lock(config);
-    let mut choices = counted_from_chats(config, read_choices(config)?)?;
-    let gained =
-        !choices.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool);
-    if gained {
-        choices.tried.insert(pool.to_owned(), at);
-    }
-    write_choices(config, choices)?;
+    // An older purlis's setup says which pool it made, and is counted as it is moved.
+    let _ = drafts::all_under_the_pools_lock(config);
+    let made = setup_on::read(config);
+    let mut gained = false;
+    proved::change(config, |proved| {
+        counted_from_chats(config, proved, made.as_deref())?;
+        gained =
+            !proved.tried.contains_key(pool) && kept_pools(config)?.iter().any(|one| one == pool);
+        if gained {
+            proved.tried.insert(pool.to_owned(), at);
+        }
+        Ok(())
+    })?;
     drop(locked);
     if gained {
         told_of_tried();
@@ -3519,33 +3779,38 @@ pub fn chat_started_on(config: &Path, pool: &str, at: u64) -> Result<(), Refused
 /// **Takes back a skip**, so the person can come back to the step.
 pub fn unskip(config: &Path, pool: &str, step: StepId) -> Result<(), Refused> {
     let _locked = runners::lock(config);
-    let mut choices = read_choices(config)?;
-    if let Some(skipped) = choices.skipped.get_mut(pool) {
-        skipped.retain(|one| *one != step);
-        if skipped.is_empty() {
-            choices.skipped.remove(pool);
+    proved::change(config, |proved| {
+        if let Some(skipped) = proved.skipped.get_mut(pool) {
+            skipped.retain(|one| *one != step);
+            if skipped.is_empty() {
+                proved.skipped.remove(pool);
+            }
         }
-    }
-    write_choices(config, choices)
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// **Forgets what was chosen for a pool that is gone**, under the runners' lock: a new pool of the
 /// same name starts clean. Nothing is written where nothing was chosen for it.
 pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refused> {
-    let mut choices = read_choices(config)?;
-    let named = choices.pool.as_deref() == Some(pool);
-    if named {
-        choices.pool = None;
-    }
-    // A name that picked this pool by hand must not pick the next one of that name.
-    let typed = choices.name.as_deref() == Some(pool);
-    if typed {
-        choices.name = None;
-        choices.name_free = false;
-    }
-    let tried = choices.tried.remove(pool).is_some();
-    if choices.skipped.remove(pool).is_some() || named || typed || tried {
-        write_choices(config, choices)?;
+    // Its proof first: whatever stops the rest, the next pool of that name starts with none.
+    proved::change(config, |proved| {
+        proved.tried.remove(pool);
+        proved.skipped.remove(pool);
+        Ok(())
+    })?;
+    let found = drafts::all_under_the_pools_lock(config);
+    setup_on::leave(config, pool)?;
+    for draft in found.drafts {
+        // A name that picked this pool by hand must not pick the next one of that name.
+        if draft.name.as_deref() == Some(pool) {
+            drafts::change(config, &draft, |draft| {
+                draft.name = None;
+                draft.name_free = false;
+                Ok(())
+            })?;
+        }
     }
     Ok(())
 }
@@ -3553,5 +3818,8 @@ pub(crate) fn forget_pool_locked(config: &Path, pool: &str) -> Result<(), Refuse
 #[cfg(test)]
 #[path = "poolsetup/confirm_tests.rs"]
 mod confirm_tests;
+#[cfg(test)]
+#[path = "poolsetup/on_a_draft_tests.rs"]
+mod on_a_draft_tests;
 #[cfg(test)]
 mod tests;

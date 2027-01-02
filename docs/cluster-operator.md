@@ -1351,8 +1351,10 @@ followed.
   `kubectl exec` that must agree with it (and one reaching another runner, refused), then a
   chat on the runner through the link, and what the runner finds of the cluster's network
   policies; then `helm uninstall`, which leaves the definitions and
-  the policy. It removes everything it started. `.github/workflows/operator.yml` runs it, with
-  a runner image built from the same commit, on every pull request that changes `operator/`,
+  the policy. Beside these, from `on_a_kind_cluster.rs` on, Pool setup's tests run on clusters of
+  their own; the first side to fail ends the other. It removes everything it started.
+  `.github/workflows/operator.yml` runs it, with a runner image built from the same commit, on
+  every pull request that changes `operator/`,
   `runner-image/` or the desktop's side of a cluster runner.
 - The statement both sides read is one worked example in
   [`fixtures/runner-link-key/`](../fixtures/runner-link-key/), which the operator's tests sign

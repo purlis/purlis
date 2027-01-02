@@ -3520,8 +3520,8 @@ export function catalogue(now: Now): Offer[] {
       );
     }
     const title = cut.branch
-      ? `Merge branch ${cut.branch} into ${cut.repo}`
-      : `Merge folder ${cut.piece} into ${cut.repo}`;
+      ? `Merge branch ${cut.branch} into ${cut.repo}…`
+      : `Merge folder ${cut.piece} into ${cut.repo}…`;
     offers.push(
       noPlane === undefined
         ? can(`worktree.merge:${idOf(cut)}`, title, { verb: "mergeWorktree", cut }, shown)
@@ -3863,8 +3863,8 @@ function cutOfRow(at: ReposActAt): Cut | undefined {
  * folder. The window runs the `Does` as it runs a catalogue offer (`perform`).
  */
 export const REPOS_ACTS: Readonly<Record<string, (at: ReposActAt) => Does | undefined>> = {
-  // Merge: a task's own folder by the task's merge, asked first (#1511); any other by
-  // `mergeWorktree`. Both refuse a change's branch (R-611).
+  // Merge: a task's own folder by the task's merge (#1511); any other by `mergeWorktree`
+  // (#11264). Both ask first and refuse a change's branch (R-611).
   mergeWorktree: (at) => {
     const owner = at.row?.owner;
     if (owner?.kind === "task") return { verb: "taskBranch", id: owner.of, act: "merge" };
@@ -3933,9 +3933,9 @@ function startChatInRow(at: ReposActAt): Does | undefined {
 export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   tryAgain: "folder_try_again (§7.3)",
   finishRemoving: "folder_try_again on a CouldNotFinish entry (§7.3)",
-  restoreFolder: "folder_restore (R2)",
+  restoreFolder: "folder_restore (U6 draws it)",
   forgetIt: "folder_forget (M3)",
-  newFolder: "folder_recut (R2, M3)",
+  newFolder: "folder_recut (U6 draws it)",
   putItBack: "folder_put_back (M4)",
   deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
   reveal: "folder_reveal over revealSaid (M4)",
@@ -5496,7 +5496,7 @@ function branchFolderOf(now: Now, session: number): { cut: Cut } | { why: string
 /** What each of a chat's Branch rows does, and its words in the palette. */
 const BRANCH_ROWS = {
   merge: {
-    title: (name: string) => `Merge ${name}'s branch into its clone`,
+    title: (name: string) => `Merge ${name}'s branch into its clone…`,
     does: (cut: Cut): Does => ({ verb: "mergeWorktree", cut }),
   },
   remove: {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { widenAsks } from "./test-inbox";
+import { draftsOf } from "./askDrafts";
 import { forgetLateAnswers, saidOfLate, timed } from "./answerWatch";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -769,6 +770,30 @@ describe("a window holding more than one project", () => {
       { plane: TWO },
     ]);
     expect(chatTabs()).toEqual(["one.1"]);
+  });
+
+  it("drops what was half written in a project's Asks when it is closed (#11265)", async () => {
+    core({ launch: ONE, chats: { [ONE]: [chat({ session: 1, name: "one.1" })], [TWO]: [] } });
+    render(<App />);
+    await waitFor(() => expect(chatTabs()).toEqual(["one.1"]));
+    await userEvent.click(screen.getByRole("button", { name: "Open a project…" }));
+    await openByPath(TWO);
+    await waitFor(() => expect(projectTabs()).toEqual(["one", "two*"]));
+    const halfWritten = {
+      session: 6,
+      ask: "question:6",
+      says: "Waiting on your reply",
+      options: [],
+      source: "question" as const,
+      chain: ["steward 6"],
+      answer: { via: "in-its-pane" as const },
+    };
+    draftsOf(TWO).write(halfWritten, "Yes, but");
+
+    await closeFromTheRail("two");
+
+    await waitFor(() => expect(projectTabs()).toEqual(["one*"]));
+    expect(draftsOf(TWO).held()).toEqual([]);
   });
 
   it("asks before it ends a task waiting on its request, which no tab shows (#10654)", async () => {

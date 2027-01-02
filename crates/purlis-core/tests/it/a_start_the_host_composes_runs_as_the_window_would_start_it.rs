@@ -590,6 +590,51 @@ fn a_sandboxed_start_on_a_mac(
     }
 }
 
+/// One its project's home starts itself, and one over a link that is no window's.
+#[test]
+fn a_chat_started_with_no_window_runs_in_the_sandbox_or_is_not_started() {
+    purlis_core::unsteered!();
+    let project = Project::on("opencode");
+    let with_none = || purlis_core::start::Ready {
+        sandbox: None,
+        floorless: Some(
+            "This chat runs with no sandbox: purlis could not apply the basic sandbox here."
+                .to_owned(),
+        ),
+        ..a_sandboxed_opencode_start(&project)
+    };
+    let composed = |by: &str, without_sandbox: bool, ready| {
+        let start = asking(|start| start.without_sandbox = without_sandbox);
+        let starting = Starting {
+            root: project.root(),
+            number: 3,
+            start: &start,
+            reporting: None,
+            prompt_key: None,
+            started_by: by,
+        };
+        hoststart::compose_ready(&starting, ready, &project.kit(), &Host::default()).map(|_| ())
+    };
+    let refused = Err(
+        "A chat started with no window runs only in the sandbox: purlis could not apply the basic \
+         sandbox here. Nothing was started."
+            .to_owned(),
+    );
+    for by in ["home", "terminal", "another"] {
+        assert_eq!(composed(by, false, with_none()), refused, "{by}");
+        assert_ne!(
+            composed(by, true, with_none()),
+            refused,
+            "{by}: as its starter chose"
+        );
+        let sandboxed = a_sandboxed_opencode_start(&project);
+        assert_ne!(composed(by, false, sandboxed), refused, "{by}");
+    }
+    for by in ["local-ui", "remote-link"] {
+        assert_ne!(composed(by, false, with_none()), refused, "{by}");
+    }
+}
+
 fn composed_from(
     project: &Project,
     ready: purlis_core::start::Ready,

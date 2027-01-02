@@ -25,8 +25,9 @@ ARG VERSION
 # profile Pool setup keeps here is signed in with no account. Asked its version, it gives the one
 # purlis supports. Started as a chat, it reports its session's start as Claude Code's
 # `SessionStart` hook does: the session id purlis started it under, through the runner's
-# `purlis hook`, from its own process. Then it waits, as a chat waits for its first prompt. No
-# model is called.
+# `purlis hook`, from its own process. Then it says it takes a line, runs each line typed to it with
+# `sh` and says how that ended, so a spec sees a chat run a command on the runner
+# (`app/e2e/poolchats.ts`). No model is called.
 USER 0
 RUN set -eu; \
     at="/home/purlis/.local/share/purlis/harnesses/claude/${VERSION%% *}"; \
@@ -38,6 +39,8 @@ RUN set -eu; \
       'while [ $# -gt 0 ]; do [ "$1" = --session-id ] && id=$2; shift; done' \
       'printf '"'"'{"session_id":"%s","hook_event_name":"SessionStart","source":"startup"}'"'"' "$id" \' \
       '  | CLAUDE_PID=$$ PURLIS_HARNESS=claude /usr/local/bin/purlis hook sessionstart >/dev/null' \
+      'echo "ready for a line"' \
+      'while IFS= read -r line; do sh -c "$line"; echo "ran it: exit $?"; done' \
       'exec sleep 3600' > "$at/claude"; \
     chmod 0755 "$at/claude"; \
     chown -R 10001:10001 /home/purlis/.local

@@ -1640,6 +1640,17 @@ fn a_chat_started_on_a_pool_already_tried_waits_on_no_lock() {
     assert!(matches!(answer, Ok(Ok(()))), "{answer:?}");
 }
 
+/// The one draft's file, as it is on disk.
+pub(super) fn the_draft_on_file(config: &Path) -> serde_json::Value {
+    let folder = crate::machine::dir(config).join("pool-drafts");
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    serde_json::from_str(&std::fs::read_to_string(files.remove(0)).unwrap()).unwrap()
+}
+
 /// `pool-setup.json` as a purlis before #9925 left it: a Docker setup that made `pool` and never
 /// tried it, and no `tried_from_chats`.
 fn an_older_setup_on_file(config: &Path, pool: &str) {

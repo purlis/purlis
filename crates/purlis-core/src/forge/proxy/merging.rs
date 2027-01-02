@@ -104,6 +104,9 @@ pub enum MergeHeldBy {
     /// It asks for a place in a merge queue while a chat's push from its head, or an update of it, is
     /// on its way to the forge (#11212).
     HeadMoving,
+    /// It asks for a place in a merge queue through a route from before its project was opened again,
+    /// whose list, in the file `list` where there is one to name, is the later opening's (#11229).
+    OpenedAgain { list: Option<String> },
 }
 
 // The number the sentence of `LogFull` says.
@@ -193,6 +196,14 @@ impl MergeHeldBy {
                                  doesn't queue it without the person"
                     .to_owned()
             }
+            Self::OpenedAgain { list } => format!(
+                "the project was opened again since this chat started, and its list of requests in a \
+                 merge queue{} is kept by that opening, so purlis queues no request from here \
+                 without the person",
+                list.as_deref()
+                    .map(|list| format!(" (`{list}`)"))
+                    .unwrap_or_default()
+            ),
             Self::QueueListUnkept { list } => format!(
                 "purlis can't write its list of requests in a merge queue{}, so it queues no \
                  request without the person",
@@ -236,7 +247,7 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
             )
         }
         Some(NotOwned::MoreThanOneStep { owner, .. }) => format!(
-            "this chat is above {}, but more than one step",
+            "this chat is above {}, but more than one step. See Settings › Project › Policy",
             chat_named(owner.as_deref(), "the chat that pushed the head")
         ),
         Some(NotOwned::LineageDenied) => "`[policy] lineage` is denied here".to_owned(),
@@ -344,7 +355,7 @@ pub(super) fn by_its_vouch(
 }
 
 /// The first 12 characters of `sha`, as every sentence shows one.
-fn short(sha: &str) -> &str {
+pub(crate) fn short(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
 
@@ -355,7 +366,7 @@ pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
 }
 
 /// The most characters of a name or a branch in a sentence: another chat may have written it.
-const LONGEST_NAME: usize = 100;
+pub(crate) const LONGEST_NAME: usize = 100;
 
 /// `text` whole in a sentence, on one line and inside its quotes.
 fn inert(text: &str) -> String {

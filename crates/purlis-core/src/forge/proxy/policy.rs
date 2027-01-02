@@ -1112,8 +1112,9 @@ pub trait QueuedHeads: Send + Sync {
     /// **A write that moves the commit `oid` of that repo is on its way to the forge** (#11212), until
     /// what this answers is dropped: no request is listed as queued at that commit meanwhile. Said
     /// before [`Self::waits_on_head`] is asked, so of a push and an enqueue that race, whichever is
-    /// second sees the first. Nothing where no enqueue could be listed.
-    fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> Option<OnItsWay>;
+    /// second sees the first. **There is always an answer** (#11229): a write that could not be said
+    /// to be on its way would go on beside an enqueue.
+    fn on_its_way(&self, host: &str, port: u16, repo: &str, oid: &str) -> OnItsWay;
 
     /// The file the list is kept in, for the person to repair.
     fn list(&self) -> Option<std::path::PathBuf>;
@@ -1781,9 +1782,7 @@ impl ChatPolicy {
         let not_owned = |why| MergeHeldBy::NotOwned { why, request };
         let at = self.standing_on(repo, head);
         match &at.standing {
-            Standing::Own(tip) if tip.fast_forward_only => {
-                Err(MergeHeldBy::OnlyAllowed { deletes })
-            }
+            Standing::Own(tip) if tip.only_allowed() => Err(MergeHeldBy::OnlyAllowed { deletes }),
             Standing::Own(tip) if !at_the_tip(&tip.tip) => Err(MergeHeldBy::MovedSince),
             Standing::RunningTask(tip) if !at_the_tip(tip) => {
                 Err(not_owned(Some(NotOwned::MovedSince)))
@@ -2534,7 +2533,7 @@ impl ChatPolicy {
             Some(HeadWaits::QueueUnread) => Err(Refusal::HeadQueueUnread),
             Some(HeadWaits::Pressed) => Err(Refusal::HeadPressed),
             Some(HeadWaits::ListUnread) if has_a_request() => Err(Refusal::QueueListUnread),
-            Some(HeadWaits::ListUnread) | None => Ok(on_its_way),
+            Some(HeadWaits::ListUnread) | None => Ok(Some(on_its_way)),
         }
     }
 
@@ -2606,7 +2605,8 @@ impl ChatPolicy {
                         tip: command.new_id.clone(),
                         fast_forward_only: tip.fast_forward_only,
                     },
-                    // Owned by the person's Allow: it was another's, so only forward (#7841).
+                    // Owned by the person's Allow or by a give: it was another's, so only forward
+                    // (#7841, #10672).
                     tip.fast_forward_only,
                 ))),
                 // The chat owns it, but not at this tip: someone moved it since. Not the person's
@@ -2654,6 +2654,7 @@ impl ChatPolicy {
                 .map(|tip| OwnedTip {
                     tip: tip.clone(),
                     fast_forward_only: false,
+                    given: false,
                 }),
         }
     }
@@ -2723,9 +2724,13 @@ impl ChatPolicy {
                 HeadWrite::Open => true,
                 // A delete would drop an Allow's fast-forward-only marker: its own push only.
                 HeadWrite::OpenToDelete => {
-                    !tip.fast_forward_only && !self.a_chat_below_pushed(repo, head)
+                    !tip.only_allowed() && !self.a_chat_below_pushed(repo, head)
                 }
-                HeadWrite::Merge | HeadWrite::Rebase | HeadWrite::Run => {
+                HeadWrite::Merge | HeadWrite::Run => {
+                    !tip.only_allowed() && tip.tip.eq_ignore_ascii_case(&head.oid)
+                }
+                // It replaces the head's history, which a branch held by a give keeps too.
+                HeadWrite::Rebase => {
                     !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid)
                 }
             },

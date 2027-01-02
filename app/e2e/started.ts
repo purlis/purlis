@@ -64,21 +64,37 @@ export const HEAD_TASKS = '.pane-frame[data-focused] .pane-state-mark [aria-hasp
  * the core's answer, not a tab's words. It is answered once that chat's pane is in front.
  */
 export async function startAChat(press = "New tab"): Promise<Started> {
+  return startedBy(() => pressAndStart(press), press);
+}
+
+/**
+ * {@link startAChat}, with the presses that start it the spec's own: `starting` makes them, `what`
+ * names them for a failure, and the chat has `within` to be listed and drawn.
+ */
+export async function startedBy(
+  starting: () => Promise<void>,
+  what: string,
+  within?: number,
+): Promise<Started> {
   const plane = await projectInFront();
   const before = new Set(await runningIn(plane));
-  await pressAndStart(press);
+  await starting();
   let fresh: number[] = [];
   await browser.waitUntil(
     async () => {
       fresh = (await runningIn(plane)).filter((one) => !before.has(one));
       return fresh.length > 0;
     },
-    { timeout: 30_000, interval: 200, timeoutMsg: `${press} started no chat in ${plane}` },
+    {
+      timeout: within ?? 30_000,
+      interval: 200,
+      timeoutMsg: `${what} started no chat in ${plane}`,
+    },
   );
   if (fresh.length !== 1)
-    throw new Error(`${press} started ${fresh.length} chats (${fresh.join(", ")}), not one`);
+    throw new Error(`${what} started ${fresh.length} chats (${fresh.join(", ")}), not one`);
   const [session] = fresh;
-  await untilInFront(session);
+  await untilInFront(session, within);
   const name = await browser.execute(
     (selected: string) =>
       document.querySelector(selected)?.querySelector(".tab-name")?.textContent ?? "",

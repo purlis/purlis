@@ -8,6 +8,10 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   ALLOWED_LATELY,
   ASKS,
+  CLOSED_QUESTION,
+  COPIED,
+  NOT_COPIED,
+  GONE_REPLY,
   Inbox,
   MOVED_JUST_NOW,
   MOVED_ON,
@@ -2704,5 +2708,372 @@ describe("a secret ask's Remember (#5240)", () => {
         remember: null,
       }),
     );
+  });
+});
+
+describe("a half-written reply is never lost (#11265)", () => {
+  const TASKS_QUESTION: Shown = {
+    session: 9,
+    ask: "task-question:9:4",
+    says: "Which host?",
+    options: [],
+    source: "task-question",
+    chain: ["steward 6", "check prod"],
+    answer: { via: "task-question", why: "passed-on", from: "steward 6", note: "Your call." },
+  };
+  const replyBox = (who = "steward 6") => screen.getByRole("textbox", { name: `Reply to ${who}` });
+  const sent = (calls: { cmd: string; args: Record<string, unknown> }[]) =>
+    calls.filter((one) => one.cmd === "send_input").map((one) => one.args.text);
+
+  it("stays, says why and can be copied, once its ask is gone", async () => {
+    const calls = core({ asks_waiting: { asks: [QUESTION] } });
+    // Set up first, so there is a clipboard to watch however few tests ran before this one.
+    const person = userEvent.setup();
+    const { again } = draw([QUESTION]);
+    await person.type(replyBox(), "Yes, but");
+    again([]);
+
+    const box = replyBox();
+    expect(box).toHaveValue("Yes, but");
+    expect(box).toHaveAttribute("readonly");
+    expect(box).toHaveFocus();
+    expect(screen.getByText(GONE_REPLY)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send reply to / })).toBeNull();
+    await person.keyboard("{Enter}");
+    expect(sent(calls)).toEqual([]);
+
+    const copy = vi.spyOn(navigator.clipboard, "writeText");
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(copy).toHaveBeenCalledWith("Yes, but");
+  });
+
+  it("goes when it is thrown away", async () => {
+    core();
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    again([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    expect(screen.getByText(NOTHING_WAITS)).toBeTruthy();
+  });
+
+  it("never goes to the chat's next message, which has a box of its own", async () => {
+    const first = { ...QUESTION, last_message: "Ship it?" };
+    const next = { ...QUESTION, last_message: "Delete it?" };
+    const calls = core({ asks_waiting: { asks: [next] } });
+    const { again } = draw([first]);
+    await userEvent.type(replyBox(), "Yes");
+    again([next]);
+
+    const boxes = screen.getAllByRole("textbox", { name: "Reply to steward 6" });
+    expect(boxes.map((box) => (box as HTMLTextAreaElement).value).sort()).toEqual(["", "Yes"]);
+    await userEvent.type(boxes.find((box) => !box.hasAttribute("readonly")) as HTMLElement, "No");
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("No")]));
+  });
+
+  it("is not sent to a newer message the list has not drawn yet", async () => {
+    const calls = core({
+      asks_waiting: { asks: [{ ...QUESTION, last_message: "Delete it?" }] },
+    });
+    draw([{ ...QUESTION, last_message: "Ship it?" }]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+
+    expect(await screen.findByText(MOVED_ON)).toBeTruthy();
+    expect(sent(calls)).toEqual([]);
+    expect(replyBox()).toHaveValue("Yes");
+  });
+
+  it("never goes to a later turn's wait, though the chat says the same words", async () => {
+    const first = { ...QUESTION, turn: 1, last_message: "Done. Anything else?" };
+    const later = { ...first, turn: 2 };
+    const calls = core({ asks_waiting: { asks: [later] } });
+    const { again } = draw([first]);
+    await userEvent.type(replyBox(), "Yes");
+    again([later]);
+
+    const boxes = screen.getAllByRole("textbox", { name: "Reply to steward 6" });
+    expect(boxes.map((box) => (box as HTMLTextAreaElement).value).sort()).toEqual(["", "Yes"]);
+    await userEvent.type(
+      boxes.find((box) => !box.hasAttribute("readonly")) as HTMLElement,
+      "No{Enter}",
+    );
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("No")]));
+  });
+
+  it("is not sent to a later turn the list has not drawn yet", async () => {
+    const calls = core({ asks_waiting: { asks: [{ ...QUESTION, turn: 2 }] } });
+    draw([{ ...QUESTION, turn: 1 }]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+
+    expect(await screen.findByText(MOVED_ON)).toBeTruthy();
+    expect(sent(calls)).toEqual([]);
+  });
+
+  it("keeps the words and the reason after a refused send", async () => {
+    core({ asks_waiting: { asks: [] } });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+    again([]);
+
+    expect(replyBox()).toHaveValue("Yes");
+    expect(screen.getByText(MOVED_ON)).toBeTruthy();
+  });
+
+  /** Closes the row's Answer and opens it again: its form is drawn anew. */
+  const reopenAnswer = async (who = "steward 6") => {
+    await userEvent.click(screen.getByRole("button", { name: `Cancel answering ${who}` }));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: `Answer ${who}` }));
+  };
+
+  it("is not sent twice by closing and opening its Answer while it is on its way", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("Yes")]));
+
+    await reopenAnswer();
+    await userEvent.type(replyBox(), "{Enter}");
+    await act(async () => arrive());
+
+    expect(sent(calls)).toEqual([replyBytes("Yes")]);
+    expect(replyBox()).toHaveValue("");
+  });
+
+  it("keeps the reason of a refused send when its Answer is opened again", async () => {
+    core({ asks_waiting: { asks: [] } });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+
+    await reopenAnswer();
+
+    expect(screen.getByText(MOVED_ON)).toBeTruthy();
+    expect(replyBox()).toHaveValue("Yes");
+  });
+
+  it("does both for an answer to a task's question too", async () => {
+    let refuse = () => {};
+    const calls = core({
+      task_question: { number: 4, question: "Which host?" },
+      answer_task_question: () =>
+        new Promise<null>((_, no) => (refuse = () => no("The task has its answer."))),
+    });
+    draw([TASKS_QUESTION]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod{Enter}");
+
+    await reopenAnswer("steward 6 › check prod");
+    await userEvent.type(await screen.findByRole("textbox"), "{Enter}");
+    expect(calls.filter((one) => one.cmd === "answer_task_question")).toHaveLength(1);
+    await act(async () => refuse());
+    await reopenAnswer("steward 6 › check prod");
+
+    expect(await screen.findByText("The task has its answer.")).toBeTruthy();
+    expect(screen.getByRole("textbox")).toHaveValue("prod");
+  });
+
+  it("is still there after the project's view went and came back", async () => {
+    core();
+    const first = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    first.unmount();
+
+    draw([QUESTION]);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+  });
+
+  it("is kept where its ask went while the view was gone", async () => {
+    core();
+    const first = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes, but");
+    first.unmount();
+
+    draw([]);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+    expect(screen.getByText(GONE_REPLY)).toBeTruthy();
+  });
+
+  it("stays where its ask was among the others", async () => {
+    core();
+    const other = { ...QUESTION, session: 7, ask: "question:7", chain: ["steward 7"] };
+    const { again } = draw([QUESTION, other]);
+    expect(chats()).toEqual(["steward 6", "steward 7"]);
+    await userEvent.type(replyBox(), "Yes, but");
+
+    again([other]);
+
+    expect(chats()).toEqual(["steward 6", "steward 7"]);
+  });
+
+  /** Half an answer written, the view gone, and the question closed by the time it is back. */
+  const keptAnswer = async (later: Record<string, unknown>) => {
+    core({ task_question: { number: 4, question: "Which host?" } });
+    const first = draw([TASKS_QUESTION]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod, but");
+    first.unmount();
+    const calls = core(later);
+    draw([]);
+    await act(async () => {});
+    return calls;
+  };
+
+  it("says its question is closed, whatever reading the task's question answers", async () => {
+    await keptAnswer({ task_question: new Error("No task asks that now.") });
+
+    expect(screen.getByText(CLOSED_QUESTION)).toBeTruthy();
+    expect(screen.queryByText("No task asks that now.")).toBeNull();
+  });
+
+  it("takes no focus and sends nothing on Enter, as an answer to a closed question", async () => {
+    const calls = await keptAnswer({ task_question: { number: 5, question: "Which port?" } });
+    const box = screen.getByRole("textbox");
+    expect(box).not.toHaveFocus();
+
+    await userEvent.type(box, "{Enter}");
+
+    expect(calls.filter((one) => one.cmd === "answer_task_question")).toEqual([]);
+  });
+
+  it("says what its Copy did, and that it failed where it did", async () => {
+    core();
+    const person = userEvent.setup();
+    const { again } = draw([QUESTION]);
+    await person.type(replyBox(), "Yes, but");
+    again([]);
+
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText(COPIED, { exact: false })).toBeTruthy();
+
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValueOnce(new Error("refused"));
+    await person.click(screen.getByRole("button", { name: "Copy" }));
+    expect(await screen.findByText(NOT_COPIED, { exact: false })).toBeTruthy();
+  });
+
+  it("forgets why a send was refused once its box is emptied", async () => {
+    core({ asks_waiting: { asks: [] } });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await screen.findByText(MOVED_ON);
+    await userEvent.clear(replyBox());
+    again([]);
+    again([QUESTION]);
+
+    expect(screen.queryByText(MOVED_ON)).toBeNull();
+  });
+
+  it("keeps no reason for a box emptied while its send was on the way", async () => {
+    let answer = () => {};
+    core({
+      asks_waiting: () => new Promise((done) => (answer = () => done({ asks: [] }))),
+    });
+    const { again } = draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await userEvent.clear(replyBox());
+    await act(async () => answer());
+    again([]);
+    again([QUESTION]);
+
+    expect(screen.queryByText(MOVED_ON)).toBeNull();
+  });
+
+  it("keeps what was typed while a reply was being sent", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "Yes{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("Yes")]));
+    await userEvent.type(replyBox(), " and tag it");
+    await act(async () => arrive());
+
+    expect(replyBox()).toHaveValue("and tag it");
+  });
+
+  it("keeps a half-written answer to a task's question that has closed", async () => {
+    core({ task_question: { number: 4, question: "Which host?" } });
+    const { again } = draw([TASKS_QUESTION]);
+    await userEvent.type(await screen.findByRole("textbox"), "prod, but");
+    again([]);
+
+    expect(screen.getByRole("textbox")).toHaveValue("prod, but");
+    expect(screen.getByText(CLOSED_QUESTION)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send answer to / })).toBeNull();
+  });
+
+  const snoozingOf = (snoozed: readonly Shown[]) => ({
+    snoozed,
+    snooze: vi.fn(() => Promise.resolve(undefined)),
+    wake: vi.fn(() => Promise.resolve(undefined)),
+  });
+
+  it("is no ask to Snooze all", async () => {
+    core();
+    const snoozing = snoozingOf([]);
+    const other = permission(3, "a1", ["steward 3"]);
+    const { again } = draw([QUESTION, other], { snoozing });
+    await userEvent.type(replyBox(), "Yes, but");
+    again([other]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Snooze all" }));
+    expect(screen.getByText(/^Snooze 1 ask\?/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Snooze all" }));
+
+    expect(snoozing.snooze).toHaveBeenCalledWith([{ session: 3, asks: ["a1"] }], null);
+  });
+
+  it("is listed in every scope, since no count leads to it", async () => {
+    core();
+    const askedBy = () => undefined;
+    const { props, rerender } = draw([QUESTION], {
+      askedBy,
+      chat: { session: 6, name: "steward 6", tasks: 0 },
+    });
+    await userEvent.type(replyBox(), "Yes, but");
+
+    rerender(<Inbox {...props} asks={[]} chat={{ session: 3, name: "steward 3", tasks: 0 }} />);
+
+    expect(replyBox()).toHaveValue("Yes, but");
+  });
+
+  it("comes back into its box after its ask was snoozed", async () => {
+    core();
+    const { props, rerender } = draw([QUESTION], { snoozing: snoozingOf([]) });
+    await userEvent.type(replyBox(), "Yes, but");
+
+    rerender(<Inbox {...props} asks={[]} snoozing={snoozingOf([QUESTION])} />);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    rerender(<Inbox {...props} asks={[QUESTION]} />);
+    openEveryAnswer();
+
+    expect(replyBox()).toHaveValue("Yes, but");
+    expect(replyBox()).not.toHaveAttribute("readonly");
+  });
+
+  it("keeps all of a box that was written afresh while its reply was being sent", async () => {
+    let arrive = () => {};
+    const calls = core({
+      asks_waiting: { asks: [QUESTION] },
+      send_input: () => new Promise<null>((done) => (arrive = () => done(null))),
+    });
+    draw([QUESTION]);
+    await userEvent.type(replyBox(), "ok{Enter}");
+    await waitFor(() => expect(sent(calls)).toEqual([replyBytes("ok")]));
+    await userEvent.clear(replyBox());
+    await userEvent.type(replyBox(), "okay, and tag it");
+    await act(async () => arrive());
+
+    expect(replyBox()).toHaveValue("okay, and tag it");
   });
 });

@@ -167,7 +167,7 @@ ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*)
 | No merge by a chat above on a GitLab project that has a merge train, or may have one | yes (#10669) |
 | No push to a queued head, and word of a *not ready* said after it was queued | yes (#10670) |
 | A chat can't write, commit or accept `[merge_lineage]` | yes (#10506) |
-| `[merge_lineage] reach = "any"` | no: the merge rule for it is built, but the key is off in every build until #10671 is done |
+| `[merge_lineage] reach = "any"`, once committed and accepted | yes (#10671) |
 | `purlis worktree give` | no: #10674 |
 
 ### What a merge without your press needs
@@ -178,8 +178,9 @@ yet* is not checked today**, so a merge that fails only that one is carried:
 
 1. **It is pinned** to the head the forge reports now.
 2. **The head has a head owner, and the merging chat is that chat or one above it**, on this
-   machine; today, only one step above (#10671 brings the rest). A head you or a colleague pushed, or a branch a chat has by your Allow, has no head
-   owner, so its merge is always yours.
+   machine: one step above, or any step [with the key](#how-far-down-merge_lineage). A head you or a
+   colleague pushed, or a branch a chat has by your Allow, has no head owner, so its merge is always
+   yours.
 3. **It is vouched for** (#10660): a *ready* vouch at that very commit, no chat's standing *not
    ready* there, and the request's base unchanged since. The vouching chat is above the head owner,
    or in another lineage, never pushed to the branch, and is still open. This covers a chat's merge
@@ -219,14 +220,16 @@ forge's to say.
   - a head purlis can't read from the forge;
   - a head with no head owner, a fork's, one whose own branch is protected (or whose protection purlis
     can't read), or one that moved since the push purlis recorded;
-  - a merging chat that isn't above the head owner, or is more than one step above;
+  - a merging chat that isn't above the head owner, or is more than one step above without the key. The
+    chat is told that, and that Settings › Project › Policy is where you let it;
   - a chat on a runner or a native host;
   - lineage denied;
   - a record of pushes purlis can't read;
   - a record of vouches purlis can't read (#10660);
   - an enforcement log or Inbox updates purlis can't write;
   - an enqueue, where purlis can't first write the request to its list of those in a merge queue
-    (#11202), or while a chat's push to the request's branch is on its way to the forge (#11212);
+    (#11202), while a chat's push to the request's branch is on its way to the forge (#11212), or
+    from a chat of an earlier opening of a project since opened again (#11229);
   - a base another chat's record holds, or whose record purlis can't read (#10663);
   - on GitLab, a merge by a chat above the head owner where the project has a merge train, or GitLab
     doesn't say whether it has one, or doesn't answer in time (#10669).
@@ -236,36 +239,26 @@ forge's to say.
 
 ### How far down: `[merge_lineage]`
 
-**Not in force yet (#10671):** the merge rule follows the key, but every build keeps the key off, so
-today every chat has the reach of one step, and there is nothing to accept. A merge from further
-above is held, and says that is why.
-
 ```toml
 [merge_lineage]
 reach = "any"          # absent: one step
 ```
-
-What runs today, with the key or without it:
 
 | `guards.merge` for this chat | Lineage | Its own head | A head below it |
 |---|---|---|---|
 | `enforce`, or no accepted opt-in | either | held | held |
 | `log` or `off` | denied | carried if vouched | held |
 | `log` or `off` | allowed | carried if vouched | carried if vouched, one step down only |
+| `log` or `off`, and `reach = "any"` | allowed | carried if vouched | carried if vouched, any step within a fixed number |
 
-What will run once the key (#10671) and the give (#10674) are built:
-
-| `guards.merge` for this chat | Lineage | Its own head | A head below it | Giving a branch |
-|---|---|---|---|---|
-| `enforce`, or no accepted opt-in | either | held | held | refused |
-| `log` or `off` | denied | carried if vouched | held | refused |
-| `log` or `off` | allowed | carried if vouched | carried if vouched, one step down only | refused |
-| `log` or `off`, and `reach = "any"` | allowed | carried if vouched | *not built yet:* carried if vouched, any step within a fixed number | *not built yet:* allowed |
-
-*Not built yet (#10671):* the key will count only where it is committed at the plane root's `HEAD` and
-you pressed **Accept** for it. Every chat of the project will then have it from its next call, and
-taking it out will hold at once. It will never lift a chat that `guards.merge` holds, nor widen who
+**You turn it on, and then accept it.** *Merges from further down*, in Settings › Project › Policy, writes the
+key to the project's settings file, or you write it by hand. It counts only where it is committed at the
+plane root's `HEAD` and you pressed **Accept** for it. An Accept you gave before the key was there, or
+on a build that did not act on it, does not cover it. Every chat of the project then has it from its next
+call, and taking it out holds at once. It never lifts a chat that `guards.merge` holds, nor widens who
 may push.
+
+*Not built yet (#10674):* giving a branch. The same key will allow it, and your Accept already says so.
 
 The key is top-level, not under `[policy]`. No template and no first-run step writes it, and a chat
 can't, which holds today (#10506).

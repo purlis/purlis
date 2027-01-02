@@ -480,6 +480,10 @@ pub struct About {
     /// The OS's main version alone (`26`, never `26.1.2`), or null where it is not known.
     pub os_version: Option<u16>,
     pub device: Device,
+    /// Whether this is one of the purlis team's own devices, so that it can be left out of what is
+    /// counted. Said only where it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
 }
 
 /// The channel a release build was made for. A build of neither sends nothing.

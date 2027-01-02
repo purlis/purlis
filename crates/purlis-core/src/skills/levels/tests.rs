@@ -644,3 +644,55 @@ fn a_name_is_matched_to_the_folder_on_the_disk_by_its_identity() {
     assert_eq!(spelled("workspaces/other"), "workspaces/other");
     assert_eq!(spelled("workspaces/Ops"), "workspaces/Ops");
 }
+
+/// The project's home at `root` keeps the chat `id`, and no other.
+fn at_home(root: &Path, id: &str) {
+    let file = crate::homechats::path(root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let kept = serde_json::json!({"v": 1, "chats": [{"id": id, "number": 7, "began": true}]});
+    std::fs::write(file, kept.to_string()).unwrap();
+}
+
+/// #10618: no window may have recorded a chat the project's home started.
+#[test]
+fn a_sweep_keeps_the_record_of_a_chat_the_projects_home_started_and_all_where_it_cannot_tell() {
+    const OTHER: &str = "01J0000000000000000000000B";
+    let tmp = plane(&[]);
+    let root = tmp.path();
+    confirm(root, &listed(root)).unwrap();
+    for id in [CHAT, OTHER] {
+        note(root, id, "7").unwrap();
+        noted_long_ago(root, id);
+    }
+    let state = crate::appstate::dir(root).unwrap();
+    let kept = |id: &str| state.join(rel_of(id)).exists();
+
+    at_home(root, CHAT);
+    let file = crate::homechats::path(root);
+    let readable = std::fs::read(&file).unwrap();
+    std::fs::write(&file, "not json").unwrap();
+    assert!(!sweep(root, &[]));
+    assert!(kept(CHAT) && kept(OTHER), "any of them may be the home's");
+
+    std::fs::write(&file, readable).unwrap();
+    assert!(sweep(root, &[]));
+    assert!(kept(CHAT) && !kept(OTHER));
+}
+
+#[test]
+fn a_chat_the_projects_home_started_is_noted_again_and_one_record_holds_all_where_none_can_be_told()
+{
+    let tmp = plane(&[]);
+    let root = tmp.path();
+    let state = crate::appstate::made(root).unwrap();
+    at_home(root, CHAT);
+
+    noted_again(&state, root).unwrap();
+
+    assert_eq!(read(&state, CHAT).expect("noted").name, "7");
+    assert!(read(&state, UNNOTED).is_none());
+
+    std::fs::write(crate::homechats::path(root), "not json").unwrap();
+    noted_again(&state, root).unwrap();
+    assert!(read(&state, UNNOTED).is_some());
+}

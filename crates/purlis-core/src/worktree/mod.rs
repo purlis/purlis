@@ -21,6 +21,7 @@ pub mod pointer;
 pub mod porcelain;
 pub mod record;
 pub mod standing;
+pub mod upstream;
 pub(crate) mod walk;
 
 use std::path::{Path, PathBuf};
@@ -35,7 +36,7 @@ pub const DIR_NAME: &str = ".worktrees";
 pub const DETACHED_PREFIX: &str = "detached:";
 
 /// The config key holding the branch a piece was cut from.
-fn base_key(branch: &str) -> String {
+pub(crate) fn base_key(branch: &str) -> String {
     format!("branch.{branch}.charterBase")
 }
 
@@ -422,6 +423,10 @@ pub enum Refusal {
          remove. Check the worktree by hand, or discard with --force"
     )]
     OwnUnknown { piece: String },
+    /// The folder git still lists at this place is gone, and its commits may be kept by nothing
+    /// but that record ([`commits_stay`]), so it is not cleared. `at` is the commit, where known.
+    #[error("{}", holds_its_own_commits(.piece, .at.as_deref()))]
+    HoldsItsOwnCommits { piece: String, at: Option<String> },
     /// git itself refused a step. `err` is what git printed: the terminal's `Display` keeps
     /// it, and the window never shows it, since it can name a path under the workspace or
     /// carry git's own `--force` advice (#1102). `name` is what the window calls the branch:
@@ -604,6 +609,7 @@ impl Refusal {
                 "'{piece}' holds git state only its folder keeps (a ref only it has, or its own \
                  settings), so purlis left its folder where it is. Look in it by hand."
             ),
+            Self::HoldsItsOwnCommits { piece, at } => holds_its_own_commits(piece, at.as_deref()),
             Self::OwnUnknown { piece } => format!(
                 "purlis could not tell whether '{piece}' holds git state only its folder keeps, \
                  so it left its folder where it is. Look in it by hand."
@@ -1393,6 +1399,40 @@ pub enum Readd<'a> {
     Detached(&'a str),
 }
 
+/// Whether a file the attributes of the checkout at `tree` give git-lfs's filter is there.
+pub(crate) fn names_large_files(tree: &Path) -> bool {
+    git::run(tree, &["ls-files", "--", ":(attr:filter=lfs)"], git::READ)
+        .is_ok_and(|run| run.ok() && !run.out.trim().is_empty())
+}
+
+/// **Whether clearing `stale`, git's record of a folder that is gone, loses no commit** before a
+/// folder is checked out at its place on `on`. Only that record's HEAD may reach what the folder
+/// was at, and git deletes such commits once it is cleared. So it is at `on` itself, or a
+/// branch, a remote's branch or a removal's hidden ref holds its commit. A branch it names that
+/// is there holds it, whichever that is. What cannot be told is `false`.
+fn commits_stay(clone: &Path, stale: &Piece, on: Readd<'_>) -> bool {
+    let at_it = match on {
+        Readd::Branch(branch) => stale.branch.as_deref() == Some(branch),
+        Readd::Detached(commit) => stale.head.as_deref() == Some(commit),
+    };
+    at_it
+        || stale
+            .head
+            .as_deref()
+            .is_some_and(|head| standing::a_ref_keeps(clone, head))
+}
+
+/// What is said of a gone folder whose commits nothing else may keep, and what to do about it.
+fn holds_its_own_commits(piece: &str, at: Option<&str>) -> String {
+    let then = at.map_or_else(String::new, |at| {
+        format!(" Make a branch at its commit `{at}`, then try again.")
+    });
+    format!(
+        "git still lists a folder named `{piece}` that is gone, and it may hold commits nothing \
+         else keeps, so nothing was changed.{then}"
+    )
+}
+
 /// **A removed folder, checked out again on what is there** (R-175, design §3.7 step 4): `git
 /// worktree add -- <path> <branch>` on a branch the clone has, or `--detach` at a whole commit,
 /// where [`add`] and [`add_from`] would cut a new branch. Nothing is made but the folder: the
@@ -1461,6 +1501,25 @@ pub fn readd(
         path: parent.display().to_string(),
         why: why.to_string(),
     })?;
+    // git's record of a folder that is gone from this place would refuse the checkout: this
+    // folder's alone is cleared, never every one git could prune, and only where its commits
+    // stay without it.
+    match stale_at(plane, ws, repo, piece, &path) {
+        Ok(stale) if commits_stay(&clone, &stale, on) => {
+            clear_found(plane, ws, piece, stale, &clone)?;
+        }
+        Ok(stale) => {
+            return Err(Refusal::HoldsItsOwnCommits {
+                piece: piece.to_owned(),
+                at: stale
+                    .head
+                    .filter(|head| crate::finished::merged::whole_commit(head))
+                    .filter(|head| head.contains(|c: char| c != '0')),
+            });
+        }
+        Err(Refusal::NoSuchPiece { .. }) => {}
+        Err(why) => return Err(why),
+    }
     let shown = path.display().to_string();
     let args: Vec<&str> = match on {
         // Never a branch guessed from a remote's: only the branch checked above is checked out.
@@ -2657,25 +2716,14 @@ fn full_commit_id(commit: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// [`merge`], landing exactly `commit` where one is given, and not whatever the piece's branch
-/// points at by the time git runs (#1511): the person's merge of a task's branch lands the
-/// commit they were shown, so a commit made on the branch since is not taken with it.
-/// `commit` must be a full commit id; anything else is refused before git is asked.
-pub fn merge_at(
+/// **The folder, the clone and the branch a merge of `piece` is about**, refused as the merge
+/// refuses them: one rule for [`merge_at`] and the question asked before it ([`merge_asked`]).
+fn to_merge(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
-    commit: Option<&str>,
-) -> Result<Merged, Refusal> {
-    if let Some(commit) = commit.filter(|commit| !full_commit_id(commit)) {
-        return Err(Refusal::Stuck {
-            what: "merge".into(),
-            terminal: format!("'{commit}' is not a full commit id, so nothing was merged"),
-            window: "purlis was not given a commit it can merge exactly. Nothing was merged."
-                .to_owned(),
-        });
-    }
+) -> Result<(PathBuf, PathBuf, String), Refusal> {
     relocation_refusal(plane)?;
     let path = path_for(plane, ws, repo, piece)?;
     let path = within_workspace(plane, ws, &path)?;
@@ -2716,6 +2764,70 @@ pub fn merge_at(
             window: refused,
         });
     }
+    Ok((path, clone, branch))
+}
+
+/// What a merge of a piece would land, read before the person is asked (#11264).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeAsked {
+    /// The branch the folder is on.
+    pub branch: String,
+    /// The commit that branch is at, by its full id: what [`merge_at`] is to be given.
+    pub tip: String,
+    /// The uncommitted paths in the folder. A merge is refused while there are any.
+    pub uncommitted: Vec<String>,
+}
+
+/// What [`merge`] of `piece` would land, read now and nothing changed.
+pub fn merge_asked(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<MergeAsked, Refusal> {
+    let (path, _, branch) = to_merge(plane, ws, repo, piece)?;
+    let unread = || Refusal::Stuck {
+        what: "merge".into(),
+        terminal: format!("git would not say what '{piece}' holds, so nothing was merged"),
+        window: format!(
+            "purlis could not read what the folder of '{branch}' holds, so it will not merge \
+             it. Nothing was merged."
+        ),
+    };
+    let uncommitted = standing::at_risk(plane, ws, repo, piece)?
+        .and_then(|risk| risk.changes)
+        .ok_or_else(unread)?;
+    let head = git::run(
+        &path,
+        &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+        git::READ,
+    )?;
+    let tip = head.line().to_string();
+    if !head.ok() || !full_commit_id(&tip) {
+        return Err(unread());
+    }
+    Ok(MergeAsked {
+        branch,
+        tip,
+        uncommitted,
+    })
+}
+
+/// [`merge`], landing exactly `commit` where one is given, and not whatever the piece's branch
+/// points at by the time git runs (#1511): the person's merge of a task's branch lands the
+/// commit they were shown, so a commit made on the branch since is not taken with it.
+/// `commit` must be a full commit id; anything else is refused before git is asked.
+pub fn merge_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    commit: Option<&str>,
+) -> Result<Merged, Refusal> {
+    if let Some(commit) = commit.filter(|commit| !full_commit_id(commit)) {
+        return Err(Refusal::Stuck {
+            what: "merge".into(),
+            terminal: format!("'{commit}' is not a full commit id, so nothing was merged"),
+            window: "purlis was not given a commit it can merge exactly. Nothing was merged."
+                .to_owned(),
+        });
+    }
+    let (path, clone, branch) = to_merge(plane, ws, repo, piece)?;
 
     // `--get-all`, never `--get`: a key can hold more than one value, `--get` returns the
     // LAST with exit 0 and no warning, and `.git/config` is writable by anything in the

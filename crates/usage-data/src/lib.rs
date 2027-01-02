@@ -10,7 +10,8 @@
 //!
 //! **It reaches nothing.** It has no network client and starts no thread. It is handed a folder
 //! for its files, the time of each call, a source of randomness, the build's [`Recipient`], and,
-//! at a send, a [`Carrier`]. It names no service: who receives this is the recipient's to say.
+//! at a send, a [`Carrier`]. Who receives this is the recipient's to say: one file holds the real
+//! one, and nothing else here names the service.
 //!
 //! # The rules it holds
 //!
@@ -50,6 +51,7 @@
 mod counted;
 pub mod fact;
 mod kept;
+pub mod posthog;
 pub mod recipient;
 #[cfg(feature = "test-support")]
 pub mod recording;

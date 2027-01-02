@@ -3311,6 +3311,10 @@ fn tidy_recorded_with(
     let Some(tree) = Tree::of(record) else {
         return Tidied::Kept;
     };
+    // The person restored it after the task ended (R-179): it is no longer the task's to take.
+    if restored_since(root, record, &tree) {
+        return Tidied::Kept;
+    }
     // Why it is kept goes on the record (#8021, D26.7): the merge's answer no longer says it.
     let kept = |why: &[dispatchrecord::Kept]| {
         let _ = dispatchrecord::worktree_kept(root, &record.id, why);
@@ -3331,6 +3335,21 @@ fn tidy_recorded_with(
         Err(why) if why.is_empty() => Tidied::Kept,
         Err(why) => kept(&why),
     }
+}
+
+/// Whether the folder `tree` of the ended dispatch `record` was removed and then claimed again
+/// after it ended, as a Restore claims one. The log keeps whole seconds, so the second it ended in
+/// counts as after.
+fn restored_since(root: &Path, record: &Record, tree: &Tree) -> bool {
+    let Some(ended) = record
+        .ended
+        .as_deref()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+    else {
+        return false;
+    };
+    crate::pieces::began_again(root, &tree.workspace, &tree.repo, &tree.piece)
+        .is_some_and(|again| again.as_second() >= ended.as_second())
 }
 
 /// The kinds of [`crate::finished::NotFinished`], each once, as a record keeps them.

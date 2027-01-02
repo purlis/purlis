@@ -163,7 +163,8 @@ pub struct Server {
 ///
 /// `worktree_remove` and `worktree_merge` are the explorer's remove and merge of any branch
 /// folder (#1534): the person's act on their own repo, from their window, which takes a folder
-/// for good (with `force`, its uncommitted work) or moves the clone. No link carries either.
+/// for good (with `force`, its uncommitted work) or moves the clone. No link carries either, nor
+/// `worktree_merge_question`, which reads what that window's merge would land (#11264).
 ///
 /// `allow_sandbox_block_for_tasks` and `keep_sandbox_block_for_tasks` answer several tasks'
 /// sandbox block on one press (#1508), and `allow_sandbox_block` answers one chat's (#1538):
@@ -226,6 +227,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // be shown one whole (#10585): theirs at this machine alone, as what it showed may hold a secret.
     "chats_from_before",
     "show_chat_on_phones",
+    // What phones are shown less for, and the person's press that goes on from it (#10619): theirs at this
+    // machine alone, as a value from before may then be shown.
+    "phones_held_back",
+    "show_phones_again",
     // A hunk of a branch's file put back (#5406): the person's edit, recorded as theirs.
     "discard_hunk",
     // A turn's changes put back as it began (#5411): the person's edit, recorded as theirs.
@@ -612,6 +617,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // The explorer's remove and merge of any branch folder (#1534).
     "worktree_remove",
     "worktree_merge",
+    // ...and what that merge would land, read for its question (#11264).
+    "worktree_merge_question",
     // The Repos view's acts (M2, R-300, R-611): the person's push, pull, wire, open check and
     // merge when checks pass, and the change a branch lands with.
     "repo_folder_push",
@@ -624,6 +631,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "folder_reveal",
     // The yes to a list of folders to remove (F2.2, R-319): it deletes them, so it is the person's.
     "folders_apply",
+    // A removed folder restored, and a gone one cut again (R2.2, R-315): the person's alone.
+    "folder_restore",
+    "folder_recut",
     // Start anyway on a task that waits for disk (D5, R-264, R-315): the person's alone.
     "task_start_anyway",
     // The answer to a chat's sandbox block (#1538), and one to several tasks' (#1508).
@@ -806,6 +816,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
     "usage_data",
     "answer_usage_data",
+    // Whether the updater takes the weekly count here (#10709, ADR 0083): the person's to say, as
+    // Usage data is.
+    "weekly_count",
+    "set_weekly_count",
     // That the person looks at a branch's or a task's changes, for the same data (#10711): what no
     // chat may say for them.
     "changes_looked_at",

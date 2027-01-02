@@ -331,6 +331,11 @@ const PLACES: readonly Place[] = [
     opener: /\bmod said \{/g,
   },
   {
+    file: "crates/purlis-core/src/sweep/restore.rs",
+    what: "what a Restore came to, why it stopped and what it says first (R2.1, R2.2, R-633)",
+    opener: /\bpub fn (?:in_window|said|lines|caveat|new_folder_said)\([^)]*\)[^{;]*\{/g,
+  },
+  {
     file: "crates/purlis-core/src/diskwait.rs",
     what: "what a task waiting for disk needs, and its row's words (D5, R-264, R-265, R-633)",
     opener: /\bpub fn (?:needs_said|row_said|person_starts_it_said)\([^)]*\)[^{;]*\{/g,

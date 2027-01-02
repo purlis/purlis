@@ -267,6 +267,66 @@ fn a_stop_a_home_left_unanswered_is_ended_by_the_next_one_where_the_next_host_is
 }
 
 #[test]
+fn a_stop_whose_home_took_it_and_went_is_said_so_and_ended_by_the_next_one() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    ends(&held, task, Way::Report);
+    until("the home is told", || !before.presses().is_empty());
+    until("the home has it", || {
+        !held.hooks().home().stopping_there().is_empty()
+    });
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+    assert_eq!(ending.unanswered, None);
+
+    crate::stopping::said_unanswered_in_a_test(&held);
+
+    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+    assert_eq!(ending.unanswered, Some(true));
+    assert!(host.programs_ended().is_empty());
+    ends(&held, task, Way::Report);
+    until("the run is ended by its id", || {
+        host.programs_ended() == [format!("run-{task}")]
+    });
+    assert!(host.typed(task).is_empty());
+}
+
+#[test]
+fn a_stop_whose_home_went_goes_on_at_one_that_comes_in_time() {
+    let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    let before = a_home_that(&held, &host, Some(Taken::Here));
+    ends(&held, task, Way::Report);
+    until("the home has it", || {
+        !held.hooks().home().stopping_there().is_empty()
+    });
+    let home = held.hooks().home();
+    home.is_gone(home.number());
+
+    let next = Arc::new(AtHome::default());
+    *next.under_way.lock().unwrap() = before.under_way.lock().unwrap().clone();
+    held.hooks().home().tell_through(
+        Arc::new({
+            let next = Arc::clone(&next);
+            move |telling, _| next.answers(&telling)
+        }),
+        has_no_list(),
+    );
+    until("the window hears from the next one", || {
+        held.hooks().home().stops_chats()
+    });
+    crate::stopping::said_unanswered_in_a_test(&held);
+
+    let ending = crate::stopping::task_ending_of(&held, task).expect("a task");
+    assert_eq!((ending.stopping, ending.unanswered), (true, None));
+    assert!(host.programs_ended().is_empty());
+    next.has_ended_them(&held);
+    until("the task is closed here", || !is_open(&held, task));
+}
+
+#[test]
 fn a_home_that_carries_out_no_stop_is_told_of_none() {
     let (_plane, host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
     rests(&held, task);

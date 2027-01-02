@@ -10,6 +10,9 @@
 //! operator runs. Then the Pool step makes a Pool, of this build's runner image, and a Claim on
 //! it becomes ready (#4494): what the window's Add the pool here claims, and pairs, after. Then
 //! a teammate holding the guide's rights alone joins (#4495), and reads the key the admin sees.
+//! The look (`clusterlook`) reads the same cluster at each stage: bare, with a
+//! namespace somebody else made, installed, with one policy edited by another manager, with a
+//! pool nothing here records, and as the teammate.
 //!
 //! It needs a bare cluster's context in `POOL_SETUP_TEST_CONTEXT`, the operator's image by its
 //! digest in `POOL_SETUP_TEST_OPERATOR_IMAGE`, the runner image by its digest in
@@ -23,15 +26,18 @@
 use std::time::{Duration, Instant};
 
 use purlis_core::clusterpool::{Keeping, Kubectl};
+use purlis_core::poolsetup::clusterlook::{
+    self, Age, Answer, Change, Holds, ImageNamed, InTheWay, Look, Trial, Untried, Whose,
+};
 use purlis_core::poolsetup::install::PartId;
 use purlis_core::poolsetup::{self, CheckOf, Here, Kind, Setup, StepId, StepState, Verdict};
 
-fn needed(name: &str) -> String {
+pub(crate) fn needed(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} names nothing: run operator/e2e/kind.sh"))
 }
 
 /// kubectl on `PATH`, on the run's own kubeconfig.
-fn kubectl() -> Kubectl {
+pub(crate) fn kubectl() -> Kubectl {
     let path = std::env::var("PATH").unwrap_or_default();
     let program = std::env::split_paths(&path)
         .map(|folder| folder.join("kubectl"))
@@ -88,6 +94,9 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         "{lines:?}"
     );
 
+    a_look_at_a_bare_cluster_finds_nothing_and_nothing_in_the_way(&kubectl, &context);
+    a_look_tells_whose_a_namespace_is_that_somebody_made(&kubectl, &context);
+
     // Install, a part at a time, each read back done before the next is offered.
     poolsetup::choose_operator_image(
         config.path(),
@@ -134,6 +143,7 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
             "{id:?} wasn't read done after it ran: {after:#?}"
         );
     }
+    a_look_at_the_install_finds_it_the_same_and_sees_an_edited_policy(&kubectl, &context);
     // A key that is there is kept: the part runs again, and the Secret is the one made above.
     let made = secret_uid(&kubectl, &context);
     poolsetup::install_part(config.path(), &kubectl, PartId::SigningKey).unwrap();
@@ -228,6 +238,14 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         "{with_a_pool:#?}"
     );
 
+    // The look sees a Pool this machine keeps nothing of.
+    let left = look(&kubectl, &context).leftovers;
+    assert_eq!(
+        left.told().map(|left| &left.pools_not_recorded),
+        Some(&Answer::Told(vec!["setup-team".to_owned()])),
+        "{left:#?}"
+    );
+
     // A Claim on it, as this kubeconfig's user, becomes ready.
     let on = kubectl.clone().with_context(&context);
     let requester = on.whoami().unwrap();
@@ -279,6 +297,179 @@ fn a_bare_cluster_passes_the_check_then_is_installed_a_part_at_a_time() {
         &context,
         "setup-team",
     );
+}
+
+/// A look at the cluster of `context`, as this machine with nothing kept.
+fn look(kubectl: &Kubectl, context: &str) -> Look {
+    let config = tempfile::tempdir().unwrap();
+    let image = needed("POOL_SETUP_TEST_OPERATOR_IMAGE");
+    clusterlook::read(
+        &kubectl.clone().with_context(context),
+        &clusterlook::With {
+            config: config.path(),
+            desktop: Some("01JA0DESKT0P00000000000000"),
+            image: Some(&image),
+            run: Duration::from_secs(30),
+        },
+    )
+}
+
+/// **A look at a bare cluster** finds nothing there, has the API server try what it can without
+/// the namespaces, and leaves the cluster as bare as it was.
+fn a_look_at_a_bare_cluster_finds_nothing_and_nothing_in_the_way(kubectl: &Kubectl, context: &str) {
+    let seen = look(kubectl, context);
+    let again = look(kubectl, context);
+    for look in [&seen, &again] {
+        for object in look.parts.iter().flat_map(|part| &part.objects) {
+            assert_eq!(object.there, Answer::Told(None), "{object:?}");
+            let wanted = if object.namespace.is_some() {
+                Trial::NotTried
+            } else {
+                Trial::Takes
+            };
+            assert_eq!(object.trial, wanted, "{object:?}");
+        }
+        assert_eq!(look.signing_key, Answer::Told(false));
+        assert_eq!(look.operator, Answer::Told(None));
+        assert_eq!(whose(look), [&Answer::Told(None), &Answer::Told(None)]);
+        assert_eq!(look.in_the_way(), [], "{look:#?}");
+    }
+    assert!(matches!(seen.cluster, Answer::Told(_)), "{seen:#?}");
+    assert_eq!(
+        seen.version.told().map(|version| version.supported),
+        Some(Some(true)),
+        "{seen:#?}"
+    );
+    for right in &seen.rights.0 {
+        assert_eq!(right.answer, Answer::Told(true), "{right:?}");
+    }
+    // kind's node runs containerd, so only Landlock is left to try there.
+    let nodes = seen.nodes.told().expect("the nodes");
+    assert!(!nodes.is_empty());
+    for node in nodes {
+        assert_eq!(
+            node.holds,
+            Holds::NotKnownUntilTried(vec![Untried::Landlock]),
+            "{node:?}"
+        );
+        assert!(!node.arch.is_empty(), "{node:?}");
+    }
+    let storage = seen.storage.told().expect("the storage classes");
+    assert!(storage.iter().any(|class| class.default), "{storage:?}");
+}
+
+/// Whose agent-sandbox's namespace is, then purlis's.
+fn whose(look: &Look) -> [&Answer<Option<Whose>>; 2] {
+    let [upstream, system] = look.namespaces.as_slice() else {
+        panic!("{look:#?}")
+    };
+    [&upstream.whose, &system.whose]
+}
+
+/// **A namespace of the name an install uses, made by somebody else**, is said to be, with who
+/// made it. Labelled as the guide does, it may be the guide's. It is gone again after.
+fn a_look_tells_whose_a_namespace_is_that_somebody_made(kubectl: &Kubectl, context: &str) {
+    let on = kubectl.clone().with_context(context);
+    let on = on.within(Duration::from_secs(120));
+    let run = |args: &[&str]| {
+        let answer = on.asked(args, None).unwrap();
+        assert!(answer.ok, "{answer:?}");
+    };
+    run(&["create", "namespace", "purlis-system"]);
+    let seen = look(kubectl, context);
+    let held_by = vec!["kubectl-create".to_owned()];
+    let theirs = Answer::Told(Some(Whose::NotOurs {
+        held_by: held_by.clone(),
+    }));
+    assert_eq!(whose(&seen), [&Answer::Told(None), &theirs], "{seen:#?}");
+    assert_eq!(
+        seen.in_the_way(),
+        [InTheWay::NotOurs {
+            namespace: "purlis-system".into(),
+            held_by,
+        }]
+    );
+    run(&[
+        "label",
+        "namespace",
+        "purlis-system",
+        "pod-security.kubernetes.io/enforce=restricted",
+    ]);
+    let seen = look(kubectl, context);
+    assert_eq!(whose(&seen)[1], &Answer::Told(Some(Whose::Unknown)));
+    assert_eq!(seen.in_the_way(), [], "{seen:#?}");
+    run(&["delete", "namespace", "purlis-system", "--wait"]);
+}
+
+/// **A look at what Install made** finds every object the same, by the API server's own dry run,
+/// and one edited since with who holds the field.
+fn a_look_at_the_install_finds_it_the_same_and_sees_an_edited_policy(
+    kubectl: &Kubectl,
+    context: &str,
+) {
+    let trials = |look: &Look, wanted: &Trial, but_for: Option<&str>| {
+        for object in look.parts.iter().flat_map(|part| &part.objects) {
+            if object.kind == "ValidatingAdmissionPolicyBinding"
+                && Some(object.name.as_str()) == but_for
+            {
+                continue;
+            }
+            assert_eq!(object.trial, *wanted, "{object:?}");
+        }
+    };
+    let seen = look(kubectl, context);
+    trials(&seen, &Trial::Same, None);
+    assert_eq!(seen.signing_key, Answer::Told(true));
+    assert_eq!(seen.upstream, Answer::Told(Some(ImageNamed::ByDigest)));
+    let operator = seen.operator.told().cloned().flatten().expect("operator");
+    assert!(operator.ready, "{operator:?}");
+    assert_eq!(operator.age, Age::Same);
+    let ours = Answer::Told(Some(Whose::Ours));
+    assert_eq!(whose(&seen), [&ours, &ours], "{seen:#?}");
+    assert_eq!(seen.in_the_way(), [], "{seen:#?}");
+
+    let edited = "purlis-forge";
+    let on = kubectl.clone().with_context(context);
+    let edit = |actions: &str| {
+        let answer = on
+            .asked(
+                &[
+                    "patch",
+                    "validatingadmissionpolicybindings.admissionregistration.k8s.io",
+                    edited,
+                    "--type=merge",
+                    "--field-manager=somebody",
+                    "--patch",
+                    &format!(r#"{{"spec":{{"validationActions":["{actions}"]}}}}"#),
+                ],
+                None,
+            )
+            .unwrap();
+        assert!(answer.ok, "{answer:?}");
+    };
+    let binding = |look: &Look| {
+        let mut all = look.parts.iter().flat_map(|part| &part.objects);
+        all.find(|one| one.kind == "ValidatingAdmissionPolicyBinding" && one.name == edited)
+            .unwrap()
+            .clone()
+    };
+    edit("Audit");
+    let seen = look(kubectl, context);
+    trials(&seen, &Trial::Same, Some(edited));
+    assert_eq!(
+        binding(&seen).trial,
+        Trial::Changes(vec![Change {
+            field: "spec.validationActions".into(),
+            held_by: vec!["somebody".into()],
+        }])
+    );
+    // The dry run changed nothing: it is still edited, until it is put back.
+    assert_eq!(binding(&look(kubectl, context)), binding(&seen));
+    edit("Deny");
+    let seen = look(kubectl, context);
+    trials(&seen, &Trial::Same, None);
+    let there = binding(&seen).there.told().cloned().flatten().unwrap();
+    assert_eq!(there.other_managers, ["somebody"]);
 }
 
 /// **An operator of another image is offered an update, and takes it** (#11087): here one whose
@@ -449,6 +640,16 @@ subjects:
         engine: Err("this test asks no Docker".into()),
         kubectl: Ok(&teammate),
     };
+    // The look says what this sign-in may not see, never that it is missing or fine.
+    let seen = look(&teammate, "teammate");
+    for object in seen.parts.iter().flat_map(|part| &part.objects) {
+        assert_eq!(object.there, Answer::NotAllowed, "{object:?}");
+        assert_eq!(object.trial, Trial::NotAllowed, "{object:?}");
+    }
+    assert_eq!(seen.signing_key, Answer::NotAllowed);
+    assert_eq!(whose(&seen), [&Answer::NotAllowed, &Answer::NotAllowed]);
+    assert_eq!(seen.nodes, Answer::NotAllowed);
+    assert_eq!(seen.in_the_way(), [], "{seen:#?}");
     let setup = poolsetup::read(&here, None).unwrap();
     assert!(setup.contexts.joining, "{setup:#?}");
     for id in [StepId::Where, StepId::Check, StepId::Install] {

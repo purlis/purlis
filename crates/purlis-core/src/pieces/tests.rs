@@ -798,3 +798,51 @@ fn the_folders_removed_since_a_moment_are_listed_in_order_and_others_are_not() {
         [("api".to_owned(), "second".to_owned())]
     );
 }
+
+#[test]
+fn a_claim_after_a_removal_begins_a_new_life_and_only_its_lines_are_read() {
+    // R-179.
+    let (_dir, root) = a_plane();
+    let line = |event: &str, ago: i64| serde_json::json!({"ts": at(ago), "event": event, "repo": "api", "piece": "forms"});
+    let key = ("api".to_owned(), "forms".to_owned());
+    let mut lines = vec![line("claimed", 9), line("done", 8), line("removed", 7)];
+    log(&root, &lines);
+    assert!(declarations(&root, "alpha").contains_key(&key), "as today");
+    assert_eq!(claims(&root, "alpha")[&key]["ts"], at(9));
+    assert_eq!(began_again(&root, "alpha", "api", "forms"), None);
+
+    lines.push(line("claimed", 5));
+    log(&root, &lines);
+    assert!(!declarations(&root, "alpha").contains_key(&key));
+    assert_eq!(claims(&root, "alpha")[&key]["ts"], at(5));
+    assert_eq!(
+        began_again(&root, "alpha", "api", "forms").map(|at| at.as_second()),
+        Some(now().as_second() - 5)
+    );
+
+    lines.push(line("done", 3));
+    log(&root, &lines);
+    assert_eq!(declarations(&root, "alpha")[&key]["ts"], at(3));
+}
+
+#[test]
+fn a_restored_folder_s_claim_is_written_once_and_after_its_removal() {
+    // R-179: by a clock that reads earlier than the removal's line, too.
+    let (_dir, root) = a_plane();
+    let line = |event: &str, ahead: i64| {
+        serde_json::json!({"ts": at(-ahead), "event": event, "repo": "api", "piece": "forms",
+            "chat": "three", "session": "3"})
+    };
+    log(&root, &[line("claimed", 0), line("removed", 60)]);
+    let who = Who::here(None, Some("7".to_owned()), None).for_chat(Some("seven".to_owned()));
+    for _ in 0..2 {
+        assert!(begin_again(&root, "alpha", "api", "forms", &who, now()));
+        assert_eq!(events(&root, "alpha").len(), 3);
+    }
+    let claim = claims(&root, "alpha")
+        .remove(&("api".to_owned(), "forms".to_owned()))
+        .unwrap();
+    assert_eq!(claim["ts"], at(-61));
+    assert!(claim.get("chat").is_none(), "nobody's: {claim}");
+    assert!(claim["session"].is_null(), "{claim}");
+}

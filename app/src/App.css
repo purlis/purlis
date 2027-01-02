@@ -7992,6 +7992,13 @@ nav.piece-files-head {
   flex: 1 1 100%;
 }
 
+/* And the setting's name stands over it, on the weekly count's row too, which has its name beside
+   its switch without it (#10709). */
+.ui-setting-line:has(.usage-data-why) > .ui-setting-name {
+  flex-basis: 100%;
+  max-inline-size: none;
+}
+
 .usage-data-why > p {
   margin: 0;
 }

@@ -20,8 +20,15 @@ export type ChatGroup = {
   asks: readonly Shown[];
 };
 
+/**
+ * **An ask as Asks lists it** (#11265): `nth` sets apart a later wait of the same name from one
+ * whose half-written reply is still kept, and `gone` marks that kept one, which nothing sends.
+ */
+export type Listed = Shown & { nth?: number; gone?: boolean };
+
 /** The key an ask is known by across reads of its project's list. */
-export const askKey = (ask: Shown) => `${ask.session}\u0000${ask.ask}`;
+export const askKey = (ask: Listed) =>
+  `${ask.session}\u0000${ask.ask}${ask.nth === undefined ? "" : `\u0000${ask.nth}`}`;
 
 /**
  * **The key an ask is known by in Asks, which lists every open project's** (#1921): its own
@@ -277,11 +284,16 @@ export function useNotedWhenGone(
   });
 }
 
+const alsoForgotten: (() => void)[] = [];
+/** Has `forget` run with {@link forgetInbox}: what another module keeps for a project's Inbox. */
+export const onForgetInbox = (forget: () => void) => void alsoForgotten.push(forget);
+
 /** Forgets every project's order and answers: for a test, which starts with none. */
 export function forgetInbox(): void {
   seen.clear();
   answered.clear();
   seq = 0;
+  for (const forget of alsoForgotten) forget();
   for (const changed of readers) changed();
 }
 

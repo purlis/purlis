@@ -170,7 +170,7 @@ describe("what a menu lists", () => {
       "Copy the absolute path of branch fix-it",
       expect.stringMatching(/^Reveal branch fix-it in /),
       "Open a shell in branch fix-it",
-      "Merge branch fix-it into svc",
+      "Merge branch fix-it into svc…",
     ]);
     expect(shown.below).toEqual(["Remove folder fix-it in svc"]);
   });

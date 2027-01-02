@@ -1473,3 +1473,161 @@ fn a_workspace_rename_re_keys_focuses() {
     );
     assert!(!moved.record(&mut record), "a second follow moves nothing");
 }
+
+// ----- the chats the project's home started (#10618) -----
+
+/// A project with the workspaces `alpha` and `other`, and `chats` in its home's file.
+fn a_project_whose_home_keeps(chats: &serde_json::Value) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("charter.toml"), "schema = 1\n").unwrap();
+    for ws in ["alpha", "other"] {
+        std::fs::create_dir_all(root.join("workspaces").join(ws)).unwrap();
+    }
+    let file = crate::homechats::path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let kept = serde_json::json!({"v": 1, "chats": chats});
+    std::fs::write(&file, kept.to_string()).unwrap();
+    (dir, root)
+}
+
+/// This very process, which runs.
+fn this_process() -> serde_json::Value {
+    serde_json::to_value(crate::homechats::Process::running(std::process::id())).unwrap()
+}
+
+/// #10618: no window may have recorded it, and no app listens here.
+#[test]
+fn a_chat_the_projects_home_runs_is_named_by_its_workspace_and_its_persona() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = dir.path().canonicalize().unwrap();
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([]));
+    let kept = serde_json::json!({"v": 1, "chats": [
+        {"id": "01K6W0RKER000000000000000A", "number": 7, "began": true, "persona": "steward",
+         "process": this_process(), "cwd": root.join("workspaces/alpha")},
+        {"id": "01K6W0RKER000000000000000B", "number": 8, "began": true, "workspace": "alpha",
+         "process": this_process()},
+        {"id": "01K6W0RKER000000000000000C", "number": 9, "began": true, "process": this_process()},
+        {"id": "01K6W0RKER000000000000000D", "number": 10, "began": true,
+         "process": this_process(), "cwd": elsewhere},
+    ]});
+    std::fs::write(crate::homechats::path(&root), kept.to_string()).unwrap();
+
+    let named = |ws: &str| open_in_app(&root, &[ws]);
+    assert_eq!(named("alpha"), ["steward chat 7", "chat 8", "chat 9"]);
+    assert_eq!(named("other"), ["chat 9"], "it could be in any workspace");
+    assert_eq!(adopting_in_app(&root, "steward"), ["steward chat 7"]);
+    assert!(adopting_in_app(&root, "devops").is_empty());
+
+    let held = ["01K6W0RKER000000000000000A".to_owned()];
+    assert_eq!(
+        at_home(&root, &["alpha"], &held),
+        ["chat 8", "chat 9"],
+        "the window names chat 7 itself"
+    );
+}
+
+#[test]
+fn a_chat_of_the_home_whose_program_is_over_is_not_named_and_one_that_may_run_is() {
+    let its = |number: u32, more: serde_json::Value| {
+        let mut chat = serde_json::json!({
+            "id": format!("01K6W0RKER00000000000000{number:02}"), "number": number,
+            "began": true, "workspace": "alpha",
+        });
+        for (key, value) in more.as_object().unwrap() {
+            chat[key] = value.clone();
+        }
+        chat
+    };
+    // Another process has its number now.
+    let mut given_again = this_process();
+    given_again["started"] = "1".into();
+    let mut of_another_boot = this_process();
+    of_another_boot["boot"] = "another".into();
+    // No process has a number this high, and what became of this one is not known otherwise.
+    let gone = serde_json::json!({"pid": 2_147_483_646_u32});
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([
+        its(11, serde_json::json!({"process": given_again})),
+        its(12, serde_json::json!({"process": gone})),
+        its(13, serde_json::json!({"home": of_another_boot})),
+        its(14, serde_json::json!({"home": this_process()})),
+        its(15, serde_json::json!({})),
+    ]));
+
+    let named = open_in_app(&root, &["alpha"]);
+
+    if crate::process::this_boot().is_some() {
+        assert_eq!(named, ["chat 14", "chat 15"]);
+    } else {
+        assert!(!named.contains(&"chat 12".to_owned()), "{named:?}");
+    }
+}
+
+#[test]
+fn where_the_homes_chats_cannot_be_read_a_rename_and_a_removal_are_refused_and_say_so() {
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([]));
+    assert!(open_in_app(&root, &["alpha"]).is_empty());
+    std::fs::write(crate::homechats::path(&root), "not json").unwrap();
+
+    for named in [
+        open_in_app(&root, &["alpha"]),
+        adopting_in_app(&root, "steward"),
+        at_home(&root, &["alpha"], &[]),
+    ] {
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(named[0].contains("home.json"), "{named:?}");
+    }
+    let mut said = Vec::new();
+    let removed = crate::wscmd::remove::remove(&root, "alpha", true, &mut |line| {
+        said.push(line.to_string());
+    });
+    assert_eq!(removed.code, 1);
+    assert!(root.join("workspaces/alpha").is_dir());
+    assert!(said[0].contains("home.json"), "{said:?}");
+}
+
+/// The app is what listens, so its record is what it has open: one it cannot read hides them.
+#[test]
+fn where_an_apps_record_cannot_be_read_while_it_listens_a_rename_is_refused_and_says_so() {
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([]));
+    std::fs::write(crate::reopen::path(&root), "not json").unwrap();
+    assert!(open_in_app(&root, &["alpha"]).is_empty(), "nothing listens");
+    let socket = crate::names::state(&root).join("app/hooks.sock");
+    let _app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    let named = open_in_app(&root, &["alpha"]);
+
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("reopen.json"), "{named:?}");
+}
+
+/// The app's record has it in another workspace, and the home runs it in this one.
+#[test]
+fn a_chat_the_record_has_elsewhere_is_named_where_the_home_runs_it() {
+    const ITS_ID: &str = "01K6W0RKER000000000000000A";
+    let (_dir, root) = a_project_whose_home_keeps(&serde_json::json!([]));
+    let chats = serde_json::json!({"v": 1, "chats": [{
+        "id": ITS_ID, "number": 7, "began": true,
+        "cwd": root.join("workspaces/alpha"), "process": this_process(),
+    }]});
+    std::fs::write(crate::homechats::path(&root), chats.to_string()).unwrap();
+    let mut elsewhere = crate::reopen::Chat {
+        name: "chat 7".into(),
+        number: Some(7),
+        cwd: Some(root.join("workspaces/other")),
+        ..Default::default()
+    };
+    elsewhere.identity.id = Some(ITS_ID.into());
+    let record = crate::reopen::Record {
+        chats: vec![elsewhere],
+        ..Default::default()
+    };
+    crate::reopen::write(&root, &record).unwrap();
+    let socket = crate::names::state(&root).join("app/hooks.sock");
+    let _app = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+    let named = open_in_app(&root, &["alpha"]);
+
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("chat 7"), "{named:?}");
+}

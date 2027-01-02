@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { forgetDismissed } from "./SetAsideLines";
+import { forgetDrafts } from "./askDrafts";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
 import { doneWithTheAddedPool, goOnSettingUpAPool, showPool, stopAddingAPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
@@ -53,6 +54,7 @@ import { PoolDiskNotice } from "./PoolDiskNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolNoRoomNotice } from "./PoolNoRoomNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
+import { HeldBackNotice } from "./HeldBackNotice";
 import { PhoneNewKeyNotice } from "./PhoneNewKeyNotice";
 import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
 import {
@@ -1001,6 +1003,8 @@ function App() {
       // And the unsaved work its views held (#3929): asked about first where the close was this
       // window's, and never drawn here again.
       discardUnsavedIn(plane);
+      // And what was half written in its Asks (#11265), which is held outside its views.
+      forgetDrafts(plane);
     },
     [fleets],
   );
@@ -3931,6 +3935,7 @@ function App() {
                 <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
                 {/* A phone's new key that waits for a press in the list of phones (ADR 0136). */}
                 <PhoneNewKeyNotice onOpenPhones={() => openSettingsAt("you.machine.phones")} />
+                <HeldBackNotice onOpenPhones={() => openSettingsAt("you.machine.phones")} />
                 {/* A pool on another machine whose pin no longer holds: Check and trust again is in
             the pool's own Settings (#6270, #10265). */}
                 <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />

@@ -148,6 +148,34 @@ still succeeds and sends no report at all.
 gh secret set PURLIS_REPORT_INTAKE_DSN --repo purlis/purlis --env release
 ```
 
+**The key Usage data is sent with** is a fifth secret in the same environment,
+`PURLIS_USAGE_DATA_KEY` (#10712, ADR 0083): the PostHog project's token, which starts with `phc_`.
+It can send and cannot read, and is in the clear in every app that carries it. Only the `build`
+job's compile is given it, for a publish, stable and dev alike, and each event says which of the
+two it came from. It is set by #10717 and not before.
+
+- **Without it** a build is made as ever: it has nobody to send to, so it does not ask and cannot
+  send.
+- **With it, the build stops** while `PRIVACY.md` has a "To be completed" left, or
+  `DELETION_ADDRESS` in `app/src/settings/UsageDataRows.tsx` is the placeholder, and for any other
+  kind of PostHog key. `crates/purlis-core/build/usage_data_key.rs` holds that rule.
+- **A test's build never sends**, whatever it was given: one with the fence or `test-support`, and
+  any made in a profile other than `release` and `dev-release`.
+- **Nothing at run time changes it.** The service and its address are in
+  `crates/usage-data/src/posthog.rs`. No setting, file or variable names another.
+
+**Marking one of the team's own devices.** Its events then say `"internal":true`, so they can be
+left out of what is counted. There is no control for it in the window. Quit purlis, make an empty
+file, and start purlis again:
+
+```sh
+mkdir -p -m 700 ~/.config/purlis/usage-data
+touch ~/.config/purlis/usage-data/internal-device
+```
+
+The mark is for what is recorded from then on. It gives no yes: the device sends only after one,
+as any other does. Saying no leaves it, and deleting the file ends it.
+
 Until all three upload secrets are set, the `symbols` job skips with a note on the run and stays green. A failed upload
 leaves the release published and the run green with a warning. Rerun the `symbols` job to try
 again: the build keeps its symbols artifact for 90 days. The release profile writes line tables
@@ -740,11 +768,15 @@ install id would still send something that a log could join on. Here there is on
 GitHub can still connect one IP address's weekly fetch to that address's usual fetches. When the
 weekly file is missing, the fallback also makes two requests back to back.
 
-**Opting out.** Set `DO_NOT_TRACK=1` in the environment purlis starts with, and it never reads
-the weekly file. The ordinary update check goes on. On macOS an app opened from the Dock or
-Finder does not see variables set in a shell profile. Run `launchctl setenv DO_NOT_TRACK 1`
-before opening purlis, or start purlis from a shell where the variable is set. A switch in
-purlis's settings is tracked in #1185. Test builds and development builds make no
+**Turning it off.** Turn off **Weekly count** in Settings › You › Usage data, and purlis never reads
+the weekly file on that machine. The ordinary update check goes on, and updates still arrive. The
+switch is kept in the machine store (`machine.json`, `weeklyOff`), is on until you turn it off, and
+is separate from your answer about usage data: changing one never changes the other. Only the
+window changes it.
+
+`DO_NOT_TRACK=1` in the environment purlis starts with turns it off too, whatever the switch says,
+and Settings says so while it does. On macOS an app opened from the Dock or Finder does not see
+variables set in a shell profile, so use the switch there. Test builds and development builds make no
 checks at all. A machine that cannot keep the note is never counted, because otherwise it would
 be counted at every check: that means no config home, or a platform with no machine store.
 
@@ -772,7 +804,8 @@ estimate; the raw count is public, as every asset's is.
 **Its biases:**
 
 - **Undercount:** a machine that does not check during a week (switched off, offline all
-  week, or on a build that makes no checks), or that has `DO_NOT_TRACK` set.
+  week, or on a build that makes no checks), or where the count is turned off, in Settings or by
+  `DO_NOT_TRACK`.
 - **Overcount:** one machine with several OS users, or with a reset machine store, is counted
   once per store. A machine that changes channel in a week is counted on the first only. A
   clock that jumps between weeks can count a machine twice.

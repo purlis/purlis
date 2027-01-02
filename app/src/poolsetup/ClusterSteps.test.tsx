@@ -287,7 +287,10 @@ describe("The Pool step on a cluster (#4494)", () => {
         },
       },
     });
-    expect(sent).toContainEqual({ cmd: "pool_setup_pool", args: { name: "team" } });
+    expect(sent).toContainEqual({
+      cmd: "pool_setup_pool",
+      args: { draft: null, name: "team" },
+    });
   });
 
   it("adds the pool through the one kubeconfig file chosen on Where, never the default behind its back (#7192)", async () => {

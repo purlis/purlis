@@ -26,6 +26,7 @@ import {
 } from "../ui/table/ControlTable";
 import { Choice, Field } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
+import { heldBack } from "./heldBack";
 import { olderChats } from "./olderChats";
 import { PairPhone } from "./PairPhone";
 import { approvesSaid, keyChangedSaid, newKeySaid, shortKey } from "./phoneKeyWords";
@@ -34,7 +35,8 @@ import { approvesSaid, keyChangedSaid, newKeySaid, shortKey } from "./phoneKeyWo
  * **You › This machine › Phones** (#9759, #9760; ADR 0136): the phones paired with this
  * computer, each with Remove, and the route they come in on: whether it is on, the one network it
  * listens on, and its port. And the open chats a phone is shown only the conversation of, each with
- * the press that lets phones be shown it whole (`olderChats.tsx`).
+ * the press that lets phones be shown it whole (`olderChats.tsx`), and what phones aren't shown until the
+ * person says so (`heldBack.tsx`).
  *
  * **Nothing listens until the person turns it on here**, and then only on the network they chose,
  * while a phone is paired or a pairing code is live. What it listens on now, or why it listens on
@@ -49,7 +51,7 @@ export function phonesGroup(): SettingsGroup {
     label: "Phones",
     help: "The phones that answer this machine's chats, and how they reach it. A phone reads the Inbox and answers questions. It has no terminal, reads no secret and changes no rule.",
     sub: true,
-    settings: [pairedPhones, olderChats, routeOn, routeNetwork, routePort],
+    settings: [pairedPhones, heldBack, olderChats, routeOn, routeNetwork, routePort],
   };
 }
 

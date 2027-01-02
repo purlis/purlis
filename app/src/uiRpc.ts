@@ -227,6 +227,8 @@ export const commands = {
 	 */
 	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
 	foldersApply: __WINDOW_ONLY_RESULT,
+	folderRestore: __WINDOW_ONLY_RESULT,
+	folderRecut: __WINDOW_ONLY_RESULT,
 	taskStartAnyway: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**
@@ -751,6 +753,8 @@ export const commands = {
 	phoneChatStates: __WINDOW_ONLY_RESULT,
 	chatsFromBefore: __WINDOW_ONLY_RESULT,
 	showChatOnPhones: __WINDOW_ONLY_RESULT,
+	phonesHeldBack: __WINDOW_ONLY_RESULT,
+	showPhonesAgain: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -2076,6 +2080,7 @@ export const commands = {
 	 */
 	worktreeAdd: (plane: PlaneId, workspace: string, repo: string, branch: string | null) => typedError<NewBranch, string>(__TAURI_INVOKE("worktree_add", { plane, workspace, repo, branch })),
 	worktreeRemove: __WINDOW_ONLY_RESULT,
+	worktreeMergeQuestion: __WINDOW_ONLY_RESULT,
 	worktreeMerge: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Declare a piece done, from its row (charter#368).
@@ -2191,6 +2196,8 @@ export const commands = {
 	/**  Which channel this machine takes charter from: `stable` or `dev`. */
 	updateChannel: () => __TAURI_INVOKE<string>("update_channel"),
 	setUpdateChannel: __WINDOW_ONLY_RESULT,
+	weeklyCount: __WINDOW_ONLY_RESULT,
+	setWeeklyCount: __WINDOW_ONLY_RESULT,
 	browserLimits: __WINDOW_ONLY_RESULT,
 	setBrowserLimit: __WINDOW_ONLY_RESULT,
 	engineSandbox: __WINDOW_ONLY_RESULT,
@@ -4621,23 +4628,23 @@ export type BranchFolder = {
 };
 
 /**
- *  What merging a task's own branch would land, as the window shows it before it asks, and as
- *  the window hands it back with the answer: **what is merged is what the person was shown,
+ *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
  *  or nothing is.**
  */
 export type BranchMerge = {
-	/**  The task, by the name its row has. */
-	task: string,
+	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */
+	task: string | null,
 	/**  The repo the branch is in. */
 	repo: string,
-	/**  The branch purlis cut for the task. */
+	/**  The branch its folder is on. */
 	branch: string,
 	/**
 	 *  The branch it was cut from, which is where it lands; `null` where purlis has no record
 	 *  of one, and the merge is then refused with that reason.
 	 */
 	into: string | null,
-	/**  The commit the task's branch is at. */
+	/**  The commit that branch is at. */
 	tip: string,
 	/**  How many commits it would land. */
 	ahead: number,
@@ -4646,7 +4653,7 @@ export type BranchMerge = {
 	 *  refused: purlis fast-forwards or does nothing.
 	 */
 	behind: number,
-	/**  The uncommitted paths in the task's folder. Any, and the merge is refused. */
+	/**  The uncommitted paths in its folder. Any, and the merge is refused. */
 	uncommitted: string[],
 };
 
@@ -9158,6 +9165,40 @@ export type HeldActShown = {
 	 *  changes nothing the press makes.
 	 */
 	ci_sign_in: HeldCiSignIn | null,
+};
+
+/**  **What paired devices are shown less for**, as Settings says it. */
+export type HeldBack = {
+	/**  What the press names: all of this, as it was read. */
+	read: string,
+	/**  What it is so for, whichever chats are open: the same for as long as no more becomes unknown. */
+	cause: string,
+	/**  Nothing of the chats from before is shown. */
+	from_before: boolean,
+	/**  Each open chat that phones are shown more of after the press. */
+	chats: HeldBackChat[],
+	/**  The open projects whose asks are shown as a mask, by name. */
+	projects: string[],
+	/**  How many projects that are not open here it is so of too. */
+	not_open: number,
+	/**  It is so of every project that is not open here, however many there are. */
+	every_project: boolean,
+	/**
+	 *  A project's session host is older than this app and takes no such press, so there is none to make until it
+	 *  has restarted.
+	 */
+	older_host: boolean,
+	/**  Another purlis runs on this computer, so this one keeps no marks, and there is no press to make. */
+	another_app: boolean,
+};
+
+/**  **An open chat that phones are shown more of after the press.** */
+export type HeldBackChat = {
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
+	/**  Only what it asks is shown as a mask now. Else phones are shown nothing of it. */
+	asks_only: boolean,
 };
 
 /**  **A long text an ask shows whole**: a release's notes, a CI file's diff. */
@@ -13958,6 +13999,12 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
+/**  A pool being set up whose file can't be read (ADR 0144): the file, and why. */
+export type PoolSetupNotRead = {
+	file: string,
+	why: string,
+};
+
 /**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
@@ -14059,6 +14106,13 @@ export type PoolSetupShown = {
 	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
 	 */
 	machine?: string | null,
+	/**
+	 *  **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+	 *  next, so a press never lands in a draft started since. None where nothing is chosen yet.
+	 */
+	draft?: string | null,
+	/**  **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else. */
+	not_read?: PoolSetupNotRead[] | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -18091,6 +18145,12 @@ export type Shown = {
 	 */
 	earlier_messages?: string[] | null,
 	/**
+	 *  **Which turn of its chat a reply waits after** (#11265): how many the chat has started
+	 *  since the app started it. The chat's wait on a reply is named alike after every turn, so
+	 *  this is what tells words typed for one from the next. Absent on every other ask.
+	 */
+	turn?: number | null,
+	/**
 	 *  **The key a Secret ask asks for** (#5068, ADR 0109): drawn with a masked field the value
 	 *  is typed in. Absent for any other ask.
 	 */
@@ -21428,6 +21488,11 @@ export type UsageDataSent = {
 /**  Usage data as this machine holds it. */
 export type UsageDataStanding = {
 	sends: UsageDataSends,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set, whatever was answered: after a no, `sends` says only the no
+	 *  (#11057).
+	 */
+	do_not_track: boolean,
 	/**  None while unanswered, which purlis reads as no. */
 	answer: UsageDataAnswer | null,
 	/**  This machine's random ID, while there is one. */
@@ -21867,6 +21932,17 @@ export type Way =
 "report" | 
 /**  Its end, at once. */
 "now";
+
+/**  The weekly count as Settings shows it (#10709). */
+export type WeeklyCount = {
+	/**  What the person chose: on until they turn it off. */
+	on: boolean,
+	/**
+	 *  Whether `DO_NOT_TRACK` is set where purlis was started, which stops the count whatever `on`
+	 *  says.
+	 */
+	do_not_track: boolean,
+};
 
 /**
  *  **Where the person's address took their browser** (#2176): the page is at `address` now, or

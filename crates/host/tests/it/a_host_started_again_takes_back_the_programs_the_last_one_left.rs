@@ -613,7 +613,15 @@ type OneBegun = (String, Option<String>, Option<u32>);
 
 /// What a host was told began.
 #[derive(Clone, Default)]
-struct Began(Arc<Mutex<Vec<OneBegun>>>);
+struct Began(
+    Arc<Mutex<Vec<OneBegun>>>,
+    /// And what it was told the last host left, that it ends.
+    Arc<Mutex<Vec<Started>>>,
+    /// And the chats it was told were stopped.
+    Arc<Mutex<Vec<String>>>,
+    /// The project it is the home of, and the chats it was told run there.
+    Arc<Mutex<(Option<PathBuf>, Vec<String>)>>,
+);
 
 impl Homes for Began {
     fn is_the_home(&self) -> Result<bool, String> {
@@ -626,7 +634,17 @@ impl Homes for Began {
         Ok(())
     }
     fn kept(&self) -> Result<Vec<AtHome>, String> {
-        Ok(Vec::new())
+        let its = self.3.lock().unwrap().0.clone();
+        let open = its.map(|path| AtHome {
+            project: PROJECT.into(),
+            path: path.display().to_string(),
+            stands: session::HomeStands::Open,
+        });
+        Ok(open.into_iter().collect())
+    }
+    fn start_went(&self, _: &Path, id: &str, _: Option<&str>, _: bool) -> Result<(), String> {
+        self.3.lock().unwrap().1.push(id.to_owned());
+        Ok(())
     }
     fn open(&self, _: &Path, _: Option<&str>) -> Result<AtHome, String> {
         Err("this test opens none".into())
@@ -652,6 +670,14 @@ impl Homes for Began {
         Ok(())
     }
     fn is_over(&self, _: &Path, _: &str, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn was_left(&self, left: &Started) -> Result<(), String> {
+        self.1.lock().unwrap().push(left.clone());
+        Ok(())
+    }
+    fn stopped(&self, _: &Path, id: &str) -> Result<(), String> {
+        self.2.lock().unwrap().push(id.to_owned());
         Ok(())
     }
     fn leave(&self, _: &Path) -> Left {
@@ -681,6 +707,33 @@ async fn its_projects_home_is_told_the_process_it_runs_on_as() {
         *began.0.lock().unwrap(),
         [(program, Some("run-1".to_owned()), process)]
     );
+}
+
+/// What the last host kept of it stands: where it kept nothing, it was being stopped, or may have been.
+#[tokio::test]
+async fn a_chat_taken_back_is_not_kept_as_running_anew_as_its_project_opens_at_home() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+
+    let homes = Began::default();
+    homes.3.lock().unwrap().0 = Some(std::fs::canonicalize(service.project.path()).unwrap());
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(homes.clone());
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+    next.hosting.open_its_projects();
+
+    assert_eq!(homes.3.lock().unwrap().1, [""; 0]);
+    // One started here is.
+    let window = service.window(&next).await;
+    let other = StartProgram {
+        program: Some("01K6W0RKER0000000000000002".into()),
+        number: Some(2),
+        ..a_chat("run-2")
+    };
+    let other = window.start_program(other).await.unwrap();
+    assert_eq!(homes.3.lock().unwrap().1, [other]);
 }
 
 #[tokio::test]
@@ -866,13 +919,18 @@ async fn nothing_runs_on_past_a_stop_written_while_no_host_ran() {
     let service = Service::new();
     let last = service.host();
     let window = service.window(&last).await;
-    window.start_program(a_chat("run-1")).await.unwrap();
+    let program = window.start_program(a_chat("run-1")).await.unwrap();
 
     let next = service.host();
-    let hosting = next.hosting.clone().heeding(StoppedElsewhere);
+    let homes = Began::default();
+    let hosting = next.hosting.clone().being_home_with(homes.clone());
+    let hosting = hosting.heeding(StoppedElsewhere);
     let settled = hosting.take_over_from_the_last_host();
 
     assert_eq!(settled, 1);
+    // Nor is it started again once agents may run.
+    let stopped = homes.2.lock().unwrap().clone();
+    assert_eq!(stopped, [program]);
     assert_eq!(next.runs.ended_left().len(), 1);
     assert!(next.runs.taken_over().is_empty());
     assert_eq!(service.store.names(), [""; 0]);
@@ -1114,6 +1172,32 @@ async fn a_confined_program_with_any_of_it_missing_is_ended_and_settled() {
         assert!(next.runs.taken_over().is_empty());
         assert_eq!(service.store.names(), [""; 0], "nothing of it is kept");
     }
+}
+
+/// So the home knows which process it was, though the last host never came to write it.
+#[tokio::test]
+async fn the_home_of_a_chat_that_is_not_taken_back_is_told_the_process_it_ran_as() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    let program = window.start_program(a_chat("run-1")).await.unwrap();
+    let process = the_only_program(&window).await.process;
+    assert!(process.is_some());
+    service.store.loses(".terminal");
+
+    let told = Began::default();
+    let mut next = service.host();
+    next.hosting = next.hosting.being_home_with(told.clone());
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    let left = told.1.lock().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(
+        (&left[0].program, left[0].run.as_deref(), left[0].process),
+        (&program, Some("run-1"), process)
+    );
+    assert!(left[0].process_started.is_some() && left[0].boot.is_some());
+    assert!(told.0.lock().unwrap().is_empty(), "it does not run on");
 }
 
 /// What is held beside a confinement, a forge route, is no reason to end its chat.

@@ -1692,6 +1692,15 @@ impl Isolated {
         self
     }
 
+    /// The same, with `setting` (`key=value`) passed to every call: a stand-in for what the
+    /// person's own config names.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_config(mut self, setting: &str) -> Self {
+        self.config.push(setting.to_owned());
+        self
+    }
+
     /// This isolation, its network calls going through `route`.
     #[must_use]
     pub fn through_route(mut self, route: NetworkRoute) -> Self {

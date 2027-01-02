@@ -715,6 +715,9 @@ pub struct Held {
     /// which are finished, where the registry was told to start one
     /// ([`Planes::telling_sweeper`]). Stopped when the plane is let go of.
     sweeper: Mutex<Option<purlis_core::sweep::sweeper::Sweeper>>,
+    /// The thread its older repos are separated on (#11235), started with its sweeper.
+    #[cfg(unix)]
+    separating: Mutex<Option<crate::separating::Separating>>,
     /// **Whether its app state has followed its arrival** (A4.2, R-147): set once
     /// `appstate::follow_arrival` has run and its chats are back, and only then does its
     /// sweeper's recovery read a mark ([`purlis_core::sweep::sweeper::Real::arrival_followed`]).
@@ -3842,6 +3845,14 @@ impl Held {
             events.stop();
         }
         drop(events);
+        // No repo of it is separated past the step under way, which leaves each whole.
+        #[cfg(unix)]
+        drop(
+            self.separating
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         // Its sweeper stops, and is waited for: no run reads the plane past here. Taken out
         // first, so the join holds no lock of the plane's.
         let sweeper = self
@@ -4807,6 +4818,8 @@ pub struct Planes {
     /// Each project's count of Repos view events, kept across its holds (R-304): a window
     /// holding the view is never sent a generation it has seen.
     repos_generations: Mutex<HashMap<PlaneId, Arc<std::sync::atomic::AtomicU64>>>,
+    /// The commits writes move now in each project, kept across its holds (#11229).
+    moving_heads: Mutex<HashMap<PlaneId, crate::mergeholds::MovingHeads>>,
     /// What this process does not know of the values each project's chats read, kept across its holds
     /// (#10619).
     not_known: Mutex<HashMap<PlaneId, Arc<crate::vaults::NotKnown>>>,
@@ -5145,7 +5158,10 @@ fn no_host_yet() -> Hosting {
 
 /// A project's permission asks, for the session host that holds them (#9756), and what a paired
 /// phone's screens show of it (#9913).
-struct AsksOf(std::sync::Weak<Held>, crate::phonereads::FirstSeen);
+pub(crate) struct AsksOf(
+    pub(crate) std::sync::Weak<Held>,
+    pub(crate) crate::phonereads::FirstSeen,
+);
 
 impl crate::hostedasks::AsksHere for AsksOf {
     fn shown(&self) -> Option<Vec<purlis_session_protocol::asks::AskShown>> {
@@ -5199,7 +5215,10 @@ impl crate::hostedasks::AsksHere for AsksOf {
         {
             carried.note_here(now_secs);
         }
-        if outcome.is_ok() && answer.by == purlis_session_protocol::auth::Scope::Phone.word() {
+        // The host words a phone with its device behind it (`phone:<device>`).
+        let from_a_phone = purlis_core::askshown::scope_of(&answer.by)
+            == Some(purlis_session_protocol::auth::Scope::Phone);
+        if outcome.is_ok() && from_a_phone {
             held.a_phone_reached(answer.chat);
         }
         match outcome {
@@ -5345,6 +5364,7 @@ impl Planes {
             tidies: Arc::new(crate::dispatches::a_thread_for_the_tidy),
             sweepers: None,
             repos_generations: Mutex::default(),
+            moving_heads: Mutex::default(),
             not_known: Mutex::default(),
             saves: Arc::new(|_, _| {}),
             end_the_host: Arc::new(|| {}),
@@ -5818,6 +5838,18 @@ impl Planes {
         self.queued_merges.as_ref()
     }
 
+    /// **The commits writes move now in the project at `root`**, open or not (#11229): the same ones
+    /// for the app's whole life, by the spelling [`Self::open`] settles on.
+    pub(crate) fn moving_heads(&self, root: &Path) -> crate::mergeholds::MovingHeads {
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        self.moving_heads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(PlaneId::of(&root))
+            .or_default()
+            .clone()
+    }
+
     /// Tells `told` each plane's whole list of prerequisites, after it is kept, each time it
     /// changes (ADR 0130 §2): on its open, on a change to what it is evaluated from, and after
     /// every answer.
@@ -6030,6 +6062,15 @@ impl Planes {
         // Its sweeper, once the plane is in its `Arc`: it runs nothing on this thread (R-072).
         if let Some(starts) = &self.sweepers {
             *held.sweeper.lock().unwrap_or_else(PoisonError::into_inner) = starts(&held);
+            #[cfg(unix)]
+            {
+                let root = held.root().to_path_buf();
+                *held
+                    .separating
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) =
+                    crate::separating::start(&held, move || purlis_core::appstate::made(&root));
+            }
             // A folder its cut made, or a chat claimed, is read again at once (D28.15).
             let told = Arc::downgrade(&held);
             *held
@@ -8549,7 +8590,7 @@ impl Planes {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(id.clone())
-                .or_default(),
+                .or_insert_with(|| Arc::new(crate::vaults::NotKnown::of(&root))),
         );
         chats.keeps_by_number_in(Arc::clone(&not_known.by_number));
         let home_told = Arc::clone(hooks.home());
@@ -8602,7 +8643,11 @@ impl Planes {
                 .entry(id.clone())
                 .or_default(),
         );
-        let merge_holds = crate::mergeholds::MergeHolds::kept(self.queued_merges.clone(), &root);
+        let merge_holds = crate::mergeholds::MergeHolds::kept(
+            self.queued_merges.clone(),
+            &root,
+            self.moving_heads(&root),
+        );
         Held {
             id,
             root,
@@ -8620,6 +8665,8 @@ impl Planes {
             start_answers,
             autosave: Mutex::new(Some(autosave)),
             sweeper: Mutex::new(None),
+            #[cfg(unix)]
+            separating: Mutex::new(None),
             arrival_followed: Arc::default(),
             requests_told: crate::requestends::Told::default(),
             deleting: std::sync::OnceLock::new(),

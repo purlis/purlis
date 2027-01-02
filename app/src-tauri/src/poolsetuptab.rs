@@ -253,6 +253,20 @@ pub struct PoolSetupShown {
     /// machine`), or the host of a pool on another machine, for the Pool step to name.
     #[specta(optional)]
     pub machine: Option<String>,
+    /// **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+    /// next, so a press never lands in a draft started since. None where nothing is chosen yet.
+    #[specta(optional)]
+    pub draft: Option<String>,
+    /// **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else.
+    #[specta(optional)]
+    pub not_read: Option<Vec<PoolSetupNotRead>>,
+}
+
+/// A pool being set up whose file can't be read (ADR 0144): the file, and why.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSetupNotRead {
+    pub file: String,
+    pub why: String,
 }
 
 /// **A pool's state, as the status bar reads it** (#7191): `unreachable`, `refused`,
@@ -299,12 +313,24 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
         name,
         noticed,
         recommended,
+        draft,
+        not_read,
     } = found;
     let key = |key: &purlis_core::poolsetup::connecting::KeyShown| PoolSetupKey {
         algorithm: key.algorithm.clone(),
         fingerprint: key.fingerprint.clone(),
     };
     PoolSetupShown {
+        draft,
+        not_read: Some(
+            not_read
+                .into_iter()
+                .map(|one| PoolSetupNotRead {
+                    file: one.path.display().to_string(),
+                    why: one.why,
+                })
+                .collect(),
+        ),
         machine: Some(setup.machine.clone()),
         pool: setup.pool.clone(),
         name,
@@ -1402,15 +1428,18 @@ pub async fn pool_setup_trust(
     #[cfg(unix)]
     {
         crate::answer("pool_setup_trust", "checking the machine", move || {
-            use purlis_core::poolsetup::{self, Pressed};
+            use purlis_core::poolsetup::{self, On, Pressed};
             let config = config_root()?;
-            let chosen = poolsetup::read_choices(&config)
+            // One draft for the whole press: what is trusted is kept in the one it was asked in.
+            let on = On::from(&config).kept();
+            let chosen = on
+                .choices()
                 .map_err(|why| why.to_string())?
                 .connect
                 .ok_or_else(|| "Pick the machine first.".to_owned())?;
             let docker = poolsetup::docker_here()
                 .ok_or_else(|| "purlis found no docker command on this machine.".to_owned())?;
-            match poolsetup::connecting::trust_chosen(&config, &docker, &chosen, &fingerprint)
+            match poolsetup::connecting::trust_chosen(on, &docker, &chosen, &fingerprint)
                 .map_err(|why| why.to_string())?
             {
                 Ok(()) => read_shown(&config, &root, None),
@@ -1464,7 +1493,7 @@ pub async fn pool_setup_trust_and_create(
             "pool_setup_trust_and_create",
             "checking the machine and making the pool",
             move || {
-                use purlis_core::poolsetup::{self, Pressed, asked::Created};
+                use purlis_core::poolsetup::{self, On, Pressed, asked::Created};
                 use purlis_session_protocol::steps;
                 // Held for the whole press, on the thread that does it.
                 let _starting = start
@@ -1472,14 +1501,17 @@ pub async fn pool_setup_trust_and_create(
                     .and_then(steps::StartId::parse)
                     .map(steps::starting);
                 let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
-                let chosen = poolsetup::read_choices(&machine.config)
+                // One draft for the whole press, and every write of it goes there.
+                let on = On::from(&machine.config).kept();
+                let chosen = on
+                    .choices()
                     .map_err(|why| why.to_string())?
                     .connect
                     .ok_or_else(|| "Pick the machine first.".to_owned())?;
                 let tls = purlis_core::tlsroute::is_tcp(&chosen.route);
                 let desktop = machine.desktop_made()?.pinned();
                 let answered = poolsetup::connecting::trust_and_create(
-                    &machine.config,
+                    on,
                     &machine.docker,
                     &chosen,
                     &fingerprint,
@@ -1636,40 +1668,52 @@ fn read_shown(
     ))
 }
 
-/// **Keeps the name typed on the Pool step**, or none, so coming back finds it.
+/// **Keeps the name typed on the Pool step**, or none, so coming back finds it: in `draft`, the one
+/// the window shows, whose name it has as `shown`. Answers the draft it is in, which is a new one
+/// where none was shown. Refused where that draft is gone, or its name is another by now.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_name(name: Option<String>) -> Result<(), String> {
+pub async fn pool_setup_name(
+    draft: Option<String>,
+    shown: Option<String>,
+    name: Option<String>,
+) -> Result<Option<String>, String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_name", "keeping your choice", move || {
-            purlis_core::poolsetup::choose_name(&config_root()?, name.as_deref())
-                .map_err(|why| why.to_string())
+            purlis_core::poolsetup::rename(
+                &config_root()?,
+                draft.as_deref(),
+                shown.as_deref(),
+                name.as_deref(),
+            )
+            .map_err(|why| why.to_string())
         })
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = name;
+        let _ = (draft, shown, name);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }
 
-/// **Keeps that this setup goes on with pool `name`**, once it has made it.
+/// **Keeps that this setup goes on with pool `name`**, once it has made it from `draft`, the one the
+/// window showed: that draft goes, and no other.
 #[tauri::command]
 #[specta::specta]
-pub async fn pool_setup_pool(name: String) -> Result<(), String> {
+pub async fn pool_setup_pool(draft: Option<String>, name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer("pool_setup_pool", "keeping your choice", move || {
-            purlis_core::poolsetup::choose_pool(&config_root()?, &name)
+            purlis_core::poolsetup::go_on_with(&config_root()?, draft.as_deref(), &name)
                 .map_err(|why| why.to_string())
         })
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = name;
+        let _ = (draft, name);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }
@@ -1790,10 +1834,13 @@ pub async fn pool_setup_command(adding: PoolAdding) -> Result<String, String> {
 /// runs, a team's image held to the contract first. `start` is the id the window named as Create
 /// was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
 /// under way (`start_chat_step`), the runner image's download among them, as Start chat does.
+/// `draft` is the one the window shows: it goes once the pool is made, Pool setup goes on with that
+/// pool, and a refusal is kept in it.
 #[tauri::command]
 #[specta::specta]
 pub async fn pool_setup_create(
     app: tauri::AppHandle,
+    draft: Option<String>,
     adding: PoolAdding,
     start: Option<String>,
 ) -> Result<PoolSetupCreated, String> {
@@ -1805,6 +1852,7 @@ pub async fn pool_setup_create(
             .as_deref()
             .is_some_and(purlis_core::tlsroute::is_tcp);
         let created = crate::answer("pool_setup_create", "adding a pool", move || {
+            use purlis_core::poolsetup::On;
             use purlis_core::poolsetup::asked::{self, Created};
             use purlis_session_protocol::steps;
             // Held for the whole make, on the thread that makes it.
@@ -1814,7 +1862,8 @@ pub async fn pool_setup_create(
                 .map(steps::starting);
             let machine = crate::runnerlinks::Machine::here(&config_root()?)?;
             let desktop = machine.desktop_made()?.pinned();
-            let made = asked::create(&machine.config, &machine.docker, &asked, &desktop)
+            let on = On::named(&machine.config, draft.as_deref()).map_err(|why| why.to_string())?;
+            let made = asked::create_in_setup(on, &machine.docker, &asked, &desktop)
                 .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
             Ok(PoolSetupCreated {
                 breaks: match made {
@@ -1833,7 +1882,7 @@ pub async fn pool_setup_create(
     }
     #[cfg(not(unix))]
     {
-        let _ = (app, adding, start);
+        let _ = (app, draft, adding, start);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
 }

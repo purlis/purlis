@@ -144,6 +144,7 @@ pub fn marked_by_another(mark: &Mark) -> Step {
         piece: mark.folder.piece.clone(),
         branch: mark.folder.piece.clone(),
         judged_tip: String::new(),
+        upstream: Default::default(),
         base: "main".to_owned(),
         fate: sweep::BranchFate::Kept,
         last_commit: sweep::LastCommit {

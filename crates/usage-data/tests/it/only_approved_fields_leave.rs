@@ -63,6 +63,8 @@ const APPROVED: &[&str] = &[
     "os",
     "os_version",
     "device",
+    // On the purlis team's own devices alone.
+    "internal",
 ];
 
 /// Those of them that say where the person got stuck. Change review and Settings have nothing to
@@ -92,7 +94,7 @@ const NOW: &str = "2026-12-27T10:15:00Z";
 
 /// The body each fact makes, on a device of its own, and then two of a day's summary: one of a day
 /// on which nothing but the person's own act was seen, and one with every range and agent and every
-/// way of getting stuck.
+/// way of getting stuck. The last is the first fact again, on a device of the purlis team's own.
 fn bodies() -> Vec<String> {
     let used: Vec<Fact> = [
         (Feature::Chats, 1),
@@ -119,7 +121,7 @@ fn bodies() -> Vec<String> {
     .chain(every_way_of_getting_stuck())
     .collect();
     let mut all = facts();
-    all.extend([summary(&[]), summary(&used)]);
+    all.extend([summary(&[]), summary(&used), one_fact(Fact::ALL[0], true)]);
     all
 }
 
@@ -154,14 +156,19 @@ fn summary(used: &[Fact]) -> String {
 fn facts() -> Vec<String> {
     Fact::ALL
         .iter()
-        .map(|fact| {
-            let rig = Rig::new();
-            let device: UsageData = rig.device();
-            device.say_yes(&[], at(NOW)).unwrap();
-            assert!(device.record(*fact, at(NOW)).unwrap());
-            device.standing(at(NOW)).unwrap().waiting.unwrap()
-        })
+        .map(|fact| one_fact(*fact, false))
         .collect()
+}
+
+/// The body of `fact` alone, on a device that is marked as the purlis team's own where `internal`.
+fn one_fact(fact: Fact, internal: bool) -> String {
+    let rig = Rig::new();
+    let mut host = rig.host();
+    host.build.as_mut().unwrap().about.internal = internal;
+    let device = UsageData::at(rig.dir(), host);
+    device.say_yes(&[], at(NOW)).unwrap();
+    assert!(device.record(fact, at(NOW)).unwrap());
+    device.standing(at(NOW)).unwrap().waiting.unwrap()
 }
 
 /// Where each fact is in [`Fact::ALL`]. A new one does not compile here until it has a place, and
@@ -271,7 +278,7 @@ fn each_event_holds_the_fields_of_its_own_and_no_others() {
     for body in bodies() {
         let body: Value = serde_json::from_str(&body).unwrap();
         let event = &body["events"][0];
-        let own: Vec<&str> = APPROVED[1..APPROVED.len() - 9]
+        let own: Vec<&str> = APPROVED[1..APPROVED.len() - 10]
             .iter()
             .copied()
             .filter(|field| event.get(*field).is_some())
@@ -309,7 +316,7 @@ fn where_the_person_got_stuck_is_a_range_and_is_not_named_where_they_did_not() {
         .iter()
         .map(|body| serde_json::from_str::<Value>(body).unwrap()["events"][0].clone())
         .collect();
-    let [.., quiet, full] = events.as_slice() else {
+    let [.., quiet, full, _] = events.as_slice() else {
         panic!("no summaries");
     };
     for field in STUCK {
@@ -319,6 +326,14 @@ fn where_the_person_got_stuck_is_a_range_and_is_not_named_where_they_did_not() {
             "{field}"
         );
     }
+}
+
+#[test]
+fn only_a_device_of_the_teams_own_says_so() {
+    let bodies = bodies();
+    let (internal, others) = bodies.split_last().unwrap();
+    assert!(internal.contains("\"internal\":true"), "{internal}");
+    assert!(others.iter().all(|body| !body.contains("internal")));
 }
 
 #[test]

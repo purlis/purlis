@@ -969,6 +969,14 @@ impl Steps for Telling {
         })
     }
 
+    #[cfg(unix)]
+    fn bring_back(
+        &self,
+        what: &purlis_core::sweep::sweeper::BringBack,
+    ) -> purlis_core::sweep::sweeper::BroughtBack {
+        self.inner.bring_back(what)
+    }
+
     fn measure(
         &self,
         pending: &purlis_core::sweep::Pending,

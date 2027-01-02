@@ -568,6 +568,7 @@ export function ClusterPoolStep({
   contexts,
   image,
   pool: kept,
+  draft = null,
   onNext,
   onOpenPools,
   onOpenInstall,
@@ -580,6 +581,8 @@ export function ClusterPoolStep({
   image: string | undefined;
   /** The pool this setup made, where it made one. */
   pool?: string | null;
+  /** The draft shown, which goes once its pool is made (ADR 0144). */
+  draft?: string | null;
   onNext: () => void;
   onOpenPools?: () => void;
   /** Goes to Install, where another operator runs than this purlis installs. */
@@ -690,7 +693,7 @@ export function ClusterPoolStep({
       setClaiming({ state: "refused", why: refused.words });
       return;
     }
-    const kept = await commands.poolSetupPool(keyed.pool);
+    const kept = await commands.poolSetupPool(draft, keyed.pool);
     if (kept.status === "error") setClaiming({ state: "refused", why: kept.error });
     else {
       setClaiming({ state: "idle" });

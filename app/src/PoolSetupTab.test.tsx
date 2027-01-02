@@ -395,6 +395,267 @@ describe("PoolSetup", () => {
     expect((added?.args as { start: string }).start).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   });
 
+  const KEY = {
+    algorithm: "ssh-ed25519",
+    fingerprint: "SHA256:abc",
+    file_there: "/etc/ssh/key.pub",
+  };
+  const ELSEWHERE = {
+    identity: null,
+    host: "lab",
+    key: null,
+    known: null,
+    trusted: null,
+    now: null,
+    engine: "engine-there",
+    tls: null,
+    ca: null,
+    trusted_ca: null,
+    ca_now: null,
+    context: null,
+  };
+  it.each([
+    ["SSH", { ...ELSEWHERE, route: "ssh://me@lab", over: "ssh", trusted: KEY }, KEY.fingerprint],
+    [
+      "Docker's API over TLS",
+      { ...ELSEWHERE, route: "tcp://lab:2376", over: "tls", trusted_ca: "7A:3F:91" },
+      "7A:3F:91",
+    ],
+  ])(
+    "makes the pool on the machine trusted over %s, never on this one",
+    async (_, machine, trust) => {
+      const calls = core(
+        () =>
+          setup("pool", [
+            step("where", "Where chats run", "done"),
+            step("connect", "Connect", "done", { machine }),
+            step("pool", "Pool", "current"),
+          ]),
+        { pool_setup_create: () => new Promise(() => {}) },
+      );
+      render(<PoolSetup plane="p" />);
+      await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+      const create = screen.getByRole("button", { name: "Create the pool" });
+      await waitFor(() => expect(create).toHaveProperty("disabled", false));
+      await userEvent.click(create);
+      await waitFor(() =>
+        expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true),
+      );
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        adding: { name: "dev-box", on: machine.route, trust },
+      });
+    },
+  );
+
+  it("still says the pool is being made when Settings is left and opened again, then goes on", async () => {
+    let now = CHOSEN;
+    let finish: (made: { breaks: string[] }) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((done) => (finish = done)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Create the pool" })).toHaveProperty(
+        "disabled",
+        false,
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    // Settings is left, which takes the page away, and opened again while the make goes on.
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+
+    // Made, and the page that came back goes on by itself.
+    now = MADE;
+    finish({ breaks: [] });
+    expect(
+      await screen.findByRole("heading", { name: "Choose the profiles for this pool" }),
+    ).toBeTruthy();
+    expect(calls.filter((call) => call.cmd === "pool_setup_create")).toHaveLength(1);
+  });
+
+  it("says a refusal once: one that was on the page is gone when Settings is opened again", async () => {
+    core(() => CHOSEN, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    unmount();
+    render(<PoolSetup plane="p" />);
+
+    await screen.findByRole("textbox", { name: /Name/ });
+    expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull();
+  });
+
+  it("says a refusal that came while Settings was left, once it is opened again", async () => {
+    let refuse: (why: string) => void = () => undefined;
+    const calls = core(() => CHOSEN, {
+      pool_setup_create: () => new Promise((_, no) => (refuse = no)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await waitFor(() => expect(calls.some((call) => call.cmd === "pool_setup_create")).toBe(true));
+
+    unmount();
+    await act(async () => refuse("its image can't be pulled"));
+    render(<PoolSetup plane="p" />);
+
+    expect(await screen.findByText("its image can't be pulled")).toBeTruthy();
+  });
+
+  it("keeps a refusal while the same place is set up, and drops it once another is chosen", async () => {
+    let now = CHOSEN;
+    core(() => now, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    const create = screen.getByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    // Read again with nothing chosen anew: it stands.
+    const readAgain = async () => {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        await Promise.resolve();
+      });
+    };
+    await readAgain();
+    expect(screen.getByText("a pool named dev-box is on this machine")).toBeTruthy();
+
+    // Another machine, then another one: what the first place said is no word on either.
+    const on = (route: string) => ({
+      ...setup("pool", [
+        step("where", "Where chats run", "done"),
+        step("connect", "Connect", "done", { machine: { ...ELSEWHERE, route, over: "ssh" } }),
+        step("pool", "Pool", "current"),
+      ]),
+      kind: "remote-docker",
+    });
+    for (const route of ["ssh://me@lab", "ssh://me@attic"]) {
+      now = on(route);
+      await readAgain();
+      await waitFor(() =>
+        expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull(),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
+      await screen.findByText("a pool named dev-box is on this machine");
+    }
+  });
+
+  // Two pools set up on the same machine: nothing but the draft tells them apart (ADR 0144).
+  const draftOf = (draft: string | null) => ({ ...CHOSEN, draft, name: "dev-box" });
+  const comesBack = async () => {
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+  };
+  const pressCreate = async () => {
+    const create = await screen.findByRole("button", { name: "Create the pool" });
+    await waitFor(() => expect(create).toHaveProperty("disabled", false));
+    await userEvent.click(create);
+  };
+
+  it("says a pool is being made, and why it wasn't, on the draft it is made from and on no other", async () => {
+    let now = draftOf("01mine");
+    let refuse: (why: string) => void = () => undefined;
+    const calls = core(() => now, {
+      pool_setup_create: () => new Promise((_, no) => (refuse = no)),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await pressCreate();
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01mine",
+      }),
+    );
+    expect(screen.getByText(/^Making the pool and its runner/)).toBeTruthy();
+
+    // Another draft is shown in its place, on the same page and then on a new one.
+    now = draftOf("01theirs");
+    await comesBack();
+    await waitFor(() => expect(screen.queryByText(/^Making the pool and its runner/)).toBeNull());
+    expect(screen.getByRole("button", { name: "Create the pool" })).toBeTruthy();
+    unmount();
+    const theirs = render(<PoolSetup plane="p" />);
+    await screen.findByRole("textbox", { name: /Name/ });
+    expect(screen.queryByText(/^Making the pool and its runner/)).toBeNull();
+
+    await act(async () => refuse("its image can't be pulled"));
+    await comesBack();
+    expect(screen.queryByText("its image can't be pulled")).toBeNull();
+
+    // It waits for its own draft.
+    theirs.unmount();
+    now = draftOf("01mine");
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText("its image can't be pulled")).toBeTruthy();
+  });
+
+  it("shows no draft why another one's pool wasn't made", async () => {
+    let now = draftOf("01mine");
+    core(() => now, {
+      pool_setup_create: () => {
+        throw "a pool named dev-box is on this machine";
+      },
+    });
+    render(<PoolSetup plane="p" />);
+    await pressCreate();
+    await screen.findByText("a pool named dev-box is on this machine");
+
+    now = draftOf("01theirs");
+    await comesBack();
+    await waitFor(() =>
+      expect(screen.queryByText("a pool named dev-box is on this machine")).toBeNull(),
+    );
+  });
+
+  it("still says the pool is being made once the name typed for it has started its draft", async () => {
+    let now = { ...CHOSEN, draft: null as string | null, name: null as string | null };
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        now = draftOf("01first");
+        return "01first";
+      },
+      pool_setup_create: () => new Promise(() => {}),
+    });
+    const { unmount } = render(<PoolSetup plane="p" />);
+    await userEvent.type(await screen.findByRole("textbox", { name: /Name/ }), "dev-box");
+    await pressCreate();
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+      }),
+    );
+    expect(screen.getByText(/^Making the pool and its runner/)).toBeTruthy();
+
+    unmount();
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText(/^Making the pool and its runner/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Create the pool" })).toBeNull();
+  });
+
   it("keeps what was typed when the pool is refused, and says why", async () => {
     const calls = core(() => CHOSEN, {
       pool_setup_create: () => {
@@ -470,7 +731,7 @@ describe("PoolSetup", () => {
     const kept = () => calls.filter((call) => call.cmd === "pool_setup_name");
     expect(kept()).toEqual([]);
     unmount();
-    expect(kept().map((call) => call.args)).toEqual([{ name: "dev" }]);
+    expect(kept().map((call) => call.args)).toEqual([{ draft: null, shown: null, name: "dev" }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -511,12 +772,194 @@ describe("PoolSetup", () => {
         false,
       ),
     );
-    expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
     await screen.findByRole("heading", { name: "Choose the profiles for this pool" });
-    expect(calls.find((call) => call.cmd === "pool_setup_pool")?.args).toMatchObject({
-      name: "dev-box",
+    // Create ends the draft and goes on with the pool itself: nothing is asked for after it.
+    expect(calls.some((call) => call.cmd === "pool_setup_pool")).toBe(false);
+  });
+
+  it("names the draft shown and the name it held with each name kept, and with Create (ADR 0144)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => "01first",
+      pool_setup_create: () => ({ breaks: [] }),
     });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const kept = () =>
+      calls.filter((call) => call.cmd === "pool_setup_name").map((call) => call.args);
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(kept()).toEqual([{ draft: null, shown: null, name: "dev" }]);
+    await user.type(box, "-box");
+    await user.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+        adding: { name: "dev-box" },
+      }),
+    );
+    expect(kept().at(-1)).toEqual({ draft: "01first", shown: "dev", name: "dev-box" });
+  });
+
+  it("keeps the next name, and makes the pool, after a name that never reached purlis", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reaches = false;
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => {
+        if (!reaches) throw new Error("the window lost purlis");
+        return "01first";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const kept = () =>
+      calls.filter((call) => call.cmd === "pool_setup_name").map((call) => call.args);
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(kept()).toHaveLength(1);
+    reaches = true;
+    await user.type(box, "-box");
+    await user.click(screen.getByRole("button", { name: "Create the pool" }));
+    await waitFor(() =>
+      expect(calls.find((call) => call.cmd === "pool_setup_create")?.args).toMatchObject({
+        draft: "01first",
+      }),
+    );
+    expect(kept().at(-1)).toEqual({ draft: null, shown: null, name: "dev-box" });
+  });
+
+  // What the window sent of each name, with a clock the test moves.
+  const typing = async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<PoolSetup plane="p" />);
+    const box = await screen.findByRole("textbox", { name: /Name/ });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const create = () => user.click(screen.getByRole("button", { name: "Create the pool" }));
+    return { box, user, create };
+  };
+  const sent = (calls: { cmd: string; args?: unknown }[], cmd: string) =>
+    calls.filter((call) => call.cmd === cmd).map((call) => call.args);
+
+  it("makes no pool from the draft another window put in this one's place, and shows that one", async () => {
+    let now = { ...CHOSEN, draft: "01mine", name: "dev" };
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        now = { ...CHOSEN, draft: "01theirs", name: "theirs" };
+        throw "This setup changed since it was shown.";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    const read = () => sent(calls, "pool_setup").length;
+    await user.type(box, "-box");
+    const before = read();
+    await create();
+    expect(await screen.findByText(/Another window changed this setup/)).toBeTruthy();
+    expect(sent(calls, "pool_setup_create")).toEqual([]);
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: "01mine", shown: "dev", name: "dev-box" },
+    ]);
+    // Read by the press, by the refused name, and to show what is there now.
+    await waitFor(() => expect(read()).toBeGreaterThanOrEqual(before + 3));
+    // Checked, it is made from the one shown now.
+    await create();
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([{ draft: "01theirs" }]),
+    );
+  });
+
+  it("sends a name again at Create where another window's name was in its place", async () => {
+    let now = { ...CHOSEN, draft: "01mine", name: "dev" };
+    let moved = true;
+    const calls = core(() => now, {
+      pool_setup_name: () => {
+        if (!moved) return "01mine";
+        moved = false;
+        now = { ...now, name: "theirs" };
+        throw "This setup changed since it was shown.";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "-box");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toHaveLength(1);
+    await create();
+    await waitFor(() => expect(sent(calls, "pool_setup_create")).toHaveLength(1));
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: "01mine", shown: "dev", name: "dev-box" },
+      { draft: "01mine", shown: "theirs", name: "dev-box" },
+    ]);
+  });
+
+  it("sends a name again at Create where it never reached purlis", async () => {
+    let reaches = false;
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => {
+        if (!reaches) throw new Error("the window lost purlis");
+        return "01first";
+      },
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toHaveLength(1);
+    reaches = true;
+    await create();
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([{ draft: "01first" }]),
+    );
+    expect(sent(calls, "pool_setup_name")).toEqual([
+      { draft: null, shown: null, name: "dev" },
+      { draft: null, shown: null, name: "dev" },
+    ]);
+  });
+
+  it("holds a second name until the first is answered, and names the draft that one started", async () => {
+    const answers: ((id: string) => void)[] = [];
+    const calls = core(() => ({ ...CHOSEN, draft: null, name: null }), {
+      pool_setup_name: () => new Promise((answer) => answers.push(answer)),
+      pool_setup_create: () => ({ breaks: [] }),
+    });
+    const { box, user, create } = await typing();
+    await user.type(box, "dev");
+    await vi.advanceTimersByTimeAsync(2000);
+    await user.type(box, "-box");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sent(calls, "pool_setup_name")).toEqual([{ draft: null, shown: null, name: "dev" }]);
+    await create();
+    answers[0]?.("01first");
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_name")[1]).toEqual({
+        draft: "01first",
+        shown: "dev",
+        name: "dev-box",
+      }),
+    );
+    expect(sent(calls, "pool_setup_create")).toEqual([]);
+    answers[1]?.("01first");
+    await waitFor(() =>
+      expect(sent(calls, "pool_setup_create")).toMatchObject([
+        { draft: "01first", adding: { name: "dev-box" } },
+      ]),
+    );
+    expect(sent(calls, "pool_setup_name")).toHaveLength(2);
+  });
+
+  it("names a pool being set up that can't be read, and goes on with another (ADR 0144)", async () => {
+    core(() => ({
+      ...CHOSEN,
+      not_read: [{ file: "/c/pool-drafts/a.json", why: "it is damaged" }],
+    }));
+    render(<PoolSetup plane="p" />);
+    expect(await screen.findByText("A pool you were setting up can't be read")).toBeTruthy();
+    expect(screen.getByText("/c/pool-drafts/a.json: it is damaged")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Name your pool" })).toBeTruthy();
   });
 
   it("keeps the name typed when the person goes back a step and returns", async () => {
@@ -694,7 +1137,11 @@ describe("Options and See what this does (#4481)", () => {
     const shown = calls.filter((call) => call.cmd === "pool_setup_command").pop();
     const sent = calls.find((call) => call.cmd === "pool_setup_create");
     // The shown command's pool, and this press's Start (#8489).
-    expect(sent?.args).toEqual({ ...(shown?.args as object), start: expect.any(String) });
+    expect(sent?.args).toEqual({
+      ...(shown?.args as object),
+      draft: null,
+      start: expect.any(String),
+    });
   });
 
   it("refuses a limit that isn't a number before anything is sent", async () => {
@@ -776,6 +1223,7 @@ describe("Options and See what this does (#4481)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Continue to sign-ins" }));
     await waitFor(() =>
       expect(calls.find((call) => call.cmd === "pool_setup_pool")?.args).toEqual({
+        draft: null,
         name: "dev-box",
       }),
     );

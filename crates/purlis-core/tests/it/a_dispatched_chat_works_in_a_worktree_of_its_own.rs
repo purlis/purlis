@@ -935,6 +935,52 @@ fn a_merged_folder_goes_with_its_branch_where_the_clone_stands_on_another_branch
 }
 
 #[test]
+fn a_restored_task_folder_is_not_tidied_again() {
+    purlis_core::unsteered!();
+    // R-179: a Restore clears how the folder went from its task's record, and its branch is as
+    // merged as it was. The folder is the person's now: no look of the task's takes it.
+    use purlis_core::pieces::{self, Event, Who};
+    let f = support::plane_with_clone("api");
+    let id = dispatchrecord::mint();
+    let cut = cut_for(&f, "landed", &id);
+    f.commit(&cut.path, "landed");
+    support::git(&f.clone, &["merge", "-q", "--ff-only", &cut.branch]);
+    let record = recorded_as(&f.plane, &id, &cut, 7, true);
+    let tidied = || {
+        dispatchplace::tidy_recorded(
+            &f.plane,
+            &dispatchrecord::read(&f.plane, &record).unwrap(),
+            &dispatchplace::OpenChats::nobody(),
+            &Isolated::default(),
+            Forges::none(),
+        )
+    };
+    let who = Who::here(None, None, None);
+    let logged = |event: Event| {
+        pieces::record(
+            &f.plane,
+            &f.ws,
+            event,
+            &f.repo,
+            &cut.piece,
+            None,
+            &who,
+            jiff::Timestamp::now(),
+        )
+        .expect("logged");
+    };
+    logged(Event::Removed);
+    logged(Event::Claimed);
+
+    assert_eq!(tidied(), Tidied::Kept);
+    assert!(cut.path.is_dir());
+
+    // Removed again with no claim since, and cut by hand: the task's again, as today.
+    logged(Event::Removed);
+    assert_eq!(tidied(), Tidied::Removed);
+}
+
+#[test]
 fn a_squash_merged_branch_reads_as_landed_and_its_folder_goes_while_the_branch_stays() {
     purlis_core::unsteered!();
     // #1472: a squash merge puts the branch's files in the base and none of its commits, so

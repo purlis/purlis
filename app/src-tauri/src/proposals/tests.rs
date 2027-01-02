@@ -113,7 +113,6 @@ fn a_proposal_is_held_only_where_it_applies_to_the_file_as_it_is() {
 /// they applied and committed it, one row that waits for their Accept. No step accepts it.
 #[test]
 fn a_proposed_merge_lineage_reaches_a_waiting_row_and_no_acceptance() {
-    let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
     let (_dir, root) = project();
     git(&root, &["init", "-q"]);
     git(&root, &["add", "purlis.toml"]);

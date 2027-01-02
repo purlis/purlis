@@ -27,6 +27,7 @@ const WORDED = [
   "crates/purlis-core/src/mergehold/recorded.rs",
   "app/src/MergeRecords.tsx",
   "app/src/settings/carriedSaid.ts",
+  "app/src/settings/mergeLineageSaid.ts",
   "crates/purlis-core/src/waitingwords.rs",
 ];
 

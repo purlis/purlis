@@ -1353,7 +1353,7 @@ impl Resolved {
         resolved.protected = settings.protected.iter().cloned().collect();
         resolved.dispatchable = settings.dispatchable.iter().cloned().collect();
         resolved.ci_storage = settings.ci_storage.iter().cloned().collect();
-        resolved.merge_lineage = settings.merge_lineage && merge_lineage_gate_open();
+        resolved.merge_lineage = settings.merge_lineage;
         resolved
     }
 
@@ -1816,10 +1816,9 @@ impl Resolved {
             })
             .unwrap_or_default();
         // Fail closed: only the word the press keeps is an acceptance.
-        resolved.merge_lineage = merge_lineage_gate_open()
-            && kept
-                .get(MERGE_LINEAGE_KEPT)
-                .is_some_and(|said| said == MERGE_LINEAGE_ANY);
+        resolved.merge_lineage = kept
+            .get(MERGE_LINEAGE_KEPT)
+            .is_some_and(|said| said == MERGE_LINEAGE_ANY);
         resolved
     }
 
@@ -1840,49 +1839,6 @@ impl Resolved {
         self.modes.insert(Family::Sandbox, mode_of_level(level));
         self
     }
-}
-
-/// **Whether this build acts on `[merge_lineage]`**: a constant, so nothing a project, a person or
-/// a chat sets moves it. While it is closed the key reads as off in both places a policy is made
-/// from: the project's settings ([`Resolved::of`]) and a kept acceptance ([`Resolved::of_kept`]).
-/// So it asks nothing, is never kept by a press made for something else, and is never in force.
-const MERGE_LINEAGE_GATE_OPEN: bool = false;
-
-/// [`MERGE_LINEAGE_GATE_OPEN`], or open where a test lifted it on this thread
-/// (`lift_merge_lineage_gate`).
-fn merge_lineage_gate_open() -> bool {
-    #[cfg(any(test, feature = "test-support"))]
-    if MERGE_LINEAGE_LIFTED.with(std::cell::Cell::get) {
-        return true;
-    }
-    MERGE_LINEAGE_GATE_OPEN
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Whether a test lifted the gate, on its own thread alone.
-    static MERGE_LINEAGE_LIFTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// The gate lifted by [`lift_merge_lineage_gate`], closed again when this is dropped.
-#[cfg(any(test, feature = "test-support"))]
-#[must_use = "the gate closes again when this is dropped"]
-#[derive(Debug)]
-pub struct MergeLineageLifted(());
-
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for MergeLineageLifted {
-    fn drop(&mut self) {
-        MERGE_LINEAGE_LIFTED.with(|lifted| lifted.set(false));
-    }
-}
-
-/// **`[merge_lineage]` acted on, for this test's thread alone**, until what this answers is
-/// dropped: lift it on the thread that decides. Only tests turn `test-support` on.
-#[cfg(any(test, feature = "test-support"))]
-pub fn lift_merge_lineage_gate() -> MergeLineageLifted {
-    MERGE_LINEAGE_LIFTED.with(|lifted| lifted.set(true));
-    MergeLineageLifted(())
 }
 
 /// `family` as `settings` run it under `locks`: enforced where it is not switchable yet, and
@@ -1952,9 +1908,7 @@ fn accepted_of(root: &Path, record: crate::sandbox::local::PolicyAccepted) -> Re
 /// ([`merge_lineage_accepted_on_this_thread`]): as it is in every build anyone is given.
 fn with_the_key_a_test_accepted(root: &Path, accepted: Resolved) -> Resolved {
     #[cfg(any(test, feature = "test-support"))]
-    if merge_lineage_gate_open()
-        && MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(|held| held.as_deref() == Some(root))
-    {
+    if MERGE_LINEAGE_ACCEPTED_HERE.with_borrow(|held| held.as_deref() == Some(root)) {
         return Resolved {
             merge_lineage: true,
             ..accepted
@@ -1974,9 +1928,8 @@ thread_local! {
 
 /// **The person's Accept of `[merge_lineage]` for the project at `root`, stood in for on this
 /// thread of a test alone** (#10500), for one that can seal none: another crate's, say.
-/// Nothing else of what was accepted moves, the project's file still has to say the key, and the
-/// gate still has to be lifted ([`lift_merge_lineage_gate`]). `None` for no stand-in. Only tests
-/// turn `test-support` on.
+/// Nothing else of what was accepted moves, and the project's file still has to say the key. `None`
+/// for no stand-in. Only tests turn `test-support` on.
 #[cfg(any(test, feature = "test-support"))]
 pub fn merge_lineage_accepted_on_this_thread(root: Option<&Path>) {
     MERGE_LINEAGE_ACCEPTED_HERE.with(|held| *held.borrow_mut() = root.map(Path::to_owned));

@@ -15,7 +15,7 @@
 //!   A background recheck ([`recheck`]) marks it ready once, which is what raises its one
 //!   needs-you entry; answering that entry, or choosing again, forgets it.
 
-use super::{Choices, Facts, Kind, read_choices, write_choices};
+use super::{Choices, Facts, Kind, On, write_choices};
 use crate::runners::Refused;
 
 /// The guide a team's admin installs purlis on a cluster by.
@@ -199,13 +199,13 @@ pub fn waiting_on(choices: &Choices, context: Option<&str>) -> bool {
 
 /// **Keeps that the person sent the words to their admin** (#4496), about the context chosen on
 /// Where, at `now`, from `project`. Refused where no cluster was chosen.
-pub fn asked(
-    config: &std::path::Path,
+pub fn asked<'a>(
+    on: impl Into<On<'a>>,
     project: Option<&std::path::Path>,
     now: u64,
 ) -> Result<(), Refused> {
-    let _locked = crate::runners::lock(config);
-    let mut choices = read_choices(config)?;
+    let on = on.into();
+    let mut choices = on.choices()?;
     let (Some(Kind::Cluster), Some(context)) = (choices.kind, choices.context.clone()) else {
         return Err(Refused::Other(
             "choose your team's cluster on Where first".to_owned(),
@@ -219,32 +219,33 @@ pub fn asked(
         kubeconfig: choices.kubeconfig.clone(),
         plugin_dir: choices.plugin_dir.clone(),
     });
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **Forgets that the person waits for their admin** (#4496): they answered its entry, stopped
 /// waiting, or the setup went on.
-pub fn forget(config: &std::path::Path) -> Result<(), Refused> {
-    let _locked = crate::runners::lock(config);
-    let mut choices = read_choices(config)?;
+pub fn forget<'a>(on: impl Into<On<'a>>) -> Result<(), Refused> {
+    let on = on.into();
+    let mut choices = on.choices()?;
     if choices.admin.is_none() {
         return Ok(());
     }
     choices.admin = None;
-    write_choices(config, choices)
+    write_choices(on.config, choices)
 }
 
 /// **The one background recheck** (#4496, story 45): where the person waits for their admin and
 /// it isn't ready yet, asks the cluster as Check the cluster does, and once doctor no longer
 /// shows they can't install (or the operator runs, or they join their team's install), marks it
 /// ready at `now`. Whether it became ready on this call, which is what raises its entry, once.
-pub fn recheck(
-    config: &std::path::Path,
+pub fn recheck<'a>(
+    on: impl Into<On<'a>>,
     kubectl: Result<&crate::clusterpool::Kubectl, String>,
     now: u64,
 ) -> Result<bool, Refused> {
-    let choices = read_choices(config)?;
-    let Some(asked) = choices.admin.as_ref().filter(|asked| asked.ready.is_none()) else {
+    let on = on.into().kept();
+    let choices = on.choices()?;
+    let Some(asked) = choices.admin.clone().filter(|asked| asked.ready.is_none()) else {
         return Ok(false);
     };
     let home = crate::envvar::var_os("HOME").map(std::path::PathBuf::from);
@@ -254,7 +255,7 @@ pub fn recheck(
         plugin_dir: asked.plugin_dir.as_deref(),
     };
     let reaching =
-        kubectl.map(|kubectl| super::cluster::reaching(config, kubectl, way, home.as_deref()));
+        kubectl.map(|kubectl| super::cluster::reaching(on.config, kubectl, way, home.as_deref()));
     let cluster = super::cluster::read(
         reaching
             .as_ref()
@@ -281,15 +282,19 @@ pub fn recheck(
     if !goes_on {
         return Ok(false);
     }
-    let _locked = crate::runners::lock(config);
-    let mut choices = read_choices(config)?;
-    match choices.admin.as_mut() {
-        Some(kept) if kept.context == asked.context && kept.ready.is_none() => {
-            kept.ready = Some(now);
-        }
-        _ => return Ok(false),
+    // The wait may have ended, or be another by now: then nothing is ready.
+    let Ok(on) = on.again() else {
+        return Ok(false);
+    };
+    let mut choices = on.choices()?;
+    if choices.admin.as_ref() != Some(&asked) {
+        return Ok(false);
     }
-    write_choices(config, choices)?;
+    choices.admin = Some(Asked {
+        ready: Some(now),
+        ..asked
+    });
+    write_choices(on.config, choices)?;
     Ok(true)
 }
 
