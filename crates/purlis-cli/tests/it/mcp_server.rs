@@ -1586,9 +1586,13 @@ mod a_vouch {
         });
         let gives = |with: &[(&str, &std::ffi::OsStr)]| {
             let mut purlis = support::purlis();
-            support::at_a_terminal(&mut purlis)
+            purlis
                 .args(["worktree", "give", "app/parser-1a2b3c4d", "--to", "9"])
                 .current_dir(p.path())
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", p.path())
+                .env("CHARTER_ROOT", p.path())
                 .envs(with.iter().copied());
             let out = purlis.output().expect("purlis runs");
             let said = String::from_utf8_lossy(&out.stdout).into_owned()

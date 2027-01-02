@@ -966,11 +966,13 @@ fn every_charter_tool_a_claude_code_chat_runs_without_asking_is_ruled_in_by_name
     // the list of the workspace's other chats (#6235) is the harness's to ask the person about
     // before a chat reads it (the operator's rulings of 2026-11-11). Nothing pre-allows either
     // until someone rules it in.
-    // A chat's vouch for a request (#10645) has no ruling, so it asks too.
+    // A chat's vouch for a request (#10645) has no ruling, so it asks too, nor has its give of a
+    // branch (#10674).
     let asked = [
         crate::chattools::FORGE_MILESTONES,
         crate::chattools::CHATS,
         crate::chattools::VOUCH,
+        crate::chattools::WORKTREE_GIVE,
     ];
     let others: Vec<&str> = crate::chattools::TOOLS
         .iter()
