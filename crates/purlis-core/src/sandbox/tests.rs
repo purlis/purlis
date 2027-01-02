@@ -343,6 +343,8 @@ fn a_chat_never_writes_charters_integrity_state() {
         plane.path().join(".purlis/mcp-approved.json"),
         // Every chat's settings file (SK-9).
         plane.path().join(".purlis/chat-settings"),
+        // The copy of what a move sets aside (#11266).
+        plane.path().join(".purlis/set-aside.json"),
         plane.path().join(".charter/app"),
         plane.path().join(".charter/theme-drafts"),
         // A skill delete's kept skills and running deletes' notes (SK-7, SK-35).
@@ -354,6 +356,8 @@ fn a_chat_never_writes_charters_integrity_state() {
             .join(".charter/harness-declarations-approved.json"),
         plane.path().join(".charter/mcp-approved.json"),
         plane.path().join(".charter/chat-settings"),
+        // The copy of what a move sets aside (#11266).
+        plane.path().join(".charter/set-aside.json"),
         // Neither folder is there yet, so neither is the chat's to make (D-RN2a-7).
         plane.path().join(".purlis"),
         plane.path().join(".charter"),
@@ -1676,8 +1680,9 @@ fn held_rules(path: &std::path::Path, access: Access, any_case: bool) -> Vec<Str
 
 /// purlis's older records in the state folder, as written out, each held from a chat's writes:
 /// the app's own folder, the theme drafts, what skill deletes keep, the reports waiting for a
-/// chat, the person's approvals and every chat's settings file.
-const STATE_RECORDS: [&str; 9] = [
+/// chat, the person's approvals, every chat's settings file and the copy of what a move sets
+/// aside.
+const STATE_RECORDS: [&str; 10] = [
     "app",
     "theme-drafts",
     "skills-deleted",
@@ -1687,6 +1692,7 @@ const STATE_RECORDS: [&str; 9] = [
     "harness-declarations-approved.json",
     "mcp-approved.json",
     "chat-settings",
+    "set-aside.json",
 ];
 
 /// Those of [`STATE_RECORDS`] held where `$PURLIS_HOME` puts the state folder too.
