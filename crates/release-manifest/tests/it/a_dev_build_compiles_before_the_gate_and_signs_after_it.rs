@@ -46,9 +46,10 @@ const NOT_BEHIND_THE_GATE: [&str; 8] = [
     "profile-guard",
 ];
 
-/// The one secret a step that runs before the wait may name, by this exact name: the Report
-/// intake's address, which the compile reads and which the shipped binary carries in the clear.
-const COMPILE_SECRET: &str = "PURLIS_REPORT_INTAKE_DSN";
+/// The secrets a step that runs before the wait may name, by these exact names: the Report intake's
+/// address and the key Usage data is sent with (#10712). The compile reads both, and the shipped
+/// binary carries both in the clear: each can send and cannot read.
+const COMPILE_SECRETS: [&str; 2] = ["PURLIS_REPORT_INTAKE_DSN", "PURLIS_USAGE_DATA_KEY"];
 
 /// The wait's answer, which every later step of the job asks for. A `ci` that ended red or
 /// cancelled is not a fault of the build: the wait ends green with `green=false` and the job
@@ -418,7 +419,8 @@ fn compiling_jobs_wait_before_they_sign_or_upload(text: &str) -> Result<(), Stri
             step_named(job, WAIT).ok_or_else(|| format!("{name} has no `{WAIT}` step"))?;
         the_wait_step_is_exact(name, &wait)?;
         let allowed = |secret: &str, rest: &str| {
-            secret == COMPILE_SECRET && !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+            COMPILE_SECRETS.contains(&secret)
+                && !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
         };
         for line in job_level(job) {
             if let Some(line) = stray_secret(line, allowed) {
@@ -1240,6 +1242,10 @@ fn a_step_before_the_wait_that_signs_uploads_or_reaches_for_every_secret_is_refu
             "reads a secret",
             "env:\n          D: ${{ secrets.PURLIS_REPORT_INTAKE_DSN_AND_MORE }}\n        run: echo",
         ),
+        (
+            "reads a secret",
+            "env:\n          D: ${{ secrets.PURLIS_USAGE_DATA_KEY_AND_MORE }}\n        run: echo",
+        ),
     ] {
         let broken = with_step_before(
             &release_text(),
@@ -1268,10 +1274,12 @@ fn secrets_inherit_before_the_wait_is_refused() {
 }
 
 #[test]
-fn the_dsn_is_allowed_before_the_wait_and_by_exact_name_only() {
-    // The real workflow names it before the wait and passes; see the rule on the real workflow.
+fn what_the_compile_reads_is_allowed_before_the_wait_and_by_exact_name_only() {
+    // The real workflow names them before the wait and passes; see the rule on the real workflow.
     let text = release_text();
-    assert!(text.contains("secrets.PURLIS_REPORT_INTAKE_DSN }}"));
+    for secret in COMPILE_SECRETS {
+        assert!(text.contains(&format!("secrets.{secret} }}}}")), "{secret}");
+    }
     compiling_jobs_wait_before_they_sign_or_upload(&text).unwrap();
 }
 

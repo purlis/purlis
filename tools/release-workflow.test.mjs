@@ -15,10 +15,11 @@
 // does not.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { publishedBuild } from "./dev-build-order.mjs";
 import { jobLines } from "./workflow-jobs.mjs";
@@ -612,6 +613,24 @@ test("every compile of a build takes the Report intake's address from the releas
       `${name} builds without the intake's address`,
     );
   }
+});
+
+test("only the compile of the release's own build job is given the key Usage data is sent with (#10712)", () => {
+  const given = "PURLIS_USAGE_DATA_KEY: ${{ secrets.PURLIS_USAGE_DATA_KEY }}";
+  const compile = step(job("build"), "Compile the app, the purlis binary and the built-in extensions");
+  assert.ok(compile.includes(given), "a release would never ask and never send");
+
+  // Everything else that builds or tests purlis has no key, so it has no recipient.
+  const folder = fileURLToPath(new URL("../.github", import.meta.url));
+  const files = readdirSync(folder, { recursive: true }).filter((file) => /\.ya?ml$/.test(file));
+  assert.ok(files.length > 10, `only ${files.length} files read`);
+  const naming = files.flatMap((file) =>
+    readFileSync(join(folder, file), "utf8")
+      .split("\n")
+      .filter((line) => line.includes("PURLIS_USAGE_DATA_KEY"))
+      .map((line) => `${file}: ${line.trim()}`),
+  );
+  assert.deepEqual(naming, [`${join("workflows", "release.yml")}: ${given}`]);
 });
 
 // The runner binaries (#723): two are `build`'s own binaries, the third a keyless job's, and the
