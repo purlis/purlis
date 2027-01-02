@@ -36,7 +36,7 @@ use super::{Generated, SET_ASIDE, blob, changed, generated};
 use crate::active::Place;
 use crate::sessionrecord;
 
-/// The copy of what is put back for a move, in the clone's state folder.
+/// The copy of what is put back for a move, in the project's own state folder.
 pub(super) const ASIDE: &str = "set-aside.json";
 
 /// How many times a move is tried where a chat writes a generated file as it runs.
@@ -54,12 +54,16 @@ struct Held {
     base: Option<String>,
     /// Its text on disk.
     saved: String,
+    /// The memories an index listed whose files were here. Only one of these can have been
+    /// forgotten since: a file only the target has was never here.
+    #[serde(default)]
+    here: BTreeSet<String>,
 }
 
 /// [`ASIDE`]'s shape.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Aside {
-    /// The project's folder: two projects can share one state folder (`$PURLIS_HOME`).
+    /// The project's folder, so a copy brought along with another's is not applied.
     root: PathBuf,
     files: Vec<Held>,
 }
@@ -124,9 +128,10 @@ pub(super) fn move_with(
     ))
 }
 
-/// Where the copy of what is put back is kept.
+/// Where the copy of what is put back is kept: the project's own state folder, never the one
+/// `$PURLIS_HOME` shares between projects, where one project's copy would write over another's.
 fn aside(root: &Path) -> PathBuf {
-    crate::plane::state_dir(root).join(ASIDE)
+    crate::names::state(root).join(ASIDE)
 }
 
 /// Write the copy of `held`, whole or not at all.
@@ -140,7 +145,7 @@ fn keep_aside(root: &Path, held: &[Held]) -> Result<(), String> {
         files: held.to_vec(),
     })
     .map_err(|e| e.to_string())?;
-    let dir = crate::plane::state_dir(root);
+    let dir = crate::names::state(root);
     crate::profiletrust::private_dir(&dir).map_err(|e| e.to_string())?;
     crate::rewrite::replace(&dir, &path, &bytes, crate::rewrite::Mode::Private)
         .map_err(|e| e.to_string())
@@ -156,11 +161,16 @@ pub(in crate::planegit) fn left_aside(root: &Path) -> bool {
 /// is then kept.
 pub(in crate::planegit) fn recover(root: &Path) -> Result<(), String> {
     let path = aside(root);
-    let shown = crate::shown::readable(&path.display().to_string(), crate::shown::DISPLAY_LIMIT);
+    // Relative to the project, which it is in: short enough for a bounded standing to keep.
+    let within = path.strip_prefix(root).unwrap_or(&path);
+    let shown = crate::shown::readable(&within.display().to_string(), crate::shown::DISPLAY_LIMIT);
+    // The way out where the cause does not end by itself: saves go on, only the move waits.
+    // Said before the cause, which a bounded standing may cut.
+    let way_out = "If this does not clear, copy your lines out of that file, then delete it.";
     let unread = |why: String| {
         format!(
             "purlis set files aside for a move and cannot read its copy, `{shown}`, so nothing \
-             is moved: {why}"
+             is moved. {way_out} The cause: {why}"
         )
     };
     let bytes = match std::fs::read(&path) {
@@ -196,7 +206,7 @@ pub(in crate::planegit) fn recover(root: &Path) -> Result<(), String> {
     let _ = keep_aside(root, &failed);
     Err(format!(
         "purlis could not give {} back its unsaved lines, so nothing more is moved. They are \
-         kept in `{shown}`: {why}",
+         kept in `{shown}`. {way_out} The cause: {why}",
         named(failed.iter().map(|one| one.path.as_str()))
     ))
 }
@@ -240,9 +250,25 @@ fn given(
             one.path
         )));
     }
+    // The records are read to write these two, and one that cannot be listed reads as none.
+    match what {
+        Generated::Sessions(ws) => can_read(
+            &ws.as_deref()
+                .map_or_else(|| root.to_owned(), |ws| root.join("workspaces").join(ws))
+                .join("sessions"),
+        )?,
+        Generated::Charter(ws) => {
+            can_read(&root.join("workspaces").join(ws).join("sessions"))?;
+        }
+        _ => {}
+    }
     // As it was put back: the move did not happen here.
     if now == one.base.as_deref() {
-        return Ok(Some(one.saved.clone()));
+        return Ok(Some(match what {
+            Generated::Todos(ws) => still_there(root, &format!("workspaces/{ws}/todos"), one)?,
+            Generated::Memory(store) => still_there(root, store, one)?,
+            _ => one.saved.clone(),
+        }));
     }
     Ok(match what {
         Generated::Rules => None,
@@ -269,8 +295,8 @@ fn given(
             &format!("workspaces/{ws}/todos"),
             one,
             now,
-        )),
-        Generated::Memory(store) => Some(merged_back(root, store, one, now)),
+        )?),
+        Generated::Memory(store) => Some(merged_back(root, store, one, now)?),
     }
     .filter(|next| Some(next.as_str()) != now))
 }
@@ -309,16 +335,58 @@ fn added<'a>(text: &'a str, base: &str) -> impl Iterator<Item = &'a str> {
         .filter(move |line| !line.trim().is_empty() && !base.contains(*line))
 }
 
-/// The memory files of `store` on disk.
-fn files_of(root: &Path, store: &str) -> BTreeSet<String> {
-    std::fs::read_dir(root.join(store))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name != crate::memstore::INDEX && name.ends_with(".md"))
-        .collect()
+/// The memory files of `store` on disk. A folder that cannot be listed is an error and never
+/// an empty one: every line of its index would read as a forgotten memory's.
+fn files_of(root: &Path, store: &str) -> io::Result<BTreeSet<String>> {
+    let mut files = BTreeSet::new();
+    for entry in std::fs::read_dir(root.join(store))? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        if let Ok(name) = entry.file_name().into_string()
+            && name != crate::memstore::INDEX
+            && name.ends_with(".md")
+        {
+            files.insert(name);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether `folder` can be listed and each record in it opened, or it is not there: one that
+/// cannot be reads as no record.
+fn can_read(folder: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(folder) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|it| it == "md") {
+            std::fs::File::open(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `line` lists a memory whose file was here as the copy was made and has gone since.
+fn forgotten(line: &str, here: &BTreeSet<String>, files: &BTreeSet<String>) -> bool {
+    crate::memstore::memory_of(line)
+        .is_some_and(|name| here.contains(name) && !files.contains(name))
+}
+
+/// `one`'s saved index, less each line it added for a memory forgotten since.
+fn still_there(root: &Path, store: &str, one: &Held) -> io::Result<String> {
+    let files = files_of(root, store)?;
+    let gone: HashSet<&str> = added(&one.saved, one.base.as_deref().unwrap_or_default())
+        .filter(|line| forgotten(line, &one.here, &files))
+        .collect();
+    Ok(one
+        .saved
+        .split_inclusive('\n')
+        .filter(|line| !gone.contains(line.trim_end_matches(['\n', '\r'])))
+        .collect())
 }
 
 /// `text` with each of `lines` added at its end.
@@ -368,17 +436,16 @@ fn merged<'a>(
     (text, lost)
 }
 
-/// [`merged`] for [`given`]: over what the file holds now. A file that is gone changes
-/// nothing, and a line of a memory whose file is gone goes with it. Any other line the merge
-/// would not hold is added at the end.
-fn merged_back(root: &Path, store: &str, one: &Held, now: Option<&str>) -> String {
+/// [`merged`] for [`given`]: over what the file holds now. A line of a memory forgotten since
+/// goes with it. Any other line the merge would not hold is added at the end.
+fn merged_back(root: &Path, store: &str, one: &Held, now: Option<&str>) -> io::Result<String> {
     let base = one.base.as_deref().unwrap_or_default();
-    let files = files_of(root, store);
+    let files = files_of(root, store)?;
     let (text, lost) = merged(store, base, [&one.saved, now.unwrap_or(base)], &files);
     let kept = lost
         .into_iter()
-        .filter(|line| !crate::memstore::memory_of(line).is_some_and(|name| !files.contains(name)));
-    with_lines(&text, kept)
+        .filter(|line| !forgotten(line, &one.here, &files));
+    Ok(with_lines(&text, kept))
 }
 
 /// The files with uncommitted changes, untracked ones included, among `paths`.
@@ -522,6 +589,7 @@ fn rebuildable(root: &Path, onto: &str, path: &str) -> Option<Held> {
             return None;
         }
     }
+    let mut here = BTreeSet::new();
     match &what {
         Generated::Rules => return None,
         // Wholly written from the records: held only where it is exactly what they say.
@@ -539,23 +607,34 @@ fn rebuildable(root: &Path, onto: &str, path: &str) -> Option<Held> {
             }
         }
         Generated::Todos(ws) => {
-            index_keeps(
-                root,
-                onto,
-                &format!("workspaces/{ws}/todos"),
-                &what,
-                [&was, &saved],
-            )?;
+            let store = format!("workspaces/{ws}/todos");
+            index_keeps(root, onto, &store, &what, [&was, &saved])?;
+            here = listed_here(root, &store, &saved)?;
         }
         Generated::Memory(store) => {
             index_keeps(root, onto, store, &what, [&was, &saved])?;
+            here = listed_here(root, store, &saved)?;
         }
     }
     Some(Held {
         path: path.to_owned(),
         base,
         saved,
+        here,
     })
+}
+
+/// The memories `index` lists whose files are in `store` now.
+fn listed_here(root: &Path, store: &str, index: &str) -> Option<BTreeSet<String>> {
+    let files = files_of(root, store).ok()?;
+    Some(
+        index
+            .lines()
+            .filter_map(crate::memstore::memory_of)
+            .filter(|name| files.contains(*name))
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Whether `text` differs from HEAD's `base` only in lines purlis writes. A file HEAD lacks
@@ -586,7 +665,7 @@ fn index_keeps(
     let [was, will] = ["HEAD", onto].map(|rev| listed(root, rev, store));
     let (was, will) = (was?, will?);
     // The files there will be: the ones here, less those the move takes away, plus its own.
-    let mut files = files_of(root, store);
+    let mut files = files_of(root, store).ok()?;
     files.retain(|name| !was.contains(name) || will.contains(name));
     files.extend(will);
     merged(store, base, [saved, &theirs], &files)
