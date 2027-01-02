@@ -40,6 +40,8 @@ pub(crate) struct Found {
     branch: String,
     id: String,
     lineage: Lineage,
+    /// Whether the project lets chats give branches.
+    gives: bool,
 }
 
 /// What a report does about the request that was found.
@@ -87,6 +89,7 @@ pub(crate) fn read(held: &Held, chat: u32, said: &TaskReport) -> Option<Found> {
         repo,
         branch,
         lineage: lineage_of(held.root(), &id, ABOVE_MAX_HOPS),
+        gives: purlis_core::enforcement::merge_lineage_in_force(held.root()),
         id,
     })
 }
@@ -217,6 +220,7 @@ pub(crate) fn decided(held: &Held, chat: u32, from: &HandedFrom, found: &Found) 
         return ends(Became::CannotWait {
             why: waitingwords::never_sleeps(why).to_owned(),
             branch: Some(found.branch.clone()),
+            gives: found.gives,
         });
     }
     let full = held.chats().deciding_over(|open, _| {
@@ -254,6 +258,7 @@ pub(crate) fn could_not_sleep(held: &Held, task: u32, why: String) {
     };
     // Read before the lock (#8558).
     let lineage = lineage_of(held.root(), &id, ABOVE_MAX_HOPS);
+    let gives = purlis_core::enforcement::merge_lineage_in_force(held.root());
     let tree = crate::dispatches::running_for(held, task).and_then(|one| one.place.worktree);
     let (repo, branch) = tree.map_or((None, None), |tree| (Some(tree.repo), tree.branch));
     let (asker, told) = {
@@ -279,7 +284,7 @@ pub(crate) fn could_not_sleep(held: &Held, task: u32, why: String) {
                 .unwrap_or_else(|| format!("chat {task}")),
             request,
             repo,
-            became: Became::CannotWait { why, branch },
+            became: Became::CannotWait { why, branch, gives },
         };
         let told = lineage
             .asked_by()

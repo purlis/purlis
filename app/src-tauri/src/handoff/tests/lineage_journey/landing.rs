@@ -117,7 +117,7 @@ impl Lineage {
 
     /// The lines of chat `chat`'s enforcement log, oldest first: the request and the head each is of,
     /// and the ending it says, where it says one.
-    fn log_of(&self, chat: u32) -> Vec<(Option<u64>, Option<String>, Option<String>)> {
+    pub(super) fn log_of(&self, chat: u32) -> Vec<(Option<u64>, Option<String>, Option<String>)> {
         let log = enforcement::log_file(self.held.root(), &self.lasting(chat)).expect("a log");
         let text = std::fs::read_to_string(log).unwrap_or_default();
         text.lines()

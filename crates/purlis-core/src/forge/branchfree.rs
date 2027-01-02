@@ -49,15 +49,38 @@ pub struct Freed {
 }
 
 impl Freed {
+    fn holder(&self) -> String {
+        chat_named(self.holder.as_deref(), "the task that had it")
+    }
+
+    /// What the chat that wanted `branch` is told beside why its task did not start.
+    pub fn left_off(&self, branch: &str) -> String {
+        format!(
+            "The folder of {} is off {} now. The folder and its commits are kept.",
+            self.holder(),
+            quoted(branch, LONGEST_NAME)
+        )
+    }
+
     /// The Update the person sees of it: `asker` is what the chat that wanted it is called, of chat
-    /// `session`, at `at`.
+    /// `session`, at `at`, and `cut` whether the new task got its folder. Where it did not, the first
+    /// folder is not put back on the branch.
     pub fn update(
         &self,
         (branch, repo): (&str, &str),
+        cut: bool,
         asker: Option<&str>,
         session: Option<u32>,
         at: u64,
     ) -> crate::inboxupdates::Update {
+        let (asker_named, on) = (
+            chat_named(asker, "A chat"),
+            format!(
+                "{} of {}",
+                quoted(branch, LONGEST_NAME),
+                quoted(repo, LONGEST_NAME)
+            ),
+        );
         let key = format!("branch-freed:{at}:{repo}:{branch}");
         crate::inboxupdates::Update {
             key: key.chars().take(crate::inboxupdates::MOST_KEY).collect(),
@@ -65,14 +88,20 @@ impl Freed {
             at,
             session,
             chain: asker.iter().map(|name| (*name).to_owned()).collect(),
-            says: format!(
-                "{} starts a new task on {} of {}, so the folder of {} is off that branch now. \
-                 The folder and its commits are kept.",
-                chat_named(asker, "A chat"),
-                quoted(branch, LONGEST_NAME),
-                quoted(repo, LONGEST_NAME),
-                chat_named(self.holder.as_deref(), "the task that had it")
-            ),
+            says: if cut {
+                format!(
+                    "{asker_named} starts a new task on {on}, so the folder of {} is off that \
+                     branch now. The folder and its commits are kept.",
+                    self.holder()
+                )
+            } else {
+                format!(
+                    "{asker_named} asked for a new task on {on}, and it did not start. The folder \
+                     of {} was taken off that branch for it, and stays off. The folder and its \
+                     commits are kept.",
+                    self.holder()
+                )
+            },
             read: false,
             dismissed: false,
             baselined: false,

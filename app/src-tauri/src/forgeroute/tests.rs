@@ -138,6 +138,8 @@ struct FakeRecorded {
     ended: Mutex<Vec<BTreeSet<String>>>,
     /// The app's own record of who owns a branch, in place of `cut`, where a test sets one.
     real: std::sync::OnceLock<prod::ConfirmedRecorded>,
+    /// Each branch given away since a chat had it: `(project, chat, branch)`.
+    given_away: Mutex<Vec<(PathBuf, String, String)>>,
 }
 
 impl FakeRecorded {
@@ -202,6 +204,18 @@ impl FakeRecorded {
 }
 
 impl Recorded for FakeRecorded {
+    fn given_away(
+        &self,
+        project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        (host, repo_id, branch): (&str, u64, &str),
+    ) -> Option<String> {
+        let one = (project.to_owned(), chat.to_owned(), branch.to_owned());
+        lock(&self.given_away)
+            .contains(&one)
+            .then(|| format!("{branch} of {host} {repo_id} was given away"))
+    }
     fn free_ended(&self, _project: &Path, ended: &dyn Fn() -> BTreeSet<String>) {
         lock(&self.ended).push(ended());
     }
@@ -4490,6 +4504,34 @@ fn an_update_of_a_branch_the_open_chat_has_no_record_of_raises_one_ask_in_the_wi
     );
     assert_eq!(purlis_core::windowonly::every(Path::new(project)).len(), 1);
     purlis_core::windowonly::project_ended(Path::new(project));
+}
+
+/// R-109: the chat that had a branch given away since is told so, and the person is asked nothing.
+#[test]
+fn an_update_of_a_branch_given_to_another_chat_since_is_told_so_and_raises_no_ask() {
+    let scene = Scene::new();
+    let project = "/p/given-away";
+    scene
+        .recorded
+        .record(project, vec![(Kind::GitHub, "github.com", "acme/app")]);
+    scene.recorded.bind(project, "github.com", "alice");
+    let given = |chat: &str| (PathBuf::from(project), chat.to_owned(), "work".to_owned());
+    lock(&scene.recorded.given_away).push(given("chat-1"));
+    let params = scene.open("chat-1", "run-1", project, 5);
+    lock_live(&scene, "run-1").note_advertised(
+        &ChatId::new("run-1"),
+        "github.com",
+        "acme/app",
+        vec!["main".into(), "work".into()],
+    );
+
+    let pushed = push_update(&scene, "run-1", &params.sentinel, "work");
+
+    let Outcome::Held(held) = pushed else {
+        panic!("the chat is told: {pushed:?}");
+    };
+    assert_eq!(held.said, "work of github.com 7000 was given away");
+    assert!(purlis_core::windowonly::every(Path::new(project)).is_empty());
 }
 
 // ---- a chat put back from the session host after a restart (#7694) ----

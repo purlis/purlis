@@ -889,6 +889,31 @@ impl Recorded for ConfirmedRecorded {
             .map(|(_, chat, _)| chat)
     }
 
+    fn given_away(
+        &self,
+        project: &Path,
+        open: &[Chat],
+        chat: &str,
+        (host, repo_id, branch): (&str, u64, &str),
+    ) -> Option<String> {
+        let pushes = Pushes::read(&self.config_root);
+        let pushed = pushes.pushers(host, repo_id, branch).ok()?;
+        let dispatches = Dispatches::of(project);
+        let chats = Judged::by("", open, &pushes, &dispatches);
+        let resumed_from = chats
+            .open(chat)
+            .and_then(|one| one.identity.resumed_from.as_deref())
+            .filter(|_| !pushed.has(chat));
+        let (giver, receiver) = pushed
+            .given_away_by(chat)
+            .or_else(|| pushed.given_away_by(resumed_from?))?;
+        Some(purlis_core::forge::branchgive::old_owner_told(
+            chats.title_of(giver).as_deref(),
+            branch,
+            chats.title_of(receiver).as_deref(),
+        ))
+    }
+
     fn holds_head(
         &self,
         project: &Path,

@@ -74,6 +74,10 @@ pub enum Became {
         why: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
+        /// Whether the project lets chats give branches, so that the new task may push to it once it
+        /// is given it. A word an older build left says nothing of it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        gives: bool,
     },
 }
 
@@ -154,7 +158,9 @@ pub fn wait_said(word: &WaitWord) -> String {
             request_of(word.request, repo)
         ),
         Became::AtTheCap { most } => at_the_cap(&word.task, *most),
-        Became::CannotWait { why, branch } => cannot_wait(&word.task, word.request, why, branch),
+        Became::CannotWait { why, branch, gives } => {
+            cannot_wait(&word.task, word.request, why, branch.as_deref(), *gives)
+        }
     };
     format!("⬢ purlis: {said} This line is purlis's own.")
 }
@@ -230,11 +236,12 @@ pub fn at_the_cap(task: &str, most: usize) -> String {
 
 /// **Why task `task` ends at its report and does not wait on request `request`** (R-203): `why` says
 /// what keeps it from being put to sleep. The way on is a new task on its `branch`.
-fn cannot_wait(task: &str, request: u64, why: &str, branch: &Option<String>) -> String {
-    let on = branch
-        .as_deref()
-        .map(|branch| format!(" on {}", code(branch)))
-        .unwrap_or_default();
+fn cannot_wait(task: &str, request: u64, why: &str, branch: Option<&str>, gives: bool) -> String {
+    let on = match branch.map(code) {
+        Some(branch) if gives => format!(" on {branch} and give it that branch"),
+        Some(branch) => format!(" on {branch}"),
+        None => String::new(),
+    };
     format!(
         "{} can't wait on request {request}: {why}. For a fix round, dispatch a new task{on}, or \
          tell the person.",
@@ -290,19 +297,29 @@ mod tests {
 
     #[test]
     fn a_task_that_does_not_wait_says_why_and_how_to_send_a_fix() {
-        let cannot = |why: String, branch: Option<&str>| {
+        let cannot = |why: String, branch: Option<&str>, gives| {
             let branch = branch.map(str::to_owned);
-            wait_said(&word(Some("app"), Became::CannotWait { why, branch }))
+            wait_said(&word(
+                Some("app"),
+                Became::CannotWait { why, branch, gives },
+            ))
         };
         let on_a_runner = never_sleeps(crate::rested::NotRested::OnARunner).to_owned();
         assert_eq!(
-            cannot(on_a_runner, Some("task/work-1")),
+            cannot(on_a_runner.clone(), Some("task/work-1"), false),
             "⬢ purlis: `build the form` can't wait on request 12: it runs on a runner. For a fix \
              round, dispatch a new task on `task/work-1`, or tell the person. This line is \
              purlis's own."
         );
+        // The new task pushes nothing until it is given the branch.
         assert_eq!(
-            cannot(not_put_to_sleep("the `host` said no"), None),
+            cannot(on_a_runner, Some("task/work-1"), true),
+            "⬢ purlis: `build the form` can't wait on request 12: it runs on a runner. For a fix \
+             round, dispatch a new task on `task/work-1` and give it that branch, or tell the \
+             person. This line is purlis's own."
+        );
+        assert_eq!(
+            cannot(not_put_to_sleep("the `host` said no"), None, true),
             "⬢ purlis: `build the form` can't wait on request 12: purlis could not put it to \
              sleep (`the host said no`). For a fix round, dispatch a new task, or tell the \
              person. This line is purlis's own."

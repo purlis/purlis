@@ -29,6 +29,11 @@ const WORDED = [
   "app/src/settings/carriedSaid.ts",
   "app/src/settings/mergeLineageSaid.ts",
   "crates/purlis-core/src/waitingwords.rs",
+  "crates/purlis-core/src/forge/branchgive.rs",
+  "crates/purlis-core/src/forge/branchfree.rs",
+  "app/src-tauri/src/branchgiving.rs",
+  "app/src-tauri/src/forgeroute/giving.rs",
+  "crates/purlis-cli/src/giving.rs",
 ];
 
 /** What the window calls a place of its own, which a sentence may name. */

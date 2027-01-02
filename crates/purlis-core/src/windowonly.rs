@@ -1057,6 +1057,10 @@ pub const MAX_PUSH_ASKS_PER_PUSH: usize = 1;
 /// Who the record names as the owner of `(host, repo id, branch)`.
 pub type OwnerOf = Box<dyn Fn(&str, u64, &str) -> Option<String> + Send + Sync>;
 
+/// What a chat that had a branch, which was given to another chat since, is told of its push to it
+/// ([`crate::forge::branchgive::old_owner_told`]); `None` for a branch it did not have so.
+pub type GivenAway = Box<dyn Fn(&crate::forge::proxy::NotYours) -> Option<String> + Send + Sync>;
+
 /// **The route's ask to let a chat push a branch it has no record of**
 /// ([`crate::forge::proxy::BranchAsk`]) for one chat of one project: raises an ask for a branch
 /// ([`Control::LetChatPush`], one per chat and branch however often it is refused), and says
@@ -1065,6 +1069,9 @@ pub type OwnerOf = Box<dyn Fn(&str, u64, &str) -> Option<String> + Send + Sync>;
 /// for a push and [`MAX_PUSH_ASKS_WAITING`] waiting for the chat**: past either, nothing new is
 /// raised and the chat is told asks are already waiting. **Nothing here answers it**: only the
 /// person's press does ([`let_chat_push`], [`keep_push_blocked`]).
+///
+/// A push that updates a branch given to another chat raises no ask, for any branch of it: the chat
+/// is told who has the branch and whom to tell ([`GivenAway`]).
 pub struct PushAsks {
     /// The project's folder.
     pub root: PathBuf,
@@ -1075,6 +1082,7 @@ pub struct PushAsks {
     /// Who the record names as the owner of `(host, repo_id, branch)`, for the ask to say: a
     /// chat's name, or `None` where nobody owns it.
     pub owner_of: OwnerOf,
+    pub given_away: GivenAway,
 }
 
 impl crate::forge::proxy::BranchAsk for PushAsks {
@@ -1086,6 +1094,9 @@ impl crate::forge::proxy::BranchAsk for PushAsks {
         // Raised in every `[policy] consents` mode, unlike the other window-only refusals
         // ([`asks`]): the refusal stands whatever the mode, and the press is its only way out.
         let session = (self.session)()?;
+        if let Some(said) = branches.iter().find_map(|one| (self.given_away)(one)) {
+            return Some(said);
+        }
         expire(&self.root, now());
         let mut waiting: Vec<&crate::forge::proxy::NotYours> = Vec::new();
         let mut kept: Vec<&crate::forge::proxy::NotYours> = Vec::new();

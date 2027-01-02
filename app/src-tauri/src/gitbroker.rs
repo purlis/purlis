@@ -370,6 +370,17 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
     }
     let sent = pushed_head(&ask.work, &answered);
     let answer = told(held, ask.chat, answered);
+    // A push that did not go, of a branch given to another chat since, says who has it.
+    #[cfg(feature = "forge-wiring")]
+    let answer = match &ask.work {
+        GitWork::WorktreePush { repo, piece, .. }
+            if !matches!(answer, Answer::Said { code: 0, .. }) =>
+        {
+            crate::forgeroute::giving::given_away(held, ask.chat, &format!("{repo}/{piece}"))
+                .map_or(answer, |why| Answer::No { why })
+        }
+        _ => answer,
+    };
     // A push that went is the chat's own: a merge ask at the commit it sent is not flagged
     // (T1-41, R-124, Q277).
     if let Some((repo, piece, head)) = sent {

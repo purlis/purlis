@@ -125,6 +125,7 @@ fn pushes(held: &Held, chat: u32, branch: &str) {
         chat: id.clone(),
         session: Box::new(move || Some(chat)),
         owner_of: Box::new(|_, _, _| None),
+        given_away: Box::new(|_| None),
     }
     .ask(
         &ChatId::new(&id),

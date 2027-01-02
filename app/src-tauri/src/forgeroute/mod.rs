@@ -319,6 +319,19 @@ pub trait Recorded: Send + Sync {
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
         None
     }
+    /// **What `chat` is told of its push to a branch it had and another chat was given since**
+    /// (#10675), `at` being the host, the repo's forge id and the branch: itself, or the chat it was
+    /// resumed from. `open` are the project's chats open now. `None` where it had no such branch, and
+    /// on any doubt.
+    fn given_away(
+        &self,
+        _project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        _chat: &str,
+        _at: (&str, u64, &str),
+    ) -> Option<String> {
+        None
+    }
     /// **Whether `chat` holds the pull request head `branch` at `oid` in a branch folder of its
     /// own** (#8356), asked at each update-branch or rebase of a head the record names no tip of
     /// the chat's on: the branch the person pushed for the chat from their own terminal. Yes only
@@ -1595,12 +1608,20 @@ impl ForgeRoutes {
             };
             let run = run.to_owned();
             let owners = self.seams.recorded.clone();
+            let gives = self.seams.recorded.clone();
+            let held = self.seams.held.clone();
+            let (of_project, of_chat) = (project.to_owned(), chat.to_owned());
             proxy = proxy.with_branch_ask(Box::new(purlis_core::windowonly::PushAsks {
                 root: project.to_owned(),
                 chat: chat.to_owned(),
                 session: Box::new(move || sessions.session(&run).map(|session| session.number())),
                 owner_of: Box::new(move |host, repo_id, branch| {
                     owners.branch_owner(host, repo_id, branch)
+                }),
+                given_away: Box::new(move |one| {
+                    let open = held.open_chats(&of_project).unwrap_or_default();
+                    let at = (one.host.as_str(), one.repo_id, one.branch.as_str());
+                    gives.given_away(&of_project, &open, &of_chat, at)
                 }),
             }));
         }

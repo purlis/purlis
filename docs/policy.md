@@ -274,7 +274,8 @@ branch and give the branch to it (#10674):
    commits are kept, and an Update says so. It does that only where the chat is above the ended task,
    the task has ended and is not open, the folder holds nothing uncommitted, no open chat works in it
    and no push from the branch is on its way. Otherwise the dispatch is refused, and says whose folder
-   it is and what is in the way.
+   it is and what is in the way. Where the folder was taken off and the new task's own folder then
+   can't be made, the dispatch and the Update say so: the first folder stays off the branch.
 2. **It gives the branch**: `purlis worktree give <folder> --to <chat>`, or the `worktree_give` tool.
    `<folder>` is the new task's, by its path or as `<repo>/<piece>`. Until then the new task can't push
    the branch, and is told so.
@@ -286,7 +287,9 @@ branch. purlis cut the branch for that lineage; it is not protected, is in no me
 the forge at the commit purlis recorded. A push on its way is waited for, for up to 60 seconds.
 Whatever purlis can't read refuses the give.
 
-**After it** only the second task pushes there, and only forward. The chat that gave the branch can't,
+**After it** only the second task pushes there, and only forward. If you reopen the first task and it
+pushes, it is told who has the branch now and which chat to tell what needs to change; you are not
+asked to let it. The chat that gave the branch can't push there either,
 and its vouches from before count for no head of it. You are not asked. The give is a line in that
 chat's enforcement log and in Settings › Project › Policy, and an Update. purlis makes no give it
 can't write down first.
@@ -369,14 +372,6 @@ queued gets you the same Update, without the chat, listed as **Check a merge** (
 A merge purlis has no ending for, as when it quit before the answer, is read once from the forge
 when the project next opens, and gets its ending then. A read that fails is tried again at the
 next open. A line older than a day is left without one.
-
-### Giving a branch
-
-**Not built yet (#10674)**; the record's own line for a give is defined and read (#10658), and nothing
-writes one. With `reach = "any"`, `purlis worktree give <folder> --to <chat>` moves a
-branch from its head owner, which has ended, to a running task started on that branch. Only a chat
-above both may give. The receiver alone pushes there afterwards. A give is recorded in the
-enforcement log and as an Update, *Branch given*, and one whose line can't be written is refused.
 
 ## Where the window shows it
 

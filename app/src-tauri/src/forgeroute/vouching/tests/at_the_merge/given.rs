@@ -234,3 +234,44 @@ fn a_damaged_give_never_falls_back_to_the_old_owner() {
         world.confirmed(TASK, &head_sha());
     }
 }
+
+/// R-109: the first task, and a chat resumed from it, find who gave the branch and who has it now; no
+/// other chat does, and no doubt is said as a give.
+#[test]
+fn a_chat_that_had_a_given_branch_is_told_who_has_it_and_whom_to_tell() {
+    const ON_IT: &str = "01K6R00T00000000000000000H";
+    let world = before_the_give();
+    let named = |id: &str, name: &str| Chat {
+        label: Some(name.to_owned()),
+        ..mine(id)
+    };
+    let open = [
+        named(STEWARD, "steward"),
+        named(RECEIVER, "finish the parser"),
+        resumed(ON_IT, TASK, CarriedRoot::Unknown),
+    ];
+    let away = |chat: &str| {
+        let at = (HOST, REPO_ID, BRANCH);
+        world.route().given_away(&world.project, &open, chat, at)
+    };
+    assert_eq!(away(TASK), None, "before the give");
+
+    world.gives();
+
+    let told = format!(
+        "purlis: `{BRANCH}` was given to `finish the parser`, so this chat can't push to it. Tell \
+         `steward` what needs to change."
+    );
+    for chat in [TASK, ON_IT] {
+        assert_eq!(away(chat).as_deref(), Some(told.as_str()), "{chat}");
+    }
+    for chat in [STEWARD, RECEIVER, ANOTHER] {
+        assert_eq!(away(chat), None, "{chat}");
+    }
+
+    let path = createdbranches::file_in(world.config.path());
+    let mut text = std::fs::read_to_string(&path).expect("the record");
+    text.push_str("{\"given\":{\"by\"\n");
+    std::fs::write(&path, text).expect("a line cut short");
+    assert_eq!(away(TASK), None, "the record doesn't read whole");
+}

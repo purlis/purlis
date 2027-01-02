@@ -98,11 +98,7 @@ pub(crate) fn complete_at_launch(held: &Arc<Held>) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let mut lines = crate::policypress::logged_at(held.root()).0;
-    // A line this run wrote is its own to end.
-    lines.retain(|line| {
-        line.ending.is_none()
-            && crate::carriedmerges::secs_of(&line.at).is_some_and(|at| at <= opened)
-    });
+    lines.retain(|line| line.ending.is_none() && was_before(&line.at, opened));
     for line in lines.iter().rev() {
         let Some(give) = give_of(line) else {
             continue;
@@ -116,6 +112,13 @@ pub(crate) fn complete_at_launch(held: &Arc<Held>) {
         }
         end(held.root(), &line.chat, &give, given);
     }
+}
+
+/// Whether a line written at `at` is an earlier run's, and not one this run, which opened the project
+/// in second `opened`, may be writing the ending of now. One of that very second may be either, so it
+/// is left for the next launch.
+fn was_before(at: &str, opened: u64) -> bool {
+    crate::carriedmerges::secs_of(at).is_some_and(|at| at < opened)
 }
 
 /// Whether the record of pushes has `give`, chat `giver`'s. A damaged one makes no owner, so it was
@@ -170,11 +173,25 @@ pub(crate) fn frees<'a>(
 }
 
 /// The person is told that `freed`, the folder that had `branch` of `repo`, was taken off it for a
-/// dispatch of chat `asker`.
-pub(crate) fn tell_freed(held: &Held, asker: u32, on: (&str, &str), freed: &Freed) {
+/// dispatch of chat `asker`, which got its folder where `cut`.
+pub(crate) fn tell_freed(held: &Held, asker: u32, on: (&str, &str), cut: bool, freed: &Freed) {
     let name = held.chats().shown_name(asker);
     let now = crate::sandboxing::now_secs();
-    if !held.tell_question_update(freed.update(on, name.as_deref(), Some(asker), now)) {
+    if !held.tell_question_update(freed.update(on, cut, name.as_deref(), Some(asker), now)) {
         tracing::warn!("purlis: that a folder was taken off its branch was not kept in the Inbox");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_of_the_second_the_project_opened_in_is_left_for_the_next_launch() {
+        let opened = crate::carriedmerges::secs_of("2027-01-02T10:00:05Z").expect("a time");
+        assert!(was_before("2027-01-02T10:00:04.9Z", opened));
+        assert!(!was_before("2027-01-02T10:00:05.1Z", opened));
+        assert!(!was_before("2027-01-02T10:00:06Z", opened));
+        assert!(!was_before("not a time", opened));
     }
 }

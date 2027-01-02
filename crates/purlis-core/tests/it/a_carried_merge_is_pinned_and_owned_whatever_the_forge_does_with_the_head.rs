@@ -266,7 +266,8 @@ fn a_merge_of_a_head_that_moved_since_the_recorded_push_is_held_and_says_so() {
         held_saying(
             &stands,
             TIP,
-            " Held whatever `guards.merge` says: the branch moved since the push purlis recorded.",
+            " Held whatever `guards.merge` says: the branch moved since the push purlis recorded. \
+             Another push moved it, or purlis couldn't write down a push of this lineage's.",
         );
     }
 }

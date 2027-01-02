@@ -321,11 +321,22 @@ fn a_chat_above_an_ended_task_starts_another_on_its_branch_and_the_first_folder_
         );
         let freed = freed.expect("it was freed");
         assert_eq!(freed.holder.as_deref(), Some("chat C"));
-        let update = freed.update(("work", "api"), Some("steward"), Some(4), 9);
+        let of = |cut| freed.update(("work", "api"), cut, Some("steward"), Some(4), 9);
+        let update = of(true);
         assert_eq!(
             update.says,
             "`steward` starts a new task on `work` of `api`, so the folder of `chat C` is off that \
              branch now. The folder and its commits are kept."
+        );
+        assert_eq!(
+            of(false).says,
+            "`steward` asked for a new task on `work` of `api`, and it did not start. The folder of \
+             `chat C` was taken off that branch for it, and stays off. The folder and its commits \
+             are kept."
+        );
+        assert_eq!(
+            freed.left_off("work"),
+            "The folder of `chat C` is off `work` now. The folder and its commits are kept."
         );
     }
 }

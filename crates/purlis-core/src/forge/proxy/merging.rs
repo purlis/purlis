@@ -216,7 +216,10 @@ impl MergeHeldBy {
     }
 }
 
-const MOVED_SINCE: &str = "the branch moved since the push purlis recorded";
+/// A push the forge took and purlis could not write down leaves the record behind too, and looks the
+/// same from here.
+const MOVED_SINCE: &str = "the branch moved since the push purlis recorded. Another push moved it, \
+                           or purlis couldn't write down a push of this lineage's";
 
 /// Why the head of `request` is not the chat's to merge, as far as the record says.
 fn not_owned(why: Option<&NotOwned>, request: u64) -> String {

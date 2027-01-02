@@ -17,8 +17,7 @@
 //!
 //! [`MovingHeads::given`]: crate::mergeholds::MovingHeads::given
 
-use std::fmt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,7 +28,6 @@ use purlis_core::forge::branchgive::{
     Give, GiveFacts, GiveRefused, Head, Told, Unread, is_of, may_give,
 };
 use purlis_core::forge::createdbranches::{self, CreatedBranch, Given};
-use purlis_core::forge::mergeending::quoted;
 use purlis_core::forge::mergestance::MergeStance;
 use purlis_core::forge::proxy::{AllowedRepo, ChatId, HeadWaits};
 use purlis_core::hookwire::GiveAsk;
@@ -38,65 +36,8 @@ use super::{ChatSession, ForgeRoutes, objects, protection, routes};
 use crate::branchgiving;
 use crate::planes::Held;
 
-/// The longest name of a folder or a chat a refusal shows, in characters.
-const LONGEST_NAME: usize = 200;
-
 /// How often a push that is on its way is looked for again.
 const LOOKS_AGAIN: Duration = Duration::from_millis(50);
-
-/// **Why no branch was given.** What the chat is told.
-#[derive(Debug)]
-pub enum NotGiven {
-    Refused(GiveRefused),
-    /// The chat runs on a runner or a native host.
-    Elsewhere,
-    NoRoute,
-    /// The folder is none a task of this project was given, on a branch.
-    NoSuchFolder {
-        folder: String,
-    },
-    NotServed {
-        folder: String,
-    },
-    /// No chat of that number is open.
-    NoSuchChat {
-        to: String,
-    },
-    ProjectIdUnread,
-}
-
-impl From<GiveRefused> for NotGiven {
-    fn from(why: GiveRefused) -> Self {
-        Self::Refused(why)
-    }
-}
-
-impl fmt::Display for NotGiven {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let named = |said: &str| quoted(said, LONGEST_NAME);
-        let why = match self {
-            Self::Refused(why) => return why.fmt(f),
-            Self::Elsewhere => "this chat runs on a runner or a native host, so it gives no \
-                                branch. A chat that runs on the computer purlis's window is on can"
-                .to_owned(),
-            Self::NoRoute => "this chat has no forge route, so it gives no branch".to_owned(),
-            Self::NoSuchFolder { folder } => format!(
-                "{} is no task's branch folder here. Name one on the branch, by its path or as \
-                 `<repo>/<piece>`",
-                named(folder)
-            ),
-            Self::NotServed { folder } => format!(
-                "this chat's forge route doesn't serve the repo {} is of",
-                named(folder)
-            ),
-            Self::NoSuchChat { to } => format!("no chat {} is open here", named(to)),
-            Self::ProjectIdUnread => "purlis can't read this project's id. Only the person can \
-                                      repair it; tell them so"
-                .to_owned(),
-        };
-        write!(f, "Give refused: {why}.")
-    }
-}
 
 /// What a give reads of its giver's run.
 struct Route {
@@ -110,13 +51,13 @@ struct Route {
 
 impl ForgeRoutes {
     /// One look at the run of chat `session`: the forge is asked with no lock held.
-    fn gives_with(&self, session: &ChatSession) -> Result<Route, NotGiven> {
+    fn gives_with(&self, session: &ChatSession) -> Result<Route, GiveRefused> {
         let run = self.sessions().of_run.get(session).cloned();
-        let run = run.ok_or(NotGiven::NoRoute)?;
+        let run = run.ok_or(GiveRefused::NoRoute)?;
         let live = self.live();
-        let live = live.get(&run).ok_or(NotGiven::NoRoute)?;
+        let live = live.get(&run).ok_or(GiveRefused::NoRoute)?;
         if live.peer.is_some() {
-            return Err(NotGiven::Elsewhere);
+            return Err(GiveRefused::Elsewhere);
         }
         Ok(Route {
             giver: live.chat.clone(),
@@ -146,15 +87,24 @@ fn names_of(folder: &str) -> Option<(&str, &str)> {
     Some((name()?, piece))
 }
 
-/// The branch of the task folder `folder` names, and the repo of `allowed` it is of, by the app's own
-/// dispatch records.
-fn branch_of<'a>(
+/// A task's branch folder, by the app's own dispatch records.
+struct TaskFolder<'a> {
+    branch: String,
+    /// The repo of the run's that it is of.
+    repo: &'a AllowedRepo,
+    folder: Option<PathBuf>,
+    /// The chat that worked the task, by its lasting id.
+    chat: Option<String>,
+}
+
+/// The task folder `folder` names, of a repo of `allowed`.
+fn task_of<'a>(
     root: &Path,
     config_root: &Path,
     allowed: &'a [AllowedRepo],
     folder: &str,
-) -> Result<(String, &'a AllowedRepo), NotGiven> {
-    let none = || NotGiven::NoSuchFolder {
+) -> Result<TaskFolder<'a>, GiveRefused> {
+    let none = || GiveRefused::NoSuchFolder {
         folder: folder.to_owned(),
     };
     let (repo, piece) = names_of(folder).ok_or_else(none)?;
@@ -162,41 +112,74 @@ fn branch_of<'a>(
     let mut trees = records.iter().filter_map(|record| {
         let tree = Tree::of(record)?;
         let is_it = tree.repo == repo && tree.piece == piece;
-        is_it.then_some((tree, record.place.worktree.as_ref()?))
+        is_it.then_some((tree, record.place.worktree.as_ref()?, record))
     });
-    let (Some((tree, worktree)), None) = (trees.next(), trees.next()) else {
+    let (Some((tree, worktree, record)), None) = (trees.next(), trees.next()) else {
         return Err(none());
     };
-    let branch = tree.branch.ok_or_else(none)?;
+    let branch = tree.branch.clone().ok_or_else(none)?;
     let served = allowed
         .iter()
         .find(|one| is_of(root, config_root, &tree.workspace, worktree, one) == Some(true));
-    let served = served.ok_or_else(|| NotGiven::NotServed {
+    let served = served.ok_or_else(|| GiveRefused::NotServed {
         folder: folder.to_owned(),
     })?;
-    Ok((branch, served))
+    Ok(TaskFolder {
+        branch,
+        repo: served,
+        folder: tree.folder(root),
+        chat: record.worker.chat.id.clone(),
+    })
+}
+
+/// **What chat `chat` is told of its push from `folder`, which did not go**, where the folder is a
+/// task's whose branch was given to another chat since (#10675). The folder is off that branch, so git
+/// says only that it is on none. `None` where the folder is on another branch now, where the branch was
+/// not given away, and on any doubt.
+pub(crate) fn given_away(held: &Held, chat: u32, folder: &str) -> Option<String> {
+    let root = held.root();
+    let routes = routes()?;
+    let route = routes.gives_with(&ChatSession::new(root, chat)).ok()?;
+    let config_root = held.merge_holds().records_in()?;
+    let task = task_of(root, &config_root, &route.allowed, folder).ok()?;
+    let (host, repo_id) = (task.repo.host(), task.repo.forge_id()?);
+    let holder = createdbranches::owner_line_read(&config_root, host, repo_id, &task.branch);
+    if holder.ok()??.chat == route.giver {
+        return None;
+    }
+    let on = purlis_core::codelink::current_branch(&task.folder?);
+    if on.is_some_and(|on| on != task.branch) {
+        return None;
+    }
+    let open = held.chats().recorded_chats();
+    let recorded = &routes.seams.recorded;
+    recorded.given_away(root, &open, &task.chat?, (host, repo_id, &task.branch))
 }
 
 /// **Gives the branch `asked` names, for the chat it is of**, and answers what that chat is told,
 /// either way. The pushes on their way are waited for as long as `settle`.
-pub fn give(held: &Held, asked: &GiveAsk, settle: Duration) -> Result<String, NotGiven> {
+pub fn give(held: &Held, asked: &GiveAsk, settle: Duration) -> Result<String, GiveRefused> {
     if crate::runnerdispatches::heard_from_a_pool(held, asked.chat).is_some() {
-        return Err(NotGiven::Elsewhere);
+        return Err(GiveRefused::Elsewhere);
     }
     let (root, chats) = (held.root(), held.chats());
-    let routes = routes().ok_or(NotGiven::NoRoute)?;
+    let routes = routes().ok_or(GiveRefused::NoRoute)?;
     let route = routes.gives_with(&ChatSession::new(root, asked.chat))?;
-    let config_root = held.merge_holds().records_in().ok_or(NotGiven::NoRoute)?;
-    let (branch, repo) = branch_of(root, &config_root, &route.allowed, &asked.folder)?;
+    let config_root = held
+        .merge_holds()
+        .records_in()
+        .ok_or(GiveRefused::NoRoute)?;
+    let TaskFolder { branch, repo, .. } =
+        task_of(root, &config_root, &route.allowed, &asked.folder)?;
     let to = match asked.to.parse::<u32>() {
         Ok(number) => chats.id_of(number),
         Err(_) => Some(asked.to.clone()),
     };
-    let to = to.ok_or_else(|| NotGiven::NoSuchChat {
+    let to = to.ok_or_else(|| GiveRefused::NoSuchChat {
         to: asked.to.clone(),
     })?;
     let project_id = purlis_core::scaffold::planefile::id_to_hold_by(root)
-        .map_err(|_| NotGiven::ProjectIdUnread)?;
+        .map_err(|_| GiveRefused::ProjectIdUnread)?;
     let (host, port, path) = (repo.host(), repo.port(), repo.path());
     let give = Give {
         giver: &route.giver,
@@ -320,7 +303,7 @@ pub fn give(held: &Held, asked: &GiveAsk, settle: Duration) -> Result<String, No
     };
     if let Err(why) = given() {
         branchgiving::end(root, &route.giver, &logged, false);
-        return Err(why.into());
+        return Err(why);
     }
     let (kept, said) = branchgiving::tell(held, &route.giver, &logged);
     if kept {

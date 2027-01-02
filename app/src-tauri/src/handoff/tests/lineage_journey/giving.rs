@@ -489,3 +489,98 @@ fn a_launch_says_a_give_that_was_not_recorded_was_not_given() {
 fn a_launch_says_a_give_that_was_recorded_was_given_and_tells_the_person() {
     a_launch_after_a_give(true);
 }
+
+/// L5: a task pushed its branch, reported and ended; the chat above gives the branch to a second task,
+/// which pushes; the chat above vouches for the new head and merges it, and the merge is carried. Once
+/// the person reopens the first task, its push is refused, saying who has the branch now and whom to
+/// tell.
+#[test]
+fn l5_a_given_branchs_new_head_is_merged_and_the_task_that_had_it_is_told_whose_it_is() {
+    if super::super::ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let world = Lineage::under_a_policy_of(OnTheFake::GITHUB, Mode::Log);
+    world.trusts_its_clone();
+    let first = world.dispatches("add the parser");
+    let (branch, tip) = world.pushes(first, "parser.rs");
+    let old = the_worktree(&world.held, first);
+    ends_at_report::reports_and_ends(&world.held, &world.id, first);
+    let root = world.held.root().to_owned();
+    let person = FurtherDown::of(&root);
+    person.allows();
+    let next = world.dispatches_onto(&branch);
+    world.gives(world.steward, next).expect("given");
+    let (steward, receiver) = (world.named(world.steward), world.named(next));
+
+    let request = world.opens_a_request(next, "rest.rs");
+    assert_ne!(request.head, tip);
+    world
+        .vouches(world.steward, &request, &request.head)
+        .expect("the steward may vouch for a head pushed since its give");
+    let (status, said) = told(world.merges(world.steward, &request));
+
+    assert_eq!(status, 200, "{said}");
+    assert!(world.is_merged(&request));
+    assert_eq!(world.asked(), Vec::<u32>::new());
+    assert_eq!(
+        world.give_lines(world.steward),
+        [None, Some(GIVEN.to_owned())]
+    );
+    let merge: Vec<_> = (world.log_of(world.steward).into_iter())
+        .filter(|(of, _, _)| *of == Some(request.number))
+        .map(|(_, head, ending)| (head, ending))
+        .collect();
+    let head = Some(request.head.clone());
+    assert_eq!(merge, [(head.clone(), None), (head, Some("merged".into()))]);
+    let carried = eventually(|| {
+        Some(world.updates_of(Kind::MergeCarried)).filter(|carried| !carried.is_empty())
+    })
+    .expect("the merge's Update");
+    assert_eq!(carried.len(), 1, "{carried:?}");
+    let given = world.updates_of(Kind::BranchGiven);
+    assert_eq!(given.len(), 1, "{given:?}");
+    let says = format!(
+        "`{steward}` gave `{branch}` of `acme/app` to `{receiver}`, at `{}`. `add the parser` had \
+         it before.",
+        &tip[..12]
+    );
+    assert_eq!(given[0].says, says);
+
+    let row = ends_at_report::finished_under(&world.held, world.steward)
+        .into_iter()
+        .find(|row| row.name == "add the parser")
+        .expect("its row")
+        .id;
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    let reopened = crate::finished::reopen(&world.held, &row, size).expect("reopened");
+    let later = crate::gitbroker::answer(
+        &world.held,
+        &GitAsk {
+            chat: reopened,
+            workspace: "alpha".to_owned(),
+            work: GitWork::WorktreePush {
+                repo: old.repo,
+                piece: old.piece,
+                lease: false,
+            },
+            alive: false,
+        },
+    );
+
+    let Answer::No { why } = later else {
+        panic!("refused, not {later:?}")
+    };
+    assert_eq!(
+        why,
+        format!(
+            "purlis: `{branch}` was given to `finish the parser`, so this chat can't push to it. \
+             Tell `steward` what needs to change."
+        )
+    );
+    assert_eq!(world.fake.tip(&branch), Some(request.head));
+    assert_eq!(world.asked(), Vec::<u32>::new());
+    world.the_forge_was_asked_only_what_it_knows();
+}

@@ -3599,11 +3599,17 @@ fn from_the_cut(
                 dispatchplace::cut_freeing(root, repo, task, id, &isolation, &frees)
             };
             // Said though the cut then failed: the folder is off its branch all the same.
-            if let (Some(freed), Some(branch)) = (freed.take(), &repo.on) {
-                crate::branchgiving::tell_freed(held, from, (branch, &repo.repo), &freed);
-            }
+            let left_off = freed.take().zip(repo.on.as_ref()).map(|(freed, branch)| {
+                let on = (branch.as_str(), repo.repo.as_str());
+                crate::branchgiving::tell_freed(held, from, on, cut.is_ok(), &freed);
+                freed.left_off(branch)
+            });
             let cut = cut
                 .map_err(said_of_place)
+                .map_err(|why| match &left_off {
+                    Some(left_off) => format!("{}. {left_off}", why.trim_end_matches('.')),
+                    None => why,
+                })
                 // A worktree that could not be cut is a start that did not happen.
                 .map_err(|why| {
                     let row = unstarted
@@ -5788,7 +5794,7 @@ fn give_answer(held: &Held, asked: &purlis_core::hookwire::GiveAsk) -> Answer {
 
 #[cfg(not(feature = "forge-wiring"))]
 fn give_answer(_: &Held, _: &purlis_core::hookwire::GiveAsk) -> Answer {
-    no("Give refused: this chat has no forge route, so it gives no branch.".to_owned())
+    no(purlis_core::forge::branchgive::GiveRefused::NoRoute.to_string())
 }
 
 #[cfg(not(feature = "forge-wiring"))]

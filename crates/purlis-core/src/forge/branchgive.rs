@@ -117,9 +117,25 @@ pub struct Receiver {
 }
 
 /// **Why a branch is not given**: the first condition that does not hold, as the chat that asked is
-/// told it. Nothing was done.
+/// told it, one sentence for each. Nothing was done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GiveRefused {
+    /// The chat that asks runs on a runner or a native host.
+    Elsewhere,
+    NoRoute,
+    /// The folder is none a task of this project was given, on a branch.
+    NoSuchFolder {
+        folder: String,
+    },
+    /// The chat's route serves no repo the folder is of.
+    NotServed {
+        folder: String,
+    },
+    /// No chat of that number is open.
+    NoSuchChat {
+        to: String,
+    },
+    ProjectIdUnread,
     /// `guards.merge` holds the giver's merges for the person.
     MergesHeld,
     LineageDenied,
@@ -134,10 +150,11 @@ pub enum GiveRefused {
     NotAboveReceiver {
         receiver: Option<String>,
     },
-    /// `[merge_lineage]` is not in force.
-    KeyOff {
+    /// `[merge_lineage]` is not in force, and the giver is one step above the head owner.
+    KeyOff,
+    /// `[merge_lineage]` is not in force, and the giver is further above it.
+    MoreThanOneStep {
         owner: Option<String>,
-        one_step: bool,
     },
     /// The head owner is the person's to close.
     ThePersons {
@@ -256,9 +273,10 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
         });
     }
     if !facts.any_step {
-        return Err(GiveRefused::KeyOff {
-            owner: owner(),
-            one_step: facts.one_step,
+        return Err(if facts.one_step {
+            GiveRefused::KeyOff
+        } else {
+            GiveRefused::MoreThanOneStep { owner: owner() }
         });
     }
     match facts.owner.ok_or(unread(Unread::OpenChats))? {
@@ -573,12 +591,44 @@ fn in_one_place(owners: &[&Record], receivers: &[&Record]) -> bool {
             .all(|r| place(r).as_ref() == Some(&first))
 }
 
+/// What a chat that had `branch` is told as it pushes to it after the chat named `giver` gave it to
+/// `receiver`.
+pub fn old_owner_told(giver: Option<&str>, branch: &str, receiver: Option<&str>) -> String {
+    format!(
+        "purlis: {} was given to {}, so this chat can't push to it. Tell {} what needs to change.",
+        quoted(branch, LONGEST_NAME),
+        chat_named(receiver, "another chat"),
+        chat_named(giver, "the chat that gave it")
+    )
+}
+
+/// The longest folder a refusal shows, in characters: the asking chat wrote it, as a path or a name.
+const LONGEST_FOLDER: usize = 200;
+
 impl std::fmt::Display for GiveRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let asked = |said: &str| quoted(said, LONGEST_FOLDER);
         let named = |branch: &str| quoted(branch, LONGEST_NAME);
         let owned_by = |owner: &Option<String>| chat_named(owner.as_deref(), "the head owner");
         let given_to = |to: &Option<String>| chat_named(to.as_deref(), "the chat it was to go to");
         let why = match self {
+            Self::Elsewhere => "this chat runs on a runner or a native host, so it gives no \
+                                branch. A chat that runs on the computer purlis's window is on can"
+                .to_owned(),
+            Self::NoRoute => "this chat has no forge route, so it gives no branch".to_owned(),
+            Self::NoSuchFolder { folder } => format!(
+                "{} is no task's branch folder here. Name one on the branch, by its path or as \
+                 `<repo>/<piece>`",
+                asked(folder)
+            ),
+            Self::NotServed { folder } => format!(
+                "this chat's forge route doesn't serve the repo {} is of",
+                asked(folder)
+            ),
+            Self::NoSuchChat { to } => format!("no chat {} is open here", asked(to)),
+            Self::ProjectIdUnread => "purlis can't read this project's id. Only the person can \
+                                      repair it; tell them so"
+                .to_owned(),
             Self::MergesHeld => "`guards.merge` holds this chat's merges for the person, so it \
                                  gives no branch. See Settings › Project › Policy"
                 .to_owned(),
@@ -598,14 +648,11 @@ impl std::fmt::Display for GiveRefused {
                 "this chat didn't start {}, nor did a task it started",
                 given_to(receiver)
             ),
-            Self::KeyOff {
-                owner,
-                one_step: false,
-            } => format!(
+            Self::MoreThanOneStep { owner } => format!(
                 "this chat is above {}, but more than one step. See Settings › Project › Policy",
                 owned_by(owner)
             ),
-            Self::KeyOff { one_step: true, .. } => {
+            Self::KeyOff => {
                 "this project doesn't let chats give branches. See Settings › Project › Policy"
                     .to_owned()
             }

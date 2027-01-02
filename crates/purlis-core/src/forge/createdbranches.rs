@@ -939,6 +939,10 @@ impl Pushes {
                     _ => None,
                 },
                 given_at: line.at,
+                given_from: match &line.given {
+                    Some(GivenRead::Whole(given)) => Some(given.from.clone()),
+                    _ => None,
+                },
             });
             if line.given.is_some() {
                 receivers.push(line.chat);
@@ -1051,6 +1055,8 @@ struct Head {
     /// The chat that gave the branch at this head, where the line is a give, and when.
     given_by: Option<String>,
     given_at: Option<String>,
+    /// The chat it was given from, where the line is a give.
+    given_from: Option<String>,
 }
 
 impl Pushers {
@@ -1067,6 +1073,20 @@ impl Pushers {
     /// Whether chat `chat` pushed the branch.
     pub fn pushed(&self, chat: &str) -> bool {
         self.chats.iter().any(|pushed| pushed == chat)
+    }
+
+    /// **The give that holds the branch now, where `chat` had the branch before it** or before an
+    /// earlier give: the chat that made it, and the one it was made to. `None` where the branch is
+    /// `chat`'s again, by a push, the person's Allow or a give.
+    pub fn given_away_by(&self, chat: &str) -> Option<(&str, &str)> {
+        let owner = self.owner.as_ref()?;
+        let give = owner.given.as_ref()?;
+        let had_it = self
+            .heads
+            .iter()
+            .any(|head| head.given_from.as_deref() == Some(chat));
+        (had_it && owner.chat != chat && give.to != chat)
+            .then_some((give.by.as_str(), give.to.as_str()))
     }
 
     /// **Whether what `chat` said of a head at `said_at` is void since its give of the branch**
@@ -3065,6 +3085,50 @@ mod tests {
         refused(PROJECT, "receiver", "old-owner", &allowed[0]);
         record_give(dir.path(), PROJECT, "receiver", &by_giver(), &made("cut")).unwrap();
         refused(PROJECT, "another", "old-owner", &made("cut"));
+    }
+
+    /// R-109: whoever had the branch before the give that holds it now is told of that give, and nobody
+    /// who may push it is.
+    #[test]
+    fn a_chat_that_had_the_branch_before_a_give_finds_who_gave_it_and_to_whom() {
+        let dir = tempfile::tempdir().unwrap();
+        let away = |chat: &str| {
+            let pushed = Pushes::read(dir.path())
+                .pushers("github.com", REPO_ID, "cut")
+                .unwrap();
+            pushed
+                .given_away_by(chat)
+                .map(|(by, to)| (by.to_owned(), to.to_owned()))
+        };
+        let give = |by: &str, to: &str| Some((by.to_owned(), to.to_owned()));
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        assert_eq!(away("old-owner"), None, "before any give");
+
+        record_give(dir.path(), PROJECT, "receiver", &by_giver(), &made("cut")).unwrap();
+        for at in ["a", "b"] {
+            if at == "b" {
+                record_via(dir.path(), PROJECT, "receiver", &[cut_at(at)], ROUTE).unwrap();
+            }
+            assert_eq!(away("old-owner"), give("giver", "receiver"), "{at}");
+            for chat in ["giver", "receiver", "reader"] {
+                assert_eq!(away(chat), None, "{at}: {chat}");
+            }
+        }
+
+        // Given on: both who had it are told who has it now.
+        let on = Given {
+            by: "another-giver".into(),
+            from: "receiver".into(),
+        };
+        record_give(dir.path(), PROJECT, "third", &on, &cut_at("b")).unwrap();
+        for chat in ["old-owner", "receiver"] {
+            assert_eq!(away(chat), give("another-giver", "third"), "{chat}");
+        }
+
+        // The person's Allow makes it the old owner's again.
+        let allowed = [cut_at("b")];
+        record_via(dir.path(), PROJECT, "old-owner", &allowed, Some(Via::Allow)).unwrap();
+        assert_eq!(away("old-owner"), None);
     }
 
     /// D-04: a vouch the giver gave before its give counts for no head, not even one the record first
