@@ -9,10 +9,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use purlis_usage_data::{FILE, Terms, posthog};
+use purlis_usage_data::{FILE, Terms};
 use serde_json::Value;
 
-use crate::support::{Rig, at};
+use crate::support::{Rig, TERMS, at};
 
 /// The public address the App Store is given today.
 const ADDRESS: &str = "https://github.com/purlis/purlis/blob/main/PRIVACY.md";
@@ -31,7 +31,7 @@ fn a_yes_keeps_no_address_of_the_notice() {
         company: _,
         recipient: _,
         notice: _,
-    } = posthog::TERMS;
+    } = TERMS;
 
     let rig = Rig::new();
     let device = rig.device();
