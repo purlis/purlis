@@ -67,7 +67,7 @@ const meta = {
     home: HOME,
     unlock: sampleUnlock,
     settleMs: 0,
-    settings: settingsOf(LOCKED),
+    settings: () => settingsOf(LOCKED),
   },
   decorators: [
     (Story) => (
@@ -252,7 +252,7 @@ export const WaitingForTheComputer: Story = {
 
 /** **Settings says what the phone approves with.** */
 export const InSettings: Story = {
-  args: { shown: approving({ unlock: "face" }), settings: settingsOf({ unlock: "face" }) },
+  args: { shown: approving({ unlock: "face" }), settings: () => settingsOf({ unlock: "face" }) },
   play: async ({ canvas, userEvent }) => {
     await openSettings(userEvent);
     await expect(canvas.getByText("This phone approves with Face ID.")).toBeVisible();
@@ -261,7 +261,7 @@ export const InSettings: Story = {
 
 /** The step is in Settings too. */
 export const TheStepInSettings: Story = {
-  args: { shown: approving(OFFERED), settings: settingsOf(OFFERED) },
+  args: { shown: approving(OFFERED), settings: () => settingsOf(OFFERED) },
   play: async ({ canvas, userEvent }) => {
     await openSettings(userEvent);
     const approvals = within(canvas.getByRole("region", { name: "Approvals" }));

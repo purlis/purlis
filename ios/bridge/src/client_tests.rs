@@ -19,6 +19,7 @@ use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 
 use super::*;
 use crate::client::{Client, ClientEvent, ClientStep, LinkEnded, NotMade};
+use crate::usage_data::Did;
 
 const DEVICE: &str = "01JPHONE";
 const STORE: &str = "01JSTORE";
@@ -535,6 +536,115 @@ async fn a_chat_is_started_only_in_a_project_the_home_says_takes_one_and_on_some
     assert_eq!(refused("p2", "Go."), Err(NotMade::NotOffered));
     assert_eq!(refused("p1", " \n"), Err(NotMade::NotOffered));
     assert_eq!(refused("p9", "Go."), Err(NotMade::Gone));
+}
+
+/// What the person is said to have done, in order.
+fn did_of(seen: &[ClientEvent]) -> Vec<Did> {
+    seen.iter()
+        .filter_map(|event| match event {
+            ClientEvent::Did { did } => Some(did.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A home that gives the one action it is sent `outcome`, and then shows the chat it started, if
+/// `starts` one.
+fn home_that_says(
+    identity: &Arc<Identity>,
+    home_end: DuplexStream,
+    outcome: Outcome,
+    starts: bool,
+) {
+    let identity = identity.clone();
+    tokio::spawn(async move {
+        let mut io = let_in(home_end, &identity).await.expect("proved");
+        let _ = read_frame(&mut io).await;
+        let mut first = snapshot(7);
+        first.chats[0].harness = Some("Codex".into());
+        first.projects = vec![ProjectShown {
+            project: "p1".into(),
+            name: Some("shop".into()),
+            starts: true,
+        }];
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(first))).await;
+        let FromClient::Act { id, act } = read_frame(&mut io).await else {
+            panic!("an action");
+        };
+        let act = purlis_client_protocol::read_act(act).unwrap();
+        let acted = Box::new(Acted::from(outcome));
+        write_frame(&mut io, &FromHome::Acted { id, acted }).await;
+        if starts {
+            let started = ChatShown {
+                chat: "c2".into(),
+                harness: Some("Claude Code".into()),
+                action: Some(act.action),
+                ..chat()
+            };
+            let change = Change {
+                epoch: EPOCH.into(),
+                revision: 8,
+                now: 1_001,
+                moved: Moved::Chat(Box::new(started)),
+            };
+            write_frame(&mut io, &FromHome::Change(Box::new(change))).await;
+        }
+        // Held open until the phone has read it all.
+        let _ = io.read_u8().await;
+    });
+}
+
+/// What the phone is said to have done by `doing`, which the home gives `outcome`.
+async fn did_by(doing: &str, outcome: Outcome, starts: bool) -> Vec<Did> {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    home_that_says(&identity, home_end, outcome, starts);
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let prepared = client.make(doing).unwrap();
+    let signature = prepared
+        .needs_unlock
+        .then(|| signed_by(&signing_key(), &prepared.signs));
+    let step = client.send(prepared.action, signature).unwrap();
+    let seen = carry(&client, &mut phone_end, step, |seen| {
+        acted_of(seen).is_some() && (!starts || last_shown(seen).is_some())
+    })
+    .await;
+    did_of(&seen)
+}
+
+#[tokio::test]
+async fn a_message_the_home_took_used_its_chat_and_one_it_refused_did_nothing() {
+    let send = serde_json::json!({ "send": {
+        "chat": "c1", "run": "r1", "last_turn": "t1", "words": "Go on."
+    }})
+    .to_string();
+    let used = Did::UsedAChat {
+        chat: "c1".into(),
+        agent: Some("Codex".into()),
+        is_a_task: false,
+    };
+    assert_eq!(did_by(&send, Outcome::Done {}, false).await, [used]);
+    assert_eq!(did_by(&send, Outcome::Gone {}, false).await, []);
+}
+
+#[tokio::test]
+async fn a_chat_the_person_started_is_used_once_the_home_shows_which_it_is() {
+    let start = serde_json::json!({ "start_chat": { "project": "p1", "words": "Go." } });
+    let used = Did::UsedAChat {
+        chat: "c2".into(),
+        agent: Some("Claude Code".into()),
+        is_a_task: false,
+    };
+    assert_eq!(
+        did_by(&start.to_string(), Outcome::Done {}, true).await,
+        [Did::Acted, used]
+    );
+}
+
+#[tokio::test]
+async fn a_deny_is_the_persons_act_and_uses_no_chat() {
+    assert_eq!(did_by(&deny(), Outcome::Done {}, false).await, [Did::Acted]);
 }
 
 #[tokio::test]

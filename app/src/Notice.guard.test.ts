@@ -954,6 +954,18 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",
   },
+  "phone/UsageDataQuestion.tsx": {
+    count: 2,
+    why:
+      "the phone's question about Usage data (#10713): that an answer was not kept, above the two " +
+      "buttons that give it again, and that one was, where the card was, until the person goes on",
+  },
+  "phone/UsageDataPage.tsx": {
+    count: 1,
+    why:
+      "why an answer about Usage data was not kept on a phone (#10714), or what it holds not read, " +
+      "under the choice it is about",
+  },
   "settings/PairPhone.tsx": {
     count: 6,
     why:

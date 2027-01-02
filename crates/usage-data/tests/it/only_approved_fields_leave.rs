@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use jiff::Timestamp;
 use purlis_usage_data::{
     Agent, AgentReason, Blocked, CreateProjectReason, Fact, Feature, GetProjectReason, GitReason,
-    LocalProjectReason, Milestone, Screen, SignInReason, StartChatReason, Stuck, Thing, UsageData,
-    Used, Version,
+    Host, LocalProjectReason, Milestone, Screen, SignInReason, StartChatReason, Stuck, Thing,
+    UsageData, Used, Version,
 };
 use serde_json::Value;
 
@@ -96,7 +96,19 @@ const NOW: &str = "2026-12-27T10:15:00Z";
 /// on which nothing but the person's own act was seen, and one with every range and agent and every
 /// way of getting stuck. The last is the first fact again, on a device of the purlis team's own.
 fn bodies() -> Vec<String> {
-    let used: Vec<Fact> = [
+    let used = everything_used();
+    let mut all = facts();
+    all.extend([summary(&[]), summary(&used), one_fact(Fact::ALL[0], true)]);
+    all
+}
+
+/// The same two summaries, of a phone's day.
+fn phones_bodies() -> [String; 2] {
+    [phones_summary(&[]), phones_summary(&everything_used())]
+}
+
+fn everything_used() -> Vec<Fact> {
+    [
         (Feature::Chats, 1),
         (Feature::Tasks, 2),
         (Feature::Browser, 5),
@@ -119,10 +131,7 @@ fn bodies() -> Vec<String> {
         .map(|agent| Fact::Used(Used::Agent(agent))),
     )
     .chain(every_way_of_getting_stuck())
-    .collect();
-    let mut all = facts();
-    all.extend([summary(&[]), summary(&used), one_fact(Fact::ALL[0], true)]);
-    all
+    .collect()
 }
 
 /// Each screen's ways of getting stuck, on the first once, on the next twice and so on.
@@ -143,7 +152,18 @@ fn every_way_of_getting_stuck() -> impl Iterator<Item = Fact> {
 /// The body of the summary of the day of [`NOW`], on which the person acted and `used` was used.
 fn summary(used: &[Fact]) -> String {
     let rig = Rig::new();
-    let device = rig.device();
+    let host = rig.host();
+    summary_on(&rig, host, used)
+}
+
+fn phones_summary(used: &[Fact]) -> String {
+    let rig = Rig::new();
+    let host = rig.phone();
+    summary_on(&rig, host, used)
+}
+
+fn summary_on(rig: &Rig, host: Host, used: &[Fact]) -> String {
+    let device = UsageData::at(rig.dir(), host);
     device.say_yes(&[], at(NOW)).unwrap();
     for fact in [Fact::PersonActed].iter().chain(used) {
         assert!(device.record(*fact, at(NOW)).unwrap());
@@ -222,13 +242,14 @@ fn the_list_of_facts_holds_every_one() {
 
 #[test]
 fn every_facts_bytes_are_the_recorded_ones() {
-    assert_eq!(bodies(), RECORDED.lines().collect::<Vec<_>>());
+    let made: Vec<String> = bodies().into_iter().chain(phones_bodies()).collect();
+    assert_eq!(made, RECORDED.lines().collect::<Vec<_>>());
 }
 
 #[test]
 fn every_field_that_can_leave_is_on_the_approved_list() {
     let mut seen = BTreeSet::new();
-    for body in bodies() {
+    for body in bodies().into_iter().chain(phones_bodies()) {
         let body: Value = serde_json::from_str(&body).unwrap();
         for event in body["events"].as_array().unwrap() {
             for (field, value) in event.as_object().unwrap() {
@@ -306,6 +327,30 @@ fn each_event_holds_the_fields_of_its_own_and_no_others() {
                 ]
             ),
             other => panic!("{other} is not an event ADR 0083 lets leave"),
+        }
+    }
+}
+
+/// `0` would say that none was used, and a phone does not see whether any was.
+#[test]
+fn a_phone_names_no_feature_it_does_not_see() {
+    for body in phones_bodies() {
+        let body: Value = serde_json::from_str(&body).unwrap();
+        let said = body["events"][0].as_object().unwrap();
+        assert_eq!(said["device"], "phone");
+        assert_eq!(said["os"], "ios");
+        for seen in [
+            "claude_code",
+            "codex",
+            "opencode",
+            "other_agent",
+            "chats",
+            "change_review",
+        ] {
+            assert!(said.contains_key(seen), "{seen}");
+        }
+        for unseen in ["tasks", "browser", "skills", "remote_runners", "phone"] {
+            assert!(!said.contains_key(unseen), "{unseen}");
         }
     }
 }

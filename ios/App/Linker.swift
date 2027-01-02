@@ -178,6 +178,8 @@ final class Linker {
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
     private let behind: Behind
+    /// Hears what the person did that the computer took: this phone's own Usage data.
+    private let did: @MainActor (Did) -> Void
     /// The client of a pairing's computer: the tests bring one of their own.
     private let clientOf: @MainActor (PinnedHome) -> Client?
     private var pinned: PinnedHome?
@@ -248,6 +250,7 @@ final class Linker {
         pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing },
         behind: Behind = Behind(),
         center: NotificationCenter = .default,
+        did: @escaping @MainActor (Did) -> Void = { UsageDataHere.shared.told($0) },
         clientOf: @escaping @MainActor (PinnedHome) -> Client? = { home in
             try? Client(
                 home: home.home, homeKey: home.key, address: home.address, port: home.port,
@@ -258,6 +261,7 @@ final class Linker {
         self.biometrics = biometrics
         self.pairing = pairing
         self.behind = behind
+        self.did = did
         self.clientOf = clientOf
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -1137,6 +1141,8 @@ final class Linker {
             case .forget:
                 said.forgotten += 1
                 tell()
+            case .did(let what):
+                did(what)
             case .ended(let why):
                 ended(why)
             case .kept(let kept, let answers):

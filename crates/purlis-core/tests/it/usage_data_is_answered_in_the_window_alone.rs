@@ -130,16 +130,19 @@ fn the_service_is_named_where_it_is_chosen_and_nowhere_a_fact_is_told() {
     assert_eq!(
         files_naming(concat!("post", "hog")),
         [
-            "crates/purlis-core/build/usage_data_key.rs",
             "crates/purlis-core/src/usagedata.rs",
             "crates/purlis-core/src/usagedata/tests.rs",
-            "crates/purlis-core/tests/it/a_build_given_the_usage_data_key_needs_a_finished_notice.rs",
             // This list.
             "crates/purlis-core/tests/it/usage_data_is_answered_in_the_window_alone.rs",
+            "crates/usage-data/build/key.rs",
             "crates/usage-data/src/lib.rs",
             "crates/usage-data/src/posthog.rs",
+            "crates/usage-data/tests/it/a_build_given_the_key_needs_a_finished_notice.rs",
             "crates/usage-data/tests/it/main.rs",
             "crates/usage-data/tests/it/posthog_receives_these_bytes.rs",
+            // The iPhone app chooses it for itself (#10713).
+            "ios/bridge/src/usage_data.rs",
+            "ios/bridge/src/usage_data_tests.rs",
         ]
     );
     assert_eq!(
@@ -147,6 +150,7 @@ fn the_service_is_named_where_it_is_chosen_and_nowhere_a_fact_is_told() {
         [
             "crates/usage-data/src/posthog.rs",
             "crates/usage-data/tests/it/posthog_receives_these_bytes.rs",
+            "ios/bridge/src/usage_data_tests.rs",
         ]
     );
 }
@@ -158,19 +162,24 @@ fn the_key_is_read_as_the_build_is_made_and_never_as_it_runs() {
     assert_eq!(
         files_naming(key),
         [
-            // It stops a build; it ships in none.
-            "crates/purlis-core/build.rs",
-            "crates/purlis-core/build/usage_data_key.rs",
             "crates/purlis-core/src/usagedata.rs",
             // It holds which step of a release may read the key.
             "crates/release-manifest/tests/it/a_dev_build_compiles_before_the_gate_and_signs_after_it.rs",
+            // It stops a build, of either app; it ships in none.
+            "crates/usage-data/build.rs",
+            "crates/usage-data/build/key.rs",
+            "ios/bridge/src/usage_data.rs",
         ]
     );
-    let core = include_str!("../../src/usagedata.rs");
-    assert_eq!(core.matches(key).count(), 1);
-    assert!(core.contains(&format!("option_env!(\"{key}\")")));
-    for at_run_time in ["env::var", "envvar::", "std::env::args"] {
-        assert!(!core.contains(at_run_time), "{at_run_time}");
+    for app in [
+        include_str!("../../src/usagedata.rs"),
+        include_str!("../../../../ios/bridge/src/usage_data.rs"),
+    ] {
+        assert_eq!(app.matches(key).count(), 1);
+        assert!(app.contains(&format!("option_env!(\"{key}\")")));
+        for at_run_time in ["env::var", "envvar::", "std::env::args"] {
+            assert!(!app.contains(at_run_time), "{at_run_time}");
+        }
     }
 }
 

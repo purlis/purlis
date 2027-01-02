@@ -24,6 +24,8 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 purlis-client-protocol = { path = "../../crates/client-protocol" }
+# What is kept and sent of Usage data, and when (#10713): it reaches nothing, here as on the computer.
+purlis-usage-data = { path = "../../crates/usage-data" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

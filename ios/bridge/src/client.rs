@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
-    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
+    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, ChatShown, Cursor, Doing, Follow, Followed, FromClient,
     FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot,
     signed,
 };
@@ -48,6 +48,7 @@ use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
 use crate::phone_link::{Heard, PhoneLink};
+use crate::usage_data::Did;
 use crate::websocket::{self, Messages, Upgrade};
 
 /// The home's words when it refuses a key no phone record holds (`purlis-host`'s `phones`).
@@ -110,6 +111,9 @@ pub enum ClientEvent {
     /// Every conversation the page keeps, but the one it follows, is let go of: the home learned a
     /// value to mask, or began to show itself afresh.
     Forget,
+    /// The person did this from the phone, and the computer took it: what the phone's own Usage
+    /// data counts, where the person said yes to it (#10713).
+    Did { did: Did },
     /// The link ended, and why. Nothing more is read of it.
     Ended { why: LinkEnded },
     /// What is kept for the day moved: Swift writes `kept` where it outlives the app, and hands
@@ -145,6 +149,7 @@ impl std::fmt::Debug for ClientEvent {
                 .field("said", &said.len())
                 .finish(),
             Self::Forget => f.write_str("Forget"),
+            Self::Did { did } => f.debug_struct("Did").field("did", did).finish(),
             Self::Ended { why } => f.debug_struct("Ended").field("why", why).finish(),
             Self::Kept { kept, answers } => f
                 .debug_struct("Kept")
@@ -352,6 +357,8 @@ struct State {
     settled: Vec<Kept>,
     /// Whether what is kept for the day moved since Swift was last told.
     kept_moved: bool,
+    /// The actions that started a chat the home has not shown yet.
+    started: Vec<String>,
     /// How many reads were asked for.
     asked: u64,
     reading: Vec<Waiting>,
@@ -402,6 +409,7 @@ impl Client {
                 pending: Vec::new(),
                 settled: Vec::new(),
                 kept_moved: false,
+                started: Vec::new(),
                 asked: 0,
                 reading: Vec::new(),
                 followed: None,
@@ -1589,6 +1597,7 @@ impl State {
                     return;
                 };
                 let mut key_waits = false;
+                let mut did = None;
                 if let Some(at) = self
                     .pending
                     .iter()
@@ -1597,11 +1606,18 @@ impl State {
                     let pending = self.pending.remove(at);
                     key_waits = matches!(outcome.outcome, Outcome::Done { .. })
                         && self.key_was_taken(&pending.act.doing);
+                    if matches!(outcome.outcome, Outcome::Done { .. }) {
+                        did = self.did(&pending.act);
+                    }
                     self.settle(pending, (*outcome).clone(), wall_secs());
                 }
                 if let Ok(acted) = serde_json::to_string(&outcome) {
                     step.events.push(ClientEvent::Acted { action, acted });
                 }
+                if let Some(did) = did {
+                    step.events.push(ClientEvent::Did { did });
+                }
+                self.started_are_shown(step);
                 if key_waits {
                     self.viewed(now, step);
                 }
@@ -1686,6 +1702,50 @@ impl State {
         if let Some(snapshot) = self.shown() {
             step.events.push(ClientEvent::Shown { snapshot });
         }
+        self.started_are_shown(step);
+    }
+
+    /// **What the person did by `act`**, which the home took, as Usage data counts it: a message
+    /// uses its chat, and a start does once the home shows the chat ([`State::started_are_shown`]).
+    /// The approval key's own actions are the phone's, and no act of the person's.
+    fn did(&mut self, act: &Act) -> Option<Did> {
+        match &act.doing {
+            Doing::UseApprovalKey { .. } | Doing::ApprovalKeyGone { .. } => None,
+            Doing::Start { .. } | Doing::StartChat { .. } => {
+                self.started.push(act.action.clone());
+                Some(Did::Acted)
+            }
+            Doing::Send { chat, .. } => Some(
+                self.view
+                    .iter()
+                    .flat_map(|view| &view.chats)
+                    .find(|one| one.chat == *chat)
+                    .map_or(Did::Acted, used),
+            ),
+            Doing::Answer { .. }
+            | Doing::Reply { .. }
+            | Doing::Stop { .. }
+            | Doing::StartAgain { .. }
+            | Doing::Mark { .. }
+            | Doing::RemoveThisPhone {} => Some(Did::Acted),
+        }
+    }
+
+    /// Tells each chat a start of the person's made, once the home shows which one it is.
+    fn started_are_shown(&mut self, step: &mut ClientStep) {
+        let Some(view) = self.view.as_ref() else {
+            return;
+        };
+        self.started.retain(|action| {
+            let chat = view
+                .chats
+                .iter()
+                .find(|one| one.action.as_ref() == Some(action));
+            if let Some(chat) = chat {
+                step.events.push(ClientEvent::Did { did: used(chat) });
+            }
+            chat.is_none()
+        });
     }
 
     /// Sends what waits on the link: what was made since it opened, and, once `settled`, what
@@ -1720,6 +1780,15 @@ impl State {
                 return;
             }
         }
+    }
+}
+
+/// The person used `chat`.
+fn used(chat: &ChatShown) -> Did {
+    Did::UsedAChat {
+        chat: chat.chat.clone(),
+        agent: chat.harness.clone(),
+        is_a_task: chat.kind.as_deref() == Some("task"),
     }
 }
 

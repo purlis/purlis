@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PRIVACY_NOTICE } from "../PrivacyNotice";
-import { NEVER_SENT } from "../ReportConsent";
 import { hasARecipient, useHasARecipient, useUsageData } from "../usageDataAnswers";
-import { addressSays, notKeptSays, USAGE_SAYS, usageSays } from "../UsageDataQuestion";
+import { addressSays, NEVER_SENT, notKeptSays, USAGE_SAYS, usageSays } from "../usageDataWords";
 import { USAGE_DATA_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import {

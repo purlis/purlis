@@ -11,8 +11,8 @@ into is designed in [`docs/phone-app-design.md`](../docs/phone-app-design.md) (#
 | Where | What |
 |---|---|
 | `web/` | The page. It is built from the window's own theme, stylesheet and component families in `app/src`, with an entry and a layout of its own |
-| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`) and of a paired phone's link (`phone_link.rs`), and its client of the home (`client.rs`), each tested against the home's own end. A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
-| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`), the pairing's connection (`Pairer.swift`) and the live link (`Linker.swift`) |
+| `bridge/` | The Rust that Swift calls: functions over `crates/client-protocol`, the phone's own copy of the pairing link (`pairing.rs`, `link.rs`, `websocket.rs`) and of a paired phone's link (`phone_link.rs`), and its client of the home (`client.rs`), each tested against the home's own end; and this phone's own Usage data (`usage_data.rs`). A Cargo workspace of its own, so the desktop's build, lint and tests never reach it |
+| `App/` | The Swift shell: one web view over the page in the bundle, a closed list of questions the page may ask (`Bridge.swift`), the camera that reads a pairing code (`Scanner.swift`), the keys (`Keys.swift`), the pairing's connection (`Pairer.swift`), the live link (`Linker.swift`), and Usage data's folder and HTTP client (`UsageData.swift`) |
 | `Tests/` | Unit tests of the native half: the bridge's answers, from Rust |
 | `UITests/` | The app as a person meets it, on a simulator |
 | `build.sh` | Makes `dist/`: the page and its licence notices, the launch screen's colour, the Rust library and the Swift that UniFFI generates |
@@ -145,6 +145,26 @@ and the app's version and client protocol.
 - **The theme** is kept in the app's defaults (`Look.swift`). *Same as the phone* is Purlis in the
   iPhone's light or dark; a named theme is drawn dark.
 - **Not yet:** notifications and quiet on this phone (#9767).
+
+## Usage data
+
+The phone asks for itself whether it may send Usage data, and sends for itself (#10713, ADR 0083 as
+amended 2027-01-01). No computer is told of it or needed for it.
+
+- **Rust decides and Swift carries.** `bridge/src/usage_data.rs` holds the crate the computer uses,
+  `purlis-usage-data`. `App/UsageData.swift` gives it a folder that is in no backup and the system's
+  HTTP client, and looks for a send that is due while the app is in front.
+- **Settings shows it, on or off, and opens its page** (`app/src/phone/UsageDataPage.tsx`, #10714): the
+  answer, what waits and every send as its exact bytes, and the ID to have it deleted. That page is
+  also reached with no computer in reach, and with none paired once an answer was given.
+- **The page asks four things** (`Bridge.swift`): what is held, to keep an answer, and to count that
+  changes were opened or that the person got stuck.
+- **A build that can send** is for a real iPhone, in Xcode's **Release** configuration, over a Rust
+  library built with the key: `PURLIS_USAGE_DATA_KEY` set for `sh ios/build.sh aarch64-apple-ios`. No
+  workflow builds one yet. The key's rules are in
+  [`docs/updating.md`](../docs/updating.md), and the same guard stops this build while the privacy
+  notice is unfinished. Every other build, the simulator's included, does not ask and cannot send.
+- **What the App Store is told** is in [`docs/phone-app-store.md`](../docs/phone-app-store.md).
 
 ## Try it on your own iPhone
 

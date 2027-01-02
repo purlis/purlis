@@ -8,6 +8,7 @@
  * while it is the one shown; the **Changes** its branch made; and its terminal **Screen**, which is
  * a second view of the same chat and never types (ADR 0139).
  */
+import { useEffect } from "react";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { PageTabs } from "../ui/tabs/PageTabs";
 import { ChangesView } from "./ChangesPage";
@@ -92,10 +93,16 @@ export function ChatPage({
         ).length
       : 0;
   const files = chat.changed?.files;
+  const { lookedAtChanges } = home;
+  const what = `${chat.project} ${chat.branch ?? chat.chat}`;
+  useEffect(() => {
+    if (tab === "changes") lookedAtChanges?.(what);
+  }, [tab, what, lookedAtChanges]);
   return (
     <PhonePage
       title={name}
       back={back}
+      screen={tab === "changes" ? "change_review" : undefined}
       fills
       under={
         <>

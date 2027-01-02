@@ -79,7 +79,7 @@ const meta = {
     home: sampleHome(),
     unlock: sampleUnlock,
     settleMs: 0,
-    settings: SETTINGS,
+    settings: () => SETTINGS,
   },
   decorators: [
     (Story) => (

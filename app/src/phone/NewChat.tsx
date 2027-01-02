@@ -155,6 +155,8 @@ export function NewChat({
     <PhonePage
       title="New chat"
       back={back}
+      screen="start_chat"
+      done={at.is === "starting" || at.is === "started"}
       foot={
         <div className="phone-foot">
           <section aria-label="Start a chat" aria-busy={busy || undefined}>

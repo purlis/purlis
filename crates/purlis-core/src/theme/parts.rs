@@ -4134,6 +4134,8 @@ const STANDS_ON: &[(&str, &[&str])] = &[
             "meter",
             // The theme's picker in a phone's Settings (#10101), and its list.
             "popover",
+            // Send or Don't send on the phone's Usage data page (#10714).
+            "radio",
             "select",
             "text-input",
             "textarea",

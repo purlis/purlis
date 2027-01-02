@@ -8,7 +8,8 @@ import WebKit
 /// **What the page may ask**: a closed list. Each question is answered, or refused in words.
 /// The answers come from Rust (`bridge/`), through the Swift UniFFI generates for it, from the
 /// pairing (`Pairer`) and from the live link (`Linker`), which keep every key away from the page:
-/// the page hears only what to show, and names only what it acts on.
+/// the page hears only what to show, and names only what it acts on. This phone's own Usage data is
+/// read and answered here too (`UsageDataHere`).
 final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     func userContentController(
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
@@ -120,6 +121,20 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
                 return (nil, "which theme?")
             }
             return ([String: Any](), nil)
+        case "usage_data":
+            return Self.said(await UsageDataHere.shared.standing())
+        case "usage_data_answer":
+            guard let yes = said["yes"] as? Bool else { return (nil, "yes or no?") }
+            return Self.said(await UsageDataHere.shared.answer(yes))
+        case "usage_data_looked_at_changes":
+            guard let what = said["what"] as? String else { return (nil, "which changes?") }
+            UsageDataHere.shared.lookedAtChanges(what)
+            return ([String: Any](), nil)
+        case "usage_data_stuck":
+            guard let screen = said["screen"] as? String, let stuck = said["stuck"] as? String
+            else { return (nil, "stuck where?") }
+            UsageDataHere.shared.gotStuck(screen: screen, stuck: stuck)
+            return ([String: Any](), nil)
         case let ask:
             return answer(ask)
         }
@@ -131,6 +146,14 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     private static func linked(_ outcome: Pairer.Outcome) -> Pairer.Outcome {
         if outcome.isLast { Linker.shared.pairingEnded() }
         return outcome
+    }
+
+    /// What Rust said in JSON, which the page reads, or why it said nothing.
+    private static func said(_ result: Result<String, UsageDataError>) -> (Any?, String?) {
+        switch result {
+        case .success(let json): return (json, nil)
+        case .failure(.Failed(let why)): return (nil, why)
+        }
     }
 
     /// What the page sent as an object, in JSON, for Rust to read.

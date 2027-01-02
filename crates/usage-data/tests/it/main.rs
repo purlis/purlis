@@ -5,6 +5,7 @@
 //! the exact bytes that would leave come out, or none.
 
 mod a_blocked_setup_step_leaves_once;
+mod a_build_given_the_key_needs_a_finished_notice;
 mod a_milestone_is_told_whenever_it_first_happens;
 mod a_milestone_leaves_once_with_its_exact_bytes;
 mod a_milestone_that_already_happened_is_never_sent;

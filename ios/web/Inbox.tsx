@@ -12,7 +12,11 @@ import { Announced } from "../../app/src/phone/Announced";
 import type { Look } from "../../app/src/phone/look";
 import { PhonePage } from "../../app/src/phone/Page";
 import { removalSaid } from "../../app/src/phone/Settings";
-import type { Hello, Link, PairedHome, Pairing, Removed } from "./bridge";
+import { usePhoneUsageData } from "../../app/src/phone/usageData";
+import { DeletedIdsOffer, UsageDataPage } from "../../app/src/phone/UsageDataPage";
+import { Button } from "../../app/src/ui/button/Button";
+import { GettingStuck } from "../../app/src/ui/gettingStuck";
+import type { Hello, Link, PairedHome, Pairing, Removed, UsageData } from "./bridge";
 import { Live } from "./Live";
 import { PairWithComputer } from "./PairWithComputer";
 
@@ -24,21 +28,28 @@ export function Inbox({
   hello,
   pairing,
   link,
+  usageData,
   look,
   onLook,
 }: {
   hello?: Hello;
   pairing: Pairing;
   link: Link;
+  /** This phone's own Usage data: no computer has a part in it. */
+  usageData: UsageData;
   look: Look;
   onLook: (look: Look) => void;
 }) {
   const [homes, setHomes] = useState<PairedHome[]>();
-  const [at, setAt] = useState<"tabs" | "settings" | "adding" | "again">("tabs");
+  const [at, setAt] = useState<"tabs" | "settings" | "adding" | "again" | "usage">("tabs");
   const [removing, setRemoving] = useState<string>();
   // What the last removal came to, until the person goes on from it.
   const [said, setSaid] = useState<string>();
   const [underWay, setUnderWay] = useState(false);
+  // Whether the pairing that Add a computer or Pair again is for has been made.
+  const [isPaired, setIsPaired] = useState(false);
+  const usage = usePhoneUsageData(usageData);
+  const shell = useRef<HTMLElement>(null);
   const gone = useRef(false);
 
   const readHomes = useCallback(
@@ -95,6 +106,7 @@ export function Inbox({
 
   const go = (to: typeof at) => {
     setSaid(undefined);
+    setIsPaired(false);
     setAt(to);
   };
 
@@ -111,8 +123,29 @@ export function Inbox({
     if (!gone.current) setRemoving(undefined);
   };
 
-  const over = (screen: ReactNode) => <Announced said={said}>{screen}</Announced>;
+  const over = (screen: ReactNode) => (
+    <Announced said={said}>
+      {screen}
+      <DeletedIdsOffer usage={usage} />
+    </Announced>
+  );
   if (homes === undefined) return over(null);
+  const isPairedNow = homes.length > 0;
+  // With no computer paired too: what this phone sent is the person's to see and delete then as well.
+  if (at === "usage")
+    return over(
+      <div className="phone-live">
+        <main className="phone">
+          <UsageDataPage
+            usage={usage}
+            back={{
+              to: isPairedNow ? "Settings" : "Inbox",
+              go: () => go(isPairedNow ? "settings" : "tabs"),
+            }}
+          />
+        </main>
+      </div>,
+    );
   if (homes.length > 0 && at !== "adding" && at !== "again")
     return over(
       <Live
@@ -129,6 +162,9 @@ export function Inbox({
         look={look}
         onLook={onLook}
         hello={hello}
+        usage={usage}
+        onUsageData={() => go("usage")}
+        onLookedAtChanges={usageData.lookedAtChanges}
       />,
     );
   if (homes.length > 0)
@@ -137,6 +173,8 @@ export function Inbox({
         <main className="phone">
           <PhonePage
             title={at === "again" ? "Pair again" : "Add a computer"}
+            screen="pair_phone"
+            done={isPaired}
             back={{
               to: "Settings",
               go: () => {
@@ -150,7 +188,10 @@ export function Inbox({
               native={pairing}
               beside={homes}
               isAgain={at === "again"}
-              onPaired={() => void readHomes()}
+              onPaired={() => {
+                setIsPaired(true);
+                void readHomes();
+              }}
               // Paired again, the phone goes on with the computer it showed.
               onDone={() => go(at === "again" ? "tabs" : "settings")}
             />
@@ -159,7 +200,8 @@ export function Inbox({
       </div>,
     );
   return over(
-    <main className="phone-shell">
+    <main ref={shell} className="phone-shell">
+      <GettingStuck screen="pair_phone" root={shell} />
       <header className="phone-shell-head">
         <h1>{underWay ? "Pair a computer" : "Inbox"}</h1>
       </header>
@@ -175,6 +217,11 @@ export function Inbox({
         />
       </div>
       <footer className="phone-shell-foot">
+        {!underWay && usage.standing !== undefined && usage.standing.answer !== null && (
+          <Button size="touch" variant="ghost" onPress={() => go("usage")}>
+            Usage data
+          </Button>
+        )}
         {hello !== undefined && !underWay && (
           <p className="phone-facts">{`Client protocol ${hello.protocol}`}</p>
         )}
