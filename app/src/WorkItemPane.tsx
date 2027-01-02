@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import { TriangleAlert } from "lucide-react";
 import type { WorkItemChange, WorkItemDetail, WorkItemFields, WorkRow } from "./bindings";
@@ -15,11 +15,15 @@ import { Pending } from "./ui/pending/Pending";
 import { Select } from "./ui/select/Select";
 import {
   changedElsewhere,
+  dropFields,
   fieldsOf,
   seen,
+  sendWorkDraft,
   setWorkDraft,
   typed,
+  unsentOf,
   updateWorkDraft,
+  useSaved,
   useWorkDrafts,
   workDraft,
 } from "./workDrafts";
@@ -64,12 +68,14 @@ const forgeSaid = (row: WorkRow) => (row.forge === "gitlab" ? "GitLab" : "GitHub
  * - **Nothing is sent until Save**, and Save sends only what changed. While it is sent the form
  *   says so and holds still; a refusal is said in the forge's or the core's own words, with the
  *   edit kept, so the person can try again or cancel.
- * - **The edit outlives the pane** (`workDrafts`): another tab, or a read that fails, loses
- *   nothing. While the item can't be read the form is drawn from what it last held, with Save
- *   off. A field changed on the forge since the edit started is said before Save replaces it.
+ * - **The edit outlives the pane** (`workDrafts`), and so does what a save answered: another
+ *   tab, or a read that fails, loses nothing. While the item can't be read the form is drawn
+ *   from what it last held, with Save off. A field changed on the forge since the edit started
+ *   is said before Save replaces it, and one a save can't send any more stays as an edit.
  */
 export function WorkItemPane({
   holdAs,
+  takeFocus = false,
   row,
   said,
   onSave,
@@ -80,6 +86,8 @@ export function WorkItemPane({
 }: {
   /** The name its edit is kept under (`workDraftId`). */
   holdAs: string;
+  /** Put the focus in the pane as it is first drawn: the press that asked for it is gone. */
+  takeFocus?: boolean;
   row: WorkRow;
   said: ItemSaid;
   /** Send the change; the answer says whether the forge took it. */
@@ -92,8 +100,17 @@ export function WorkItemPane({
   /** Read the item again, after a refusal. */
   onAgain: () => void;
 }) {
-  const [saved, setSaved] = useState<WorkItemFields>();
+  const saved = useSaved(holdAs);
   const held = useWorkDrafts().get(holdAs);
+  const section = useRef<HTMLElement>(null);
+  const wanted = useRef(takeFocus);
+  useEffect(() => {
+    if (!wanted.current) return;
+    const at =
+      section.current?.querySelector<HTMLElement>("input, textarea") ??
+      section.current?.querySelector<HTMLElement>("button");
+    at?.focus();
+  }, []);
   const key = keySaid(row);
   const head = (
     <div className="work-detail-head">
@@ -109,7 +126,12 @@ export function WorkItemPane({
     </div>
   );
   const frame = (body: ReactNode) => (
-    <section className="work-detail" aria-label={`Item ${key}`} data-testid="work-detail">
+    <section
+      ref={section}
+      className="work-detail"
+      aria-label={`Item ${key}`}
+      data-testid="work-detail"
+    >
       {head}
       {body}
     </section>
@@ -139,7 +161,7 @@ export function WorkItemPane({
     milestone: row.may.milestone && known.milestones_trouble === null,
   };
   const draft = held && fieldsOf(held, item, milestones);
-  const saving = held?.saving ?? false;
+  const saving = held?.saving !== undefined;
   const trouble = held?.trouble;
   const change = draft === undefined ? undefined : changeOf(draft, item, milestones, may);
   // A field is drawn where it may be changed, and where words were typed into it: rights taken
@@ -147,30 +169,33 @@ export function WorkItemPane({
   const drawn = (field: "body" | "labels") =>
     may[field] || (held !== undefined && held.draft[field] !== held.from[field]);
   const elsewhere = held === undefined || unread ? [] : changedElsewhere(held, item);
+  const unsent = held === undefined || unread ? [] : unsentOf(held, item, milestones, may);
+  const named = (fields: readonly (keyof WorkDraft)[]) =>
+    fields.map((field) => FIELD_SAID[field]).join(", ");
   const type = (field: keyof WorkDraft, value: string) => {
     const now = workDraft(holdAs);
     if (now !== undefined)
-      setWorkDraft(holdAs, { ...typed(now, item, milestones, field, value), row, read: known });
+      setWorkDraft(holdAs, {
+        ...typed(now, item, milestones, field, value),
+        row,
+        read: { ...known, item },
+      });
   };
   const edit = () => {
     const from = draftOf(item, milestones);
-    const started = { draft: from, from, milestone: item.milestone, saving: false };
-    setWorkDraft(holdAs, { ...started, row, read: known });
+    const started = { draft: from, from, milestone: item.milestone };
+    setWorkDraft(holdAs, { ...started, row, read: { ...known, item } });
   };
   const drop = () => setWorkDraft(holdAs, undefined);
-  // The answer goes to the held edit, which is there whether or not this pane still is.
   const save = () => {
     if (change === undefined || saving || unread) return;
-    updateWorkDraft(holdAs, { saving: true, trouble: undefined });
-    const refused = (why: string) => updateWorkDraft(holdAs, { saving: false, trouble: why });
+    const answer = sendWorkDraft(holdAs, unsent);
     void onSave(change)
-      .then((answer) => {
-        if ("saved" in answer) {
-          setSaved(answer.saved);
-          drop();
-        } else refused(answer.trouble);
+      .then((said) => {
+        if ("saved" in said) answer?.saved(said.saved, milestones);
+        else answer?.refused(said.trouble);
       })
-      .catch((err: unknown) => refused(String(err)));
+      .catch((err: unknown) => answer?.refused(String(err)));
   };
   return frame(
     <>
@@ -280,18 +305,28 @@ export function WorkItemPane({
               {`This item couldn't be read, so Save is off. Your edit is kept. ${said.trouble}`}
             </Notice>
           )}
-          {elsewhere.length > 0 && (
+          {unsent.length > 0 && !saving && (
+            <Notice
+              cause={`work-item-unsent:${row.key}`}
+              tone="trouble"
+              fixes={[
+                {
+                  label: "Drop that change",
+                  onPress: () => dropFields(holdAs, unsent, item, milestones),
+                },
+              ]}
+            >
+              {`Save can't send your change to the ${named(unsent)} now. It is kept.`}
+            </Notice>
+          )}
+          {elsewhere.length > 0 && !saving && (
             <Notice
               cause={`work-item-changed:${row.key}`}
               tone="trouble"
               fixes={[{ label: "Drop my edit", onPress: drop }]}
               onDismiss={() => held && setWorkDraft(holdAs, seen(held, item, milestones))}
             >
-              {`Changed on ${forgeSaid(row)} since you started editing: ${elsewhere
-                .map((field) => FIELD_SAID[field])
-                .join(
-                  ", ",
-                )}. Saving replaces ${elsewhere.length === 1 ? "it" : "them"} with yours.`}
+              {`Changed on ${forgeSaid(row)} since you started editing: ${named(elsewhere)}. Saving replaces ${elsewhere.length === 1 ? "it" : "them"} with yours.`}
             </Notice>
           )}
           {drawn("labels") && (
@@ -355,7 +390,9 @@ export function WorkItemPane({
               pending={saving}
               pendingSays="Saving…"
               isDisabled={change === undefined || unread}
-              tooltip={change === undefined ? "Nothing has changed yet" : undefined}
+              tooltip={
+                change === undefined && unsent.length === 0 ? "Nothing has changed yet" : undefined
+              }
             >
               {`Save to ${forgeSaid(row)}`}
             </Button>

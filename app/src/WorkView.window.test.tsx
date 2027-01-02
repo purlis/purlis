@@ -115,7 +115,7 @@ const START_OPTIONS = {
 };
 
 /** What the core answers a save: the item saved, or the words of its refusal. */
-type Saves = (change: unknown) => WorkItemFields | { refused: string };
+type Saves = (change: unknown) => WorkItemFields | { refused: string } | Promise<WorkItemFields>;
 
 /** What the core answers the reads of the Work view: a test changes it under the window. */
 type Reads = {
@@ -732,6 +732,185 @@ describe("an edit of a work item not saved yet", () => {
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save to GitHub" }));
     await waitFor(() => expect(sent).toEqual([{ body: "Mine", labels: null, milestone: null }]));
+  });
+
+  /** A forge whose save answers only when the test says so. */
+  function heldSave() {
+    const sent: unknown[] = [];
+    let answer: (saved: WorkItemFields) => void = () => undefined;
+    const saves: Saves = (change) => {
+      sent.push(change);
+      return new Promise<WorkItemFields>((resolve) => {
+        answer = resolve;
+      });
+    };
+    return { sent, saves, answer: (saved: WorkItemFields) => act(async () => answer(saved)) };
+  }
+
+  const save = () => userEvent.click(screen.getByRole("button", { name: "Save to GitHub" }));
+
+  const theirs: WorkItemDetail = {
+    ...PICKER_DETAIL,
+    item: { ...PICKER_DETAIL.item, body: "Theirs", labels: ["ui", "later"] },
+  };
+
+  /** `SOME_WORK` with `may` for every row. */
+  const allowed = (may: WorkModel["rows"][number]["may"]): WorkModel => ({
+    ...SOME_WORK,
+    rows: SOME_WORK.rows.map((row) => ({ ...row, may })),
+  });
+
+  it("sends none of their fields back after Dismiss", async () => {
+    const reads: Reads = {};
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves, false, reads);
+    render(<App />);
+    await edited("Mine");
+    reads.item = theirs;
+    await awayAndBack();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Dismiss/ }));
+    expect(screen.getByRole("textbox", { name: "Labels" })).toHaveValue("ui, later");
+    await save();
+
+    await waitFor(() =>
+      expect(forge.sent).toEqual([{ body: "Mine", labels: null, milestone: null }]),
+    );
+  });
+
+  it("shows what was saved when the answer comes after the pane was drawn again", async () => {
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves);
+    render(<App />);
+    await edited("Half written");
+    await save();
+
+    await awayAndBack();
+    await screen.findByRole("button", { name: "Saving…" });
+    await forge.answer({ ...PICKER_DETAIL.item, body: "Half written" });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("work-detail-body")).toHaveTextContent("Half written"),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(description()).toHaveValue("Half written");
+  });
+
+  it("offers neither Drop my edit nor Dismiss while a save is under way", async () => {
+    const reads: Reads = {};
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves, false, reads);
+    render(<App />);
+    await edited("Mine");
+    reads.item = theirs;
+    await awayAndBack();
+    await screen.findByRole("button", { name: "Drop my edit" });
+
+    await save();
+
+    await screen.findByRole("button", { name: "Saving…" });
+    expect(screen.queryByRole("button", { name: "Drop my edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Dismiss/ })).toBeNull();
+  });
+
+  it("keeps a refused save's words and reason for the way back", async () => {
+    core(SOME_WORK, () => ({ refused: "GitHub said 403 Forbidden" }));
+    render(<App />);
+    await edited("Half written");
+    await save();
+    await screen.findByText("Not saved. GitHub said 403 Forbidden");
+
+    await awayAndBack();
+
+    expect(await screen.findByText("Not saved. GitHub said 403 Forbidden")).toBeInTheDocument();
+    expect(description()).toHaveValue("Half written");
+  });
+
+  it("keeps a description it may no longer send, and says so", async () => {
+    const reads: Reads = {};
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves, false, reads);
+    render(<App />);
+    await edited("Half written");
+    screen.getByRole("textbox", { name: "Labels" }).focus();
+    await userEvent.keyboard("{End}, bug");
+    expect(screen.getByRole("textbox", { name: "Labels" })).toHaveValue("ui, picker, bug");
+
+    reads.model = allowed({ body: false, labels: true, milestone: true });
+    focusAgain();
+    const said = /Save can't send your change to the description/;
+    await screen.findByText(said);
+    await save();
+    await forge.answer({ ...PICKER_DETAIL.item, labels: ["ui", "picker", "bug"] });
+
+    expect(forge.sent).toEqual([{ body: null, labels: ["ui", "picker", "bug"], milestone: null }]);
+    await waitFor(() => expect(description()).toHaveValue("Half written"));
+    expect(screen.getByText(said)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save to GitHub" })).toBeDisabled();
+  });
+
+  it("keeps a picked milestone while the milestones can't be read, and says so", async () => {
+    const reads: Reads = {};
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves, false, reads);
+    render(<App />);
+    await edited("Half written");
+    await userEvent.click(screen.getByRole("button", { name: /Milestone/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "1.1" }));
+
+    reads.item = { ...PICKER_DETAIL, milestones: [], milestones_trouble: "Not listed" };
+    await awayAndBack();
+    const said = /Save can't send your change to the milestone/;
+    await screen.findByText(said);
+    await save();
+    await forge.answer({ ...PICKER_DETAIL.item, body: "Half written" });
+
+    expect(forge.sent).toEqual([{ body: "Half written", labels: null, milestone: null }]);
+    expect(await screen.findByText(said)).toBeInTheDocument();
+
+    reads.item = { ...PICKER_DETAIL, item: { ...PICKER_DETAIL.item, body: "Half written" } };
+    await awayAndBack();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Milestone/ })).toHaveTextContent("1.1"),
+    );
+  });
+
+  it("leaves the caret where it is when a read of the list fails and recovers", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    await edited("Half written");
+    const box = description();
+    expect(box).toHaveFocus();
+
+    reads.model = { refused: "git did not answer" };
+    focusAgain();
+    await screen.findByTestId("work-trouble");
+    expect(box).toHaveFocus();
+
+    reads.model = SOME_WORK;
+    focusAgain();
+    await waitFor(() => expect(screen.queryByTestId("work-trouble")).toBeNull());
+    expect(box).toHaveFocus();
+  });
+
+  it("puts the focus in the pane on Show the edit", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    const pane = await edited("Half written");
+    reads.model = without12;
+    focusAgain();
+    await waitFor(() => expect(screen.queryByTestId("work-acme/api#12")).toBeNull());
+    await userEvent.click(within(pane).getByRole("button", { name: "Close acme/api#12" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Show the edit" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("work-detail")).toContainElement(
+        document.activeElement as HTMLElement,
+      ),
+    );
   });
 
   it.each(["Cancel", "Save to GitHub"])("is gone after %s", async (press) => {

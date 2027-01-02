@@ -15,7 +15,7 @@ import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import { useWhileShown } from "./whileShown";
 import { Notice } from "./Notice";
-import { touched, useWorkDrafts, workDraft, workDraftId } from "./workDrafts";
+import { forgetSaved, savedOf, touched, useWorkDrafts, workDraft, workDraftId } from "./workDrafts";
 import { useWindowFocused } from "./windowFocused";
 import { workOpened } from "./workStart";
 import {
@@ -137,7 +137,10 @@ export function WorkView({
   const [again, setAgain] = useState(0);
   const [opened, setOpened] = useState(() => openedIn(plane, workspace));
   const drafts = useWorkDrafts();
-  const open = (key: string | undefined) => {
+  // The pane to draw with the focus in it: the one a notice's press asked for.
+  const [focusOn, setFocusOn] = useState<string>();
+  const open = (key: string | undefined, takeFocus = false) => {
+    setFocusOn(takeFocus ? key : undefined);
     if (key !== undefined) OPENED.set(shownKey(plane, workspace), key);
     else OPENED.delete(shownKey(plane, workspace));
     setOpened(key);
@@ -203,8 +206,13 @@ export function WorkView({
   useEffect(() => {
     if (opened === undefined) return;
     let current = true;
+    // A save that answered before this ask is in what it reads.
+    const id = workDraftId(plane, workspace, opened);
+    const before = savedOf(id);
     const answered = (said: ItemSaid) => {
-      if (current) setItem({ asked, said });
+      if (!current) return;
+      setItem({ asked, said });
+      if (before !== undefined && said !== undefined && "read" in said) forgetSaved(id, before);
     };
     void commands
       .workItem(plane, workspace, opened)
@@ -230,7 +238,7 @@ export function WorkView({
         GROUPED.set(shownKey(plane, workspace), to);
         setGroupBy(to);
       }}
-      onOpen={open}
+      onOpen={(key) => open(key)}
       onShowChat={onShowChat}
       onStartChat={onStartChat}
       onAgain={() => setAgain((was) => was + 1)}
@@ -238,7 +246,7 @@ export function WorkView({
         <Notice
           key={id}
           cause={`work-item-edit-unlisted:${edit.row.key}`}
-          fixes={[{ label: "Show the edit", onPress: () => open(edit.row.key) }]}
+          fixes={[{ label: "Show the edit", onPress: () => open(edit.row.key, true) }]}
         >
           {`Your edit of ${keySaid(edit.row)} is not saved, and the item is not in the list.`}
         </Notice>
@@ -248,6 +256,7 @@ export function WorkView({
           <WorkItemPane
             key={row.key}
             holdAs={workDraftId(plane, workspace, row.key)}
+            takeFocus={focusOn === row.key}
             row={row}
             said={item?.asked === asked ? item.said : undefined}
             onSave={async (change) => {
@@ -310,73 +319,70 @@ export function WorkList({
   /** Ask for the model again, after a refusal. */
   onAgain: () => void;
 }) {
-  // With no list, the pane of an item being edited is still drawn under what is said instead.
-  const alone = (instead: ReactNode) => (
-    <>
-      {notices}
-      {instead}
-      {detail !== undefined && <div className="work-split">{detail}</div>}
-    </>
-  );
-  if (said === undefined) return alone(<Pending secondary>Reading this workspace's work…</Pending>);
-  if ("trouble" in said)
-    return alone(
+  const model = said !== undefined && "read" in said ? said.read : undefined;
+  const listed = model !== undefined && model.open_total + model.closed_total > 0 && model;
+  // What is said where there is no list to draw.
+  let instead: ReactNode;
+  if (said === undefined) instead = <Pending secondary>Reading this workspace's work…</Pending>;
+  else if ("trouble" in said)
+    instead = (
       <EmptyState
         mark={TriangleAlert}
         headline="This workspace's work couldn't be read"
         body={said.trouble}
         action={<Button onPress={onAgain}>Try again</Button>}
         testid="work-trouble"
-      />,
+      />
     );
-  const model = said.read;
-  if (model.open_total + model.closed_total === 0) {
-    const empty = emptySaid(model);
-    return alone(
-      <EmptyState
-        mark={ListTodo}
-        headline={empty.headline}
-        body={empty.body}
-        testid="work-empty"
-      />,
+  else if (!listed) {
+    const empty = emptySaid(said.read);
+    instead = (
+      <EmptyState mark={ListTodo} headline={empty.headline} body={empty.body} testid="work-empty" />
     );
   }
-  const unread = unreadSaid(model.unread);
+  const unread = listed ? unreadSaid(listed.unread) : undefined;
   const actions = { onOpen, onShowChat, onStartChat };
+  // **The detail has one place in the tree**, list or none: a read that fails or comes back never
+  // draws its pane anew under the person's caret.
   return (
     <>
       {notices}
-      <div className="vault-tools work-tools">
-        <SegmentedControl
-          size="sm"
-          aria-label="Group by"
-          value={groupBy}
-          onChange={(to) => onGroupBy(to === "state" || to === "milestone" ? to : "none")}
-        >
-          <Segment value="none">List</Segment>
-          <Segment value="state">Board</Segment>
-          <Segment value="milestone">Milestones</Segment>
-        </SegmentedControl>
-        {groupBy === "none" && <ShownChoice model={model} shown={shown} onShown={onShown} />}
-      </div>
+      {listed && (
+        <div className="vault-tools work-tools">
+          <SegmentedControl
+            size="sm"
+            aria-label="Group by"
+            value={groupBy}
+            onChange={(to) => onGroupBy(to === "state" || to === "milestone" ? to : "none")}
+          >
+            <Segment value="none">List</Segment>
+            <Segment value="state">Board</Segment>
+            <Segment value="milestone">Milestones</Segment>
+          </SegmentedControl>
+          {groupBy === "none" && <ShownChoice model={listed} shown={shown} onShown={onShown} />}
+        </div>
+      )}
       {unread !== undefined && (
         <p className="none" data-testid="work-unread">
           {unread}
         </p>
       )}
-      <div className="work-split">
-        {groupBy === "none" ? (
-          <WorkTable
-            label={`Work in ${workspace}`}
-            rows={rowsShown(model, shown)}
-            none={shown === "open" ? "No open items" : "No closed items"}
-            {...actions}
-          />
-        ) : (
-          <WorkGroups workspace={workspace} model={model} groupBy={groupBy} {...actions} />
-        )}
-        {detail}
-      </div>
+      {instead}
+      {(listed || detail !== undefined) && (
+        <div className="work-split">
+          {!listed ? null : groupBy === "none" ? (
+            <WorkTable
+              label={`Work in ${workspace}`}
+              rows={rowsShown(listed, shown)}
+              none={shown === "open" ? "No open items" : "No closed items"}
+              {...actions}
+            />
+          ) : (
+            <WorkGroups workspace={workspace} model={listed} groupBy={groupBy} {...actions} />
+          )}
+          {detail}
+        </div>
+      )}
     </>
   );
 }
