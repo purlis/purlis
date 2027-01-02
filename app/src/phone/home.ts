@@ -500,6 +500,9 @@ export interface Home {
   history: (chat: string, before?: number) => Promise<Read<ScreenHistory>>;
   /** What gets this phone approving again. None where nothing here can. */
   approvals?: ApprovalWays;
+  /** Told that the person opened what a chat changed: this phone's own Usage data counts it, where
+   *  they said yes (#10713). `what` tells one branch from another, and is kept nowhere. */
+  lookedAtChanges?: (what: string) => void;
 }
 
 /** Whether this phone may allow the ask: the home sends an allowing choice only for a command

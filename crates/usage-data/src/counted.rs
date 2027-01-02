@@ -21,7 +21,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::OLD_FOR;
-use crate::fact::{Agent, DailySummary, Feature, Range, Screen, Stuck, Thing, Used};
+use crate::fact::{Agent, DailySummary, Device, Feature, Range, Screen, Stuck, Thing, Used};
 use crate::kept::{Entry, Kept};
 
 /// One day's counts.
@@ -80,8 +80,9 @@ impl Day {
         }
     }
 
-    fn summary(&self) -> DailySummary {
+    fn summary(&self, device: Device) -> DailySummary {
         DailySummary::of(
+            device,
             &self.agents,
             |feature| self.features.get(&feature).map_or(0, BTreeSet::len),
             |screen, stuck| {
@@ -116,16 +117,23 @@ pub(crate) fn count(kept: &mut Kept, counts: Counts, today: Date) -> bool {
     }
 }
 
-/// Takes the day being counted, where it is over by `today`, and answers its day and its summary if
-/// it was active. What a newer build counts is that build's to take.
-pub(crate) fn take_ended_day(kept: &mut Kept, today: Date) -> Option<(Date, DailySummary)> {
+/// Takes the day being counted, where it is over by `today`, and answers its day and its summary on
+/// `device` if it was active. What a newer build counts is that build's to take.
+pub(crate) fn take_ended_day(
+    kept: &mut Kept,
+    device: Device,
+    today: Date,
+) -> Option<(Date, DailySummary)> {
     let Some(Entry::Whole(counting)) = &kept.counting else {
         return None;
     };
     if today <= counting.day {
         return None;
     }
-    let (day, over) = (counting.day, counting.active.then(|| counting.summary()));
+    let (day, over) = (
+        counting.day,
+        counting.active.then(|| counting.summary(device)),
+    );
     kept.counting = None;
     kept.counted = kept.counted.max(Some(day));
     over.map(|summary| (day, summary))

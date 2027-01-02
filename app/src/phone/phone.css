@@ -422,6 +422,31 @@ p.phone-title {
   margin: 0;
 }
 
+/* **What this phone asks about Usage data** (`UsageDataQuestion.tsx`): what can be read before
+   answering, each as wide as its label, then the two answers, the same size, side by side while
+   their words fit. */
+.phone-reads {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-block: var(--space-3);
+}
+
+.phone-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.phone-answers > button {
+  flex: 1 1 8rem;
+}
+
+/* It takes the keyboard from the card that went, to be read from, and is no control. */
+.phone-said:focus {
+  outline: none;
+}
+
 /* **The composer** at the foot of a chat, right on the safe area, whose empty room is all it
    needs under it (#10128). */
 .phone-foot {

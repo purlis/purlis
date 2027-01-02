@@ -13,19 +13,13 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
 import { answerUsageData, forgetDeletedIds } from "../usageDataAnswers";
-import { TERMS_CHANGED_SAYS, UsageDataChoice } from "../UsageDataQuestion";
+import { UsageDataChoice } from "../UsageDataQuestion";
+import { cameOf, DELETION_ADDRESS, TERMS_CHANGED_SAYS } from "../usageDataWords";
 import type { RowIds } from "./components";
 import { when } from "./SentReports";
 import { useUsageDataHere } from "./usageDataHere";
 
 /** The controls of You › Usage data (#10708, `usageData.tsx`). */
-
-/**
- * **Where a person writes to have what was sent deleted.** The one place it is named: the address
- * is not in the repository yet, and this stands in for it. It has to be here before any build has
- * a recipient (#10717 checks that it receives mail).
- */
-const DELETION_ADDRESS = "To be completed: the address to write to";
 
 /** Whether `DO_NOT_TRACK` stops usage data here, whatever was answered (#11057): not in a build
  *  that could send none without it. */
@@ -282,13 +276,6 @@ export function UsageDataSends({ ids }: { ids: RowIds }) {
       )}
     </div>
   );
-}
-
-/** What came of a send, in the window's words. */
-function cameOf({ outcome, to }: UsageDataSent): string {
-  if (outcome === "taken") return `Sent to ${to}`;
-  if (outcome === "refused") return `Sent, and ${to} refused it`;
-  return `No answer from ${to}, so it may have arrived`;
 }
 
 function Bytes({

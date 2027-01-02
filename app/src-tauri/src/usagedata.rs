@@ -174,35 +174,17 @@ fn question(
     })
 }
 
-/// **The bytes `build` would send**, made as a real send's are: a device of its own, in a folder
-/// that goes again at once, says yes and records all that one device can say. Its IDs are drawn for
-/// this and for nothing else, and nothing carries it.
-///
-/// The day before has its summary, as a real one has: used, and then over.
+/// **The bytes `build` would send** ([`usagedata::sample`]): a made-up day, and all else that one
+/// device can say.
 ///
 /// Steps of setting up go first, as they do on a real one: the first answered chat ends them. Each
 /// is told once, with the first reason it had.
 fn sample(build: &Build, now: Timestamp) -> std::io::Result<String> {
-    let folder = tempfile::tempdir()?;
-    let device = usagedata::open(folder.path(), Some(build.clone()), false)?;
-    let day_before = now - jiff::SignedDuration::from_hours(24);
-    device
-        .say_yes(&[], day_before)
-        .map_err(std::io::Error::other)?;
-    for fact in a_day_of_use() {
-        device.record(fact, day_before)?;
-    }
-    device.record(Fact::PersonActed, now)?;
     let (setting_up, after): (Vec<Fact>, Vec<Fact>) = Fact::ALL
         .iter()
         .partition(|fact| matches!(fact, Fact::SetupBlocked(_)));
-    for fact in setting_up.into_iter().chain(after) {
-        device.record(fact, now)?;
-    }
-    device
-        .standing(now)?
-        .waiting
-        .ok_or_else(|| std::io::Error::other("nothing was recorded"))
+    let today = [setting_up, after].concat();
+    usagedata::sample(build, &a_day_of_use(), &today, now)
 }
 
 /// A made-up day whose summary shows every range, and every way of getting stuck.

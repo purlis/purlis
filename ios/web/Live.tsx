@@ -38,6 +38,8 @@ import {
   type PairedComputer,
   type Standing,
 } from "../../app/src/phone/Settings";
+import type { PhoneUsageData } from "../../app/src/phone/usageData";
+import { UsageDataQuestion } from "../../app/src/phone/UsageDataQuestion";
 import type { Hello, Link, LinkEnded, LinkSaid, PairedHome } from "./bridge";
 
 /** What a link that ended for good says: what happened, then what to do. */
@@ -88,7 +90,10 @@ function standingOf(home: PairedHome, said: LinkSaid | undefined): Standing {
   if (said.home !== home.home) return { is: "not_shown" };
   if (said.ended !== undefined) return { is: "ended" };
   if (said.reached) return { is: "reached" };
-  return { is: "away", heard: said.heard === undefined ? undefined : said.heard * 1000 };
+  return {
+    is: "away",
+    heard: said.heard === undefined ? undefined : said.heard * 1000,
+  };
 }
 
 export function Live({
@@ -104,6 +109,8 @@ export function Live({
   look,
   onLook,
   hello,
+  usage,
+  onLookedAtChanges,
 }: {
   link: Link;
   /** The computers this phone is paired with, in the order they were paired. */
@@ -123,6 +130,9 @@ export function Live({
   look: Look;
   onLook: (look: Look) => void;
   hello?: Hello;
+  /** This phone's own Usage data. */
+  usage: PhoneUsageData;
+  onLookedAtChanges: (what: string) => void;
 }) {
   const said = useLink(link);
   const snapshot = useMemo<Snapshot | undefined>(() => {
@@ -168,8 +178,9 @@ export function Live({
         openSettings: () => void link.openSettings().catch(() => undefined),
         pairAgain: () => pairAgain.current(),
       },
+      lookedAtChanges: onLookedAtChanges,
     }),
-    [link],
+    [link, onLookedAtChanges],
   );
   const computers = homes.map((home): PairedComputer => ({
     id: home.home,
@@ -201,7 +212,11 @@ export function Live({
     return (
       <div className="phone-live">
         <main className="phone">
-          <PhonePage title="Settings" back={{ to: "Inbox", go: () => onSettings(false) }}>
+          <PhonePage
+            title="Settings"
+            back={{ to: "Inbox", go: () => onSettings(false) }}
+            screen="settings"
+          >
             {settings}
           </PhonePage>
         </main>
@@ -214,6 +229,8 @@ export function Live({
     return (
       <main className="phone-shell">
         <div className="phone-shell-scroll">
+          {/* Asked with no computer in reach too: it has no part in the answer. */}
+          {ended === undefined && <UsageDataQuestion usage={usage} />}
           {ended === undefined ? (
             <EmptyState
               role="status"
@@ -254,6 +271,7 @@ export function Live({
         home={home}
         unlock={link.unlock}
         settings={settings}
+        usage={usage}
       />
     </div>
   );

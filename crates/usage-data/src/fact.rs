@@ -92,6 +92,17 @@ pub enum Feature {
     Phone,
 }
 
+impl Feature {
+    /// **Whether `device` sees it used.** A phone gives no task, and is told of no browser, skill or
+    /// runner. Every chat it reaches is reached from a phone, so that says nothing there either.
+    pub(crate) const fn is_seen_by(self, device: Device) -> bool {
+        match device {
+            Device::Computer => true,
+            Device::Phone => matches!(self, Feature::Chats | Feature::ChangeReview),
+        }
+    }
+}
+
 /// **Which one it was**, as a number that says nothing: it only tells one thing from another on
 /// this device, and never leaves it. The caller makes it from an id of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -162,7 +173,8 @@ pub enum Happened {
 }
 
 /// What was used on one active day, and where the person got stuck. A way of getting stuck that did
-/// not happen is not named.
+/// not happen is not named. **Nor is a feature this kind of device does not see**
+/// ([`Feature::is_seen_by`]): `0` says that none was used, which a phone cannot know of a browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailySummary {
     pub claude_code: bool,
@@ -171,12 +183,17 @@ pub struct DailySummary {
     /// An agent purlis does not ship.
     pub other_agent: bool,
     pub chats: Range,
-    pub tasks: Range,
-    pub browser: Range,
-    pub skills: Range,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Range>,
     pub change_review: Range,
-    pub remote_runners: Range,
-    pub phone: Range,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_runners: Option<Range>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<Range>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_left_unfinished: Option<Range>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,13 +230,15 @@ pub struct DailySummary {
 
 impl DailySummary {
     /// The summary of `agents`, of how many things each feature was used on, and of how often the
-    /// person got `stuck`.
+    /// person got `stuck`, as `device` sees them.
     pub(crate) fn of(
+        device: Device,
         agents: &BTreeSet<Agent>,
         count: impl Fn(Feature) -> usize,
         stuck: impl Fn(Screen, Stuck) -> usize,
     ) -> DailySummary {
         let range = |feature| Range::of(count(feature));
+        let seen = |feature: Feature| feature.is_seen_by(device).then(|| range(feature));
         let on = |screen, how| Some(Range::of(stuck(screen, how))).filter(|r| *r != Range::None);
         DailySummary {
             claude_code: agents.contains(&Agent::ClaudeCode),
@@ -227,12 +246,12 @@ impl DailySummary {
             opencode: agents.contains(&Agent::Opencode),
             other_agent: agents.contains(&Agent::Other),
             chats: range(Feature::Chats),
-            tasks: range(Feature::Tasks),
-            browser: range(Feature::Browser),
-            skills: range(Feature::Skills),
+            tasks: seen(Feature::Tasks),
+            browser: seen(Feature::Browser),
+            skills: seen(Feature::Skills),
             change_review: range(Feature::ChangeReview),
-            remote_runners: range(Feature::RemoteRunners),
-            phone: range(Feature::Phone),
+            remote_runners: seen(Feature::RemoteRunners),
+            phone: seen(Feature::Phone),
             setup_left_unfinished: on(Screen::Setup, Stuck::LeftUnfinished),
             setup_pressed_again: on(Screen::Setup, Stuck::PressedAgain),
             setup_refused: on(Screen::Setup, Stuck::Refused),

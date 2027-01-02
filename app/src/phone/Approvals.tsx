@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { daySaid } from "../daySaid";
 import { Button } from "../ui/button/Button";
+import { NEVER_TOLD } from "../ui/gettingStuck";
 import type { Approval, ApprovalWays } from "./home";
 import { asASentence } from "./said";
 
@@ -60,7 +61,7 @@ export function ReadsOnly({ approval, ways }: { approval?: Approval; ways?: Appr
   if (said === undefined) return null;
   const why = approval?.reads_only;
   return (
-    <div className="phone-approval">
+    <div className="phone-approval" {...NEVER_TOLD}>
       <p role="status" className="ui-text-secondary">
         {said}
       </p>
@@ -119,7 +120,7 @@ export function KeyStep({ approval, ways }: { approval?: Approval; ways?: Approv
     );
   };
   return (
-    <div className="phone-approval">
+    <div className="phone-approval" {...NEVER_TOLD}>
       {step === "waiting" ? (
         <p role="status" className="ui-text-body">
           {WAITING}

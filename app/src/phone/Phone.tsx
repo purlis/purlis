@@ -56,6 +56,8 @@ import { NewChat, startable } from "./NewChat";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
 import { Standing } from "./Standing";
+import type { PhoneUsageData } from "./usageData";
+import { UsageDataQuestion } from "./UsageDataQuestion";
 
 /** The phone's two places. */
 export type PhoneTab = "inbox" | "chats";
@@ -120,6 +122,7 @@ export function Phone({
   unlock,
   settleMs,
   settings,
+  usage,
   start = "inbox",
 }: {
   shown: Shown;
@@ -129,6 +132,8 @@ export function Phone({
   settleMs?: number;
   /** What Settings holds, opened from the computer button; no button where it is left out. */
   settings?: ReactNode;
+  /** This phone's own Usage data, asked about in the Inbox. */
+  usage?: PhoneUsageData;
   /** The tab it opens on. */
   start?: PhoneTab;
 }) {
@@ -304,7 +309,7 @@ export function Phone({
         );
       case "settings":
         return (
-          <PhonePage key="settings" title="Settings" back={back}>
+          <PhonePage key="settings" title="Settings" back={back} screen="settings">
             {settings}
           </PhonePage>
         );
@@ -334,6 +339,7 @@ export function Phone({
               asks={asks}
               end={computer}
               standing={<Standing shown={shown} />}
+              question={usage && <UsageDataQuestion usage={usage} />}
               conversation={reads.ahead}
               act={home.act}
               ways={home.approvals}

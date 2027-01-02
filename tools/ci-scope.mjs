@@ -52,8 +52,8 @@
 // 6. `ios/`, the iPhone app, a Cargo workspace and an Xcode project of its own: `ios` and the
 //    tools' tests alone, never a desktop job (#9910). The whole-tree guards still read it, and
 //    `seven_unsafe_blocks` is one of them, for its `unsafe` rule. What its page and bridge are
-//    built from (`READ_BY_IOS`: the window's families, theme and stylesheet, the client
-//    protocol's crate) runs `ios` beside what that path runs anyway.
+//    built from (`READ_BY_IOS`: the window's families, theme and stylesheet, and two
+//    crates) runs `ios` beside what that path runs anyway.
 // 7. `operator/`: the docs and tools alone. A workspace of its own that `operator.yml` checks,
 //    but for `operator/Dockerfile`, which a Rust test reads. `ci` builds it only for Pool setup's
 //    walk on a kind cluster (#4494), which its gate (`GATES`) starts.
@@ -187,8 +187,8 @@ export const READ_BY_RUST = [
   "app/src/ReposView.tracer.json",
   // Core's words test writes the long branch's name that `ExplorerHead.stories` draws (#8804).
   "app/src/aLongBranchNamed.json",
-  // purlis-core's build script reads where a person writes to have Usage data deleted (#10712).
-  "app/src/settings/UsageDataRows.tsx",
+  // purlis-usage-data's build script reads where a person writes to have Usage data deleted (#10712).
+  "app/src/usageDataWords.ts",
   "app/src/theme/theme.ts",
   "app/src/theme/geometry.css",
   "app/src/App.css",
@@ -228,10 +228,9 @@ export const READ_BY_RUST = [
 export const READ_BY_WEB = ["crates/purlis-core/src/theme/built-in/"];
 
 // What the iPhone app's page and bridge are built from, outside `ios/` (#9910): the window's
-// families, theme and stylesheet, which `ios/web` imports, the one crate the bridge links, and
-// Usage data's, which it will and the job builds for an iPhone (#10806). A change to one runs `ios`
-// as well as what its path runs. `app/.storybook/` and the built-in
-// themes already run everything. A folder ends in `/`.
+// families, theme and stylesheet, which `ios/web` imports, and the two crates the bridge links: the
+// client protocol's and Usage data's (#10713). A change to one runs `ios` as well as what its path
+// runs. `app/.storybook/` and the built-in themes already run everything. A folder ends in `/`.
 export const READ_BY_IOS = [
   "app/src/styles.css",
   "app/src/theme/",

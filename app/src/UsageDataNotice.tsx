@@ -7,7 +7,8 @@ import { DialogEdge, DialogEdges } from "./DialogEdges";
 import { Notice } from "./Notice";
 import { useReportConsent } from "./reportAnswers";
 import { answerUsageData, useReadAgainInFront, useUsageData } from "./usageDataAnswers";
-import { AskingDialog, notKeptSays, TERMS_CHANGED_SAYS, UsageDataRow } from "./UsageDataQuestion";
+import { AskingDialog, UsageDataRow } from "./UsageDataQuestion";
+import { notKeptSays, TERMS_CHANGED_SAYS } from "./usageDataWords";
 
 /**
  * **Someone who already answered about reports, asked about Usage data once** (#10707, spec
