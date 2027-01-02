@@ -18,6 +18,7 @@ import {
 } from "../stories.testkit";
 import { standing } from "../usageData.testkit";
 import { usePhoneUsageData } from "./usageData";
+import { untilPageOpened } from "./page.testkit";
 import { aPhone, ON, type StoodIn } from "./usageData.testkit";
 import { DeletedIdsOffer, UsageDataPage } from "./UsageDataPage";
 
@@ -53,6 +54,7 @@ type Story = StoryObj<typeof meta>;
 
 /** Tab reaches the answer, what can be read and Delete my data, each a finger's target. */
 const reachesAll: Story["play"] = async ({ canvas }) => {
+  await untilPageOpened("Usage data");
   await canvas.findByRole("row", { name: /^Next send/ });
   for (const one of [
     () => canvas.getByRole("radio", { name: "Send" }),
@@ -81,6 +83,7 @@ export const LargestText: Story = {
 export const CannotSend: Story = {
   args: { phone: aPhone(standing("no_recipient")) },
   play: async ({ canvas }) => {
+    await untilPageOpened("Usage data");
     await canvas.findByRole("region", { name: "This build cannot send usage data" });
     await expect(canvas.getByRole("radio", { name: "Send" })).toBeDisabled();
   },
@@ -89,6 +92,7 @@ export const CannotSend: Story = {
 /** **One send, as the bytes that left**, opened by the keyboard. */
 export const OneSend: Story = {
   play: async ({ canvas, userEvent }) => {
+    await untilPageOpened("Usage data");
     const row = await canvas.findByRole("row", { name: /PostHog in the EU/ });
     row.focus();
     await userEvent.keyboard("{Enter}");
@@ -100,6 +104,7 @@ export const OneSend: Story = {
 export const TurnedOff: Story = {
   play: async ({ canvas, userEvent }) => {
     await inAWindow(414, 873);
+    await untilPageOpened("Usage data");
     await userEvent.click(await canvas.findByRole("radio", { name: "Don't send" }));
     await screen.findByRole("dialog", { name: "Usage data is off" });
   },
@@ -109,6 +114,7 @@ export const TurnedOff: Story = {
 export const DeleteMyData: Story = {
   play: async ({ canvas, userEvent }) => {
     await inAWindow(414, 873);
+    await untilPageOpened("Usage data");
     await canvas.findByRole("row", { name: /^Next send/ });
     const opens = canvas.getByRole("button", { name: "Delete my data…" });
     await tabInto(() => opens);
