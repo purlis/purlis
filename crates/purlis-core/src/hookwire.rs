@@ -4031,11 +4031,12 @@ impl Output {
     }
 
     /// The prompt a `UserPromptSubmit` hook's `payload` hands it, cut as a message is, or none
-    /// where it hands none.
+    /// where it hands none, or one nobody typed
+    /// ([`crate::harness::claude::is_only_task_notifications`], asked before the cut).
     pub fn of_prompt(payload: &str) -> Option<Self> {
         let read = serde_json::from_str::<serde_json::Value>(payload).ok()?;
         let text = read.get("prompt")?.as_str()?.trim();
-        if text.is_empty() {
+        if text.is_empty() || crate::harness::claude::is_only_task_notifications(text) {
             return None;
         }
         Some(Self::Prompt {
