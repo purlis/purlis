@@ -49,13 +49,14 @@ type Story = StoryObj<typeof meta>;
 const NAMES = ["See exactly what's sent…", "Read the privacy notice…", "Don't send", "Send"];
 
 /** Tab goes down all four, each a finger's target, and neither answer is set apart. */
-const reachesAll: Story["play"] = async ({ canvas, userEvent }) => {
+const reachesAll: NonNullable<Story["play"]> = async ({ canvas, userEvent }) => {
   await canvas.findByRole("region", { name: "May this iPhone send usage data?" });
   await tabInto(() => canvas.getByRole("button", { name: NAMES[0] }));
   for (const name of NAMES) {
     const one = canvas.getByRole("button", { name });
     await untilFocused(() => one, name);
-    expectFocusInSight();
+    // WebKit can scroll it into sight later than the next frame in a busy run.
+    await waitFor(() => expectFocusInSight());
     await expect(one.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
     if (name !== "Send") await userEvent.tab();
   }
@@ -63,11 +64,19 @@ const reachesAll: Story["play"] = async ({ canvas, userEvent }) => {
     canvas.getByRole("button", { name }).getBoundingClientRect(),
   );
   await expect(Math.abs(no.width - yes.width)).toBeLessThan(1);
+  await expect(Math.abs(no.height - yes.height)).toBeLessThan(1);
 };
 
+/** At the phone's usual text the two answers stand side by side. */
 export const Card: Story = {
   decorators: [atAPhonesTextSize(PHONE_BODIES.default)],
-  play: reachesAll,
+  play: async (story) => {
+    await reachesAll(story);
+    const [no, yes] = ["Don't send", "Send"].map((name) =>
+      story.canvas.getByRole("button", { name }).getBoundingClientRect(),
+    );
+    await expect(Math.abs(no.top - yes.top)).toBeLessThan(1);
+  },
 };
 
 /** At the largest text the page follows, the answers still fit, and nothing is cut. */

@@ -432,13 +432,13 @@ p.phone-title {
   margin-block: var(--space-3);
 }
 
-.phone-answers {
+.phone-consent {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
 }
 
-.phone-answers > button {
+.phone-consent > button {
   flex: 1 1 8rem;
 }
 

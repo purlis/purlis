@@ -115,7 +115,7 @@ export function UsageDataQuestion({ usage }: { usage: PhoneUsageData }) {
           <p role="alert" className="phone-line ui-text-body">
             {usage.trouble === undefined ? undefined : notKeptSays(usage.trouble, usage.standing)}
           </p>
-          <div className="phone-answers">
+          <div className="phone-consent">
             <Button
               size="touch"
               unavailable={usage.choosing !== undefined}
