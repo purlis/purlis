@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798905111361,
+  "lastUpdate": 1798905263384,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97440,6 +97440,48 @@ window.BENCHMARK_DATA = {
             "value": 102.042843,
             "unit": "ms",
             "extra": "median of 5 runs: 100.346, 101.253, 102.043, 102.361, 102.660 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "733171d51323749ebff422676834d4066d6013fe",
+          "message": "A diff tab and a task's Changes tab follow their branches (#11281)\n\n* A diff tab and a task's Changes tab follow their branches (#11280)\n\nEach tab has the branches it shows listened to while it is open, and lets\nthem go as it closes. Moves are told at most once a second, and nothing is\nread while the tab cannot be seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAMXP1C4XZ3XE7PAVE1WZ6S\nPurlis-Persona: steward\n\n* A read by itself wipes nothing, moves nothing and writes only what is drawn (#11280)\n\nA failed automatic read keeps the last good list of a task's changes, with\nwhy, and goes on following it. A comparison says it is being read again only\nof a read that lasts, over the comparison. A discard's warning closes when\nanother comparison is drawn under it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAMXP1C4XZ3XE7PAVE1WZ6S\nPurlis-Persona: steward\n\n* The again line has its own place, and a warning and a late discard answer hold to what is drawn (#11280)\n\nThe line sits in the file's toolbar, so it covers no control. A warning also\ncloses when the comparison cannot be read again. A discard's answer keeps the\nmoves read while it was on its way.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAMXP1C4XZ3XE7PAVE1WZ6S\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T14:50:27Z",
+          "tree_id": "5d52b1d82ffa9b7e7d7c4cf68e82af338cc93437",
+          "url": "https://github.com/purlis/purlis/commit/733171d51323749ebff422676834d4066d6013fe"
+        },
+        "date": 1798905244034,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5338015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.517, 0.529, 0.534, 0.536, 0.552 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.563273,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.372, 16.398, 16.563, 16.586, 16.726 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2401275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.228, 101.775, 102.240, 103.190, 103.421 ms"
           }
         ]
       }
