@@ -828,6 +828,7 @@ macro_rules! app_commands {
                 clusterpools::runner_stage,
                 clusterpools::add_cluster_pool,
                 clusterpools::set_cluster_pool_context,
+                clusterpools::check_cluster_pool_network,
                 clusterpools::sign_in_program,
                 clusterpools::sign_in_program_confirm,
                 clusterpools::set_cluster_pool_owned,

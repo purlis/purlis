@@ -43,6 +43,16 @@ const act = (
   url,
 });
 
+/** Whether network policies are enforced, as the core says it. */
+const network = (verdict: string, title: string, more: string) => ({
+  about: "network",
+  verdict,
+  title,
+  more,
+  took_ms: null,
+  waiting_on: null,
+});
+
 const AFTER_CHECK = (from: number) =>
   [
     step("check", "Check the cluster", "later"),
@@ -355,6 +365,8 @@ export const AnOperatorIsInstalled: Story = {
             title: "purlis's cluster operator runs",
             more: "ghcr.io/purlis/purlis-cluster-operator@sha256:6a06111c3b0a",
           },
+          // ADR 0089: only a runner can tell, and there is none here.
+          network("skip", "Network policies not checked yet", "purlis checks once a runner is up."),
         ],
       }),
       step("install", "Install", "done", { line: "Installed" }),
@@ -370,6 +382,8 @@ export const AnOperatorIsInstalled: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: /Check the cluster/ }));
     await canvas.findByText("purlis's cluster operator runs");
+    // ADR 0089: no runner has tried.
+    await canvas.findByText("Network policies not checked yet");
   },
 };
 
@@ -867,7 +881,20 @@ export const TheKeyPinnedHereForTeammates: Story = {
   beforeEach: faked({
     ...shown(
       "pool",
-      [...INSTALLED, step("pool", "Pool", "done", { line: "team" }), ...AFTER_POOL],
+      [
+        ...INSTALLED,
+        step("pool", "Pool", "done", {
+          line: "team",
+          checks: [
+            network(
+              "warn",
+              "Network policies aren't enforced",
+              "The pool works, but this cluster doesn't apply purlis's network rules for its runners. Checked from a runner 5 minutes ago.",
+            ),
+          ],
+        }),
+        ...AFTER_POOL,
+      ],
       {
         names: ["kind-team"],
         recommended: "kind-team",
@@ -885,6 +912,7 @@ export const TheKeyPinnedHereForTeammates: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await canvas.findByText(KEY);
+    await canvas.findByText("Network policies aren't enforced");
     const go = await canvas.findByRole("button", { name: "Continue" });
     go.focus();
     await expect(go).toHaveFocus();

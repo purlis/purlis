@@ -658,10 +658,10 @@ subjects:
     let install = setup.step(StepId::Install).unwrap();
     assert_eq!(install.line.as_deref(), Some("Installed by your team"));
     assert!(install.parts.is_empty() && install.undo.is_none() && install.see.is_none());
-    assert!(
-        setup.step(StepId::Check).unwrap().checks.is_empty(),
-        "doctor was asked"
-    );
+    // Doctor was not asked: all that is said is whether network policies are enforced.
+    let checks = &setup.step(StepId::Check).unwrap().checks;
+    let about: Vec<_> = checks.iter().map(|line| line.about).collect();
+    assert_eq!(about, [CheckOf::Network], "{checks:#?}");
     assert!(setup.contexts.pools.is_empty(), "{setup:#?}");
     assert_eq!(setup.at, Some(StepId::Pool), "{setup:#?}");
     assert_eq!(

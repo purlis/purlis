@@ -750,7 +750,8 @@ on:
 | `Namespace` | `purlis-runners-<hash>` | the requester's runner namespace. `<hash>` is the first 16 hex digits of the SHA-256 of the requester, exactly as the Claim names them, so a desktop can work out the name itself. Labelled `pod-security.kubernetes.io/enforce: restricted` ([below](#what-a-runners-pod-may-be)) and `app.kubernetes.io/managed-by: purlis-cluster-operator`, and annotated `runners.purlis.dev/requester` with the requester: the operator uses a namespace of that name only when it carries both, for this requester, and the Claim otherwise says `NamespaceInTheWay` and waits |
 | `RoleBinding` | `purlis-runner-owner` | the cluster role `purlis-runner-owner`, which the chart installs, for the requester alone: a `User`, or the `ServiceAccount` a `system:serviceaccount:<namespace>:<name>` requester names. The role allows `get`, `list` and `watch` on pods, `create` and `get` on `pods/exec`, and `get` on `pods/log`: what a desktop needs to pair with and link to the runner over `kubectl exec`, and to read its log. Nothing else: the requester makes, changes and deletes nothing there |
 | `ResourceQuota` | `purlis-person` | the chart's `perPerson.quota`: `claims` as `count/sandboxclaims.extensions.agents.x-k8s.io`, `cpu` as `requests.cpu`, `memory` as `requests.memory`, `memoryLimit` as `limits.memory`, `ephemeralStorage` as `requests.ephemeral-storage` and `storage` as `requests.storage`. Applied again whenever it differs from the chart's value, so a changed value reaches each person as their Claims are next looked at |
-| `NetworkPolicy` | `purlis-deny-egress` | every pod of the namespace, for egress, with no rule: NetworkPolicies add up, so a runner goes out only where upstream's policy for its template, or `purlis-forge-mint`, lets it, whichever of them stands at the moment. Made before anything else runs there |
+| `NetworkPolicy` | `purlis-deny-egress` | every pod of the namespace, for egress, with no rule: NetworkPolicies add up, so a runner goes out only where upstream's policy for its template, `purlis-forge-mint` or `purlis-network-try` lets it, whichever of them stands at the moment. Made before anything else runs there |
+| `NetworkPolicy` | `purlis-network-try` | every pod of the namespace, for egress, with one rule: port 8444 of the operator's own pod, for [the check of network policies](#whether-network-policies-are-enforced) |
 
 **What it writes there says what it wrote, and nothing more.** The operator applies the quota and
 its network policies server-side, which takes back the fields it owns but leaves a field another
@@ -775,7 +776,7 @@ and kept when the release is uninstalled, as that one is:
   start `system:` or as the service account a `system:serviceaccount:<namespace>:<name>`
   requester names, and never the operator itself;
 - the operator makes or changes a quota only in a runner namespace, and only `purlis-person`.
-- the operator makes or changes a network policy in a runner namespace only as `purlis-forge-mint`, the way out to the mint's port, or as `purlis-deny-egress`, which selects every pod for egress and lets none out.
+- the operator makes or changes a network policy in a runner namespace only as `purlis-forge-mint`, the way out to the mint's port, as `purlis-network-try`, the way out to port 8444 of the operator's pod, or as `purlis-deny-egress`, which selects every pod for egress and lets none out. `purlis-network-try` is held to its exact shape: another port, another target or a further rule is refused.
 
 The operator uses a runner namespace only while that policy's binding is in force, and only one
 made after it was, 30 seconds after the binding was made, as with Claims. It makes one only then,
@@ -810,6 +811,40 @@ requester on that pool is left, the pool's template and warm pool in the runner 
 it takes the finalizer off and the Claim goes. The runner namespace, its role binding and its
 quota stay, empty, for the person's next Claim: the operator holds no right to delete a
 namespace.
+
+## Whether network policies are enforced
+
+purlis sets network policies for its runners, and the cluster's network plugin is what applies
+them. Some plugins don't. purlis tells you which is true of your cluster: once a runner is up,
+whenever a new one comes up, and when you press Check again, it makes a few short connections from
+the runner to two ports on the cluster operator that are used for nothing else, and compares what
+it finds with the runner's network policies. It says enforced or not enforced only when two rounds
+in a row agree. Anything else is shown as not checked, and is tried again by the next runner, or
+when this one links again after ten minutes.
+
+Where the pool's context signs in with a program, purlis makes this check only once you have said
+yes to that program, in Pool setup or in the pool's settings.
+
+The answer is kept for 24 hours, for that cluster and that operator pod. It only informs: the pool
+works the same either way. If yours says they aren't enforced, ask whoever runs the cluster whether
+its network plugin can enforce NetworkPolicy, or which one can.
+
+Pool setup shows the answer on Check the cluster and on Pool, `purlis pool setup` prints it, and
+the pool's own row in Settings has it with Check again.
+
+The two ports are 8444, which the NetworkPolicy `purlis-network-try` lets a runner reach, and
+8445, which no policy of a runner names. The NetworkPolicy `purlis-cluster-operator-network-try`
+lets the namespaces the operator made for runners reach both, and nothing else. Each port closes a
+connection as soon as it takes it: it sends, reads and logs nothing of it. Both together hold 16
+connections at once, 4 from one address. A Pool's `status.networkTry` names the operator's pod and
+its address. The address is left out where it isn't in a private range (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`), and the check then says it can't use it.
+
+If purlis still says the operator or its definitions are older than this check once you have
+upgraded the chart, apply `operator/deploy/crds.yaml` too: Helm never upgrades definitions.
+**Update the operator** in Pool setup brings both. Where
+the cluster refuses `purlis-network-try`, the operator logs it and serves claims as before, and the
+check says not checked.
 
 ## What it makes
 
@@ -966,7 +1001,7 @@ it holds, but for the one Role below where the chart names a key:
 | `runners.purlis.dev` | `claims/status` | patch |
 | `runners.purlis.dev` | `pools/status` | patch |
 | `authorization.k8s.io` | `subjectaccessreviews` | create (before each mint: may a Claim's requester still use its Pool, and may whoever wrote the Pool's forge still use its key) |
-| `networking.k8s.io` | `networkpolicies` | create; get and patch only `purlis-forge-mint` and `purlis-deny-egress` |
+| `networking.k8s.io` | `networkpolicies` | create; get and patch only `purlis-forge-mint`, `purlis-network-try` and `purlis-deny-egress` |
 | core | `pods` | get |
 | core | `namespaces` | create, get (`kube-system` too, for the cluster's uid) |
 | core | `resourcequotas` | create; get and patch only `purlis-person` |
@@ -1314,10 +1349,12 @@ followed.
   desktop's side, `crates/purlis-core/tests/it/a_chat_runs_on_a_cluster_runner_through_kubectl_exec.rs`:
   a Claim, the operator's statement checked against the Pool's key, a pairing over
   `kubectl exec` that must agree with it (and one reaching another runner, refused), then a
-  chat on the runner through the link; then `helm uninstall`, which leaves the definitions and
+  chat on the runner through the link, and what the runner finds of the cluster's network
+  policies; then `helm uninstall`, which leaves the definitions and
   the policy. Beside these, from `on_a_kind_cluster.rs` on, Pool setup's tests run on clusters of
   their own; the first side to fail ends the other. It removes everything it started.
-  `.github/workflows/operator.yml` runs it, with a runner image built from the same commit, on every pull request that changes `operator/`,
+  `.github/workflows/operator.yml` runs it, with a runner image built from the same commit, on
+  every pull request that changes `operator/`,
   `runner-image/` or the desktop's side of a cluster runner.
 - The statement both sides read is one worked example in
   [`fixtures/runner-link-key/`](../fixtures/runner-link-key/), which the operator's tests sign

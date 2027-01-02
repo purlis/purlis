@@ -59,7 +59,26 @@ spec:
             - name: mint
               containerPort: 8443
               protocol: TCP
+            # What a runner tries, to tell whether network policies are enforced: its egress names
+            # the first and never the second.
+            - name: try-allowed
+              containerPort: 8444
+              protocol: TCP
+            - name: try-forbidden
+              containerPort: 8445
+              protocol: TCP
           env:
+            # Its own pod, which every Pool names for that try.
+            - name: PURLIS_POD_UID
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.uid
+            - name: PURLIS_POD_IP
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: status.podIP
             # What each person's runners may hold at once (#2055), as JSON.
             - name: PURLIS_PER_PERSON_QUOTA
               value: {{ .Values.perPerson.quota | toJson | quote }}

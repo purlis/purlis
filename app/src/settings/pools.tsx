@@ -66,6 +66,7 @@ import type { LiveSetting, SettingsGroup } from "./groups";
 import { Button, ButtonRow } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { Badge } from "../ui/badge/Badge";
+import { CheckList } from "../ui/checks/Checks";
 import { Disclosure } from "../ui/disclosure/Disclosure";
 import { Fact, Facts } from "../ui/card/Facts";
 import { Form, TextField } from "../ui/field/Field";
@@ -75,6 +76,7 @@ import { Switch } from "../ui/choice/Switch";
 import { PoolDiskGroup, PoolDiskLowHere, usePoolDisks, withDisk } from "./PoolDisk";
 import { PoolBrowsers, PoolCluster, PoolConnection, PoolPrice } from "./PoolKept";
 import { PoolLimits, ReplaceRunner } from "./PoolLimits";
+import { NetworkPoliciesLine } from "../poolsetup/NetworkPolicies";
 import { WhoCanSignIn } from "../poolsetup/WhoCanSignIn";
 import { PoolProfiles } from "./PoolProfiles";
 import { HostForge } from "./HostForge";
@@ -1569,6 +1571,9 @@ function ClusterPoolEntry({
           <code>{pool.operator_key}</code>
         </Fact>
       </Facts>
+      <CheckList aria-label={`Network policies of pool ${pool.name}`}>
+        <NetworkPoliciesLine check={pool.network} pool={pool.name} />
+      </CheckList>
       <PoolDiskGroup pool={pool.name} />
     </>
   );

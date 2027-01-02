@@ -7,6 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ExternalLink, Loader2 } from "lucide-react";
 import {
   commands,
+  POOL_NETWORK_CHECKED,
   type PlaneId,
   type PoolSetupAction,
   type PoolSetupContexts,
@@ -14,6 +15,7 @@ import {
   type PoolSetupShown,
   type PoolSetupStep,
 } from "./bindings";
+import { listen, untilStopped } from "./here";
 import { Notice } from "./Notice";
 import { askNewChatOnPool } from "./settings/links";
 import {
@@ -569,19 +571,25 @@ function PoolSetupGuide({
    * (#10966).
    */
   const settled = useRef(0);
+  /** Whether something moved during the read on its way, which may have missed it. */
+  const missed = useRef(false);
 
   /** A read through `run`: the plain read, or one that first tries a forward again or runs doctor. */
   /** The draft and the place the last read was of: what Create said of one place is no word on
    *  another. */
   const last = useRef<{ draft: string | null; place: string }>(undefined);
   const rereadThrough = useCallback(
-    (run: typeof commands.poolSetup) => {
+    function through(run: typeof commands.poolSetup) {
       const mine = ++reads.current;
       reading.current = mine;
       return run(plane).then((answer) => {
         if (reading.current === mine) reading.current = 0;
         if (mine <= settled.current) return;
         settled.current = mine;
+        if (missed.current && reading.current === 0) {
+          missed.current = false;
+          void through(commands.poolSetup);
+        }
         if (answer.status === "ok") {
           const now = { draft: answer.data.draft ?? null, place: placeOf(answer.data) };
           if (last.current?.draft === now.draft && last.current.place !== now.place)
@@ -631,6 +639,7 @@ function PoolSetupGuide({
     return () => {
       // Nothing asked before this is shown after it.
       settled.current = reads.current;
+      missed.current = false;
     };
   }, [reread]);
   /**
@@ -669,6 +678,18 @@ function PoolSetupGuide({
       document.removeEventListener("visibilitychange", back);
     };
   }, [reread]);
+
+  // A new runner checks the network policies by itself, once it is up.
+  useEffect(
+    () =>
+      untilStopped(
+        listen(POOL_NETWORK_CHECKED, () => {
+          if (reading.current === 0) reread();
+          else missed.current = true;
+        }),
+      ),
+    [reread],
+  );
 
   const shown = read.state === "read" ? read.shown : undefined;
   const madeHere = shown?.pool ?? null;
@@ -892,6 +913,7 @@ function PoolSetupGuide({
               <CheckStep
                 step={step}
                 plane={plane}
+                pool={setup.pool}
                 onNext={() => after("check")}
                 onRecheck={checkAgain}
                 checking={checking}
@@ -920,6 +942,7 @@ function PoolSetupGuide({
                   setShowing(undefined);
                   reread();
                 }}
+                onRecheck={reread}
               />
             ) : step?.id === "connect" ? (
               <ConnectStep

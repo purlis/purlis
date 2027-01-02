@@ -1800,6 +1800,10 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     if let Err(why) = crate::poolcode::forget_locked(config_root, name, _locked) {
         tracing::warn!("purlis: pool {name}'s code settings are kept: {why}");
     }
+    // So does what its runner found of the cluster's network policies.
+    if let Err(why) = crate::networktry::forget_locked(config_root, name, _locked) {
+        tracing::warn!("purlis: pool {name}'s network check is kept: {why}");
+    }
     // A pin change found of it goes with it (#6270).
     crate::poolsetup::pinchange::holds(name);
     // So does what was said of its full disk (#10752).

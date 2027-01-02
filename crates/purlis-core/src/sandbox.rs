@@ -2938,6 +2938,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::runners::NOT_WARMED_FILE),
                 Access::ReadWrite,
             );
+            // What each cluster pool's runner found of its network policies: denied as they are.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::networktry::FILE),
+                Access::ReadWrite,
+            );
             // Each pool's code settings (#9342, D3): the person's alone, denied as they are.
             deny(
                 Class::HumanPowers,

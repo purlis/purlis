@@ -5276,3 +5276,183 @@ async fn the_operators_token_writes_a_template_and_a_kept_volume_only_as_its_poo
     let _ = pools.delete("e2e-says", &DeleteParams::default()).await;
     scratch.end().await;
 }
+
+/// The operator makes `purlis-network-try` in every runner namespace, whether or not a Pool mints,
+/// and admission holds it to that: another port, another target or a rule more is refused, as the
+/// operator itself. Upstream's own policy leaves out every range the operator names its pod's
+/// address in, so only `purlis-network-try` lets a runner reach the port it names.
+#[tokio::test]
+#[ignore = "needs a kind cluster: operator/e2e/kind.sh"]
+async fn the_way_to_the_port_a_runner_tries_is_held_to_its_exact_shape() {
+    use k8s_openapi::api::networking::v1::NetworkPolicy;
+    use purlis_cluster_operator::networktry::{self, EGRESS_POLICY, LEFT_OUT_UPSTREAM};
+    use purlis_cluster_operator::upstream::name_for;
+    let client = Client::try_default().await.expect("the cluster");
+    let scratch = Scratch::new(&client, "e2e-try").await;
+    let pools = small_pool(&client, "e2e-try").await;
+    let claims = claims_in(&client, &scratch.name);
+    claims
+        .create(&PostParams::default(), &claim("try-1", "e2e-try"))
+        .await
+        .expect("the claim");
+    vouched_pod(&claims, "try-1").await;
+
+    let policies = Api::<NetworkPolicy>::namespaced(client.clone(), &runners());
+    let made = policies.get(EGRESS_POLICY).await.expect("the way made");
+    let wanted = networktry::egress_policy(&runners(), "purlis-system");
+    assert_eq!(made.spec, wanted.spec);
+
+    let as_operator =
+        Api::<NetworkPolicy>::namespaced(acting_as(SERVICE_ACCOUNT).await, &runners());
+    let dry = PatchParams {
+        dry_run: true,
+        ..PatchParams::default()
+    };
+    let as_made = serde_json::to_value(&wanted.spec).expect("JSON");
+    as_operator
+        .patch(
+            EGRESS_POLICY,
+            &dry,
+            &Patch::Merge(serde_json::json!({ "spec": as_made })),
+        )
+        .await
+        .expect("as the operator makes it, it is admitted");
+    let forbidden = networktry::FORBIDDEN_PORT;
+    let anywhere = serde_json::json!({ "to": [{ "ipBlock": { "cidr": "10.0.0.0/8" } }] });
+    let added = |list: &mut serde_json::Value, one: serde_json::Value| {
+        list.as_array_mut().expect("a list").push(one);
+    };
+    type Change = Box<dyn Fn(&mut serde_json::Value)>;
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "the other port",
+            Box::new(move |spec| spec["egress"][0]["ports"][0]["port"] = forbidden.into()),
+        ),
+        (
+            "a port more",
+            Box::new(move |spec| {
+                added(
+                    &mut spec["egress"][0]["ports"],
+                    serde_json::json!({ "port": forbidden }),
+                );
+            }),
+        ),
+        (
+            "a range of ports",
+            Box::new(move |spec| spec["egress"][0]["ports"][0]["endPort"] = forbidden.into()),
+        ),
+        (
+            "no port, which is every port",
+            Box::new(|spec| spec["egress"][0]["ports"] = serde_json::json!([])),
+        ),
+        (
+            "no target, which is everywhere",
+            Box::new(|spec| spec["egress"][0]["to"] = serde_json::json!([])),
+        ),
+        (
+            "another pod",
+            Box::new(|spec| {
+                spec["egress"][0]["to"][0]["podSelector"]["matchLabels"] =
+                    serde_json::json!({ "app.kubernetes.io/name": "another" });
+            }),
+        ),
+        (
+            "every pod there",
+            Box::new(|spec| {
+                spec["egress"][0]["to"][0]["podSelector"] = serde_json::json!({});
+            }),
+        ),
+        (
+            "another namespace",
+            Box::new(|spec| {
+                spec["egress"][0]["to"][0]["namespaceSelector"]["matchLabels"] =
+                    serde_json::json!({ "kubernetes.io/metadata.name": "default" });
+            }),
+        ),
+        (
+            "an address",
+            Box::new({
+                let anywhere = anywhere.clone();
+                move |spec| spec["egress"][0]["to"] = anywhere["to"].clone()
+            }),
+        ),
+        (
+            "a target more",
+            Box::new({
+                let anywhere = anywhere.clone();
+                move |spec| added(&mut spec["egress"][0]["to"], anywhere["to"][0].clone())
+            }),
+        ),
+        (
+            "a rule more",
+            Box::new(move |spec| added(&mut spec["egress"], anywhere.clone())),
+        ),
+    ];
+    for (what, change) in changes {
+        let mut spec = as_made.clone();
+        change(&mut spec);
+        let written = as_operator
+            .patch(
+                EGRESS_POLICY,
+                &dry,
+                &Patch::Merge(serde_json::json!({ "spec": spec })),
+            )
+            .await;
+        assert!(
+            refused_saying(&written, EGRESS_POLICY),
+            "{what}: {written:?}"
+        );
+    }
+
+    // What the pinned controller's default policy leaves out, family by family.
+    let theirs = policies
+        .get(&format!("{}-network-policy", name_for("e2e-try")))
+        .await
+        .expect("upstream's policy for the template")
+        .spec
+        .expect("its spec");
+    let blocks: Vec<_> = theirs
+        .egress
+        .iter()
+        .flatten()
+        .flat_map(|rule| rule.to.iter().flatten())
+        .filter_map(|peer| peer.ip_block.clone())
+        .collect();
+    println!("measured: upstream's default policy lets a runner out to {blocks:?}");
+    assert!(!blocks.is_empty(), "{theirs:?}");
+    for (range, length) in LEFT_OUT_UPSTREAM {
+        let left_out = format!("{range}/{length}");
+        for block in blocks
+            .iter()
+            .filter(|block| block.cidr.contains(':') == range.contains(':'))
+        {
+            assert!(
+                block.except.iter().flatten().any(|one| *one == left_out),
+                "{left_out} is not left out of {block:?}"
+            );
+        }
+    }
+    // And the Pool names the operator's pod, at an address in one of them.
+    let said = pools
+        .get("e2e-try")
+        .await
+        .expect("the pool")
+        .status
+        .and_then(|status| status.network_try)
+        .expect("the operator's pod, on the pool");
+    let operator = Api::<Pod>::namespaced(client.clone(), "purlis-system")
+        .list(&ListParams::default().labels("app.kubernetes.io/name=purlis-cluster-operator"))
+        .await
+        .expect("the operator's pod")
+        .items
+        .into_iter()
+        .find(|pod| pod.uid().as_deref() == Some(said.pod.as_str()))
+        .expect("the pod the pool names is the operator's");
+    assert_eq!(
+        said.address,
+        operator.status.and_then(|status| status.pod_ip)
+    );
+
+    let _ = pools.delete("e2e-try", &DeleteParams::default()).await;
+    scratch.end().await;
+}

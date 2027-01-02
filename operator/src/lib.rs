@@ -55,6 +55,7 @@ pub mod github;
 pub mod lifecycle;
 pub mod metrics;
 pub mod mint;
+pub mod networktry;
 pub mod person;
 mod reconcile;
 mod resources;
@@ -69,14 +70,15 @@ pub use admission::{
 pub use reconcile::{
     CLUSTER_NAMESPACE, FIELD_MANAGER, LinkKeyIs, OVER_QUOTA_AGAIN, UNCOUNTED_FOR,
     claim_status_patch, claims_of_upstream, claims_woken_by, cluster_of, managed_as_applied,
-    pool_objects_go_with, pool_status_patch, renew_image_patch, retry_after_conflict, run, settled,
-    spec_held_whole, status_of, status_of_a_deleted_pool, status_of_a_missing_pool,
-    status_of_a_stopped_claim, status_of_a_suspended_runner_of_a_deleted_pool,
-    status_of_an_object_in_the_way, status_patch, status_withdrawn, suspending_again, warm_wanted,
+    pool_objects_go_with, pool_status_patch, renew_image_patch, retry_after_conflict, run,
+    runner_namespace_ready, settled, spec_held_whole, status_of, status_of_a_deleted_pool,
+    status_of_a_missing_pool, status_of_a_stopped_claim,
+    status_of_a_suspended_runner_of_a_deleted_pool, status_of_an_object_in_the_way, status_patch,
+    status_withdrawn, suspending_again, warm_wanted,
 };
 pub use resources::{
-    Claim, ClaimForge, ClaimMint, ClaimSpec, ClaimStatus, KeptVolume, LinkKey, NextSigningKeyVouch,
-    OperatorWord, Pool, PoolForge, PoolSpec, PoolStatus, SecretRef,
+    Claim, ClaimForge, ClaimMint, ClaimSpec, ClaimStatus, KeptVolume, LinkKey, NetworkTry,
+    NextSigningKeyVouch, OperatorWord, Pool, PoolForge, PoolSpec, PoolStatus, SecretRef,
 };
 
 /// The `ring` provider of the operator's TLS, both ways. rustls 0.23.48 deprecates it for having

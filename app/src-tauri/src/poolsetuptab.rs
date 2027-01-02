@@ -25,10 +25,10 @@ pub struct PoolSetupSee {
     pub text: String,
 }
 
-/// One line of what Try it checks (#4483): `ok`, `missing`, `todo` or `skip`.
+/// One line of what a step checks (#4483): `ok`, `missing`, `todo`, `skip` or `warn`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSetupCheck {
-    /// What it checks: `chat`, `signins` or `identity`.
+    /// What it checks: `cluster`, `chat`, `signins`, `identity`, `link` or `network`.
     pub about: String,
     pub verdict: String,
     pub title: String,
@@ -38,6 +38,20 @@ pub struct PoolSetupCheck {
     pub took_ms: Option<u32>,
     /// Where it has taken over thirty seconds: what it is waiting on and why (#7191).
     pub waiting_on: Option<String>,
+}
+
+#[cfg(unix)]
+impl PoolSetupCheck {
+    pub fn of(check: &purlis_core::poolsetup::Check) -> PoolSetupCheck {
+        PoolSetupCheck {
+            about: word(&check.about),
+            verdict: word(&check.verdict),
+            title: check.title.clone(),
+            more: check.more.clone(),
+            took_ms: check.took_ms,
+            waiting_on: check.waiting_on.clone(),
+        }
+    }
 }
 
 /// One step as it stands.
@@ -431,18 +445,7 @@ pub fn shown(found: purlis_core::poolsetup::Resumed) -> PoolSetupShown {
                     note: see.note.clone(),
                     text: see.text.clone(),
                 }),
-                checks: step
-                    .checks
-                    .iter()
-                    .map(|check| PoolSetupCheck {
-                        about: word(&check.about),
-                        verdict: word(&check.verdict),
-                        title: check.title.clone(),
-                        more: check.more.clone(),
-                        took_ms: check.took_ms,
-                        waiting_on: check.waiting_on.clone(),
-                    })
-                    .collect(),
+                checks: step.checks.iter().map(PoolSetupCheck::of).collect(),
                 // The rail's time: what the step's own timed checks took, together.
                 took_ms: purlis_core::poolsetup::timing::added(
                     step.checks.iter().map(|check| check.took_ms),

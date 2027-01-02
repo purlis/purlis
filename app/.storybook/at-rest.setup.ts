@@ -27,7 +27,9 @@
  * **Nothing is still being announced** (#10789). React Aria keeps an announcement on the page for
  * seven seconds, and a button at work is announced by reference to itself (`aria-labelledby`). The
  * next story has taken that button away, so axe found a label that names nothing in a story that
- * announced nothing. A story's own announcements are still checked.
+ * announced nothing. A story's own announcements are still checked. The page's announcer is made as
+ * this file loads: React Aria holds the first announcement back 100 ms while it makes one, so a story
+ * that ended sooner left it to come after the clearing, in the next story.
  *
  * **The order is the point**, and why the first two are one hook and not a file for each: moving the pointer
  * is an input too, and React Aria takes it as the modality's. Moved after the modality is set, every
@@ -38,7 +40,7 @@
  * jest-dom's matcher types across the program (#4098).
  */
 import { setInteractionModality } from "react-aria";
-import { clearAnnouncer } from "react-aria/private/live-announcer/LiveAnnouncer";
+import { announce, clearAnnouncer } from "react-aria/private/live-announcer/LiveAnnouncer";
 import { beforeEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import {
@@ -54,6 +56,8 @@ import {
   userEvent.keyboard(keys);
 (globalThis as Record<string, unknown>)[ENGINE_WHEEL_GLOBAL] = (element: Element, by: WheelTurn) =>
   userEvent.wheel(element, { delta: by });
+
+announce("", "polite");
 
 beforeEach(async () => {
   const root = document.documentElement;

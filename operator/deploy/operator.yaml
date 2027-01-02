@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # purlis's cluster operator: its namespace, its service account, what it may do, the one pod
-# that runs it, its metrics Service and the NetworkPolicy that lets only the scrapers the chart's
-# values name reach that pod (none by default). Applied after upstream agent-sandbox
+# that runs it, its metrics Service and the NetworkPolicies that let only the scrapers the chart's
+# values name (none by default), and runner namespaces on two ports, reach that pod. Applied after
+# upstream agent-sandbox
 # (vendor/agent-sandbox/), the policy (policy.yaml) and purlis's definitions (crds.yaml);
 # docs/cluster-operator.md says how.
 #
@@ -50,6 +51,35 @@ spec:
       app.kubernetes.io/name: purlis-cluster-operator
   policyTypes:
     - Ingress
+---
+# Source: purlis-cluster-operator/templates/networktry-policy.yaml
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: purlis-cluster-operator-network-try
+  namespace: purlis-system
+  labels:
+    app.kubernetes.io/name: purlis-cluster-operator
+    app.kubernetes.io/part-of: purlis
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: purlis-cluster-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    # Both ports, so that a runner's own egress is all that tells them apart.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: purlis-cluster-operator
+      ports:
+        - port: try-allowed
+          protocol: TCP
+        - port: try-forbidden
+          protocol: TCP
 ---
 # Source: purlis-cluster-operator/templates/serviceaccount.yaml
 # Copyright 2026 Purlis
@@ -123,15 +153,15 @@ rules:
   - apiGroups: [authorization.k8s.io]
     resources: [subjectaccessreviews]
     verbs: [create]
-  # A runner namespace's way to the mint port (#4206), for a Claim on an opted-in Pool, and the
-  # policy that lets its pods out only where another lets them, as the policy on runner
+  # A runner namespace's way to the mint port (#4206), for a Claim on an opted-in Pool, its way to
+  # the one port it tries to tell whether network policies are enforced, and the policy that lets its pods out only where another lets them, as the policy on runner
   # namespaces holds them: made, then read and brought back, by name only.
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
     verbs: [create]
   - apiGroups: [networking.k8s.io]
     resources: [networkpolicies]
-    resourceNames: [purlis-forge-mint, purlis-deny-egress]
+    resourceNames: [purlis-forge-mint, purlis-deny-egress, purlis-network-try]
     verbs: [get, patch]
   # Upstream's objects a claim becomes, in its requester's runner namespace: watched, so a
   # claim is looked at again when one of them changes or goes; each read by name first, since
@@ -285,7 +315,26 @@ spec:
             - name: mint
               containerPort: 8443
               protocol: TCP
+            # What a runner tries, to tell whether network policies are enforced: its egress names
+            # the first and never the second.
+            - name: try-allowed
+              containerPort: 8444
+              protocol: TCP
+            - name: try-forbidden
+              containerPort: 8445
+              protocol: TCP
           env:
+            # Its own pod, which every Pool names for that try.
+            - name: PURLIS_POD_UID
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.uid
+            - name: PURLIS_POD_IP
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: status.podIP
             # What each person's runners may hold at once (#2055), as JSON.
             - name: PURLIS_PER_PERSON_QUOTA
               value: "{\"claims\":5,\"cpu\":\"4\",\"ephemeralStorage\":\"16Gi\",\"memory\":\"8Gi\",\"memoryLimit\":\"64Gi\",\"storage\":\"50Gi\"}"

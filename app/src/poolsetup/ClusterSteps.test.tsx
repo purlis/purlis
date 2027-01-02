@@ -227,6 +227,7 @@ describe("The Pool step on a cluster (#4494)", () => {
         onNext={() => {}}
         onOpenInstall={onOpenInstall}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "See the update" }));
@@ -243,6 +244,7 @@ describe("The Pool step on a cluster (#4494)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={changed}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Create the pool" }));
@@ -263,6 +265,7 @@ describe("The Pool step on a cluster (#4494)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={changed}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
@@ -299,6 +302,7 @@ describe("The Pool step on a cluster (#4494)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
@@ -329,6 +333,7 @@ describe("The vouch wait is a pool option (#7191)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Options" }));
@@ -362,6 +367,7 @@ describe("Joining a team's pool (#4495)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.type(screen.getByRole("textbox", { name: "Pool's name" }), "team");
@@ -383,6 +389,7 @@ describe("Joining a team's pool (#4495)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={changed}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
@@ -422,6 +429,7 @@ describe("Joining a team's pool (#4495)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Add the pool here" }));
@@ -443,6 +451,7 @@ describe("Joining a team's pool (#4495)", () => {
         image={IMAGE}
         onNext={() => {}}
         changed={() => {}}
+        onRecheck={() => {}}
       />,
     );
     expect(screen.getByText(KEY)).toBeInTheDocument();
@@ -477,6 +486,7 @@ describe("A changed key asks again (#4495)", () => {
         pool="team"
         onNext={() => {}}
         changed={changed}
+        onRecheck={() => {}}
       />,
     );
     expect(screen.getByText(KEY)).toBeInTheDocument();
@@ -648,6 +658,19 @@ describe("Every check line says how long it took (#7191)", () => {
     expect(screen.getByText("0.3 s")).toBeInTheDocument();
     // Only the line that was timed says a time: the other says none.
     expect(screen.getAllByText(/^\d+(\.\d)? s$/)).toHaveLength(1);
+  });
+
+  it("names doctor only where doctor was asked: a teammate joining has the network line alone", () => {
+    const network = { ...line("Network policies not checked yet", null), about: "network" };
+    const list = (checks: PoolSetupStep["checks"]) => {
+      cleanup();
+      render(
+        <CheckStep step={withChecks(checks)} plane="/p" onNext={() => {}} onRecheck={() => {}} />,
+      );
+      return screen.getByRole("list").getAttribute("aria-label");
+    };
+    expect(list([network])).toBe("Network policies");
+    expect(list([line("Kubernetes v1.36", 300), network])).toBe("What doctor found");
   });
 
   it("says what a line past thirty seconds waited on, and why", () => {

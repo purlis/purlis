@@ -652,11 +652,27 @@ pub fn allowed(review: &SubjectAccessReview) -> bool {
 /// mint port, in `operator_namespace`, and nothing else. NetworkPolicies add up, so upstream's own
 /// policy on them keeps every other limit.
 pub fn egress_policy(namespace: &str, operator_namespace: &str) -> NetworkPolicy {
+    way_out(
+        forge::MINT_EGRESS_POLICY,
+        namespace,
+        operator_namespace,
+        PORT,
+    )
+}
+
+/// The NetworkPolicy `name` that lets the pods of `namespace` out to `port` of the operator's own
+/// pod, in `operator_namespace`, and nothing else.
+pub(crate) fn way_out(
+    name: &str,
+    namespace: &str,
+    operator_namespace: &str,
+    port: u16,
+) -> NetworkPolicy {
     serde_json::from_value(json!({
         "apiVersion": "networking.k8s.io/v1",
         "kind": "NetworkPolicy",
         "metadata": {
-            "name": forge::MINT_EGRESS_POLICY,
+            "name": name,
             "namespace": namespace,
         },
         "spec": {
@@ -671,7 +687,7 @@ pub fn egress_policy(namespace: &str, operator_namespace: &str) -> NetworkPolicy
                         "matchLabels": { "app.kubernetes.io/name": "purlis-cluster-operator" },
                     },
                 }],
-                "ports": [{ "port": PORT, "protocol": "TCP" }],
+                "ports": [{ "port": port, "protocol": "TCP" }],
             }],
         },
     }))

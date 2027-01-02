@@ -623,6 +623,18 @@ fn an_operator_whose_image_was_set_by_hand_is_installed_again() {
     let tried = handed.split(POLICY).next().unwrap();
     assert!(tried.contains(&another_image()), "{tried}");
     assert!(handed.contains(&format!("{POLICY}{CRDS}")), "the order");
+    // What a runner tries the network on comes with the update: the definitions' field for it, the
+    // operator's two ports, and its own pod for the Pools to name.
+    assert!(CRDS.contains("networkTry:"));
+    let operator = handed.rsplit(CRDS).next().unwrap();
+    for port in [
+        crate::networktry::ALLOWED_PORT,
+        crate::networktry::FORBIDDEN_PORT,
+    ] {
+        let port = format!("containerPort: {port}\n");
+        assert!(operator.contains(&port), "{operator}");
+    }
+    assert!(operator.contains("name: PURLIS_POD_IP\n"), "{operator}");
     assert!(
         ran.iter().all(|line| !line.contains("force")),
         "nobody's field is forced: {ran:?}"

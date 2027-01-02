@@ -20,6 +20,7 @@ import { Disclosure } from "../ui/disclosure/Disclosure";
 import { TextField } from "../ui/field/Field";
 import { Select } from "../ui/select/Select";
 import { addClusterPool, checkClusterPoolKey, keyNotConfirmed } from "../pools";
+import { NetworkPoliciesLine } from "./NetworkPolicies";
 import {
   Action,
   Busy,
@@ -186,6 +187,7 @@ const WAITING_SAYS =
 export function CheckStep({
   step,
   plane,
+  pool,
   onNext,
   onRecheck,
   checking = false,
@@ -193,6 +195,8 @@ export function CheckStep({
   step: PoolSetupStep;
   /** The project the tab is in: where the ready entry is listed. */
   plane: PlaneId;
+  /** The pool this setup made, where it made one: its runner checks network policies. */
+  pool?: string | null;
   onNext: () => void;
   onRecheck: () => void;
   /** The check asked for is running: a cluster far away can take a minute or more. */
@@ -233,18 +237,33 @@ export function CheckStep({
         </p>
       ))}
       {step.checks.length > 0 && (
-        <CheckList aria-label="What doctor found">
-          {step.checks.map((check) => (
-            <CheckLine
-              key={check.title}
-              verdict={verdictOf(check)}
-              title={check.title}
-              trail={<Took ms={check.took_ms} />}
-            >
-              {check.more}
-              {check.waiting_on && <WaitingOn text={check.waiting_on} />}
-            </CheckLine>
-          ))}
+        <CheckList
+          aria-label={
+            step.checks.every((check) => check.about === "network")
+              ? "Network policies"
+              : "What doctor found"
+          }
+        >
+          {step.checks.map((check) =>
+            check.about === "network" ? (
+              <NetworkPoliciesLine
+                key={check.about}
+                check={check}
+                pool={pool}
+                onChecked={onRecheck}
+              />
+            ) : (
+              <CheckLine
+                key={check.title}
+                verdict={verdictOf(check)}
+                title={check.title}
+                trail={<Took ms={check.took_ms} />}
+              >
+                {check.more}
+                {check.waiting_on && <WaitingOn text={check.waiting_on} />}
+              </CheckLine>
+            ),
+          )}
         </CheckList>
       )}
       {waiting && step.admin && (
@@ -554,6 +573,7 @@ export function ClusterPoolStep({
   onOpenPools,
   onOpenInstall,
   changed,
+  onRecheck,
 }: {
   step: PoolSetupStep;
   contexts: PoolSetupContexts;
@@ -567,7 +587,10 @@ export function ClusterPoolStep({
   onOpenPools?: () => void;
   /** Goes to Install, where another operator runs than this purlis installs. */
   onOpenInstall?: () => void;
+  /** The step is over, or another is due: what is shown moves on. */
   changed: () => void;
+  /** Only what is drawn may have moved: read it again, and stay here. */
+  onRecheck: () => void;
 }) {
   const pools = contexts.pools;
   const [name, setName] = useState("");
@@ -729,6 +752,18 @@ export function ClusterPoolStep({
           </p>
           <CodeBlock label="Cluster operator key pinned here" text={contexts.pinned} />
         </>
+      )}
+      {step.checks.length > 0 && (
+        <CheckList aria-label="Network policies">
+          {step.checks.map((check) => (
+            <NetworkPoliciesLine
+              key={check.about}
+              check={check}
+              pool={kept}
+              onChecked={onRecheck}
+            />
+          ))}
+        </CheckList>
       )}
       {typing && claiming.state !== "keyed" && (
         <TextField

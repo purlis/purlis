@@ -641,6 +641,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "why Get help started no chat (#4497), beside its own button: what that press answered, " +
       "not a standing line, and the button is pressed again",
   },
+  "poolsetup/NetworkPolicies.tsx": {
+    count: 1,
+    why: "why Check again could not ask a pool's runner about network policies, under its own line, and the button is pressed again",
+  },
   "poolsetup/PoolStep.tsx": {
     count: 1,
     why: "Pool setup making a pool, said politely as it goes (#4480). Nothing to do, so no way out.",

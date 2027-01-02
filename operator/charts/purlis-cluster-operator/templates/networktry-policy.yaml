@@ -1,0 +1,32 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+{{/*
+The way in to the two ports a runner tries, to tell whether network policies are enforced: for the
+namespaces the operator made for runners, whatever the values. A policy of its own, since
+NetworkPolicies add up while one policy's ingress list is replaced whole: applying the plain
+manifests over an install whose values add rules to networkpolicy.yaml's leaves those rules.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: purlis-cluster-operator-network-try
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "purlis-cluster-operator.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: purlis-cluster-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    # Both ports, so that a runner's own egress is all that tells them apart.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/managed-by: purlis-cluster-operator
+      ports:
+        - port: try-allowed
+          protocol: TCP
+        - port: try-forbidden
+          protocol: TCP

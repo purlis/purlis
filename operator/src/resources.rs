@@ -259,6 +259,21 @@ pub struct PoolStatus {
     /// days at most (#3305).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_signing_key_vouch: Option<NextSigningKeyVouch>,
+    /// The operator pod a desktop's runner tries, to tell whether the cluster enforces network
+    /// policies. It only informs: nothing is decided by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_try: Option<NetworkTry>,
+}
+
+/// The operator pod a runner tries, to tell whether network policies are enforced.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkTry {
+    /// The uid of the operator's pod: an answer is about this pod alone.
+    pub pod: String,
+    /// The pod's address. Left out where it is not in a range a try can tell anything of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 /// The operator's word for what it does (#4569).

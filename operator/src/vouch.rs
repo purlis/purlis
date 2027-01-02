@@ -432,6 +432,9 @@ pub fn pool_status(
         cluster: Some(cluster.to_owned()),
         next_signing_key: None,
         next_signing_key_vouch: None,
+        // The operator's own pod, which the pass that writes the status says
+        // (crate::networktry::said_here).
+        network_try: None,
     };
     let Some(next) = keys.next.as_ref().map(SigningKey::public) else {
         return status;

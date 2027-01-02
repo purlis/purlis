@@ -426,6 +426,9 @@ pub struct PoolSeen {
     /// `status.capabilitiesVouch`, its statement and signature: the operator's word for what it
     /// does (#4569), read only through [`PoolPin::says`].
     pub capabilities_vouch: Option<(String, String)>,
+    /// `status.networkTry`: the operator pod a runner tries the cluster's network policies on.
+    /// Unsigned: it only ever says where a try that informs is made.
+    pub network_try: Option<crate::networktry::Answering>,
 }
 
 /// **What a Pool's status says where its operator keeps a fresh Claim's runner through idle**
@@ -467,6 +470,7 @@ impl PoolSeen {
             team_limits: None,
             capabilities_vouch: text("/capabilitiesVouch/statement")
                 .zip(text("/capabilitiesVouch/signature")),
+            network_try: crate::networktry::Answering::from_status(status),
         }
     }
 }
@@ -1409,6 +1413,19 @@ impl Kubectl {
     pub fn tell_mint_port_again_args(&self, namespace: &str, pod: &str) -> Vec<String> {
         let mut args = self.tell_mint_port_args(namespace, pod);
         args.push("--again".to_owned());
+        args
+    }
+
+    /// The words that have a runner try whether its network policies are enforced, at the
+    /// operator pod's `address`. A runner from before them refuses the word.
+    pub fn network_try_args(
+        &self,
+        namespace: &str,
+        pod: &str,
+        address: std::net::IpAddr,
+    ) -> Vec<String> {
+        let mut args = self.connect_args(namespace, pod);
+        args.extend([crate::networktry::WORD.to_owned(), address.to_string()]);
         args
     }
 

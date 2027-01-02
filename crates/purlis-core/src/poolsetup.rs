@@ -275,6 +275,8 @@ pub enum Verdict {
     Missing,
     Todo,
     Skip,
+    /// It holds nothing up, and the person may want to know.
+    Warn,
 }
 
 /// **One line of what Try it checks** (#4483): what, how it came out, and why where it didn't.
@@ -304,6 +306,8 @@ pub enum CheckOf {
     Identity,
     /// The link's round trip to a pool on another machine (#6272, ADR 0123 §6).
     Link,
+    /// Whether the cluster enforces network policies, as a runner found it.
+    Network,
 }
 
 /// One step as it stands.
@@ -319,7 +323,8 @@ pub struct Step {
     pub skippable: bool,
     /// See what this does, where the step has commands of its own.
     pub see: Option<See>,
-    /// What it checks, for Try it: a skipped step reads "works, except for this" (Q32).
+    /// What it checks, for Try it: a skipped step reads "works, except for this" (Q32). On a
+    /// cluster, Check the cluster and Pool have theirs.
     pub checks: Vec<Check>,
     /// **A second way on**, beside `next` (ADR 0123 §6): on Where, the other kind.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1567,6 +1572,12 @@ pub fn of(kind: Kind, facts: &Facts, choices: &Choices) -> Setup {
         && check.state != StepState::Later
     {
         check.checks = cluster::checks_of(facts);
+    }
+    if kind == Kind::Cluster
+        && facts.pool.is_some()
+        && let Some(step) = steps.iter_mut().find(|step| step.id == StepId::Pool)
+    {
+        step.checks = vec![cluster::network_of(facts)];
     }
     let kept = facts.pool.as_ref().and_then(|pool| pool.cluster.as_ref());
     Setup {
@@ -3076,6 +3087,30 @@ pub fn signs_in_asked(
     at.reaching(config, kubectl).asks(&at.context)
 }
 
+/// Why nothing may run on a pool's context, and whether the person's yes to its program is all that
+/// is missing.
+pub(crate) struct HeldBack {
+    pub unasked: bool,
+    pub why: Refused,
+}
+
+/// **Whether a run may sign in as the cluster pool `name` does** ([`cluster::Reaching::on`]): held
+/// back until the person said yes to the program it signs in with. It asks nobody, and nothing runs
+/// on the cluster.
+pub(crate) fn pool_may_sign_in(
+    config: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+) -> Result<(), HeldBack> {
+    let held = |unasked, why| HeldBack { unasked, why };
+    let at = Named::kept(config, Some(name)).map_err(|why| held(false, why))?;
+    let reaching = at.reaching(config, kubectl);
+    reaching
+        .on(&at.context)
+        .map(drop)
+        .map_err(|why| held(reaching.unasked(&at.context).is_some(), why))
+}
+
 /// **Keeps the person's yes to the program `at` signs in with**, as they were shown it or as they
 /// named it. Refused where that isn't what the kubeconfig says now.
 pub fn signs_in_confirmed(
@@ -3459,6 +3494,15 @@ pub fn doctored(here: &Here<'_>) -> Result<Resumed, Refused> {
                 .find(|one| one.name() == name)
         })
         .filter(runners::Pool::on_another_machine);
+    // A cluster pool's own runner tries the cluster's network policies again.
+    if let (Some(name), Ok(kubectl)) = (pool_of(&choices, &kept), here.kubectl)
+        && let Err(why) = crate::networktry::again(here.config, kubectl, name)
+    {
+        tracing::info!(
+            "purlis: pool {name}'s network policies were not checked again: {}",
+            crate::shown::short(&why)
+        );
+    }
     let pressed = match (pool, here.docker) {
         (Some(pool), Some(docker)) => doctoring::check(docker, &pool).err().map(Pressed::Found),
         _ => None,

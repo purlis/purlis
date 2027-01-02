@@ -395,6 +395,14 @@ const TEAM: ClusterPoolRow = {
   namespace: "agents",
   operator_key: `ed25519:${"0a".repeat(32)}`,
   owned: false,
+  network: {
+    about: "network",
+    verdict: "ok",
+    title: "Network policies are enforced",
+    more: "Checked from a runner 5 minutes ago.",
+    took_ms: null,
+    waiting_on: null,
+  },
 };
 
 /**
@@ -775,6 +783,36 @@ export const AMachineWithAnOlderVersion: Story = {
     await expect(within(detail).getByText(/still runs until its 2 chats end/)).toBeVisible();
     const overview = within(detail).getByRole("tab", { name: "Overview" });
     await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
+/** **A cluster pool whose cluster doesn't enforce network policies**: a warning with what it means,
+ *  and Check again. */
+export const AClusterPoolWithoutNetworkPolicies: Story = {
+  parameters: {
+    kept: {
+      clusters: [
+        {
+          ...TEAM,
+          network: {
+            ...TEAM.network,
+            verdict: "warn",
+            title: "Network policies aren't enforced",
+            more: "The pool works, but this cluster doesn't apply purlis's network rules for its runners. Checked from a runner 5 minutes ago.",
+          },
+        },
+      ],
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "team");
+    await expect(await within(detail).findByText("Network policies aren't enforced")).toBeVisible();
+    await expect(
+      within(detail).getByRole("button", { name: "Read about network policies" }),
+    ).toBeVisible();
+    const again = within(detail).getByRole("button", { name: "Check again" });
+    await tabInto(() => again);
     expectFocusInSight();
   },
 };

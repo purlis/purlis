@@ -29,6 +29,14 @@ const TEAM: ClusterPoolRow = {
   namespace: "agents",
   operator_key: `ed25519:${"0a".repeat(32)}`,
   owned: false,
+  network: {
+    about: "network",
+    verdict: "ok",
+    title: "Network policies are enforced",
+    more: "Checked from a runner 5 minutes ago.",
+    took_ms: null,
+    waiting_on: null,
+  },
 };
 
 /** What the core was asked to trust. */

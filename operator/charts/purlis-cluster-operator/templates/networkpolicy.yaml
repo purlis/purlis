@@ -3,8 +3,8 @@
 {{/*
 What may reach the operator's pod (#3737): the scrapers .Values.metrics.allowFrom names, on its
 metrics port, and where the chart names a GitHub App key, the namespaces the operator made for
-runners, on its mint port (#4206). With neither, the policy has no ingress rule and nothing
-reaches it.
+runners, on its mint port (#4206). With neither, this policy has no ingress rule and lets nothing
+reach it. The two ports a runner tries have a policy of their own, networktry-policy.yaml.
 */ -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

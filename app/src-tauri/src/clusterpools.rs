@@ -36,10 +36,12 @@ pub struct ClusterPoolRow {
     pub operator_key: String,
     /// Whether the person marked it as their own (#4071).
     pub owned: bool,
+    /// Whether its cluster enforces network policies, as its runner last found it.
+    pub network: crate::poolsetuptab::PoolSetupCheck,
 }
 
-/// `pool`, as its row draws it.
-pub fn row(pool: &ClusterPool) -> ClusterPoolRow {
+/// `pool`, kept under `config`, as its row draws it.
+pub fn row(config: &Path, pool: &ClusterPool) -> ClusterPoolRow {
     ClusterPoolRow {
         name: pool.name().to_owned(),
         context: pool.context().to_owned(),
@@ -47,6 +49,11 @@ pub fn row(pool: &ClusterPool) -> ClusterPoolRow {
         namespace: pool.namespace().to_owned(),
         operator_key: pool.operator().spelled(),
         owned: pool.owned(),
+        network: crate::poolsetuptab::PoolSetupCheck::of(
+            &purlis_core::poolsetup::cluster::network_check(purlis_core::networktry::said_of(
+                config, pool,
+            )),
+        ),
     }
 }
 
@@ -1021,7 +1028,7 @@ pub fn add_on(
     )
     .prepare(&desktop)
     .map_err(|why| add_refused(adding.name.trim(), within, &why))?;
-    Ok(row(&pool))
+    Ok(row(config, &pool))
 }
 
 /// The most characters of a refused add's reason the window is shown (#11092): room for the
@@ -1075,6 +1082,29 @@ pub async fn set_cluster_pool_owned(
                 logins?;
             }
             Ok(())
+        },
+    )
+    .await
+}
+
+/// The event every window reads its pools again on, once a cluster pool's runner has tried whether
+/// network policies are enforced.
+pub const POOL_NETWORK_CHECKED: &str = "pool-network-checked";
+
+/// **Check again: the cluster pool `name`'s own runner tries whether network policies are enforced
+/// now**, and what it found is kept for every place that shows it. Refused, with why, where the
+/// runner doesn't pass a link's own check. The window's alone (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn check_cluster_pool_network(name: String) -> Result<(), String> {
+    crate::answer(
+        "check_cluster_pool_network",
+        "checking network policies",
+        move || {
+            let config = config_root()?;
+            // Whole: what puts it right is its end.
+            purlis_core::networktry::again(&config, &kubectl(&config)?, &name)
+                .map_err(|why| crate::devices::shown_safely_within(&why, MOST_OF_A_REFUSAL))
         },
     )
     .await

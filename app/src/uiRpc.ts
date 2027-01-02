@@ -2280,6 +2280,7 @@ export const commands = {
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
 	setClusterPoolContext: __WINDOW_ONLY_RESULT,
+	checkClusterPoolNetwork: __WINDOW_ONLY_RESULT,
 	signInProgram: __WINDOW_ONLY_RESULT,
 	signInProgramConfirm: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
@@ -3014,6 +3015,8 @@ export const PHONES_CHANGED = "phones-changed" as const;
 export const POOL_DISK = "pool-disk" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
+
+export const POOL_NETWORK_CHECKED = "pool-network-checked" as const;
 
 export const POOL_NO_ROOM = "pool-no-room" as const;
 
@@ -6189,6 +6192,8 @@ export type ClusterPoolRow = {
 	operator_key: string,
 	/**  Whether the person marked it as their own (#4071). */
 	owned: boolean,
+	/**  Whether its cluster enforces network policies, as its runner last found it. */
+	network: PoolSetupCheck,
 };
 
 /**  What a palette command does. */
@@ -13812,9 +13817,9 @@ export type PoolSetupCa = {
 	file: string,
 };
 
-/**  One line of what Try it checks (#4483): `ok`, `missing`, `todo` or `skip`. */
+/**  One line of what a step checks (#4483): `ok`, `missing`, `todo`, `skip` or `warn`. */
 export type PoolSetupCheck = {
-	/**  What it checks: `chat`, `signins` or `identity`. */
+	/**  What it checks: `cluster`, `chat`, `signins`, `identity`, `link` or `network`. */
 	about: string,
 	verdict: string,
 	title: string,

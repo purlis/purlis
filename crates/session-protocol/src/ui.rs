@@ -1267,6 +1267,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Which kubeconfig context a cluster pool signs in by (#10265): it runs this machine's kubectl
     // with the person's credentials, so only their own press in their window does.
     "set_cluster_pool_context",
+    // Has a cluster pool's runner try whether network policies are enforced: it runs this
+    // machine's kubectl with the person's credentials, so only their own press does.
+    "check_cluster_pool_network",
     // The program a kubeconfig's context signs in with, and the person's yes to it: no chat or link
     // says yes for them.
     "sign_in_program",

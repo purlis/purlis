@@ -399,7 +399,7 @@ async fn runner_namespace_held(
 /// each made or brought back to what it should say. The quota as the cluster holds it, with
 /// what it counts, comes back with the namespace; what keeps the operator from acting there
 /// comes back instead when anything does.
-async fn runner_namespace_ready(
+pub async fn runner_namespace_ready(
     client: &Client,
     requester: &str,
     quota: &Quota,
@@ -468,6 +468,23 @@ async fn runner_namespace_ready(
         |held| held.spec == wanted.spec,
     )
     .await?;
+    // The one port of the operator's a runner tries that it may reach, for telling whether these
+    // policies are enforced: whether or not any Pool mints. It only informs, so one the cluster
+    // refuses holds up no Claim: a try then tells nothing.
+    let wanted = crate::networktry::egress_policy(&name, client.default_namespace());
+    if let Err(why) = made_or_applied(
+        &Api::<NetworkPolicy>::namespaced(client.clone(), &name),
+        wanted.clone(),
+        |held| held.spec == wanted.spec,
+    )
+    .await
+    {
+        tracing::warn!(
+            namespace = %name,
+            %why,
+            "the network try's policy is not in place: purlis can't say whether network policies are enforced here"
+        );
+    }
     Ok(Ok((runner, held)))
 }
 
@@ -1792,6 +1809,7 @@ pub async fn run(client: Client, keys: MountedKeys, cluster: String, quota: Quot
     let mint_keys = keys.clone();
     let mint_cluster = cluster.clone();
     let metrics = Arc::new(Metrics::default());
+    crate::networktry::start();
     tokio::select! {
         () = run_claims(client.clone(), keys.clone(), cluster.clone(), quota, metrics) => {}
         () = publish_pool_status(client.clone(), keys, cluster) => {}
@@ -1806,6 +1824,7 @@ pub async fn run(client: Client, keys: MountedKeys, cluster: String, quota: Quot
 /// word for it: written whenever a Pool says anything else, and looked at again every
 /// [`vouch::RECHECK`], since the kubelet changes the mounted keys without a word to the operator.
 async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: String) {
+    let network_try = crate::networktry::said_here();
     let pools = Api::<Pool>::all(client);
     let mut events = watcher(pools.clone(), watcher::Config::default())
         .default_backoff()
@@ -1837,7 +1856,10 @@ async fn publish_pool_status(client: Client, keys: Arc<MountedKeys>, cluster: St
             .map(|since| since.as_secs())
             .unwrap_or_default();
         for pool in looked_at {
-            let next = vouch::pool_status(&keys, &cluster, pool.status.as_ref(), now);
+            let next = PoolStatus {
+                network_try: network_try.clone(),
+                ..vouch::pool_status(&keys, &cluster, pool.status.as_ref(), now)
+            };
             let Some(patch) = pool_status_patch(&pool, &next) else {
                 continue;
             };
@@ -1876,8 +1898,12 @@ pub fn pool_status_patch(pool: &Pool, next: &PoolStatus) -> Option<serde_json::V
     }
     let mut status = serde_json::to_value(next).unwrap_or_default();
     if let Some(fields) = status.as_object_mut() {
-        for field in ["nextSigningKey", "nextSigningKeyVouch"] {
+        for field in ["nextSigningKey", "nextSigningKeyVouch", "networkTry"] {
             fields.entry(field).or_insert(serde_json::Value::Null);
+        }
+        // An address no longer said goes too: a merge would keep the last pod's.
+        if let Some(said) = fields.get_mut("networkTry").and_then(|t| t.as_object_mut()) {
+            said.entry("address").or_insert(serde_json::Value::Null);
         }
     }
     Some(over_the_object_as_read(

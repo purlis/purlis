@@ -669,6 +669,7 @@ fn following(
         next_signing_key_vouch: answered.statement.zip(answered.signature),
         mints_in_cluster: true,
         capabilities_vouch: None,
+        network_try: None,
     };
     match pin.followed(&seen, now).map_err(|why| why.to_string())? {
         Following::Moves(moved) => {

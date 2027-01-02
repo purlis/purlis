@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   commands,
+  POOL_NETWORK_CHECKED,
   type ClusterContexts,
   type ClusterPoolAdding,
   type ClusterPoolKey,
@@ -213,6 +214,7 @@ let stopHearing: (() => void) | undefined;
 function hear() {
   const stops = [
     untilStopped(listen(POOL_TRIED, () => void rereadPools())),
+    untilStopped(listen(POOL_NETWORK_CHECKED, () => void rereadPools())),
     untilStopped(
       listen<{ window: string; left: PoolSetupLeft }>(POOL_SETUP_STARTED, ({ payload }) => {
         if (payload.window === thisWindow()) return;
@@ -745,6 +747,14 @@ export async function revokeHostForgeToken(
  *  once it is kept, else why not. The window's alone. */
 export async function markPoolOwned(name: string, owned: boolean): Promise<string | undefined> {
   const said = await caught(commands.setClusterPoolOwned(name, owned));
+  await rereadPools();
+  return said.status === "error" ? said.error : undefined;
+}
+
+/** Has the cluster pool `name`'s runner try whether network policies are enforced, now. `undefined`
+ *  once what it found is kept, else why it couldn't. The window's alone. */
+export async function checkPoolNetwork(name: string): Promise<string | undefined> {
+  const said = await caught(commands.checkClusterPoolNetwork(name));
   await rereadPools();
   return said.status === "error" ? said.error : undefined;
 }
