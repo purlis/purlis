@@ -64,7 +64,8 @@ const reachesAll: Story["play"] = async ({ canvas }) => {
   ]) {
     await tabInto(one);
     await untilFocused(one, "Tab reaches it");
-    expectFocusInSight();
+    // WebKit can scroll it into sight later than the next frame in a busy run.
+    await waitFor(() => expectFocusInSight());
   }
   for (const radio of canvas.getAllByRole("radio")) {
     const row = radio.closest("label") ?? radio;
