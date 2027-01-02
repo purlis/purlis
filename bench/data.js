@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798874689169,
+  "lastUpdate": 1798903146764,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97356,6 +97356,48 @@ window.BENCHMARK_DATA = {
             "value": 101.331135,
             "unit": "ms",
             "extra": "median of 5 runs: 100.420, 100.436, 101.331, 102.156, 102.251 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5967c18780ecb81f8da882adb4c3bf8d9e145d53",
+          "message": "The iPhone asks, sends, shows and deletes its own usage data (#10713, #10714) (#11279)\n\n* The iPhone asks about usage data and sends for itself (#10713)\n\nThe phone uses the same crate as the computer, through its bridge, with iOS's\nHTTP client as the carrier. It asks once in its Inbox, keeps its own answer and\nits own ID, and needs no computer in reach. A phone's summary leaves out what a\nphone cannot see, and it tells no first times. The guard that stops a build with\na key while the notice is unfinished moved to the crate, so it holds for both\napps. A computer's bytes do not change.\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The iPhone shows, stops and deletes its usage data (#10714)\n\nOne row in the phone's Settings says On or Off and opens a page with the\nanswer, what waits and every send as its exact bytes, and Delete my data with\nthe ID to copy and where to write. Turning it off stops and deletes at once,\nthen offers the deleted IDs once. It needs no computer in reach.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* A change to the phone's page runs the iPhone job (#10713)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* Review fixes: one sample view, and the phone's skipped wait said plainly (#10713, #10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The phone's answer is a finger's target, and the lists know the phone's pages (#10714)\n\nThe radio's 44px rule lost to the family's own selector. The theme engine now\nmeasures a radio on a card, and the screens where getting stuck is counted\ninclude the iPhone app's.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's stories wait for the page to have opened (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's keyboard stories run in an iPhone's window (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's story waits for WebKit's late scroll into sight (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* Send and Don't send stand side by side, and the pages' pictures (#10713, #10714)\n\nThe question card's class was the approvals page's too, which stacked the two\nanswers and made each very tall. Pictures as the stories run drew them; the\nquestion card's are drawn again by the next one.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The question card's pictures, and the page's story leaves the document unscrolled (#10713, #10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's story draws in the window the other stories do (#10714)\n\nIts own window was smaller than the picture, which cut the button at the foot\nin some themes and moved the page between runs.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's picture is of the answer, scrolled to its row (#10714)\n\nScrolling to the radio's hidden input left the page with its last button cut.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's pictures, on the answer (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T13:54:25Z",
+          "tree_id": "b80b46b691038c7b51d1674f89dad449895550d7",
+          "url": "https://github.com/purlis/purlis/commit/5967c18780ecb81f8da882adb4c3bf8d9e145d53"
+        },
+        "date": 1798903121625,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.553439,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.543, 0.553, 0.560, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.585160000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.209, 16.413, 16.585, 16.592, 16.674 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.89650400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.421, 101.557, 101.897, 102.397, 103.246 ms"
           }
         ]
       }
