@@ -2758,6 +2758,16 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             root.join(state).join(crate::hoststart::SETTINGS_DIR),
             Access::Write,
         );
+        // The copy of what a move sets aside (#11266): the app's next save or look applies it to
+        // the session, todo and memory indexes, outside any sandbox, so a planted one would
+        // write what it likes there. Never written; it holds only lines of files a chat reads in
+        // the tree, so reading stays open. It is in the project's own state folder also where
+        // `$PURLIS_HOME` names another, so there is no second row for that one.
+        deny(
+            Class::Integrity,
+            root.join(state).join(crate::planegit::SET_ASIDE_COPY),
+            Access::Write,
+        );
         // The project's trash place (A3a, ADR 0067 as amended 2026-11-29): a removal's folder
         // on this disk, between its move and its deletion, neither read nor written, by its fixed
         // path and never a pattern, so every backend holds it.

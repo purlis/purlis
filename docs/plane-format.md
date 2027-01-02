@@ -10061,8 +10061,12 @@ rewritten.
   projects share: a shared copy would be written over by another project's.
 - **Tier:** Clone state — not transient: after a move that died it can be the only copy.
 - **Written by:** `crates/purlis-core/src/planegit/bringin/inway.rs`, whole or not at all, under
-  the save's claim.
+  the save's claim, through a temp file in the state folder's `app/`, which no chat writes.
 - **Read by:** the same module.
+- **Held:** as an integrity path: no sandboxed chat writes it, under any harness or either name of
+  the state folder, there or not: what it says is applied to the indexes outside any sandbox. Reading stays open.
+  A save or update run inside a chat's sandbox therefore gives nothing back from it and says so;
+  the app's next save or look does.
 - **Git:** gitignored.
 
 ### `skills-deleted/<stamp>-<name>/`

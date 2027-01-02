@@ -555,6 +555,20 @@ pub fn replace(root: &Path, path: &Path, bytes: &[u8], mode: Mode) -> io::Result
     replace_through(root, path, &temp_beside(path)?, bytes, mode)
 }
 
+/// [`replace`] with the temp file in `temp_dir`, a folder on the same disk: for a file a chat's
+/// sandbox denies in a folder it may otherwise write, where a temp beside it could be opened
+/// before the rename and written through after it.
+pub(crate) fn replace_from(
+    root: &Path,
+    temp_dir: &Path,
+    path: &Path,
+    bytes: &[u8],
+    mode: Mode,
+) -> io::Result<()> {
+    let temp = temp_beside(&temp_dir.join(path.file_name().unwrap_or_default()))?;
+    replace_through(root, path, &temp, bytes, mode)
+}
+
 /// [`replace`], and never over anything (#10245): `Ok(false)`, writing nothing, when something is
 /// at `path` by the time the whole file is ready. For a file that whoever is first makes, and
 /// every process then reads.

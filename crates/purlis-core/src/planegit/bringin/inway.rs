@@ -21,6 +21,8 @@
 //!   it. A line it cannot merge, such as one memory retitled twice, is kept beside the other
 //!   at the end of the file, never dropped. A file leaves the copy once it has its lines;
 //!   until they all have, no move is made.
+//! - **No sandboxed chat writes the copy** ([`crate::sandbox`]): it is applied outside any
+//!   sandbox. So a chat's own save or update gives nothing back from it; the app's does.
 //! - **Their folders are locked while git moves**, so a chat's write waits and is not written
 //!   over.
 //! - **Only what is known to come back is put back** ([`rebuildable`]). That is asked before
@@ -37,7 +39,7 @@ use crate::active::Place;
 use crate::sessionrecord;
 
 /// The copy of what is put back for a move, in the project's own state folder.
-pub(super) const ASIDE: &str = "set-aside.json";
+pub(crate) const ASIDE: &str = "set-aside.json";
 
 /// How many times a move is tried where a chat writes a generated file as it runs.
 const TRIES: usize = 3;
@@ -146,8 +148,11 @@ fn keep_aside(root: &Path, held: &[Held]) -> Result<(), String> {
     })
     .map_err(|e| e.to_string())?;
     let dir = crate::names::state(root);
-    crate::profiletrust::private_dir(&dir).map_err(|e| e.to_string())?;
-    crate::rewrite::replace(&dir, &path, &bytes, crate::rewrite::Mode::Private)
+    // The temp file in the app's own folder, which no chat writes: one beside the copy could be
+    // opened by a chat before the rename and written through after it.
+    let app = dir.join("app");
+    crate::profiletrust::private_dir(&app).map_err(|e| e.to_string())?;
+    crate::rewrite::replace_from(&dir, &app, &path, &bytes, crate::rewrite::Mode::Private)
         .map_err(|e| e.to_string())
 }
 
@@ -178,6 +183,16 @@ pub(in crate::planegit) fn recover(root: &Path) -> Result<(), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(unread(e.to_string())),
     };
+    // A chat's sandbox reads the copy and may not write it: lines given back there would leave
+    // it to be applied a second time. Asked before any file is touched.
+    let within_text = within.to_string_lossy().into_owned();
+    if !crate::sandbox::held::checkout_held(root, &[within_text]).is_empty() {
+        return Err(format!(
+            "purlis set files aside for a move, and a chat's sandbox does not write its copy, \
+             `{shown}`, so nothing is moved here. The app gives the lines back at its next save \
+             or look."
+        ));
+    }
     if let Some(why) = crate::compat::read_only(root) {
         return Err(unread(why.to_string()));
     }
@@ -778,7 +793,7 @@ fn set_back(root: &Path, held: &[Held]) -> Result<(), String> {
             }
             None => {
                 let dir = file.parent().ok_or_else(meanwhile)?;
-                let _ = dir;
+                let _lock = crate::rewrite::Lock::bounded(dir).map_err(|e| e.to_string())?;
                 if std::fs::read_to_string(&file).ok().as_deref() != Some(one.saved.as_str()) {
                     return Err(meanwhile());
                 }

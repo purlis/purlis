@@ -4353,6 +4353,9 @@ pub fn push_saved(root: &Path, sign: bool, say: Sink) -> PushResult {
 
 mod blockedby;
 mod bringin;
+/// The name, in the state folder, of the copy of what a move sets aside: no sandboxed chat
+/// writes it ([`crate::sandbox`]).
+pub(crate) use bringin::inway::ASIDE as SET_ASIDE_COPY;
 pub mod merging;
 pub(crate) mod ondisk;
 mod prsave;
