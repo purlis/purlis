@@ -14,6 +14,8 @@ import { Pending } from "./ui/pending/Pending";
 import { Segment, SegmentedControl } from "./ui/choice/Radio";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "./ui/table/Table";
 import { useWhileShown } from "./whileShown";
+import { Notice } from "./Notice";
+import { touched, useWorkDrafts, workDraft, workDraftId } from "./workDrafts";
 import { useWindowFocused } from "./windowFocused";
 import { workOpened } from "./workStart";
 import {
@@ -77,10 +79,20 @@ export function groupedIn(plane: PlaneId, workspace: string): WorkGroupBy {
   return GROUPED.get(shownKey(plane, workspace)) ?? "none";
 }
 
+/** The item whose pane each workspace had open last, drawn again where its edit is held. */
+const OPENED = new Map<string, string>();
+
+function openedIn(plane: PlaneId, workspace: string): string | undefined {
+  const item = OPENED.get(shownKey(plane, workspace));
+  if (item === undefined) return undefined;
+  return workDraft(workDraftId(plane, workspace, item)) && item;
+}
+
 /** Forgets every workspace's choices: for tests, which share the module. */
 export function forgetWorkShown(): void {
   SHOWN.clear();
   GROUPED.clear();
+  OPENED.clear();
 }
 
 /**
@@ -123,7 +135,13 @@ export function WorkView({
   const [shown, setShown] = useState<WorkShown>(() => shownIn(plane, workspace));
   const [groupBy, setGroupBy] = useState<WorkGroupBy>(() => groupedIn(plane, workspace));
   const [again, setAgain] = useState(0);
-  const [opened, setOpened] = useState<string>();
+  const [opened, setOpened] = useState(() => openedIn(plane, workspace));
+  const drafts = useWorkDrafts();
+  const open = (key: string | undefined) => {
+    if (key !== undefined) OPENED.set(shownKey(plane, workspace), key);
+    else OPENED.delete(shownKey(plane, workspace));
+    setOpened(key);
+  };
   // The pane's answer, with the ask it answers: one for another ask reads as not yet answered.
   const [item, setItem] = useState<{ asked: string; said: ItemSaid }>();
   const [itemAgain, setItemAgain] = useState(0);
@@ -160,10 +178,22 @@ export function WorkView({
         asking.current = false;
       });
   }, [plane, workspace, changed, focused, again]);
-  const row =
-    said !== undefined && "read" in said
-      ? said.read.rows.find((one) => one.key === opened)
-      : undefined;
+  const rows = said !== undefined && "read" in said ? said.read.rows : [];
+  // An item with an edit held keeps its pane while the list can't say it is there.
+  const held = opened === undefined ? undefined : drafts.get(workDraftId(plane, workspace, opened));
+  const row = rows.find((one) => one.key === opened) ?? held?.row;
+  // Edits whose item has no row to press, each with a way back to it.
+  const prefix = workDraftId(plane, workspace, "");
+  const unlisted =
+    said === undefined
+      ? []
+      : [...drafts].filter(
+          ([id, edit]) =>
+            id.startsWith(prefix) &&
+            edit.row.key !== opened &&
+            touched(edit) &&
+            !rows.some((one) => one.key === edit.row.key),
+        );
   // What the person may change of it, as a word: rights the fill read since change what the read
   // asks (the milestones are read only where the item can be moved between them).
   const rights = row === undefined ? "" : `${row.may.body}${row.may.labels}${row.may.milestone}`;
@@ -200,21 +230,31 @@ export function WorkView({
         GROUPED.set(shownKey(plane, workspace), to);
         setGroupBy(to);
       }}
-      onOpen={(key) => setOpened(key)}
+      onOpen={open}
       onShowChat={onShowChat}
       onStartChat={onStartChat}
       onAgain={() => setAgain((was) => was + 1)}
+      notices={unlisted.map(([id, edit]) => (
+        <Notice
+          key={id}
+          cause={`work-item-edit-unlisted:${edit.row.key}`}
+          fixes={[{ label: "Show the edit", onPress: () => open(edit.row.key) }]}
+        >
+          {`Your edit of ${keySaid(edit.row)} is not saved, and the item is not in the list.`}
+        </Notice>
+      ))}
       detail={
         row === undefined ? undefined : (
           <WorkItemPane
             key={row.key}
+            holdAs={workDraftId(plane, workspace, row.key)}
             row={row}
             said={item?.asked === asked ? item.said : undefined}
             onSave={async (change) => {
               const answer = await commands.saveWorkItem(plane, workspace, row.key, change);
               return answer.status === "error" ? { trouble: answer.error } : { saved: answer.data };
             }}
-            onClose={() => setOpened(undefined)}
+            onClose={() => open(undefined)}
             onOpen={(url) => void openUrl(url).catch(() => undefined)}
             onShowChat={onShowChat}
             onAgain={() => setItemAgain((was) => was + 1)}
@@ -248,6 +288,7 @@ export function WorkList({
   onStartChat,
   onAgain,
   detail,
+  notices,
 }: {
   workspace: string;
   said: WorkSaid;
@@ -262,33 +303,49 @@ export function WorkList({
   onShowChat: (session: number) => void;
   /** The opened item's detail pane, drawn beside the list (W12). */
   detail?: ReactNode;
+  /** Standing lines of the view, above whatever it draws. */
+  notices?: ReactNode;
   /** Open the picker for a chat on the item `key` (W15): an open issue's row offers it. */
   onStartChat?: (key: string) => void;
   /** Ask for the model again, after a refusal. */
   onAgain: () => void;
 }) {
-  if (said === undefined) return <Pending secondary>Reading this workspace's work…</Pending>;
+  // With no list, the pane of an item being edited is still drawn under what is said instead.
+  const alone = (instead: ReactNode) => (
+    <>
+      {notices}
+      {instead}
+      {detail !== undefined && <div className="work-split">{detail}</div>}
+    </>
+  );
+  if (said === undefined) return alone(<Pending secondary>Reading this workspace's work…</Pending>);
   if ("trouble" in said)
-    return (
+    return alone(
       <EmptyState
         mark={TriangleAlert}
         headline="This workspace's work couldn't be read"
         body={said.trouble}
         action={<Button onPress={onAgain}>Try again</Button>}
         testid="work-trouble"
-      />
+      />,
     );
   const model = said.read;
   if (model.open_total + model.closed_total === 0) {
     const empty = emptySaid(model);
-    return (
-      <EmptyState mark={ListTodo} headline={empty.headline} body={empty.body} testid="work-empty" />
+    return alone(
+      <EmptyState
+        mark={ListTodo}
+        headline={empty.headline}
+        body={empty.body}
+        testid="work-empty"
+      />,
     );
   }
   const unread = unreadSaid(model.unread);
   const actions = { onOpen, onShowChat, onStartChat };
   return (
     <>
+      {notices}
       <div className="vault-tools work-tools">
         <SegmentedControl
           size="sm"

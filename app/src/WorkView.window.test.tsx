@@ -3,12 +3,19 @@
 
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render as renderBare, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render as renderBare,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import App from "./App";
-import type { OpenChat, WorkItemFields, WorkModel } from "./bindings";
+import type { OpenChat, WorkItemDetail, WorkItemFields, WorkModel } from "./bindings";
 import { aTabForEachChat } from "./laidOut.testkit";
 import { forgetShown } from "./test-shown";
 import { stripNamed } from "./test-strips";
@@ -21,6 +28,7 @@ import {
   PICKER_DETAIL,
   SOME_WORK,
 } from "./workRows.fixtures";
+import { forgetWorkDrafts } from "./workDrafts";
 import { forgetWorkShown } from "./WorkView";
 
 /**
@@ -52,6 +60,7 @@ afterEach(() => {
   clearMocks();
   forgetShown();
   forgetWorkShown();
+  forgetWorkDrafts();
   vi.mocked(openUrl).mockClear();
 });
 
@@ -108,7 +117,18 @@ const START_OPTIONS = {
 /** What the core answers a save: the item saved, or the words of its refusal. */
 type Saves = (change: unknown) => WorkItemFields | { refused: string };
 
-function core(model: WorkModel = SOME_WORK, saves?: Saves, refuseStarts = false) {
+/** What the core answers the reads of the Work view: a test changes it under the window. */
+type Reads = {
+  model?: WorkModel | { refused: string };
+  item?: WorkItemDetail | { refused: string };
+};
+
+function core(
+  model: WorkModel = SOME_WORK,
+  saves?: Saves,
+  refuseStarts = false,
+  reads: Reads = {},
+) {
   const asked: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC(
     (cmd, args) => {
@@ -128,8 +148,16 @@ function core(model: WorkModel = SOME_WORK, saves?: Saves, refuseStarts = false)
       if (cmd === "extensions_on") return [];
       if (cmd === "project_theme_drawn") return null;
       if (cmd === "workspace_repos") return { workspace: "alpha", repos: [], cache_refused: null };
-      if (cmd === "work_model") return model;
-      if (cmd === "work_item") return PICKER_DETAIL;
+      if (cmd === "work_model") {
+        const answer = reads.model ?? model;
+        if ("refused" in answer) throw answer.refused;
+        return answer;
+      }
+      if (cmd === "work_item") {
+        const answer = reads.item ?? PICKER_DETAIL;
+        if ("refused" in answer) throw answer.refused;
+        return answer;
+      }
       if (cmd === "save_work_item") {
         const answer = saves?.(given.change);
         if (answer === undefined) throw "no save was expected";
@@ -569,5 +597,153 @@ describe("the Work view's detail pane (W12, #738)", () => {
     expect(within(pane).queryByRole("button", { name: /Milestone/ })).toBeNull();
     // The labels are still read: only the control is gone.
     expect(within(pane).getByTestId("work-detail-labels")).toHaveTextContent("uipicker");
+  });
+});
+
+describe("an edit of a work item not saved yet", () => {
+  /** Opens `acme/api#12`, edits its description to `words`, and answers the pane. */
+  async function edited(words: string) {
+    const pane = await paneOf12(await opened());
+    await userEvent.click(within(pane).getByRole("button", { name: "Edit" }));
+    const body = within(pane).getByRole("textbox", { name: "Description" });
+    await userEvent.clear(body);
+    await userEvent.type(body, words, { skipClick: true });
+    return pane;
+  }
+
+  const description = () => screen.getByRole("textbox", { name: "Description" });
+
+  /** Leaves the Work view's tab for the chat's, and comes back. */
+  async function awayAndBack() {
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Port the picker/ }));
+    await waitFor(() => expect(selected()).toContain("Port the picker"));
+    expect(screen.queryByTestId("work-detail")).toBeNull();
+    await userEvent.click(within(strip()).getByRole("tab", { name: /Work · alpha/ }));
+  }
+
+  const focusAgain = () => act(() => void window.dispatchEvent(new Event("focus")));
+
+  const without12: WorkModel = {
+    ...SOME_WORK,
+    rows: SOME_WORK.rows.filter((row) => !row.key.endsWith("acme/api#12")),
+  };
+
+  it("is still there after a switch to another tab and back", async () => {
+    core();
+    render(<App />);
+    await edited("Half written");
+
+    await awayAndBack();
+
+    await waitFor(() => expect(description()).toHaveValue("Half written"));
+  });
+
+  it("is still there when a read of the list fails, and after the list is read again", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    await edited("Half written");
+
+    reads.model = { refused: "git did not answer" };
+    focusAgain();
+
+    expect(await screen.findByTestId("work-trouble")).toHaveTextContent("git did not answer");
+    expect(description()).toHaveValue("Half written");
+
+    reads.model = SOME_WORK;
+    focusAgain();
+    await waitFor(() => expect(screen.queryByTestId("work-trouble")).toBeNull());
+    expect(description()).toHaveValue("Half written");
+  });
+
+  it("can still be read when the item is no longer listed, and reopened once closed", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    const pane = await edited("Half written");
+
+    reads.model = without12;
+    focusAgain();
+    await waitFor(() => expect(screen.queryByTestId("work-acme/api#12")).toBeNull());
+    expect(description()).toHaveValue("Half written");
+
+    await userEvent.click(within(pane).getByRole("button", { name: "Close acme/api#12" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show the edit" }));
+    await waitFor(() => expect(description()).toHaveValue("Half written"));
+  });
+
+  it("is shown with Save off when the item can't be read on the way back", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    await edited("Half written");
+
+    reads.item = { refused: "GitHub did not answer" };
+    await awayAndBack();
+
+    expect(await screen.findByText(/so Save is off.*GitHub did not answer/)).toBeInTheDocument();
+    expect(description()).toHaveValue("Half written");
+    expect(screen.getByRole("button", { name: "Save to GitHub" })).toBeDisabled();
+  });
+
+  it("is kept for each of two items", async () => {
+    core();
+    render(<App />);
+    await edited("For twelve");
+    await userEvent.dblClick(screen.getByTestId("work-acme/api#14"));
+    const other = await screen.findByRole("region", { name: "Item acme/api#14" });
+    await userEvent.click(await within(other).findByRole("button", { name: "Edit" }));
+    await userEvent.clear(description());
+    await userEvent.type(description(), "For fourteen", { skipClick: true });
+
+    await userEvent.dblClick(within(screen.getByRole("grid")).getByText("Port the picker"));
+    await waitFor(() => expect(description()).toHaveValue("For twelve"));
+    await userEvent.dblClick(screen.getByTestId("work-acme/api#14"));
+    await waitFor(() => expect(description()).toHaveValue("For fourteen"));
+  });
+
+  it("says the item changed meanwhile, and saves only what the person changed", async () => {
+    const reads: Reads = {};
+    const sent: unknown[] = [];
+    core(
+      SOME_WORK,
+      (change) => {
+        sent.push(change);
+        return PICKER_DETAIL.item;
+      },
+      false,
+      reads,
+    );
+    render(<App />);
+    await edited("Mine");
+
+    reads.item = {
+      ...PICKER_DETAIL,
+      item: { ...PICKER_DETAIL.item, body: "Theirs", labels: ["ui", "later"] },
+    };
+    await awayAndBack();
+
+    await waitFor(() => expect(description()).toHaveValue("Mine"));
+    expect(screen.getByRole("textbox", { name: "Labels" })).toHaveValue("ui, later");
+    expect(
+      await screen.findByText(
+        "Changed on GitHub since you started editing: description. Saving replaces it with yours.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Save to GitHub" }));
+    await waitFor(() => expect(sent).toEqual([{ body: "Mine", labels: null, milestone: null }]));
+  });
+
+  it.each(["Cancel", "Save to GitHub"])("is gone after %s", async (press) => {
+    core(SOME_WORK, () => ({ ...PICKER_DETAIL.item, body: "Half written" }));
+    render(<App />);
+    const pane = await edited("Half written");
+
+    await userEvent.click(within(pane).getByRole("button", { name: press }));
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
+    await awayAndBack();
+
+    await findGrid(screen, "Work in alpha");
+    expect(screen.queryByTestId("work-detail")).toBeNull();
   });
 });

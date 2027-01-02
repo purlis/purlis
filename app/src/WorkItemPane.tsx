@@ -14,6 +14,16 @@ import { TextArea, TextField } from "./ui/field/Field";
 import { Pending } from "./ui/pending/Pending";
 import { Select } from "./ui/select/Select";
 import {
+  changedElsewhere,
+  fieldsOf,
+  seen,
+  setWorkDraft,
+  typed,
+  updateWorkDraft,
+  useWorkDrafts,
+  workDraft,
+} from "./workDrafts";
+import {
   KEPT,
   changeOf,
   chatSaid,
@@ -31,6 +41,13 @@ export type ItemSaid = undefined | { read: WorkItemDetail } | { trouble: string 
 /** What a save answered: the item as the forge's write answered it, or why it was not saved. */
 export type SaveAnswer = { saved: WorkItemFields } | { trouble: string };
 
+/** The fields a notice names, as one phrase. */
+const FIELD_SAID: Record<keyof WorkDraft, string> = {
+  body: "description",
+  labels: "labels",
+  milestone: "milestone",
+};
+
 /** The forge's name, as its people say it. */
 const forgeSaid = (row: WorkRow) => (row.forge === "gitlab" ? "GitLab" : "GitHub");
 
@@ -47,8 +64,12 @@ const forgeSaid = (row: WorkRow) => (row.forge === "gitlab" ? "GitLab" : "GitHub
  * - **Nothing is sent until Save**, and Save sends only what changed. While it is sent the form
  *   says so and holds still; a refusal is said in the forge's or the core's own words, with the
  *   edit kept, so the person can try again or cancel.
+ * - **The edit outlives the pane** (`workDrafts`): another tab, or a read that fails, loses
+ *   nothing. While the item can't be read the form is drawn from what it last held, with Save
+ *   off. A field changed on the forge since the edit started is said before Save replaces it.
  */
 export function WorkItemPane({
+  holdAs,
   row,
   said,
   onSave,
@@ -57,6 +78,8 @@ export function WorkItemPane({
   onShowChat,
   onAgain,
 }: {
+  /** The name its edit is kept under (`workDraftId`). */
+  holdAs: string;
   row: WorkRow;
   said: ItemSaid;
   /** Send the change; the answer says whether the forge took it. */
@@ -70,9 +93,7 @@ export function WorkItemPane({
   onAgain: () => void;
 }) {
   const [saved, setSaved] = useState<WorkItemFields>();
-  const [draft, setDraft] = useState<WorkDraft>();
-  const [saving, setSaving] = useState(false);
-  const [trouble, setTrouble] = useState<string>();
+  const held = useWorkDrafts().get(holdAs);
   const key = keySaid(row);
   const head = (
     <div className="work-detail-head">
@@ -93,9 +114,11 @@ export function WorkItemPane({
       {body}
     </section>
   );
-  if (said === undefined)
+  const read = said !== undefined && "read" in said ? said.read : undefined;
+  const unread = read === undefined;
+  if (held === undefined && said === undefined)
     return frame(<Pending secondary>{`Reading ${key} from ${forgeSaid(row)}…`}</Pending>);
-  if ("trouble" in said)
+  if (held === undefined && said !== undefined && "trouble" in said)
     return frame(
       <EmptyState
         variant="panel"
@@ -106,34 +129,55 @@ export function WorkItemPane({
         testid="work-detail-trouble"
       />,
     );
-  const item = saved ?? said.read.item;
-  const milestones = said.read.milestones;
+  // Without a fresh read there is an edit held (the two returns above), drawn from what it had.
+  const known = (read ?? held?.read) as WorkItemDetail;
+  const item = saved ?? known.item;
+  const milestones = known.milestones;
   // The milestone is offered only where its list was read: a list that failed offers none.
   const may = {
     ...row.may,
-    milestone: row.may.milestone && said.read.milestones_trouble === null,
+    milestone: row.may.milestone && known.milestones_trouble === null,
   };
+  const draft = held && fieldsOf(held, item, milestones);
+  const saving = held?.saving ?? false;
+  const trouble = held?.trouble;
   const change = draft === undefined ? undefined : changeOf(draft, item, milestones, may);
+  // A field is drawn where it may be changed, and where words were typed into it: rights taken
+  // away since leave them to be copied.
+  const drawn = (field: "body" | "labels") =>
+    may[field] || (held !== undefined && held.draft[field] !== held.from[field]);
+  const elsewhere = held === undefined || unread ? [] : changedElsewhere(held, item);
+  const type = (field: keyof WorkDraft, value: string) => {
+    const now = workDraft(holdAs);
+    if (now !== undefined)
+      setWorkDraft(holdAs, { ...typed(now, item, milestones, field, value), row, read: known });
+  };
+  const edit = () => {
+    const from = draftOf(item, milestones);
+    const started = { draft: from, from, milestone: item.milestone, saving: false };
+    setWorkDraft(holdAs, { ...started, row, read: known });
+  };
+  const drop = () => setWorkDraft(holdAs, undefined);
+  // The answer goes to the held edit, which is there whether or not this pane still is.
   const save = () => {
-    if (change === undefined || saving) return;
-    setSaving(true);
-    setTrouble(undefined);
+    if (change === undefined || saving || unread) return;
+    updateWorkDraft(holdAs, { saving: true, trouble: undefined });
+    const refused = (why: string) => updateWorkDraft(holdAs, { saving: false, trouble: why });
     void onSave(change)
       .then((answer) => {
         if ("saved" in answer) {
           setSaved(answer.saved);
-          setDraft(undefined);
-        } else setTrouble(answer.trouble);
+          drop();
+        } else refused(answer.trouble);
       })
-      .catch((err: unknown) => setTrouble(String(err)))
-      .finally(() => setSaving(false));
+      .catch((err: unknown) => refused(String(err)));
   };
   return frame(
     <>
       <dl className="facts work-detail-facts">
         <dt>Item</dt>
         <dd>{key}</dd>
-        {draft === undefined || !may.labels ? (
+        {draft === undefined || !drawn("labels") ? (
           <>
             <dt>Labels</dt>
             <dd data-testid="work-detail-labels">
@@ -200,9 +244,9 @@ export function WorkItemPane({
           )}
         </dd>
       </dl>
-      {said.read.milestones_trouble !== null && row.may.milestone && (
+      {known.milestones_trouble !== null && row.may.milestone && (
         <p className="ui-text-secondary" data-testid="work-detail-milestones-trouble">
-          {`${said.read.milestones_trouble}. The milestone can't be changed here until they can.`}
+          {`${known.milestones_trouble}. The milestone can't be changed here until they can.`}
         </p>
       )}
       {draft === undefined ? (
@@ -216,21 +260,48 @@ export function WorkItemPane({
               </Markdown>
             )}
           </div>
-          {editable(may) && (
+          {editable(may) && !unread && (
             <ButtonRow size="sm">
-              <Button onPress={() => setDraft(draftOf(item, milestones))}>Edit</Button>
+              <Button onPress={edit}>Edit</Button>
             </ButtonRow>
           )}
         </>
       ) : (
         <div className="work-detail-form" role="group" aria-label={`Edit ${key}`}>
-          {may.labels && (
+          {said === undefined && (
+            <Pending secondary>{`Reading ${key} from ${forgeSaid(row)}…`}</Pending>
+          )}
+          {said !== undefined && "trouble" in said && (
+            <Notice
+              cause={`work-item-unread:${row.key}`}
+              tone="trouble"
+              fixes={[{ label: "Try again", onPress: onAgain }]}
+            >
+              {`This item couldn't be read, so Save is off. Your edit is kept. ${said.trouble}`}
+            </Notice>
+          )}
+          {elsewhere.length > 0 && (
+            <Notice
+              cause={`work-item-changed:${row.key}`}
+              tone="trouble"
+              fixes={[{ label: "Drop my edit", onPress: drop }]}
+              onDismiss={() => held && setWorkDraft(holdAs, seen(held, item, milestones))}
+            >
+              {`Changed on ${forgeSaid(row)} since you started editing: ${elsewhere
+                .map((field) => FIELD_SAID[field])
+                .join(
+                  ", ",
+                )}. Saving replaces ${elsewhere.length === 1 ? "it" : "them"} with yours.`}
+            </Notice>
+          )}
+          {drawn("labels") && (
             <TextField
               label="Labels"
               help="Names separated by commas, as the forge spells them."
               value={draft.labels}
               isDisabled={saving}
-              onChange={(labels) => setDraft((was) => was && { ...was, labels })}
+              isReadOnly={!may.labels}
+              onChange={(labels) => type("labels", labels)}
               data-testid="work-detail-labels-field"
             />
           )}
@@ -250,19 +321,20 @@ export function WorkItemPane({
                   { value: "", label: "No milestone" },
                   ...milestones.map((m) => ({ value: String(m.number), label: m.title })),
                 ]}
-                onValueChange={(milestone) => setDraft((was) => was && { ...was, milestone })}
+                onValueChange={(milestone) => type("milestone", milestone)}
                 data-testid="work-detail-milestone-field"
               />
             </div>
           )}
-          {may.body && (
+          {drawn("body") && (
             <TextArea
               label="Description"
               help="Markdown, as the forge renders it."
               rows={10}
               value={draft.body}
               isDisabled={saving}
-              onChange={(body) => setDraft((was) => was && { ...was, body })}
+              isReadOnly={!may.body}
+              onChange={(body) => type("body", body)}
               data-testid="work-detail-body-field"
             />
           )}
@@ -271,7 +343,7 @@ export function WorkItemPane({
               cause="work-item-save-refused"
               tone="trouble"
               fixes={[{ label: "Save again", onPress: save }]}
-              onDismiss={() => setTrouble(undefined)}
+              onDismiss={() => updateWorkDraft(holdAs, { trouble: undefined })}
             >
               {`Not saved. ${trouble}`}
             </Notice>
@@ -282,18 +354,12 @@ export function WorkItemPane({
               onPress={save}
               pending={saving}
               pendingSays="Saving…"
-              isDisabled={change === undefined}
+              isDisabled={change === undefined || unread}
               tooltip={change === undefined ? "Nothing has changed yet" : undefined}
             >
               {`Save to ${forgeSaid(row)}`}
             </Button>
-            <Button
-              unavailable={saving}
-              onPress={() => {
-                setDraft(undefined);
-                setTrouble(undefined);
-              }}
-            >
+            <Button unavailable={saving} onPress={drop}>
               Cancel
             </Button>
           </ButtonRow>

@@ -8,6 +8,7 @@
  * box), a save on its way and a refused save. Drawn in every cell of the theme matrix.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useId } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { expectFocusInSight, tabInto, untilFocused } from "./stories.testkit";
 import { WorkItemPane, type SaveAnswer } from "./WorkItemPane";
@@ -15,11 +16,13 @@ import { MAY_NOTHING, MAY_TRIAGE, PICKER_DETAIL, SOME_WORK } from "./workRows.fi
 
 const ROW = SOME_WORK.rows[0];
 
-function Stage(props: Parameters<typeof WorkItemPane>[0]) {
+function Stage(props: Omit<Parameters<typeof WorkItemPane>[0], "holdAs">) {
+  // A name of its own for each story drawn: one story's edit never opens the next in it.
+  const holdAs = useId();
   return (
     <section className="view-pane view-alone" aria-label="Work · alpha">
       <div className="view-body work-split">
-        <WorkItemPane {...props} />
+        <WorkItemPane {...props} holdAs={holdAs} />
       </div>
     </section>
   );
