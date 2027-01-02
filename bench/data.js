@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798856695068,
+  "lastUpdate": 1798863793959,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97230,6 +97230,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2628545,
             "unit": "ms",
             "extra": "median of 5 runs: 102.192, 102.222, 102.263, 102.817, 102.868 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8d380852b161ab68fbe411e950b5be4205c4f103",
+          "message": "When a chat may give a branch to a running task is decided in one place (part of #10500) (#11277)\n\n* The conditions of a give, as red tests: may_give allows everything for now (part of #10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9NFZDTYR6WFF6295GVFS5A\nPurlis-Persona: steward\n\n* A give is refused by the first of its conditions that does not hold (part of #10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9NFZDTYR6WFF6295GVFS5A\nPurlis-Persona: steward\n\n* A give asks which repo a task's folder is of, as red tests: every folder is taken for the give's for now (part of #10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9NFZDTYR6WFF6295GVFS5A\nPurlis-Persona: steward\n\n* A give counts a task's branch only in the repo being given (part of #10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9NFZDTYR6WFF6295GVFS5A\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T03:25:50Z",
+          "tree_id": "fbe511360a38423ea14b404c9328efeca6bcb743",
+          "url": "https://github.com/purlis/purlis/commit/8d380852b161ab68fbe411e950b5be4205c4f103"
+        },
+        "date": 1798863769553,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5592555,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.526, 0.548, 0.559, 0.563, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.431344499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.309, 16.310, 16.431, 16.489, 16.631 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.29136500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.931, 102.231, 102.291, 102.743, 102.838 ms"
           }
         ]
       }
