@@ -468,9 +468,6 @@ fn is_of(
     tree: &Worktree,
     repo: &AllowedRepo,
 ) -> Option<bool> {
-    if true {
-        return Some(true);
-    }
     let id = repo.forge_id()?;
     let clone = crate::worktree::clone_within(root, ws, &tree.repo).ok()?;
     let one = confirmed::repo_of_clone_now(config_root, &clone)?;
