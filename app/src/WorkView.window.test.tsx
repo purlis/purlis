@@ -913,6 +913,83 @@ describe("an edit of a work item not saved yet", () => {
     );
   });
 
+  it("takes the focus for Show the edit only, never later", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    const pane = await edited("Half written");
+    reads.model = without12;
+    focusAgain();
+    await waitFor(() => expect(screen.queryByTestId("work-acme/api#12")).toBeNull());
+    await userEvent.click(within(pane).getByRole("button", { name: "Close acme/api#12" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show the edit" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+
+    const elsewhere = screen.getByRole("radio", { name: /Closed/ });
+    elsewhere.focus();
+    reads.model = SOME_WORK;
+    focusAgain();
+    await screen.findByTestId("work-detail");
+
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("draws what a partial save sent while the item can't be read", async () => {
+    const reads: Reads = {};
+    const forge = heldSave();
+    core(SOME_WORK, forge.saves, false, reads);
+    render(<App />);
+    await edited("Half written");
+    screen.getByRole("textbox", { name: "Labels" }).focus();
+    await userEvent.keyboard("{End}, bug");
+    reads.model = allowed({ body: false, labels: true, milestone: true });
+    focusAgain();
+    await screen.findByText(/Save can't send your change to the description/);
+    await save();
+    const saved = { ...PICKER_DETAIL.item, labels: ["ui", "picker", "bug"] };
+    await forge.answer(saved);
+    // A read after the save, then one that fails.
+    reads.item = { ...PICKER_DETAIL, item: saved };
+    await awayAndBack();
+    await screen.findByRole("textbox", { name: "Labels" });
+    await waitFor(() => expect(screen.queryByText(/^Reading acme/)).toBeNull());
+    reads.item = { refused: "GitHub did not answer" };
+    await awayAndBack();
+    await screen.findByText(/so Save is off/);
+
+    expect(screen.getByRole("textbox", { name: "Labels" })).toHaveValue("ui, picker, bug");
+  });
+
+  it("says only that a field can't be sent when it also changed on the forge", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, undefined, false, reads);
+    render(<App />);
+    await edited("Mine");
+
+    reads.item = { ...PICKER_DETAIL, item: { ...PICKER_DETAIL.item, body: "Theirs" } };
+    reads.model = allowed({ body: false, labels: true, milestone: true });
+    await awayAndBack();
+
+    await screen.findByText(/Save can't send your change to the description/);
+    expect(screen.queryByText(/Saving replaces/)).toBeNull();
+  });
+
+  it("shows a newer read of the item after a save", async () => {
+    const reads: Reads = {};
+    core(SOME_WORK, () => ({ ...PICKER_DETAIL.item, body: "Half written" }), false, reads);
+    render(<App />);
+    await edited("Half written");
+    await save();
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
+
+    reads.item = { ...PICKER_DETAIL, item: { ...PICKER_DETAIL.item, body: "Newer" } };
+    await awayAndBack();
+    const table = await findGrid(screen, "Work in alpha");
+    await userEvent.dblClick(within(table).getByText("Port the picker"));
+
+    expect(await screen.findByTestId("work-detail-body")).toHaveTextContent("Newer");
+  });
+
   it.each(["Cancel", "Save to GitHub"])("is gone after %s", async (press) => {
     core(SOME_WORK, () => ({ ...PICKER_DETAIL.item, body: "Half written" }));
     render(<App />);

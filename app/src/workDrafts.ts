@@ -248,7 +248,8 @@ export function sendWorkDraft(id: string, unsent: readonly (keyof WorkDraft)[] =
       if (unsent.length === 0) return setWorkDraft(id, undefined);
       const done = FIELDS.filter((field) => !unsent.includes(field));
       const next = taken(edit, draftOf(item, milestones), done, item.milestone);
-      setWorkDraft(id, { ...next, saving: undefined });
+      // What the form draws while the item can't be read is what was just saved.
+      setWorkDraft(id, { ...next, read: { ...next.read, item }, saving: undefined });
     },
     refused(why: string): void {
       const edit = mine();

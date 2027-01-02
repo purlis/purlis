@@ -76,6 +76,7 @@ const forgeSaid = (row: WorkRow) => (row.forge === "gitlab" ? "GitLab" : "GitHub
 export function WorkItemPane({
   holdAs,
   takeFocus = false,
+  onTookFocus,
   row,
   said,
   onSave,
@@ -88,6 +89,8 @@ export function WorkItemPane({
   holdAs: string;
   /** Put the focus in the pane as it is first drawn: the press that asked for it is gone. */
   takeFocus?: boolean;
+  /** The focus was taken: it is not asked for again. */
+  onTookFocus?: () => void;
   row: WorkRow;
   said: ItemSaid;
   /** Send the change; the answer says whether the forge took it. */
@@ -104,12 +107,14 @@ export function WorkItemPane({
   const held = useWorkDrafts().get(holdAs);
   const section = useRef<HTMLElement>(null);
   const wanted = useRef(takeFocus);
+  const took = useRef(onTookFocus);
   useEffect(() => {
     if (!wanted.current) return;
     const at =
       section.current?.querySelector<HTMLElement>("input, textarea") ??
       section.current?.querySelector<HTMLElement>("button");
     at?.focus();
+    took.current?.();
   }, []);
   const key = keySaid(row);
   const head = (
@@ -168,8 +173,12 @@ export function WorkItemPane({
   // away since leave them to be copied.
   const drawn = (field: "body" | "labels") =>
     may[field] || (held !== undefined && held.draft[field] !== held.from[field]);
-  const elsewhere = held === undefined || unread ? [] : changedElsewhere(held, item);
   const unsent = held === undefined || unread ? [] : unsentOf(held, item, milestones, may);
+  // A field that can't be sent replaces nothing: only the line above speaks of it.
+  const elsewhere =
+    held === undefined || unread
+      ? []
+      : changedElsewhere(held, item).filter((field) => !unsent.includes(field));
   const named = (fields: readonly (keyof WorkDraft)[]) =>
     fields.map((field) => FIELD_SAID[field]).join(", ");
   const type = (field: keyof WorkDraft, value: string) => {

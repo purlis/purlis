@@ -257,6 +257,7 @@ export function WorkView({
             key={row.key}
             holdAs={workDraftId(plane, workspace, row.key)}
             takeFocus={focusOn === row.key}
+            onTookFocus={() => setFocusOn(undefined)}
             row={row}
             said={item?.asked === asked ? item.said : undefined}
             onSave={async (change) => {
