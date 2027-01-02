@@ -1616,6 +1616,8 @@ mod a_vouch {
         assert!(said.contains("Give refused: it is not yours."), "{said}");
         assert_eq!(*app.asked.lock().unwrap(), [a_give(A)]);
 
+        // Else the command finds this app by the process it runs under, which is this one.
+        drop(app);
         let (code, said) = gives(&[]);
         assert_eq!(code, Some(1), "{said}");
         assert!(said.contains("Nothing was given: only the app"), "{said}");

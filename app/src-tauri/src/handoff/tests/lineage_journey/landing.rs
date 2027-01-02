@@ -32,6 +32,9 @@ impl<'a> FurtherDown<'a> {
         let ignored = format!("{}\n", purlis_core::profiles::LOCAL_FILE);
         std::fs::write(root.join(".gitignore"), ignored).expect("what git ignores");
         git(root, &["init", "-q", "-b", "main"]);
+        // Said again: this machine's record of the level is kept by the folder and its `.git`, which
+        // is new.
+        crate::sandboxing::no_claude_sandbox_here_for_tests(root);
         let person = Self { root };
         person.commits();
         enforcement::in_the_app_on_this_thread(Some(true));
