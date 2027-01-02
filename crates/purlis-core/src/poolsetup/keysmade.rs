@@ -105,7 +105,9 @@ pub(super) fn counting(
 /// **Another key than one made here is now that of a cluster**, `now`: this machine pins it, or a
 /// pool that pinned another names it. No other key made here for that cluster counts from then on,
 /// in the list or on a draft an older purlis kept it on. What can't be read confirms nothing, and is
-/// left as it is.
+/// left as it is. Where that is a draft, or one can't be marked, it may hold an older key: a cluster
+/// the list has no key for then gets a row, `now` and replaced, which decides for it from then on.
+/// With a key of it there, the newest decides already.
 pub(crate) fn another_key(
     config: &Path,
     now: &PoolPin,
@@ -115,16 +117,21 @@ pub(crate) fn another_key(
     let is_another =
         |made: &MadeKey| made.cluster == now.cluster && made.key != named && !made.replaced;
     let found = drafts::all_under_the_pools_lock(config);
+    let mut is_unmarked = !found.not_read.is_empty();
     for draft in &found.drafts {
         if !draft.made.as_ref().is_some_and(is_another) {
             continue;
         }
-        drafts::change(config, draft, |draft| {
+        let marked = drafts::change(config, draft, |draft| {
             if let Some(made) = draft.made.as_mut() {
                 made.replaced = true;
             }
             Ok(())
-        })?;
+        });
+        if let Err(why) = marked {
+            tracing::warn!("purlis: {why}");
+            is_unmarked = true;
+        }
     }
     for file in &found.not_read {
         tracing::warn!("purlis: {}", file.why);
@@ -134,6 +141,14 @@ pub(crate) fn another_key(
             let before = keys.clone();
             for made in keys.iter_mut().filter(|made| is_another(made)) {
                 made.replaced = true;
+            }
+            if is_unmarked && !keys.iter().any(|made| made.cluster == now.cluster) {
+                keys.push(MadeKey {
+                    context: String::new(),
+                    cluster: now.cluster.clone(),
+                    key: named,
+                    replaced: true,
+                });
             }
             if keys != before {
                 write(config, keys)?;

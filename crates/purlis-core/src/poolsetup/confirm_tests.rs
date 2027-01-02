@@ -213,6 +213,67 @@ fn a_draft_never_makes_a_cluster_of_the_list_count_again() {
     assert!(!counts(config.path(), 3));
 }
 
+/// The drafts' folder, and the file of `draft` in it.
+fn file_of(config: &Path, draft: &drafts::Draft) -> (PathBuf, String) {
+    let folder = crate::machine::dir(config).join(drafts::FOLDER);
+    (folder, format!("{}.json", draft.id()))
+}
+
+/// Does `meanwhile` while the file of `draft` can't be read, then puts it back as it was.
+fn with_it_unreadable(config: &Path, draft: &drafts::Draft, meanwhile: impl FnOnce()) {
+    let (folder, file) = file_of(config, draft);
+    let whole = std::fs::read(folder.join(&file)).unwrap();
+    let write = |holds: &[u8]| {
+        purlis_same_user::PrivateDirectory::open(&folder)
+            .and_then(|folder| folder.replace_file(&file, holds))
+            .unwrap();
+    };
+    write(b"{");
+    meanwhile();
+    write(&whole);
+}
+
+/// It may hold an older key, which nothing can mark while it can't be read.
+#[test]
+fn a_draft_that_cant_be_read_as_another_key_is_pinned_never_confirms_its_own_after() {
+    let config = tempfile::tempdir().unwrap();
+    let draft = a_draft_with(config.path(), 3);
+    with_it_unreadable(config.path(), &draft, || {
+        kept_pinning(config.path(), "two", &a_key(4));
+        kept_pinning(config.path(), "three", &a_key(4));
+    });
+    assert_eq!(drafts::all(config.path()).drafts, [draft]);
+    assert!(!counts(config.path(), 3) && !counts(config.path(), 4));
+    let pinned = MadeKey {
+        context: String::new(),
+        replaced: true,
+        ..the_key(4)
+    };
+    assert_eq!(keysmade::read(config.path()).unwrap(), [pinned], "one row");
+    // A key made after it counts.
+    kept_as_made(config.path(), 5);
+    assert!(counts(config.path(), 5));
+}
+
+/// The newest row decides already, so none is added: one would stop the key just pinned.
+#[test]
+fn a_draft_that_cant_be_read_costs_the_key_just_pinned_nothing_where_the_list_has_it() {
+    let config = tempfile::tempdir().unwrap();
+    let draft = a_draft_with(config.path(), 2);
+    kept_as_made(config.path(), 3);
+    kept_as_made(config.path(), 4);
+    with_it_unreadable(config.path(), &draft, || {
+        kept_pinning(config.path(), "two", &a_key(4));
+    });
+    assert!(counts(config.path(), 4));
+    assert!(!counts(config.path(), 3) && !counts(config.path(), 2));
+    let older = MadeKey {
+        replaced: true,
+        ..the_key(3)
+    };
+    assert_eq!(keysmade::read(config.path()).unwrap(), [older, the_key(4)]);
+}
+
 /// A list that can't be read may say that the older record's key was replaced.
 #[test]
 fn a_list_that_cant_be_read_confirms_no_key() {
