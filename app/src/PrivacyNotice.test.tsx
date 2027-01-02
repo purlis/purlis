@@ -62,6 +62,14 @@ describe("the privacy notice", () => {
     expect(SAID).toContain("up to 14 months");
   });
 
+  it("covers all three choices, and where an agent's draft can go", () => {
+    expect(SAID).toContain("covers Usage data, Crash reports and agent drafts");
+    expect(SAID).toContain("## What an agent draft is");
+    expect(SAID).toContain("public issue");
+    expect(SAID).toContain("Send without asking");
+    expect(SAID).toContain("Don't allow under Agent drafts");
+  });
+
   it("offers deleted IDs for as long as the app does", () => {
     expect(SAID).toContain(
       "until you close that offer or the window (on an iPhone, the app), whichever comes first",
@@ -74,7 +82,9 @@ describe("the privacy notice", () => {
       "how to reach the company",
       "whether Sentry stores your IP address",
       "how long Crash reports are kept",
+      "how long an agent draft sent to Sentry is kept",
       "whether and how a Crash report that was sent can be deleted",
+      "whether and how an agent draft that was sent can be deleted",
       "the address to write to",
     ]);
   });

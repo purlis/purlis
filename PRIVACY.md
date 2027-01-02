@@ -14,24 +14,31 @@ written.
 
 ## What this covers
 
-This notice covers Usage data and Crash reports. Each is a choice of its own. Neither is sent unless
-you say yes to it, and a yes to one is never a yes to the other.
+This notice covers Usage data, Crash reports and agent drafts. Each is a choice of its own. None is
+sent unless you say yes to it, and a yes to one is never a yes to another.
 
 For Usage data, a computer and a phone each ask you and send for themselves. A yes on one says
-nothing for the other. Crash reports are sent only by purlis on a computer. The iPhone app and the
-`purlis` command send none.
+nothing for the other. Crash reports and agent drafts are sent only by the purlis app on a computer.
+The iPhone app and the `purlis` command send none.
+
+An agent draft is a report about purlis itself, written by an AI agent in a chat, or by purlis when
+it fails in one.
 
 ## Who receives it
 
 EasyDMARC, Inc. is the company responsible. Usage data goes to PostHog, in the EU. Crash reports go
 to Sentry, in the EU.
 
+Agent drafts go to Sentry, in the EU. One you file yourself while signed in to GitHub goes to GitHub
+instead, as a public issue or comment on purlis's repository, under your GitHub account.
+
 To be completed: how to reach the company.
 
 ## Why purlis collects it, and on what basis
 
 Usage data is collected to learn how purlis is used: the four questions below. Crash reports are
-collected so that the people who make purlis can find and fix crashes and errors.
+collected so that the people who make purlis can find and fix crashes and errors. Agent drafts are
+collected so that they hear what does not work in purlis.
 
 The only basis is your yes, which data protection law calls consent. purlis works the same without
 it. You can take it back at any time, for each on its own. Taking it back stops what would be sent
@@ -102,7 +109,8 @@ device.
 PostHog sees your IP address when purlis connects to it, as any service does. It is not stored, and
 it is not used to find where you are.
 
-Sentry sees your IP address too, when purlis connects to it to send a Crash report.
+Sentry sees your IP address too, when purlis connects to it to send a Crash report or an agent draft.
+GitHub sees it when purlis files one there.
 
 To be completed: whether Sentry stores your IP address.
 
@@ -132,9 +140,9 @@ purlis failures drafted there.
 The error's message is free text. Before it leaves, purlis takes out what it can identify: file
 paths from the top of the disk or from your home folder, lines that look like a password, key or
 token, values from your environment, and the names of your projects, workspaces, repos, personas and
-vaults. It cannot know everything. Part of a path, a very short name, or words from what you were
-working on can stay in the message if the error quoted them. Nobody, you included, reads a report
-before it leaves.
+vaults. It cannot know everything. A path written in an unusual way, a very short name, or words from
+what you were working on can stay in the message if the error quoted them. Nobody, you included,
+reads a report before it leaves.
 
 To report a sudden crash, purlis on a Mac writes a file that holds parts of its memory as it
 crashes, whether or not you said yes. That memory can hold what you were working on. The file stays
@@ -143,6 +151,42 @@ starts and finds it more than 14 days old.
 
 When the service cannot be reached, a report waits on your computer for up to 14 days.
 
+## What an agent draft is
+
+After you allow agent drafts, an agent in a chat can write a report of a bug in purlis or of
+something it lacks. purlis writes one itself when it fails inside a chat, or when the sandbox blocks
+something purlis was doing there.
+
+A draft holds:
+
+- a title and a text. An agent writes these in its own words. In a draft purlis writes, they are the
+  command or operation that failed, with its exit code and error, or the kind of path or host that was
+  blocked, and what the agent adds about what it was doing
+- your purlis version, your operating system and your processor's type
+- which agent program ran the chat, its version, and whether the chat had no persona, one from a
+  purlis template or your own. The persona's name is not in it
+
+Before the draft is kept, purlis takes out what it can identify: lines that look like a password, key
+or token, values from the environment variables purlis itself runs with, the project folder's path
+and paths from your home folder, and the names of that project's workspaces, repos, personas and
+vaults. It cannot know everything. Code, words from your chats, names and secrets purlis does not
+recognise, and a path written in an unusual way can stay if the agent wrote them.
+
+A draft waits in your Inbox, where you can read it, change it, File it or Dismiss it. What you change
+goes as you wrote it. It is not sent until you press File, unless you chose Send without asking.
+
+When you press File while signed in to GitHub, purlis first searches GitHub for issues like it, with
+words from its title. Then it is filed there. When you are not signed in, it goes to Sentry.
+
+With Send without asking, drafts go to Sentry unread, never to GitHub, at most five a day. Each waits
+a few seconds with Undo first. What the agent adds after its draft has left is sent after it, unread.
+
+What goes to Sentry also says the date and time, your purlis channel, your operating system's full
+version, whether it was a bug or a request, whether you filed it or it went unread, whether you
+changed it, a random number, and for a failure of purlis itself a code that groups the same failure
+together. It carries no ID of you or your device. The same failure of purlis again is counted, not
+drafted again, and the count can go with a later report.
+
 ## How long it is kept
 
 Usage data is kept for up to 14 months. On your device, what has waited 7 days to be sent is dropped
@@ -150,7 +194,13 @@ unsent.
 
 To be completed: how long Crash reports are kept.
 
-The list on your computer of the Crash reports it sent keeps them for 90 days.
+To be completed: how long an agent draft sent to Sentry is kept.
+
+A draft filed on GitHub is a public issue or comment, and stays there until it is removed.
+
+On your computer, a draft you have not filed is dropped after 14 days, the next time one is written,
+and at most 50 are kept. When the service cannot be reached, a draft on its way to Sentry waits up to
+14 days. The list of the Crash reports and agent drafts that were sent keeps them for 90 days.
 
 ## Turning it off
 
@@ -158,6 +208,10 @@ The list on your computer of the Crash reports it sent keeps them for 90 days.
   Usage data, then Don't send.
 - Crash reports: Settings › You › Reports, then Don't send under Crash reports. A report still
   waiting is then not sent.
+- Agent drafts: Settings › You › Reports, then Don't allow under Agent drafts. Drafts in your Inbox
+  are then no longer shown, and are not sent. One you had already filed yourself still goes.
+- Send without asking: in the same place, Ask me first. A project's team can also turn it off for its
+  members.
 
 For Usage data, purlis then stops sending, and deletes from your device every ID, everything
 waiting, what it counted and the list of what was sent. It keeps your no, which first times are done
@@ -173,8 +227,8 @@ Before you say yes, you can see an example of exactly what would be sent.
 While you send Usage data, you can read what was sent on the device it left, exactly as it was sent,
 in the same part of Settings.
 
-Settings › You › Reports lists the Crash reports your computer sent, each exactly as it was sent.
-The list stays when you say no.
+Settings › You › Reports lists the Crash reports and agent drafts your computer sent, each exactly as
+it was sent. The list stays when you say no.
 
 ## Having it deleted
 
@@ -187,6 +241,10 @@ A Crash report carries no ID of you or your device.
 
 To be completed: whether and how a Crash report that was sent can be deleted.
 
+An agent draft sent to Sentry carries no ID of you or your device either.
+
+To be completed: whether and how an agent draft that was sent can be deleted.
+
 To be completed: the address to write to.
 
 ## Complaining
@@ -197,5 +255,5 @@ data protection law.
 ## When this changes
 
 If the company, who receives the data, or what this notice says about the data changes, purlis stops
-sending Usage data until you have answered again. Your answer about Crash reports stays as you gave
-it, and you can change it in Settings.
+sending Usage data until you have answered again. Your answers about Crash reports and agent drafts
+stay as you gave them, and you can change them in Settings.
