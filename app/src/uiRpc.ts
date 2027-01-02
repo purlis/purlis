@@ -3017,6 +3017,7 @@ export const POOL_DISK = "pool-disk" as const;
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_NETWORK_CHECKED = "pool-network-checked" as const;
+
 export const POOL_NO_ROOM = "pool-no-room" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;

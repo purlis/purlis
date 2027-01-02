@@ -15,7 +15,7 @@ const CLUSTER: &str = "5f0c1d2e-8a4b-4c1d-9e2f-3a5b7c9d1e0f";
 const VERSION: &str = "runners.purlis.dev/purlis-version";
 
 /// Everything the three parts apply, written out here from the manifests.
-const SHIPPED: [(PartId, &str, &str, &str); 37] = {
+const SHIPPED: [(PartId, &str, &str, &str); 38] = {
     use PartId::{Definitions as D, Operator as O, Upstream as U};
     const CRD: &str = "CustomResourceDefinition";
     const POLICY: &str = "ValidatingAdmissionPolicy";
@@ -95,6 +95,12 @@ const SHIPPED: [(PartId, &str, &str, &str); 37] = {
         (D, CRD, "", "claims.runners.purlis.dev"),
         (O, "Namespace", "", SYSTEM),
         (O, "NetworkPolicy", SYSTEM, "purlis-cluster-operator"),
+        (
+            O,
+            "NetworkPolicy",
+            SYSTEM,
+            "purlis-cluster-operator-network-try",
+        ),
         (O, "ServiceAccount", SYSTEM, "purlis-cluster-operator"),
         (O, "ClusterRole", "", "purlis-cluster-operator"),
         (O, "ClusterRole", "", "purlis-runner-owner"),
