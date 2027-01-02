@@ -19,7 +19,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::MadeKey;
+use super::{MadeKey, drafts};
 use crate::clusterpool::PoolPin;
 use crate::runners::{self, Refused};
 
@@ -93,37 +93,40 @@ pub(super) fn counting(config: &Path, cluster: &str, before: Option<MadeKey>) ->
 }
 
 /// **Another key than one made here is now that of a cluster**, `now`: this machine pins it, or a
-/// pool that pinned another names it. No other key made here for that cluster counts from then on.
-/// What can't be read confirms nothing, and is left as it is.
+/// pool that pinned another names it. No other key made here for that cluster counts from then on,
+/// in the list or on a draft an older purlis kept it on. What can't be read confirms nothing, and is
+/// left as it is.
 pub(crate) fn another_key(
     config: &Path,
     now: &PoolPin,
     _locked: &runners::Locked,
 ) -> Result<(), Refused> {
     let named = now.key.spelled();
-    let marked = |made: &mut MadeKey| {
-        let marks = made.cluster == now.cluster && made.key != named && !made.replaced;
-        made.replaced |= marks;
-        marks
-    };
+    let is_another =
+        |made: &MadeKey| made.cluster == now.cluster && made.key != named && !made.replaced;
+    let found = drafts::all_under_the_pools_lock(config);
+    for draft in &found.drafts {
+        if !draft.made.as_ref().is_some_and(is_another) {
+            continue;
+        }
+        drafts::change(config, draft, |draft| {
+            if let Some(made) = draft.made.as_mut() {
+                made.replaced = true;
+            }
+            Ok(())
+        })?;
+    }
+    for file in &found.not_read {
+        tracing::warn!("purlis: {}", file.why);
+    }
     match read(config) {
         Ok(mut keys) => {
-            // Each is marked, not only the first.
-            if keys
-                .iter_mut()
-                .filter_map(|made| marked(made).then_some(()))
-                .count()
-                > 0
-            {
-                write(config, keys)?;
+            let before = keys.clone();
+            for made in keys.iter_mut().filter(|made| is_another(made)) {
+                made.replaced = true;
             }
-        }
-        Err(why) => tracing::warn!("purlis: {why}"),
-    }
-    match super::read_choices(config) {
-        Ok(mut choices) => {
-            if choices.made.as_mut().is_some_and(marked) {
-                super::write_choices(config, choices)?;
+            if keys != before {
+                write(config, keys)?;
             }
         }
         Err(why) => tracing::warn!("purlis: {why}"),

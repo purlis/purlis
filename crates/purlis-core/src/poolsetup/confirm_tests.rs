@@ -74,18 +74,33 @@ fn the_key_is_confirmed_by_a_paste_unless_this_setup_made_it() {
     assert!(confirm_key(config.path(), "team", &named, Some(&a_key(1).spelled())).is_err());
 }
 
+/// The key of `byte`, made here on context `team`.
+fn the_key(byte: u8) -> MadeKey {
+    MadeKey {
+        context: "team".to_owned(),
+        cluster: CLUSTER.to_owned(),
+        key: a_key(byte).spelled(),
+        replaced: false,
+    }
+}
+
+/// A draft an older purlis kept the key of `byte` on, as it made it.
+fn a_draft_with(config: &Path, byte: u8) -> drafts::Draft {
+    drafts::start(config, |draft| {
+        draft.made = Some(the_key(byte));
+        Ok(())
+    })
+    .unwrap()
+}
+
+/// Whether the key of `byte` is pinned without a paste.
+fn counts(config: &Path, byte: u8) -> bool {
+    made_here(config, "team", &a_pin(&a_key(byte), CLUSTER))
+}
+
 /// Keeps the key of `byte` as made here, on context `team`.
 fn kept_as_made(config: &Path, byte: u8) {
-    keysmade::keep(
-        config,
-        MadeKey {
-            context: "team".to_owned(),
-            cluster: CLUSTER.to_owned(),
-            key: a_key(byte).spelled(),
-            replaced: false,
-        },
-    )
-    .unwrap();
+    keysmade::keep(config, the_key(byte)).unwrap();
 }
 
 /// Keeps the pool `name` here, pinning `key`, as an add does once the key is confirmed.
@@ -137,6 +152,40 @@ fn a_key_made_here_asks_for_the_paste_once_another_is_pinned_for_its_cluster() {
             assert!(confirm_key(config.path(), "team", &named(4), None).is_err());
         }
     }
+}
+
+/// Each draft is marked, not only the one Pool setup is on, and no other answer of it moves.
+#[test]
+fn a_key_on_any_draft_is_marked_once_another_is_pinned_for_its_cluster() {
+    let config = tempfile::tempdir().unwrap();
+    let of_another_cluster = drafts::start(config.path(), |draft| {
+        draft.made = Some(MadeKey {
+            cluster: "another-cluster-uid".to_owned(),
+            ..the_key(3)
+        });
+        Ok(())
+    })
+    .unwrap();
+    let [first, second] = [3, 5].map(|byte| a_draft_with(config.path(), byte));
+    let pinned = a_draft_with(config.path(), 4);
+    let blank = drafts::start(config.path(), |_| Ok(())).unwrap();
+
+    kept_pinning(config.path(), "two", &a_key(4));
+
+    let replaced = |mut draft: drafts::Draft| {
+        draft.made.as_mut().unwrap().replaced = true;
+        draft
+    };
+    assert_eq!(
+        drafts::all(config.path()).drafts,
+        [
+            of_another_cluster,
+            replaced(first),
+            replaced(second),
+            pinned,
+            blank
+        ]
+    );
 }
 
 /// A list that can't be read may say that the older record's key was replaced.
