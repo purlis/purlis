@@ -17,7 +17,7 @@ if (!part || part === "menus") for (const [view, nth] of [["chats", 3], ["explor
   for (const name of names) {
     all = await fresh(); const { page } = all, row = await ready(); await focusRow(page, view, row); await page.keyboard.press("Shift+F10"); await page.locator('[role="menu"]').first().waitFor(); await page.waitForTimeout(200);
     for (let n = 0; n < 30; n += 1) { if (await page.evaluate((name) => document.activeElement?.innerText?.split("\n")[0] === name, name)) break; await page.keyboard.press("ArrowDown"); }
-    await page.keyboard.press("Enter"); await page.waitForTimeout(700); let on = await where(page);
+    await page.keyboard.press("Enter"); if (/New file/.test(name)) await page.locator(".hm-typed input:focus").waitFor({ timeout: 5000 }).catch(() => ok(false, "the field for the name comes")); else await page.waitForTimeout(700); let on = await where(page);
     if (on.over) { if (/New file/.test(name)) { await page.keyboard.type("a.ts"); await page.keyboard.press("Enter"); } else await page.keyboard.press("Escape"); await page.waitForTimeout(1000); on = await where(page); } else await page.waitForTimeout(300);
     const went = GOES.test(name) && !/New file/.test(name);
     ok(went ? !on.none : !on.prompt && !on.none && (on.view === view || on.view === "") && (!/New file/.test(name) || /a\.ts$/.test(on.row)), `${view}, "${name}": the keyboard is at ${on.prompt ? "a prompt" : on.row || on.on}`, on);
