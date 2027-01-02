@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { recorded, undoLayout } from "./layoutUndo";
 import {
   chatOf,
+  closeChat,
   closeLayout,
   closeTab,
   type FiledIn,
@@ -53,11 +54,11 @@ describe("closing the tab in front (#11176)", () => {
   });
 
   it("passes over a tab closed meanwhile, which moved nothing in front", () => {
-    let tabs = go(go(go(strip(1, 2, 3), 1), 2), 3);
+    let tabs = go(go(go(strip(1, 2, 3, 4), 1), 2), 4);
 
     tabs = close(tabs, 2);
-    expect(front(tabs)).toBe(3);
-    expect(front(close(tabs, 3))).toBe(1);
+    expect(front(tabs)).toBe(4);
+    expect(front(close(tabs, 4))).toBe(1);
   });
 
   it("takes the tab beside it when none was in front before", () => {
@@ -72,6 +73,12 @@ describe("closing the tab in front (#11176)", () => {
     const tabs = open(go(strip(1, 2, 101), 101), 3);
 
     expect(front(close(tabs, 3))).toBe(2);
+  });
+
+  it("goes back the same way when purlis itself closes the chat in front", () => {
+    const tabs = go(go(strip(1, 2, 3), 1), 3);
+
+    expect(front(noteUsed(closeChat(tabs, 3, filed)))).toBe(1);
   });
 
   it("goes back by Close tab too, and closing it again after Undo goes back again", () => {

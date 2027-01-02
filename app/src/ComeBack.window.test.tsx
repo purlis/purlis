@@ -83,20 +83,36 @@ const theTab = (name: string) =>
   within(stripNamed("Tabs")).getByRole("tab", { name: new RegExp(name) });
 const onScreen = () => screen.getByTestId("pane").getAttribute("data-session");
 
+/** The window with chat 1 in front, and then chat 3, the far end of the strip. */
+async function fromOneToThree() {
+  render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  await waitFor(() => expect(onScreen()).toBe("1"));
+  await userEvent.click(theTab("ide\\.3"));
+  await waitFor(() => expect(onScreen()).toBe("3"));
+}
+
 describe("closing the tab in front (#11176)", () => {
   it("brings back the chat left, with the keyboard in it, not the neighbour", async () => {
-    render(
-      <StrictMode>
-        <App />
-      </StrictMode>,
-    );
-    await waitFor(() => expect(onScreen()).toBe("1"));
-    await userEvent.click(theTab("ide\\.3"));
-    await waitFor(() => expect(onScreen()).toBe("3"));
+    await fromOneToThree();
 
     await userEvent.click(screen.getByRole("button", { name: "Close ide.3" }));
 
     await waitFor(() => expect(onScreen()).toBe("1"));
     await waitFor(() => expect(screen.getByTestId("pane")).toHaveFocus());
+  });
+
+  it("by Delete on its tab, brings that chat back with the strip's keyboard on its tab", async () => {
+    await fromOneToThree();
+
+    theTab("ide\\.3").focus();
+    await userEvent.keyboard("{Delete}");
+
+    await waitFor(() => expect(onScreen()).toBe("1"));
+    await waitFor(() => expect(theTab("ide\\.1")).toHaveFocus());
+    expect(theTab("ide\\.1")).toHaveAttribute("aria-selected", "true");
   });
 });
