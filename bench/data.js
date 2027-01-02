@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798847973074,
+  "lastUpdate": 1798855212221,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97146,6 +97146,48 @@ window.BENCHMARK_DATA = {
             "value": 101.943719,
             "unit": "ms",
             "extra": "median of 5 runs: 101.094, 101.868, 101.944, 102.029, 103.466 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d60f3661ff9ebb2ada30f5dc0ec129d4f56cafd3",
+          "message": "Every reader of the record of pushes honours a give (part of #10500) (#11276)\n\n* Every reader of the record of pushes honours a give (part of #10500)\n\nA chat a branch was given to is its head owner to each reader: its push, its\nmerge, the chat above it, the name's hold, the sweep and the take-up once it\nhas ended. A push confirmed after a give says so, and one checked before it\nonly moves the owner's tip. The giver's earlier vouches are void, and the\nreceiver may not vouch.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* A receiver that pushed nothing is not told that it pushed (part of #10500)\n\nAlso the test of a push after a damaged give looks at the other branch before\nthe sweep ends its record.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* The guard oracle draws its whole list for this head (#10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* The app builds: who can vouch borrows the owner (part of #10500)\n\nTakes the guard oracle's marker out as well.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* The test of a given head needs no gate lifted any more (part of #10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* The guard oracle draws its whole list for this head (#10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n* Take the guard oracle's marker out again (#10500)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB9D3NBKV1G6PT5VZ94N01NB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T01:03:13Z",
+          "tree_id": "df78cc87a6afefb75c5d0be1b821b389b0a19e48",
+          "url": "https://github.com/purlis/purlis/commit/d60f3661ff9ebb2ada30f5dc0ec129d4f56cafd3"
+        },
+        "date": 1798855188405,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5081344999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.507, 0.507, 0.508, 0.514, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.402563,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.139, 16.168, 16.403, 16.480, 16.590 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.34109800000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.630, 101.325, 101.341, 101.983, 103.150 ms"
           }
         ]
       }
