@@ -72,7 +72,7 @@ import { sized, ToYourEditor } from "./PieceFiles";
 import { CheckResultsList, marksOf } from "./CheckResults";
 import { jumpTo } from "../fileJump";
 import { Notice } from "../Notice";
-import { useBranchMoved } from "./branchMoved";
+import { useBranchesHeard } from "./branchMoved";
 import { useChangesLookedAt } from "../changesLookedAt";
 import { Button } from "../ui/button/Button";
 import { AlertDialog } from "../ui/dialog/Dialog";
@@ -99,7 +99,8 @@ type Warning = (Asked & { kind: "busy"; chats: BusyChat[] }) | (Asked & { kind: 
 
 /**
  * One file of a branch against the branch's base. *Compare again* reads it again, from
- * *Comparing…*; the branch moving reads it again behind the comparison drawn.
+ * *Comparing…*; the branch moving reads it again behind the comparison drawn. The tab has its own
+ * branch listened to, whether or not the explorer shows it.
  */
 export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place; path: string }) {
   useChangesLookedAt(plane, `branch ${cut.workspace}/${cut.repo}/${cut.piece ?? ""}`, [cut]);
@@ -140,7 +141,13 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
   // The pick by its parts, so picking the turn already shown asks nothing again.
   const pickedChat = pick?.chat ?? null;
   const pickedNumber = pick?.number ?? null;
+  // Listened to first, then read, so a change made in between is not missed (#1427).
+  const listened = useBranchesHeard(plane, [cut], () => {
+    if (flight.current !== undefined) flight.current.again = true;
+    else setMoved((n) => n + 1);
+  });
   useEffect(() => {
+    if (!listened) return;
     let gone = false;
     const now = { again: false };
     const pick =
@@ -195,11 +202,8 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
     comparedTo,
     pickedChat,
     pickedNumber,
+    listened,
   ]);
-  useBranchMoved(plane, cut, () => {
-    if (flight.current !== undefined) flight.current.again = true;
-    else setMoved((n) => n + 1);
-  });
   const current =
     read?.asked === asked &&
     read.comparedTo === comparedTo &&
