@@ -72,6 +72,9 @@ const reachesAll: Story["play"] = async ({ canvas }) => {
     await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
   }
   canvas.getByRole("radio", { name: "Send" }).scrollIntoView({ block: "center" });
+  // The picture's frame is larger than the window, so a document left scrolled moves the page
+  // inside the picture, by as much as that run happened to scroll it.
+  window.scrollTo(0, 0);
 };
 
 export const On: Story = { play: reachesAll };
