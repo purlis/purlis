@@ -188,6 +188,7 @@ impl GitLab {
         let own = Standing::Own(OwnedTip {
             tip: self.head.clone(),
             fast_forward_only: false,
+            given: false,
         });
         let below = Some(PushedBelow { owner: None });
         match by {

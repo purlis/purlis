@@ -13,6 +13,7 @@ use std::path::Path;
 use super::{
     ABOVE_MAX_HOPS, Ledger, Mode, Record, above_by, lineage_allows_under, lineage_merges_under,
 };
+use crate::forge::createdbranches::Owner;
 
 /// **What the store says of one chat and the chats above it**, loaded once ([`lineage_of`]).
 /// It answers for that chat alone, and no further up than it was loaded.
@@ -123,6 +124,15 @@ impl<'a> Dispatches<'a> {
 
     /// [`link_on`], from this one reading.
     pub fn link_on(&self, parent: &str, child: &str, branch: &str) -> Link {
+        self.link(parent, child, branch, false)
+    }
+
+    /// [`link_to`], from this one reading.
+    pub fn link_to(&self, parent: &str, owner: &Owner, branch: &str) -> Link {
+        self.link(parent, &owner.chat, branch, owner.was_given_it())
+    }
+
+    fn link(&self, parent: &str, child: &str, branch: &str, given: bool) -> Link {
         let allowed = |link| match link {
             Link::Task(_) if !crate::enforcement::lineage_in_force(self.root) => Link::Denied,
             link => link,
@@ -132,7 +142,7 @@ impl<'a> Dispatches<'a> {
             // The records further up are opened only for a chat that may be there.
             Link::Unsaid if !near.above(parent) => {
                 let far = self.lineage(child, ABOVE_MAX_HOPS);
-                let with_the_key = allowed(far.link_beyond(parent, branch));
+                let with_the_key = allowed(far.link_beyond(parent, branch, given));
                 if far.above(parent) && !crate::enforcement::merge_lineage_in_force(self.root) {
                     Link::MoreThanOneStep {
                         name: far.name(),
@@ -363,9 +373,9 @@ impl Lineage {
     /// **How `parent` stands to the chat this was loaded for at any distance it was loaded for**,
     /// with `[merge_lineage]` in force (#10500). The conditions in their order: `parent` is above
     /// it; `branch` is the one purlis cut for the task its own asking chat gave it, **and was not
-    /// there before**; and that task's records say whether it runs. One step below, the branch may
-    /// have been there ([`Self::link_on`]).
-    fn link_beyond(&self, parent: &str, branch: &str) -> Link {
+    /// there before**, or was `given` to it; and that task's records say whether it runs. One step
+    /// below, the branch may have been there ([`Self::link_on`]).
+    fn link_beyond(&self, parent: &str, branch: &str, given: bool) -> Link {
         let chat = self.chat.as_str();
         if !self.above(parent) {
             let chain = self.asked_by();
@@ -387,7 +397,7 @@ impl Lineage {
         };
         let cut = super::worked_in(&self.records, chat).any(|r| {
             super::is_task_on(r, asker, chat, branch)
-                && r.place.worktree.as_ref().is_some_and(|w| !w.there_before)
+                && (given || r.place.worktree.as_ref().is_some_and(|w| !w.there_before))
         });
         if !cut {
             return Link::NotCut;
@@ -477,6 +487,13 @@ pub fn task_on(project: &Path, parent: &str, child: &str, branch: &str) -> Optio
 /// open; else by its record.
 pub fn link_on(project: &Path, parent: &str, child: &str, branch: &str) -> Link {
     Dispatches::of(project).link_on(parent, child, branch)
+}
+
+/// **[`link_on`] of `owner`, the head owner of `branch`** as the record of created branches names
+/// it: what a merge asks. A branch given to that very chat counts as cut for it, though it was there
+/// before its task (#10672).
+pub fn link_to(project: &Path, parent: &str, owner: &Owner, branch: &str) -> Link {
+    Dispatches::of(project).link_to(parent, owner, branch)
 }
 
 /// What the person calls chat `chat` of `project`, where it is open.

@@ -82,7 +82,17 @@ pub enum NotVouched {
         branch: String,
         request: u64,
     },
-    /// No chat's push through the route stands for the head's branch.
+    /// The branch was given to it.
+    WasGivenIt {
+        branch: String,
+        request: u64,
+    },
+    /// It gave the branch, and the head is none pushed since.
+    GaveItAway {
+        branch: String,
+        request: u64,
+    },
+    /// No chat's push through the route, nor a give, stands for the head's branch.
     NoHeadOwner {
         request: u64,
     },
@@ -188,6 +198,15 @@ impl fmt::Display for NotVouched {
             Self::PushedIt { branch, request } => write!(
                 f,
                 "This chat pushed to `{branch}`, so it can't vouch for request {request}. {WHO_CAN}"
+            ),
+            Self::WasGivenIt { branch, request } => write!(
+                f,
+                "This chat was given `{branch}`, so it can't vouch for request {request}. {WHO_CAN}"
+            ),
+            Self::GaveItAway { branch, request } => write!(
+                f,
+                "This chat gave `{branch}` to another chat, so it can't vouch for request \
+                 {request} until a new head is pushed. {WHO_CAN}"
             ),
             Self::NoHeadOwner { request } => write!(
                 f,
