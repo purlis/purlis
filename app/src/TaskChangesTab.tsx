@@ -114,7 +114,9 @@ export function TaskChangesTab({
     const told = (got: { read?: TaskChanges; trouble?: string }) => {
       if (gone) return;
       flight.current = undefined;
-      setSaid(got);
+      // A read that failed keeps the last good one beside why: the list, what is asked over it
+      // and the following all stand until a read succeeds.
+      setSaid((was) => (got.read === undefined ? { read: was?.read, trouble: got.trouble } : got));
       if (now.again) setMoved((n) => n + 1);
     };
     void commands
@@ -156,7 +158,7 @@ export function TaskChangesTab({
         Reading what the task changed…
       </p>
     );
-  if (said.trouble !== undefined || said.read === undefined)
+  if (said.read === undefined)
     return (
       <Notice
         cause={`task-changes-unread:${id}`}
@@ -170,6 +172,15 @@ export function TaskChangesTab({
   const own = read.own;
   return (
     <div className="task-changes" data-testid="task-changes">
+      {said.trouble !== undefined && (
+        <Notice
+          cause={`task-changes-stale:${id}`}
+          tone="trouble"
+          fixes={[{ label: "Read again", onPress: () => setAgain((was) => was + 1) }]}
+        >
+          {`purlis could not read what this task changed just now: ${said.trouble}. This is the list from before.`}
+        </Notice>
+      )}
       <p className="honest">{own === null ? SHARED_SAID : ownSaid(own)}</p>
       {read.running && (
         <p className="honest">It is still working: this is what it has changed so far.</p>

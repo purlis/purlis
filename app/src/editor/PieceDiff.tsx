@@ -95,12 +95,24 @@ type Asked = {
 };
 
 /** What stands between a discard and the file: the operator's to answer. */
-type Warning = (Asked & { kind: "busy"; chats: BusyChat[] }) | (Asked & { kind: "stale" });
+type Warning = ((Asked & { kind: "busy"; chats: BusyChat[] }) | (Asked & { kind: "stale" })) & {
+  /** What was drawn when the discard was pressed ({@link drawnAs}). */
+  over: string;
+};
+
+/** How long an automatic read lasts before the tab says the branch is being compared again. */
+const AGAIN_SAID_AFTER_MS = 1_000;
+
+/** What of a comparison a discard is pressed over: the same for a read that changed none of it. */
+function drawnAs({ base, diff, stamp }: WhatChanged): string {
+  return JSON.stringify({ base, diff, stamp });
+}
 
 /**
  * One file of a branch against the branch's base. *Compare again* reads it again, from
- * *Comparing…*; the branch moving reads it again behind the comparison drawn. The tab has its own
- * branch listened to, whether or not the explorer shows it.
+ * *Comparing…*; the branch moving reads it again behind the comparison drawn, and says so only of
+ * a read that lasts, over the comparison. The tab has its own branch listened to, whether or not
+ * the explorer shows it. A warning asked over a comparison closes when another is drawn.
  */
 export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place; path: string }) {
   useChangesLookedAt(plane, `branch ${cut.workspace}/${cut.repo}/${cut.piece ?? ""}`, [cut]);
@@ -212,12 +224,30 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
   const now: Read = current ? read.read : { kind: "reading" };
   // The branch moved since the comparison drawn was read, and it is being read again behind it.
   const again = current && read.moved !== moved;
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!again) return;
+    const after = setTimeout(() => setLasting(true), AGAIN_SAID_AFTER_MS);
+    return () => {
+      clearTimeout(after);
+      setLasting(false);
+    };
+  }, [again]);
+  // **What is written is what is drawn**: a warning's answer sends what was pressed, so the
+  // question goes when another comparison is drawn under it, and the press is made again.
+  if (warning !== undefined && now.kind === "read" && drawnAs(now.shown) !== warning.over) {
+    setWarning(undefined);
+    setTrouble(
+      `${path} changed and is drawn again, so nothing was discarded. ` +
+        "Press Discard on the change as it is drawn now.",
+    );
+  }
   /** The turn drawn, which a discard puts a hunk back as its start had it; `null` on the base. */
   const onTurn: TurnPick | null =
     comparedTo === "turn" && ofTurn !== undefined
       ? { chat: ofTurn.chat, number: ofTurn.number }
       : null;
-  const discard = (ask: Asked) => {
+  const discard = (ask: Asked, over: string) => {
     setWarning(undefined);
     setTrouble(undefined);
     setUntold(undefined);
@@ -240,8 +270,8 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           return;
         }
         const told = answer.data;
-        if (told.kind === "busy") setWarning({ ...ask, kind: "busy", chats: told.chats });
-        else if (told.kind === "stale") setWarning({ ...ask, kind: "stale" });
+        if (told.kind === "busy") setWarning({ ...ask, over, kind: "busy", chats: told.chats });
+        else if (told.kind === "stale") setWarning({ ...ask, over, kind: "stale" });
         else {
           if (told.now !== null)
             setRead({ asked, moved, comparedTo, pick, read: { kind: "read", shown: told.now } });
@@ -322,10 +352,12 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           </Button>
         </span>
       </header>
-      {again && (
-        <p className="piece-files-trouble" role="status">
-          {`Comparing ${path} again…`}
-        </p>
+      {again && lasting && (
+        // Over the comparison, so nothing under it moves; no live region, as it would be told on
+        // every read of a busy branch.
+        <div className="piece-file-again">
+          <p className="piece-files-trouble">{`Comparing ${path} again…`}</p>
+        </div>
       )}
       {trouble !== undefined && (
         <Notice
@@ -351,7 +383,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
         path={path}
         read={now}
         busy={writing !== undefined}
-        onDiscard={discard}
+        onDiscard={(ask) => discard(ask, now.kind === "read" ? drawnAs(now.shown) : "")}
       />
       {now.kind === "read" && (
         <CheckResultsList plane={plane} cut={cut} path={path} results={now.shown.checks} />
@@ -365,7 +397,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           main={{
             children: "Discard anyway",
             variant: "danger",
-            onPress: () => void discard({ ...warning, busyToo: true }),
+            onPress: () => void discard({ ...warning, busyToo: true }, warning.over),
           }}
         />
       )}
@@ -390,10 +422,10 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
             children: "Overwrite",
             variant: "danger",
             onPress: () =>
-              void discard({
-                ...warning,
-                against: { kind: "overwrite", head: warning.head },
-              }),
+              void discard(
+                { ...warning, against: { kind: "overwrite", head: warning.head } },
+                warning.over,
+              ),
           }}
         />
       )}

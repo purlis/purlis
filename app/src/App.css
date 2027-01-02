@@ -5792,6 +5792,21 @@ nav.piece-files-head {
   color: var(--text-muted);
 }
 
+/* An automatic read that lasts says so over the comparison under it, and moves nothing (#11280). */
+.piece-file-again {
+  position: relative;
+  z-index: 1;
+  height: 0;
+}
+
+.piece-file-again > p {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-raised);
+}
+
 /* A branch's check results (ADR 0117): beside the comparison, and never taking all its room. */
 .check-results {
   flex: 0 1 auto;

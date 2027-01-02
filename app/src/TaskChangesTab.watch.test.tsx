@@ -1,8 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -17,6 +17,7 @@ import type { BranchChanged, TaskChanges, TaskFile, WatchedBranch } from "./bind
 afterEach(() => {
   cleanup();
   clearMocks();
+  vi.useRealTimers();
 });
 
 const PLANE = "/plane";
@@ -127,5 +128,128 @@ describe("a running task's changes", () => {
 
     expect(document.activeElement).toBe(row);
     expect(screen.queryByText(/Reading what the task changed/)).toBeNull();
+  });
+});
+
+const MERGE = {
+  task: "fix the queue",
+  repo: "api",
+  branch: "fix-the-queue",
+  into: "main",
+  tip: "a1b2c3d4e5f6",
+  ahead: 1,
+  behind: 0,
+  uncommitted: [],
+};
+
+/** The core, for a task that has ended, whose next reads can be made to fail or to wait. */
+function ended() {
+  let files = [file("a.rs")];
+  let reads = 0;
+  let failing = false;
+  let slow = false;
+  const waiting: (() => void)[] = [];
+  const merged: unknown[] = [];
+  const answer = (): TaskChanges => ({
+    ...read(files),
+    running: false,
+    own: { repo: "api", branch: "fix-the-queue", standing: "kept", acts: true, left: null },
+  });
+  mockIPC(
+    (cmd, args) => {
+      if (cmd === "task_changes") {
+        reads += 1;
+        if (failing) throw "git is busy";
+        if (slow) return new Promise((done) => waiting.push(() => done(answer())));
+        return answer();
+      }
+      if (cmd === "task_branch_merge_question") return MERGE;
+      if (cmd === "task_branch_merge") {
+        merged.push((args as { seen: unknown }).seen);
+        return { branch: "fix-the-queue" };
+      }
+      return null;
+    },
+    { shouldMockEvents: true },
+  );
+  return {
+    reads: () => reads,
+    merged,
+    write: (path: string) => (files = [...files, file(path)]),
+    fail: (on: boolean) => (failing = on),
+    hold: (on: boolean) => (slow = on),
+    release: () => act(async () => waiting.splice(0).forEach((done) => done())),
+  };
+}
+
+/** Past the spacing between two reads. */
+const later = () => act(() => vi.advanceTimersByTimeAsync(1_100));
+
+async function opened() {
+  render(tab());
+  await screen.findByText("a.rs");
+  await settle();
+  vi.useFakeTimers();
+}
+
+describe("a read of a task's changes that fails by itself", () => {
+  it("keeps the list from before, says so, and the next move heals it", async () => {
+    const core = ended();
+    await opened();
+
+    core.fail(true);
+    await moved();
+    await later();
+
+    expect(screen.getByText("a.rs")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Discard branch…" })).toBeInTheDocument();
+    expect(screen.getByText(/This is the list from before/)).toHaveTextContent("git is busy");
+
+    core.fail(false);
+    core.write("c.rs");
+    await moved();
+    await later();
+
+    expect(screen.getByText("c.rs")).toBeInTheDocument();
+    expect(screen.queryByText(/This is the list from before/)).toBeNull();
+  });
+
+  it("keeps an open Merge question, whose yes still sends the commit it showed", async () => {
+    const core = ended();
+    render(tab());
+    await screen.findByText("a.rs");
+    await settle();
+    await userEvent.click(screen.getByRole("button", { name: "Merge…" }));
+    const question = await screen.findByRole("alertdialog");
+
+    core.fail(true);
+    await moved();
+    await settle();
+    expect(question).toBeInTheDocument();
+
+    await userEvent.click(within(question).getByRole("button", { name: "Merge branch" }));
+    await waitFor(() => expect(core.merged).toEqual([MERGE]));
+  });
+});
+
+describe("a task's changes that take longer to read than files move", () => {
+  it("are read one at a time, and once more for what moved meanwhile", async () => {
+    const core = ended();
+    await opened();
+    const before = core.reads();
+
+    core.hold(true);
+    await moved();
+    await later();
+    await moved();
+    await later();
+    expect(core.reads()).toBe(before + 1);
+
+    await core.release();
+    expect(core.reads()).toBe(before + 2);
+    await core.release();
+    await later();
+    expect(core.reads()).toBe(before + 2);
   });
 });
