@@ -177,13 +177,18 @@ pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> Bro
             super::said_sandbox_stops(&stops)
         ));
     }
-    // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
-    match git::run_untimed(root, &["reset", "-q", "--keep", &onto]) {
+    let waits = |why: &str| {
+        BroughtIn::Waiting(format!(
+            "{target} comes in once nothing here is in the way: {why}"
+        ))
+    };
+    // What git ignores is looked for too: the move would write over it.
+    if let Some(why) = super::update::waits_to_move(root, &onto) {
+        return waits(&why);
+    }
+    match super::move_keeping(root, &onto) {
         Ok(run) if run.ok() => BroughtIn::Moved(behind),
-        Ok(run) => BroughtIn::Waiting(format!(
-            "{target} comes in once nothing here is in the way: {}",
-            tail(&run)
-        )),
+        Ok(run) => waits(&tail(&run)),
         Err(unavailable) => BroughtIn::Waiting(format!(
             "bringing {target} in did not finish: {unavailable}"
         )),
@@ -209,6 +214,15 @@ pub(super) struct Plan {
     /// Of those, the ones purlis generates a part of: each with that part settled and markers
     /// only around what the person's sides wrote. What a stopped merge shows them.
     pub(super) marked: BTreeMap<String, String>,
+}
+
+/// Which side of a merge is the remote's, where one side's word stands over the other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Remote {
+    /// The side merged in: a target brought into this machine's commits.
+    Theirs,
+    /// The side merged into: this machine's commits replayed onto the remote's, one by one.
+    Ours,
 }
 
 /// A file purlis generates, whole or in part.
@@ -352,7 +366,7 @@ pub(super) fn refusal_if_usage(run: &git::Run) -> Option<String> {
 /// Work out the merge of HEAD and `theirs`, from `base` where it is given and from where the two
 /// histories meet otherwise: nothing in the plane changes (objects aside).
 pub(super) fn plan(root: &Path, theirs: &str, base: Option<&str>) -> Result<Plan, String> {
-    plan_between(root, "HEAD", theirs, base)
+    plan_between(root, "HEAD", theirs, base, Remote::Theirs)
 }
 
 /// [`plan`], of `ours` in place of HEAD: a merge of two commits, neither of them the root's.
@@ -361,6 +375,7 @@ pub(super) fn plan_between(
     ours: &str,
     theirs: &str,
     base: Option<&str>,
+    remote: Remote,
 ) -> Result<Plan, String> {
     // `merge-tree --merge-base=` is git 2.40's and Apple's git is 2.39 (#7627), so a given base is
     // made the merge base in the form every git with `--write-tree` (2.38) knows: each side's tree
@@ -428,6 +443,11 @@ pub(super) fn plan_between(
         // key on the parsed TOML rather than by lines.
         if crate::names::PLANE_MANIFEST.recognises(path) {
             settings_merged(root, &mut plan, path, &base, theirs);
+            continue;
+        }
+        // The scan's allowlist, a set of entries, under whichever of its names a side has.
+        if crate::scanallow::is_the_file(path) {
+            allowlist_merged(root, &mut plan, &base, theirs, remote);
             continue;
         }
         match generated(path) {
@@ -518,6 +538,44 @@ fn settings_merged(root: &Path, plan: &mut Plan, path: &str, base: &str, theirs:
             plan.keys.insert(path.to_owned(), keys);
         }
         Err(_) => plan.person.push(path.to_owned()),
+    }
+}
+
+/// Merge the scan's allowlist, in conflict at `path`, as a set of entries into `plan` (ADR 0141,
+/// [`crate::scanallow::merged`]): settled under the newest name either side gives it, so a side
+/// that moved it and one that added to it both keep what they did. Never the person's to settle by
+/// hand: a resolve folder is written by chats, and what this file lets through is not.
+fn allowlist_merged(root: &Path, plan: &mut Plan, base: &str, theirs: &str, remote: Remote) {
+    let at = |rev: &str| {
+        crate::scanallow::spellings().find_map(|name| Some((name, blob(root, rev, name)?)))
+    };
+    let text = |found: &Option<(&'static str, String)>| {
+        found
+            .as_ref()
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default()
+    };
+    let (old, mine, new) = (at(base), at(&plan.ours), at(theirs));
+    let (local, remotes) = match remote {
+        Remote::Theirs => (&mine, &new),
+        Remote::Ours => (&new, &mine),
+    };
+    let merged = crate::scanallow::merged(&text(&old), &text(local), &text(remotes));
+    let has = |side: &Option<(&'static str, String)>, name: &str| {
+        side.as_ref().is_some_and(|(at, _)| *at == name)
+    };
+    // The newest name comes first.
+    let mut settled = false;
+    for name in crate::scanallow::spellings() {
+        if !has(&mine, name) && !has(&new, name) {
+            continue;
+        }
+        if settled {
+            plan.removed.insert(name.to_owned());
+        } else {
+            plan.settled.insert(name.to_owned(), merged.clone());
+            settled = true;
+        }
     }
 }
 
@@ -763,6 +821,23 @@ pub(super) fn tree_of(root: &Path, plan: &Plan) -> Result<String, String> {
         in_index(&["update-index", "--force-remove", "--", path])?;
     }
     Ok(in_index(&["write-tree"])?.line().trim().to_owned())
+}
+
+/// The tree of the commit `at` with `text` as the file at `path`, and nothing else changed.
+pub(super) fn tree_with(root: &Path, at: &str, path: &str, text: &str) -> Result<String, String> {
+    tree_of(
+        root,
+        &Plan {
+            ours: at.to_owned(),
+            tree: format!("{at}^{{tree}}"),
+            conflicted: false,
+            settled: BTreeMap::from([(path.to_owned(), text.to_owned())]),
+            removed: BTreeSet::new(),
+            person: Vec::new(),
+            keys: BTreeMap::new(),
+            marked: BTreeMap::new(),
+        },
+    )
 }
 
 /// The commit of `tree`, which a plan came to: a merge, with HEAD and `theirs` as its parents, or, carried from

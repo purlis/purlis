@@ -194,6 +194,21 @@ fn each_repo_in_the_workspace_is_a_row_with_its_mode_and_stage() {
 }
 
 #[test]
+fn a_repo_row_counts_an_allowlist_edit_as_held_among_its_changed_files() {
+    let allowlist = ".purlis-scan-allow.toml";
+    let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"commit\"\n");
+    std::fs::write(clone.join(allowlist), "# none\n").unwrap();
+    let row = &repos_saving(dir.path(), "alpha").unwrap()[0];
+    assert_eq!((row.changed, row.held), (1, 1));
+
+    let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"commit\"\n");
+    std::fs::write(clone.join(allowlist), "# none\n").unwrap();
+    std::fs::write(clone.join("a.md"), "a").unwrap();
+    let row = &repos_saving(dir.path(), "alpha").unwrap()[0];
+    assert_eq!((row.changed, row.held), (2, 1));
+}
+
+#[test]
 fn a_pr_mode_row_says_where_its_pull_request_goes_and_whether_it_needs_a_branch_of_its_own() {
     // On `main`, the PR's base: the save would cut `charter/alpha/…` rather than push main.
     let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"pr\"\nbranch = \"main\"\n");

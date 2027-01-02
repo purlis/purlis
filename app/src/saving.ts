@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { dequal } from "dequal/lite";
 import { afterPaint, useOnShownAgain, useProjectShown } from "./projectShown";
 import {
@@ -12,6 +12,7 @@ import {
   type RepoSaving,
   type SaveMerge,
 } from "./bindings";
+import { conflictOver } from "./resolvePress";
 import { AFTER_GIT_MOVED_MS } from "./afterGitMoved";
 import { followPlaneChanged, GIT, usePlaneChanged } from "./planeChanged";
 import { aBeatSince, everyWhileShown } from "./whileShown";
@@ -24,12 +25,14 @@ export const PLANE_SAVED = "charter-plane-saved";
  *  terminal, opened in the plane by the project that holds it. */
 export const WAY_OUT = "charter-saving-way-out";
 
-/** What a way out asks for, and of which project. */
-export type WayOut = { plane: string; way: "chat" | "terminal" };
+/** What a way out asks for, and of which project. A terminal opens in `folder` where one is
+ *  named (an open resolve's), and at the project's root otherwise. */
+export type WayOut = { plane: string; way: "chat" | "terminal"; folder?: string };
 
-/** Ask the project `plane` to open a chat or a terminal in its plane. */
-export function askWayOut(plane: string, way: WayOut["way"]): void {
-  window.dispatchEvent(new CustomEvent<WayOut>(WAY_OUT, { detail: { plane, way } }));
+/** Ask the project `plane` to open a chat or a terminal in its plane, or a terminal in `folder`. */
+export function askWayOut(plane: string, way: WayOut["way"], folder?: string): void {
+  const detail: WayOut = folder === undefined ? { plane, way } : { plane, way, folder };
+  window.dispatchEvent(new CustomEvent<WayOut>(WAY_OUT, { detail }));
 }
 
 /** The window event a Fix sends once its chat is there (the operator's ruling P2): the window of
@@ -82,6 +85,58 @@ export function takeUpdateAsk(plane: string): Follow | undefined {
   const follow = updatesAsked.get(plane);
   updatesAsked.delete(plane);
   return follow;
+}
+
+/** How long a resolve is open before the window says since when. */
+export const A_DAY_S = 24 * 60 * 60;
+
+/** Whether something begun at `since` (seconds since the epoch) is a day old at `now` (ms). */
+export function openForADay(since: number, now: number): boolean {
+  return now / 1000 - since >= A_DAY_S;
+}
+
+/** When `at` (seconds since the epoch) was, as a sentence says it: the time alone today, then
+ *  "yesterday, 14:20", and the day with it before that. */
+export function whenSaid(at: number, now: Date): string {
+  const then = new Date(at * 1000);
+  const time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (then.toDateString() === now.toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (then.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`;
+  return `${then.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
+/** How many saves pressed outside the title bar run now, by project, and who hears it move. */
+const running = new Map<string, number>();
+const heardRunning = new Set<() => void>();
+const moveRunning = (plane: string, by: number): void => {
+  running.set(plane, (running.get(plane) ?? 0) + by);
+  heardRunning.forEach((hear) => hear());
+};
+
+/** Does `save` for `plane`, and has the title bar say "Saving…" for as long as it takes: a
+ *  *Not a secret* and *Remove the entry* commit and push too (#10580). */
+export async function whileSaving<T>(plane: string, save: () => Promise<T>): Promise<T> {
+  moveRunning(plane, 1);
+  try {
+    return await save();
+  } finally {
+    moveRunning(plane, -1);
+  }
+}
+
+const hearRunning = (hear: () => void) => {
+  heardRunning.add(hear);
+  return () => void heardRunning.delete(hear);
+};
+
+/** Whether a save pressed outside the title bar runs for `plane` ({@link whileSaving}). */
+export function useSavingElsewhere(plane: string | undefined): boolean {
+  return useSyncExternalStore(
+    hearRunning,
+    () => plane !== undefined && (running.get(plane) ?? 0) > 0,
+  );
 }
 
 /** Say that a save of some project finished. */
@@ -152,6 +207,7 @@ export function usePlaneSaving(
           if (gone || ask !== newest) return;
           if (answer.status !== "ok" || typeof answer.data?.stage !== "string") return;
           const standing = answer.data;
+          if (standing.stage !== "blocked") conflictOver(plane);
           const was = drawn.current;
           if (was?.plane === plane && dequal(was.standing, standing)) return;
           drawn.current = { plane, standing };
@@ -353,12 +409,19 @@ export function behindness(stage: string): number {
   return at === -1 ? STAGES.length : at;
 }
 
-/** Whether pressing a repo's Save could do anything: it is saved at all, and it has files to
- *  commit, a blocked save to try again, or commits a push would carry. */
+/** How many changed files a repo's save takes: all but the secret scan's allowlist (ADR 0141). */
+export function repoFilesToSave(repo: RepoSaving): number {
+  return Math.max(0, repo.changed - repo.held);
+}
+
+/** Whether pressing a repo's Save could do anything: it is saved at all, and it has files a save
+ *  takes, a blocked save to try again, or commits a push would carry. */
 export function repoSavable(repo: RepoSaving): boolean {
   return (
     repo.stage !== "off" &&
-    (repo.changed > 0 || repo.stage === "blocked" || (repo.stage === "committed" && repo.pushes))
+    (repoFilesToSave(repo) > 0 ||
+      repo.stage === "blocked" ||
+      (repo.stage === "committed" && repo.pushes))
   );
 }
 
@@ -425,7 +488,10 @@ export function repoStageText(repo: RepoSaving): string {
     case "blocked":
       return `Blocked: ${repo.blocked ?? "the last save could not finish"}`;
     case "changed":
-      return `${repo.changed} changed`;
+      if (repo.held === 0) return `${repo.changed} changed`;
+      return repoFilesToSave(repo) === 0
+        ? "Allowlist edit held back"
+        : `${repoFilesToSave(repo)} changed, allowlist edit held back`;
     case "committed":
       return repo.ahead === null ? "Committed, not pushed" : `${repo.ahead} committed, not pushed`;
     case "pr-open":
@@ -438,7 +504,8 @@ export function repoStageText(repo: RepoSaving): string {
 /**
  * **Where a repo's Save goes**, said before anyone presses it (ADR 0051, amended 2026-09-25):
  * the steps `reposave::save_as` takes, by mode, including where it stops short. A save always
- * commits every changed file on the branch the clone is on; in a request mode on the request's
+ * commits every changed file but the secret scan's allowlist (ADR 0141) on the branch the clone
+ * is on, and goes nowhere where that is the one change; in a request mode on the request's
  * base or the default branch, that commit is then pushed as a branch of charter's own, never to
  * the branch itself.
  */
@@ -446,6 +513,8 @@ export function repoSaveGoesTo(repo: RepoSaving, workspace: string): string {
   if (repo.mode === "off") return "Nowhere — purlis does not save it";
   const on = repo.branch;
   if (on === null) return "Nowhere — the clone is not on a branch; check one out first";
+  if (repo.held > 0 && !repoSavable(repo))
+    return "Nowhere — a save leaves the secret scan's allowlist out; to keep the edit, commit it yourself in a terminal";
   const noForge = "its origin is not on a forge purlis knows";
   switch (repo.mode) {
     case "commit":

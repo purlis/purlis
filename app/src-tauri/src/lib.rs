@@ -87,6 +87,7 @@ mod finishedturns;
 mod blockways;
 mod dispatchlost;
 mod heldacts;
+mod heldkeys;
 mod heldlost;
 mod layout;
 mod mergeholds;
@@ -6007,6 +6008,8 @@ pub fn run() {
                     std::sync::Arc::new(move |plane: PlaneId, changes: planewatch::What| {
                         // And each page subscribed to what it moved is pushed anew (#5970).
                         artifacts::live::moved(&window, &plane, changes.as_deref());
+                        // A key the save now holds back is told once (#10580).
+                        heldkeys::look(&window, &plane);
                         windows::emit_for_plane(
                             &window,
                             &plane,

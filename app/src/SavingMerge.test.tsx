@@ -67,6 +67,7 @@ function repo(over: Partial<RepoSaving> = {}): RepoSaving {
     stage: "pr-open",
     branch: "feature/x",
     changed: 0,
+    held: 0,
     ahead: 0,
     pr: "https://github.com/acme/widget/pull/3",
     request: "pull request",

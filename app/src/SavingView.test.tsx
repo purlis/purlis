@@ -5,7 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { chatMaySettle, SaveIndicator, SavingView, staleSaid } from "./SavingView";
+import {
+  chatMaySettle,
+  furthestBack,
+  savable,
+  SaveIndicator,
+  SavingView,
+  staleSaid,
+  unsavedOf,
+} from "./SavingView";
 import { ReadOnlySaid } from "./ReadOnlyLine";
 import type { PlaneSaving, RepoSaving, SaveEntry } from "./bindings";
 import { tipOf } from "./ui/tooltip/tooltip.testkit";
@@ -273,37 +281,61 @@ describe("SavingView", () => {
     expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("says where a save blocked by a secret-shaped value is, and saves again from there", async () => {
+  it("says which file the save holds back and why, and Not a secret answers it there", async () => {
     const asked = core([
       standing({
-        stage: "blocked",
-        blocked: "a secret-shaped value in personas/…/note.md, line 5",
-        changed: ["personas/devops/memory/note.md"],
+        stage: "changed",
+        changed: [],
         secrets: [
           {
             path: "personas/devops/memory/note.md",
-            line: 5,
-            kind: "credential assignment",
-            shown: "token = ********",
+            reason: "value",
+            why: "it looks like it holds a secret",
+            was: null,
+            since: null,
+            findings: [
+              {
+                line: 5,
+                kind: "credential assignment",
+                certainty: "guess",
+                shown: "token = ********",
+                mark: "mark-5",
+                random: false,
+              },
+            ],
           },
         ],
       }),
     ]);
     render(<SavingView plane={PLANE} />);
 
-    expect(
-      await screen.findByText("Blocked: a secret-shaped value in personas/…/note.md, line 5"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Saved · 1 held back")).toBeTruthy();
     const where = screen.getByRole("status", {
-      name: "The save is blocked in personas/devops/memory/note.md",
+      name: "personas/devops/memory/note.md",
     });
     expect(where).toHaveTextContent(
-      "personas/devops/memory/note.md, line 5: credential assignment (token = ********).",
+      "Held back: personas/devops/memory/note.md, line 5, may hold a credential (token = ********).",
     );
     expect(within(where).getByRole("button", { name: "Open the file" })).toBeInTheDocument();
 
-    await userEvent.click(within(where).getByRole("button", { name: "Save again" }));
-    await waitFor(() => expect(asked.some((one) => one.cmd === "save_plane")).toBe(true));
+    await userEvent.click(within(where).getByRole("button", { name: "Not a secret" }));
+    await waitFor(() => expect(asked.some((one) => one.cmd === "mark_not_a_secret")).toBe(true));
+  });
+
+  it("offers Save and marks the project for a held allowlist edit as for any held file", () => {
+    const held = (reason: string): PlaneSaving =>
+      standing({
+        stage: "changed",
+        changed: [],
+        secrets: [{ path: "a.toml", reason, why: "", was: null, since: null, findings: [] }],
+      });
+    for (const reason of ["allowlist", "link"]) {
+      expect(savable(held(reason)), reason).toBe(true);
+      expect(unsavedOf(held(reason)), reason).toEqual({
+        blocked: false,
+        says: "Saved · 1 held back",
+      });
+    }
   });
 
   it("names no file for a save blocked by something else", async () => {
@@ -452,9 +484,8 @@ describe("SavingView", () => {
         .map((li) => li.textContent),
     ).toEqual(["notes.md"]);
     expect(screen.queryByRole("button", { name: "Resolve in a chat" })).toBeNull();
-    expect(
-      screen.getByText("Blocked: the remote changed the same lines in: notes.md"),
-    ).toBeTruthy();
+    // The stage says what waits, as the title bar does (#10581); the files are under the Notice.
+    expect(screen.getByText("Resolve: 1 file")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open terminal here" })).toBeNull();
   });
 
@@ -535,6 +566,7 @@ function repo(over: Partial<RepoSaving> = {}): RepoSaving {
     stage: "saved",
     branch: "main",
     changed: 0,
+    held: 0,
     ahead: 0,
     pr: null,
     request: "pull request",
@@ -693,6 +725,74 @@ describe("SavingView, with the workspace's repos (charter-app#299)", () => {
     ]);
   });
 
+  it("offers no Save for a repo whose one change is the allowlist's, and says how to keep it", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "changed", changed: 1, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    const table = await findGrid(screen, "Repos in alpha");
+    const row = within(table).getAllByRole("row")[1];
+    expect(row.textContent).toContain("Allowlist edit held back");
+    expect(row.textContent).not.toContain("1 changed");
+    expect(within(row).getByTestId("save-goes-to").textContent).toBe(
+      "Nowhere — a save leaves the secret scan's allowlist out; to keep the edit, commit it yourself in a terminal",
+    );
+    expect(within(row).getByRole("button", { name: "Save widget" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Save all" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("leaves a repo whose one change is the allowlist's out of Save all", async () => {
+    const asked = coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [
+        repo({ name: "api", stage: "changed", changed: 1, held: 1 }),
+        repo({ name: "web", stage: "changed", changed: 2 }),
+      ],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    await userEvent.click(within(asking).getByRole("button", { name: "Save all 1" }));
+
+    await waitFor(() =>
+      expect(asked.filter((a) => a.cmd === "save_repo").map((a) => a.args.name)).toEqual(["web"]),
+    );
+  });
+
+  it("counts only the files a repo's save takes, and still names the allowlist edit it leaves", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "changed", changed: 3, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    const table = await findGrid(screen, "Repos in alpha");
+    const row = within(table).getAllByRole("row")[1];
+    expect(row.textContent).toContain("2 changed, allowlist edit held back");
+    expect(within(row).getByTestId("save-goes-to").textContent).toMatch(/^Commits on main/);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    expect(within(asking).getByRole("listitem").textContent).toContain("— 2 files changed —");
+  });
+
+  it("still saves a repo's unpushed commits beside a held allowlist edit, counting no file", async () => {
+    coreWithRepos(standing({ stage: "saved", changed: [] }), [
+      [repo({ stage: "committed", ahead: 2, changed: 1, held: 1 })],
+    ]);
+    render(<SavingView plane={PLANE} workspace="alpha" />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Save all" }));
+    const asking = await screen.findByRole("alertdialog", { name: "Save 1 repo?" });
+    expect(within(asking).getByRole("listitem").textContent).toContain("— 2 commits not pushed —");
+  });
+
   it("asks before Save all, naming each repo, its branch, its files and where it goes", async () => {
     const asked = coreWithRepos(standing({ stage: "changed", changed: ["a.md"] }), [
       [
@@ -830,6 +930,13 @@ describe("a project that could not be fetched while its request is open (#5824 F
   const stale = { since: new Date(2026, 10, 8, 14, 2).getTime() / 1000, why: WHY };
   const open = standing({ stage: "pr-open", pr: "https://github.com/acme/plane/pull/7", stale });
 
+  it("says Saving… in the title bar's pill while a save runs, whatever was wrong", () => {
+    render(<SaveIndicator saving={open} busy onOpen={() => {}} onSave={vi.fn()} />);
+    const pill = screen.getByTestId("save-indicator-where");
+    expect(pill.textContent).toBe("Saving…");
+    expect(pill).toHaveAccessibleName("Saving…");
+  });
+
   it("says since when, and why, in the title bar's pill and its name", () => {
     render(<SaveIndicator saving={open} busy={false} onOpen={() => {}} onSave={vi.fn()} />);
     const pill = screen.getByTestId("save-indicator-where");
@@ -863,5 +970,145 @@ describe("a project that could not be fetched while its request is open (#5824 F
       />,
     );
     expect(screen.getByTestId("save-indicator-where").textContent).not.toContain("stale");
+  });
+});
+
+describe("the title bar while saves wait on a resolve (#10581)", () => {
+  const drawn = (saving: Partial<PlaneSaving>) => {
+    render(
+      <SaveIndicator
+        saving={standing({ stage: "blocked", conflicts: ["a.md", "b.md"], ...saving })}
+        busy={false}
+        onOpen={() => {}}
+        onSave={vi.fn()}
+      />,
+    );
+    const pill = screen.getByTestId("save-indicator-where");
+    return { words: pill.querySelector(".save-indicator-words")?.textContent, tip: tipOf(pill) };
+  };
+
+  it("names how many files a resolve is offered for, and says no save reaches the team", () => {
+    expect(
+      drawn({ toResolve: "Press Resolve.", blocked: "the remote changed the same lines" }),
+    ).toEqual({
+      words: "Resolve: 2 files",
+      tip: "This project's saves are not reaching the team: 2 files conflict with main. Open Saving to resolve them.",
+    });
+  });
+
+  it("says a resolve is open, and where to finish it", () => {
+    expect(drawn({ stoppedBy: "resolve", blocked: "a resolve is open: settle the files" })).toEqual(
+      {
+        words: "Blocked: a resolve is open",
+        tip: "Every save of this project waits, so none reaches the team. Open Saving to finish the resolve or abort it.",
+      },
+    );
+  });
+});
+
+describe("while every push waits on a held file (#10580)", () => {
+  const STUCK: Partial<PlaneSaving> = {
+    stage: "blocked",
+    blocked: "the remote's commits change `notes/theme.md`, which is held back here",
+    behind: 3,
+    waitsOn: ["notes/theme.md"],
+    secrets: [
+      {
+        path: "notes/theme.md",
+        reason: "value",
+        why: "it looks like it holds a secret",
+        was: null,
+        since: null,
+        findings: [
+          {
+            line: 12,
+            kind: "credential assignment",
+            certainty: "guess",
+            shown: "token = ********",
+            mark: "mark-12",
+            random: false,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("says so in the stage, and leaves the ways out to the file's own Notice", async () => {
+    core([standing(STUCK)]);
+    render(<SavingView plane={PLANE} />);
+
+    expect(
+      await screen.findByText(
+        "Blocked: this project's saves are not reaching the team · 3 incoming",
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("status", { name: "notes/theme.md" })).toHaveTextContent(
+      "This project's saves are not reaching the team. An incoming commit changes notes/theme.md too",
+    );
+    expect(screen.queryByRole("group", { name: "Ways out" })).toBeNull();
+  });
+
+  it("offers no update while they wait, and offers it again once nothing is waited on", async () => {
+    core([standing(STUCK)]);
+    const drawn = render(<SavingView plane={PLANE} />);
+    await screen.findByRole("status", { name: "notes/theme.md" });
+    expect(screen.queryByTestId("saving-update")).toBeNull();
+    drawn.unmount();
+
+    core([standing({ ...STUCK, stage: "saved", blocked: null, waitsOn: [] })]);
+    render(<SavingView plane={PLANE} />);
+    expect(await screen.findByTestId("saving-update")).toHaveTextContent("Update");
+  });
+
+  it("offers no Save for an update that only held files stopped, though commits wait to go", async () => {
+    const said = "Save first, then update: 1 changed file here is not saved.";
+    const held = { stage: "committed", changed: [], ahead: 2, blocked: null, waitsOn: [] };
+    mockIPC((cmd) => {
+      if (cmd === "plane_saving") return standing({ ...STUCK, ...held });
+      if (cmd === "update_project")
+        return { outcome: "left", reason: "unsaved", said, files: [], whole: true, lines: [] };
+      return null;
+    });
+    render(<SavingView plane={PLANE} />);
+    const saves = () => screen.getAllByRole("button", { name: /^Save/ });
+    await userEvent.click(await screen.findByRole("button", { name: "Update" }));
+    expect(await screen.findByText(said)).toBeVisible();
+    expect(saves().map((one) => one.textContent)).toEqual(["Save"]);
+  });
+
+  it("names the file in the title bar, and opens Saving from what the commits wait on", async () => {
+    const onOpen = vi.fn();
+    const onUpdate = vi.fn();
+    render(
+      <SaveIndicator
+        saving={standing(STUCK)}
+        busy={false}
+        onOpen={onOpen}
+        onSave={vi.fn()}
+        onUpdate={onUpdate}
+      />,
+    );
+    const pill = screen.getByTestId("save-indicator-where");
+    expect(pill).toHaveTextContent("Saves not shared: theme.md");
+    expect(tipOf(pill)).toBe(
+      "This project's saves are not reaching the team. They stay on this machine until you settle notes/theme.md. Open Saving to settle it.",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Open Saving: 3 incoming, waiting on notes/theme.md" }),
+    );
+    expect(onOpen).toHaveBeenCalledOnce();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("says the file before a key held back elsewhere", () => {
+    const [guess] = STUCK.secrets ?? [];
+    const key = {
+      ...guess,
+      path: "deploy.env",
+      findings: [{ ...guess.findings[0], certainty: "definite", mark: "mark-key" }],
+    };
+    expect(furthestBack(standing({ ...STUCK, secrets: [key, guess] }), []).words).toBe(
+      "Saves not shared: theme.md",
+    );
   });
 });

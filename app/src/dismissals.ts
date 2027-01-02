@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { commands } from "./bindings";
 import { KEPT } from "./keptCauses";
 import { familyOf } from "./Notice";
@@ -80,6 +80,8 @@ export const ONCE_ON_THIS_MACHINE: ReadonlySet<string> = new Set([
   "theme-folder-offered",
   // The upgrade to the `watch` policy, announced once (Q308a, `PolicyWatchAnnounced.tsx`).
   "policy-watch-announced",
+  // The offer to put `purlis` on PATH, made once on a machine already set up (#10582).
+  "purlis-not-in-terminal",
 ]);
 
 const kept = (cause: unknown): cause is string =>
@@ -277,6 +279,30 @@ export function useSeenOnThisMachine(cause: string): { seen: boolean; see: () =>
   const seen = useSyncExternalStore(onDismissals, () => dismissedIn(ON_THIS_MACHINE).has(cause));
   const see = useCallback(() => seeOnThisMachine(cause), [cause]);
   return { seen, see };
+}
+
+/**
+ * Whether the layout file still says `cause` was not seen on this machine, asked once its Notice
+ * is `owed`: another window may have seen it since this one launched (then it is held as seen here
+ * too). `undefined` until the file answers; anything but a plain no is seen.
+ */
+export function useUnseenOnThisMachine(cause: string, owed: boolean): boolean | undefined {
+  const [unseen, setUnseen] = useState<boolean>();
+  useEffect(() => {
+    if (!owed) return;
+    let current = true;
+    void commands
+      .seenOnThisMachine(cause)
+      .then((answer) => {
+        if (answer.status === "ok" && answer.data === true) seenElsewhereOnThisMachine(cause);
+        if (current) setUnseen(answer.status === "ok" && answer.data === false);
+      })
+      .catch(() => current && setUnseen(false));
+    return () => {
+      current = false;
+    };
+  }, [cause, owed]);
+  return unseen;
 }
 
 /** Calls `listener` whenever a dismissal is kept or let go. Answers the way to stop. */

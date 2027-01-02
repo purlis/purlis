@@ -415,6 +415,7 @@ pub mod wiring;
 pub mod work;
 pub mod workspaces;
 pub mod worktree;
+pub mod writecheck;
 pub mod wscmd;
 pub mod wslayer;
 pub mod youreditor;

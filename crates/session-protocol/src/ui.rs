@@ -193,7 +193,7 @@ pub struct Server {
 /// file, and a terminal editor in a shell tab of its own (#1042): a shell started as the person,
 /// so the window's alone.
 ///
-/// `open_blocked_file` starts the person's editor on a file the project's save is blocked in,
+/// `open_blocked_file` starts the person's editor on a file the project's save holds back,
 /// from the Saving view: a program of theirs run on their press, which no link asks for.
 ///
 /// `plane_tree` and `plane_file` list and open the plane root's files (issue 1916): the
@@ -741,6 +741,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "run_action",
     "extension_programs_run",
     "install_cli_on_path",
+    // Whether this machine's terminals find `purlis` (#10582): asked only to offer the install
+    // above, which is the window's alone.
+    "cli_on_path",
     "type_installer",
     "plane_doctor_fix",
     "plane_doctor_fix_identity",
@@ -899,9 +902,18 @@ pub const WINDOW_ONLY: &[&str] = &[
     // person.
     "open_in_your_editor",
     "open_their_agents_md",
-    // Open the file on a blocked save's finding, in the Saving view: starts the person's
-    // editor on the file the save is blocked in.
+    // Open the file, on a file the save holds back, in the Saving view: starts the person's
+    // editor on it.
     "open_blocked_file",
+    // Not a secret, and taking it back (ADR 0141): the person's own acts on what a save lets
+    // through, which no chat and no link may do.
+    "mark_not_a_secret",
+    "remove_not_a_secret",
+    "dismiss_not_a_secret",
+    // Include and Ignore on a new file too large to check: what a save takes unread, and what no
+    // save takes.
+    "include_large_file",
+    "ignore_large_file",
     // The plane root's files (issue 1916): the project's own, listed and opened in the
     // person's window alone.
     "plane_tree",

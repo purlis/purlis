@@ -644,7 +644,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     (
         "alerts.rs",
         "puts away a Notice",
-        &["put_away_left_messages", "put_away_arrived_files"],
+        &[
+            "put_away_left_messages",
+            "put_away_arrived_files",
+            "dismiss_not_a_secret",
+        ],
     ),
     (
         "artifact_search.rs",
@@ -699,7 +703,17 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "reads, and writes nothing",
         &["runners_away"],
     ),
-    ("blockedsave.rs", "opens a file", &["open_blocked_file"]),
+    (
+        "blockedsave.rs",
+        "opens a held file, and the person's answer to one: a consent, not a setting",
+        &[
+            "open_blocked_file",
+            "mark_not_a_secret",
+            "include_large_file",
+            "ignore_large_file",
+            "remove_not_a_secret",
+        ],
+    ),
     ("blockways.rs", "tells a chat", &["tell_chat_blocked"]),
     (
         "branchwatch.rs",

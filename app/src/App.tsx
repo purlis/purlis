@@ -91,7 +91,7 @@ import {
   settleGoneKept,
   useDismissals,
 } from "./dismissals";
-import { askUpdate, tellSaved, useRepoSaving } from "./saving";
+import { askUpdate, tellSaved, useRepoSaving, useSavingElsewhere } from "./saving";
 import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
@@ -230,6 +230,8 @@ import {
   STILL_LOADING_AFTER,
   type ProjectLoad,
 } from "./projectLoads";
+import { PurlisOnPathNotice } from "./PurlisOnPath";
+import { installOnPath } from "./terminalPath";
 import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
 import { unsavedMark } from "./unsavedMark";
@@ -248,9 +250,7 @@ import { isKey } from "./keys/registry";
  * hook: the core decides and the operating system asks for the password.
  */
 async function installCli(): Promise<Ran> {
-  const answer = await commands
-    .installCliOnPath()
-    .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+  const answer = await installOnPath();
   return answer.status === "ok"
     ? { ok: true, said: answer.data }
     : { ok: false, refused: answer.error };
@@ -3262,6 +3262,11 @@ function App() {
     (to: Landing) => {
       const { plane } = to;
       if (!planesNow.current.includes(plane)) return;
+      // One about a key a save held back opens where it is settled (#10580).
+      if (to.saving === true) {
+        leaveSettingsToOpen(plane, () => windowDoes.openSaving(plane));
+        return;
+      }
       // One about a task that ended opens its line in Updates (#6005), whatever waits.
       if (to.update !== undefined) {
         const { update } = to;
@@ -3279,7 +3284,7 @@ function App() {
         setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session })),
       );
     },
-    [asks, leaveSettingsToOpen],
+    [asks, leaveSettingsToOpen, windowDoes],
   );
   useNotificationLanding(landOnNotified);
   /** The projects whose view has a close or a "Who draws it?" question up (#2761). */
@@ -3394,6 +3399,7 @@ function App() {
   const repos = useRepoSaving(inFront, repoWorkspace);
   /** The project a save from the bar is running in: busy is that project's, not the window's. */
   const [savingIn, setSavingIn] = useState<PlaneId>();
+  const savingElsewhere = useSavingElsewhere(inFront);
   /** The project an update from the bar is running in, until the update answers. */
   const [updatingIn, setUpdatingIn] = useState<PlaneId>();
   const saveInFront = useCallback(() => {
@@ -3783,7 +3789,7 @@ function App() {
                     ? {
                         saving,
                         repos,
-                        busy: savingIn === inFront,
+                        busy: savingIn === inFront || savingElsewhere,
                         updating: updatingIn === inFront,
                         onOpen: () => windowDoes.openSaving(inFront),
                         // Under Settings it stays, and opens Saving (spec #9987 story 25).
@@ -3959,6 +3965,9 @@ function App() {
 
                 {/* Vaults the launch left under the old name because macOS would have asked (#1306). */}
                 <VaultsWaitingNotice />
+
+                {/* Once, on a machine set up before: no terminal finds `purlis` (#10582). */}
+                <PurlisOnPathNotice />
 
                 {/* A project the last quit had open that has moved or gone, with Locate… and Forget
             (NO-5). A line, never an error dialog: the record is a convenience and the project

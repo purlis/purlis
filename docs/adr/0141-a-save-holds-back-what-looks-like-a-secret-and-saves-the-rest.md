@@ -8,6 +8,9 @@ allowlist. It also changes what `purlis save --pull` does with unsaved work. It 
 [ADR 0074](0074-a-chats-git-runs-charters-hooks-through-its-environment.md) for the commit scan
 and its allowlist. Nothing here changes code; the build is its tickets, under milestone M34.
 Epic #10573.
+Amendments are files of their own, in [`0141/`](0141/).
+
+Amendments are files of their own, in [`0141/`](0141/).
 
 ## Where purlis is today
 

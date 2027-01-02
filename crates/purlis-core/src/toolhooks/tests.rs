@@ -521,6 +521,55 @@ fn edit_of(path: &str, content: &str) -> Value {
         "tool_input": {"file_path": path, "content": content}})
 }
 
+/// A memory no save of this project reads: a second value of a kind the chat was told of is news.
+#[test]
+fn a_memory_outside_the_project_is_warned_of_once_for_each_value() {
+    let p = Plane::new();
+    // Built here, so no scan of this repo reads one in it.
+    let one = crate::secretshape::escaped::token();
+    let other: String = ["ghp", "_9876543210zyxwvuZYXWVUtsrq"].concat();
+    for (value, warned) in [(&one, true), (&one, false), (&other, true), (&other, false)] {
+        let answer = p.ask(
+            edit_of(
+                "/plane/personas/ops/memory/key.md",
+                &format!("it is {value}"),
+            ),
+            posttooluse,
+        );
+        assert_eq!(answer != Answer::Nothing, warned);
+    }
+}
+
+/// The value that is news is the one named, not another the chat was told of before.
+#[test]
+fn a_memory_outside_the_project_names_the_kind_that_is_news() {
+    let p = Plane::new();
+    let token = crate::secretshape::escaped::token();
+    let key = ["AKIA", "QZ7RTP2MNK4WXV3B"].concat();
+    let kind = |text: &str| crate::secretshape::sightings(None, text)[0].kind;
+    let (of_token, of_key) = (kind(&token), kind(&key));
+    assert_ne!(of_token, of_key, "the premise: two kinds");
+    let told = |first: &str, second: &str| {
+        let answer = p.ask(
+            edit_of(
+                "/plane/personas/ops/memory/key.md",
+                &format!("it is {first}\nand {second}"),
+            ),
+            posttooluse,
+        );
+        format!("{answer:?}")
+    };
+
+    let first = told(&key, "no more");
+    let then = told(&key, &token);
+    let last = told(&key, &token);
+
+    assert!(first.contains(of_key), "the first is not named by its kind");
+    assert!(then.contains(of_token), "the news is not named by its kind");
+    assert!(!then.contains(of_key), "what was told is told again");
+    assert!(last == format!("{:?}", Answer::Nothing));
+}
+
 #[test]
 fn a_memory_that_holds_a_secret_is_flagged_by_kind() {
     let p = Plane::new();
@@ -535,10 +584,13 @@ fn a_memory_that_holds_a_secret_is_flagged_by_kind() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(ctx.starts_with(
-        "⚠ SECURITY: the memory/ref you just wrote (key.md) appears to contain a secret \
-         (AgentMail key)."
-    ));
+    assert!(
+        ctx.starts_with(
+            "⚠ SECURITY: the memory/ref you just wrote (key.md) looks like it holds a secret \
+             (AgentMail key)."
+        ),
+        "{ctx}"
+    );
     assert!(
         !ctx.contains("am_us_abcd"),
         "the value itself must never be quoted"
@@ -959,8 +1011,9 @@ fn on_a_gitlab_plane_a_memory_waits_on_the_planes_merge_request() {
 fn a_memory_that_spells_a_secret_through_its_escapes_is_flagged_as_the_save_would_refuse_it() {
     // The save reads a memory's escapes (#1304); this warning is the first word on it, and
     // says the same (#1315).
-    let p = Plane::new();
     for shape in crate::secretshape::escaped::shapes() {
+        // A chat of its own each: several spell one value, which a chat is told of once.
+        let p = Plane::new();
         let name = shape.path.rsplit('/').next().unwrap();
         let answer = p.ask(
             edit_of(&format!("/plane/personas/ops/memory/{name}"), &shape.text),
@@ -1545,4 +1598,275 @@ fn a_proposed_change_or_a_draft_writes_no_block() {
         serde_json::json!({ "guard_arm": "A" }),
         "the leak guard on Read names its arm"
     );
+}
+
+// ---- a secret in any file the save takes (#10579) -------------------------------------------
+
+/// A project that is a repository, with `ignored.md` ignored and an identity of its own.
+fn repository() -> Plane {
+    let p = Plane::without_a_vault();
+    std::fs::write(p.root.join(".gitignore"), "ignored.md\nconfig-home/\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main", "."][..],
+        &["config", "user.name", "Fixture"],
+        &["config", "user.email", "fixture@example.invalid"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "one"],
+    ] {
+        let run = crate::testgit::run(&p.root, args);
+        assert!(run.ok(), "{args:?}: {}", run.err);
+    }
+    p
+}
+
+const HELD: &str = "# the deploy\n\npassword: hunter2is\n";
+
+/// What the hook says of `path` once `text` is in it, all of it the tool's own, named under `key`
+/// as a harness names it.
+fn told_of(p: &Plane, key: &str, tool: &str, path: &str, text: &str) -> Option<String> {
+    let file = p.root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    let new = match (tool, key) {
+        ("Write", _) => serde_json::json!({"content": text}),
+        ("MultiEdit", _) => serde_json::json!({"edits": [{"old_string": "x", "new_string": text}]}),
+        (_, "filePath") => serde_json::json!({"oldString": "x", "newString": text}),
+        _ => serde_json::json!({"old_string": "x", "new_string": text}),
+    };
+    told_after(p, key, tool, path, new)
+}
+
+/// What the hook says after `tool` was called on `path` with `input`, the file being as it is.
+fn told_after(p: &Plane, key: &str, tool: &str, path: &str, mut input: Value) -> Option<String> {
+    input[key] = p.root.join(path).to_string_lossy().into_owned().into();
+    let answer = p.ask(
+        serde_json::json!({"tool_name": tool, "session_id": "s-1", "tool_input": input}),
+        posttooluse,
+    );
+    (answer != Answer::Nothing).then(|| {
+        said(&answer)["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    })
+}
+
+#[test]
+fn each_harness_whose_edits_purlis_hears_is_warned_of_a_secret_in_any_file_a_save_takes() {
+    // Claude Code names the file `file_path`; opencode's plugin hands its own `filePath`.
+    for (harness, key, tools) in [
+        (
+            "claude-code",
+            "file_path",
+            &["Write", "Edit", "MultiEdit"][..],
+        ),
+        ("opencode", "filePath", &["Write", "Edit"][..]),
+    ] {
+        for tool in tools {
+            for path in ["docs/deploy.md", "personas/ops/memory/deploy.md"] {
+                let p = repository();
+                let told = told_of(&p, key, tool, path, HELD)
+                    .unwrap_or_else(|| panic!("{harness} {tool} {path}: nothing was said"));
+                assert!(told.contains(path), "{harness} {tool}: {told}");
+                assert!(told.contains("line 3"), "{harness} {tool}: {told}");
+                assert!(told.contains("credential assignment"), "{told}");
+                assert!(told.contains("vault") && told.contains("revoked"), "{told}");
+                assert!(
+                    !told.contains("Not a secret"),
+                    "no window has it yet: {told}"
+                );
+                assert!(!told.contains("hunter2is"), "{told}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_write_in_a_clone_or_to_an_ignored_or_a_large_file_says_nothing() {
+    let p = repository();
+    let clone = p.root.join("workspaces/alpha/api");
+    std::fs::create_dir_all(&clone).unwrap();
+    assert!(crate::testgit::run(&clone, &["init", "-q", "."]).ok());
+    let large = "x\n".repeat(1 << 19) + HELD;
+    for (path, text) in [
+        ("workspaces/alpha/api/src/deploy.md", HELD),
+        ("ignored.md", HELD),
+        ("docs/large.md", large.as_str()),
+        ("docs/clean.md", "nothing here\n"),
+    ] {
+        assert_eq!(
+            told_of(&p, "file_path", "Write", path, text),
+            None,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_value_the_committed_allowlist_lets_through_is_not_warned_of() {
+    let p = repository();
+    let found = crate::secretshape::sightings(None, HELD);
+    let entry = format!(
+        "[[allow]]\nfingerprint = \"{}\"\nreason = \"a made-up value\"\n",
+        found[0].fingerprint
+    );
+    std::fs::write(p.root.join(crate::scanallow::FILE), entry).unwrap();
+    // On disk alone it lets nothing through: a chat could have put it there.
+    assert!(told_of(&p, "file_path", "Write", "docs/deploy.md", HELD).is_some());
+    for args in [&["add", "-A"][..], &["commit", "-q", "-m", "allowed"]] {
+        assert!(crate::testgit::run(&p.root, args).ok());
+    }
+    for path in ["docs/other.md", "personas/ops/memory/deploy.md"] {
+        assert_eq!(
+            told_of(&p, "file_path", "Write", path, HELD),
+            None,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_chat_is_warned_of_one_value_once_and_of_another_again() {
+    let p = repository();
+    let write = |text: &str| told_of(&p, "file_path", "Write", "docs/deploy.md", text);
+    assert!(write(HELD).is_some());
+    assert_eq!(write(&format!("{HELD}\nmore\n")), None, "told already");
+    let another = write(&format!("{HELD}\npassword: swordf1sh\n")).expect("a new value");
+    assert!(another.contains("line 5"), "{another}");
+    let kept = std::fs::read_to_string(p.root.join(".charter/sessions/s-1.secretwarn")).unwrap();
+    assert_eq!(kept.lines().count(), 2);
+    assert!(!kept.contains("hunter2is") && !kept.contains("swordf1sh"));
+}
+
+/// The value is in the file already, unsaved: another chat's, or the person's.
+#[test]
+fn an_edit_is_warned_of_only_for_what_it_added() {
+    let p = repository();
+    std::fs::create_dir_all(p.root.join("docs")).unwrap();
+    std::fs::write(p.root.join("docs/deploy.md"), format!("{HELD}\nmine\n")).unwrap();
+    let edit = |input: Value| told_after(&p, "file_path", "Edit", "docs/deploy.md", input);
+    let beside = serde_json::json!({"old_string": "x", "new_string": "mine\n"});
+    assert_eq!(edit(beside), None, "a line beside it");
+    let over = serde_json::json!({"old_string": HELD, "new_string": format!("{HELD}\nmine")});
+    assert_eq!(edit(over), None, "a line that had it before");
+    // Only a part of the line is the edit's, and it makes the line hold a value.
+    let part = serde_json::json!({"old_string": "x", "new_string": "hunter2is"});
+    assert!(edit(part).expect("it added the value").contains("line 3"));
+}
+
+/// Whether what the file held before a whole-file write is known: Claude Code hands it to the hook
+/// and opencode does not, so there the write is judged against `HEAD` alone (`docs/hooks.md`).
+#[test]
+fn a_whole_file_write_over_an_unsaved_value_is_warned_of_only_where_the_old_text_is_unknown() {
+    let after = format!("{HELD}\nmine\n");
+    for (key, response, warned) in [
+        (
+            "file_path",
+            serde_json::json!({"originalFile": HELD}),
+            false,
+        ),
+        ("filePath", serde_json::json!({"output": "Wrote it."}), true),
+    ] {
+        let p = repository();
+        std::fs::create_dir_all(p.root.join("docs")).unwrap();
+        let file = p.root.join("docs/deploy.md");
+        std::fs::write(&file, &after).unwrap();
+        let mut input = serde_json::json!({"content": after});
+        input[key] = file.to_string_lossy().into_owned().into();
+
+        let answer = p.ask(
+            serde_json::json!({"tool_name": "Write", "session_id": "s-1", "tool_input": input,
+                "tool_response": response}),
+            posttooluse,
+        );
+
+        assert_eq!(answer != Answer::Nothing, warned, "{key}");
+    }
+}
+
+/// The twelfth change is when the memory nudge is due, and the warning is said in its place.
+#[test]
+fn a_warning_is_said_before_a_memory_nudge() {
+    let p = repository();
+    for i in 1..MEM_NUDGE_EVERY {
+        p.ask(edit_of(&format!("/p/src/{i}.rs"), "x"), posttooluse);
+    }
+    let told = told_of(&p, "file_path", "Write", "docs/deploy.md", HELD).expect("said");
+    assert!(told.contains("SECURITY"), "{told}");
+}
+
+/// What a shell command wrote is the project standing's to find, and no value is moved anywhere.
+#[test]
+fn a_shell_write_is_found_by_the_standing_and_no_value_is_moved_to_a_vault() {
+    let p = repository();
+    std::fs::write(p.root.join("deploy.md"), HELD).unwrap();
+    let shell = serde_json::json!({"tool_name": "Bash", "session_id": "s-1",
+        "tool_input": {"command": "printf x > deploy.md"}});
+    assert_eq!(p.ask(shell, posttooluse), Answer::Nothing);
+    let held = crate::planegit::standing(&p.root).held;
+    assert!(held.iter().any(|one| one.path == "deploy.md"), "{held:?}");
+
+    assert!(told_of(&p, "file_path", "Write", "docs/deploy.md", HELD).is_some());
+    for path in ["deploy.md", "docs/deploy.md"] {
+        assert_eq!(std::fs::read_to_string(p.root.join(path)).unwrap(), HELD);
+    }
+    assert!(
+        !p.root.join(".charter/vaults").exists(),
+        "purlis stored nothing"
+    );
+}
+
+#[test]
+fn a_check_that_runs_out_of_time_says_nothing() {
+    let brief = std::time::Duration::from_millis(20);
+    let slow = within(brief, || {
+        std::thread::sleep(std::time::Duration::from_secs(5))
+    });
+    assert_eq!(slow, None);
+    assert_eq!(within(std::time::Duration::from_secs(60), || 7), Some(7));
+}
+
+#[test]
+fn the_warning_runs_as_the_credential_family_does() {
+    use crate::enforcement::{self, Family, Mode, Resolved, Settings};
+    for (mode, warned) in [("enforce", true), ("log", false), ("off", false)] {
+        let p = repository();
+        let resolved = Resolved::of(
+            &Settings::from_text(Some(&format!("[policy]\nguards.credential = \"{mode}\"\n"))),
+            &crate::sandbox::policy::Locks::none(),
+        );
+        let runs = resolved.mode(Family::GuardsCredential);
+        assert_eq!(runs == Mode::Enforce, warned, "the premise: {mode}");
+        assert_eq!(runs == Mode::Off, mode == "off", "the premise: {mode}");
+        // As a hook reads it: what the app answered, on this test's thread alone.
+        enforcement::set_in_the_app_for_this_test(false);
+        enforcement::answered_by_the_app(Some(resolved));
+        let told = told_of(&p, "file_path", "Write", "docs/deploy.md", HELD);
+        enforcement::answered_by_the_app(None);
+        enforcement::set_in_the_app_for_this_test(true);
+        assert_eq!(told.is_some(), warned, "{mode}");
+    }
+}
+
+/// #10579: the longest file the hook reads, twenty times. The times are printed, and CI's log keeps
+/// them (`.config/nextest.toml`). They are held to no bound: a loaded runner's say nothing.
+#[test]
+fn a_file_of_one_mebibyte_is_warned_of_and_its_times_are_printed() {
+    let p = repository();
+    let line = "The deploy job reads its settings from the environment, then says so.\n";
+    let mut text = line.repeat((1 << 20) / line.len());
+    text.truncate((1 << 20) - HELD.len());
+    text.push_str(HELD);
+    let mut took: Vec<std::time::Duration> = (0..20)
+        .map(|n| {
+            let started = std::time::Instant::now();
+            // A file of its own each time: a chat is told of a value in a file once.
+            let told = told_of(&p, "file_path", "Write", &format!("docs/{n}.md"), &text);
+            assert!(told.is_some(), "file {n}");
+            started.elapsed()
+        })
+        .collect();
+    took.sort_unstable();
+    let (median, p95, most) = (took[9], took[18], took[19]);
+    println!("a 1 MiB file, 20 times: median {median:?}, p95 {p95:?}, most {most:?}");
 }

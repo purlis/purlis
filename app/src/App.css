@@ -6977,6 +6977,22 @@ nav.piece-files-head {
   padding-left: var(--space-6);
   color: var(--text-secondary);
 }
+/* Each value that holds one file back, with its own answer beside it (#10580). */
+.saving-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  list-style: none;
+}
+.saving-found li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
 /* One settings key both machines changed (#5852): its name over its two values. */
 .saving-key {
   margin: var(--space-2) 0 0;
@@ -6999,6 +7015,10 @@ nav.piece-files-head {
 .saving-repos td {
   white-space: nowrap;
   color: var(--text-secondary);
+}
+/* Where a save goes is a sentence: it wraps, so the row's Save stays in sight. */
+.saving-repos td.saving-goes-to {
+  white-space: normal;
 }
 .saving-repos tr[data-stage="blocked"] td {
   color: var(--state-failed);

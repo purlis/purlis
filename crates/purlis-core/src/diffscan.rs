@@ -14,7 +14,7 @@
 //! something this commit publishes. A file whose bytes are binary has no lines and is not read;
 //! **a text file git only shows as binary** — a `binary` or `-diff` attribute, a diff driver that
 //! says `binary`, a lowered `core.bigFileThreshold` — is read as the text it is (SQ-7,
-//! [`shown_as_binary`]).
+//! [`shown_as_binary`]), and so is text in UTF-16, which git shows as binary for its zero bytes.
 //!
 //! **Each line as written, and as it reads** (#1304): a string can spell a character as an
 //! escape (`\u0041` is `A`), so each added line is also asked with its escapes decoded
@@ -139,7 +139,21 @@ pub fn message_checked(repo: &Path, message: &str) -> Scan {
         && found.found.iter().any(|finding| finding.line > cut)
     {
         let held = held_by_the_change(repo);
-        found.drop_where(|finding| finding.line > cut && held.contains(&finding.fingerprint));
+        // A diff shows a key's lines with a mark in front, and maybe not all of them, so a key
+        // there is one the repository holds when each run of material shown is one it holds.
+        let shown: std::collections::HashSet<usize> = secretshape::private_keys(message)
+            .iter()
+            .filter(|key| {
+                let mut runs = key.runs().peekable();
+                runs.peek().is_some() && runs.all(|run| held.contains(&run))
+            })
+            .map(|key| *key.lines.start())
+            .collect();
+        found.drop_where(|finding| {
+            finding.line > cut
+                && (held.contains(&finding.fingerprint)
+                    || (finding.rule == secretshape::PRIVATE_KEY && shown.contains(&finding.line)))
+        });
     }
     through_the_allowlist(repo, found)
 }
@@ -227,6 +241,11 @@ fn held_by_the_change(repo: &Path) -> std::collections::HashSet<String> {
             if text.len() as u64 > PROBE_MOST {
                 continue;
             }
+            held.extend(
+                secretshape::private_keys(&text)
+                    .iter()
+                    .flat_map(|key| key.runs().collect::<Vec<_>>()),
+            );
             for line in text.lines() {
                 held.extend(
                     on_line(line)
@@ -320,15 +339,34 @@ fn through_the_allowlist(repo: &Path, found: Read) -> Scan {
     through(allowlist_at(repo, "HEAD").unwrap_or_default(), found)
 }
 
+/// The repository's allowlist as it is at `HEAD`, with charter's own entries: what the project
+/// save and its standing ask too (ADR 0141), so one committed entry
+/// answers in every scan and one not committed in none.
+pub(crate) fn allowlist_at_head(repo: &Path) -> Allowlist {
+    allowlist_in(repo, "HEAD")
+}
+
+/// [`allowlist_at_head`], as the commit or tree `rev` has it.
+pub(crate) fn allowlist_in(repo: &Path, rev: &str) -> Allowlist {
+    Allowlist::of(Allowlist::parse(
+        &allowlist_at(repo, rev).unwrap_or_default(),
+    ))
+}
+
 /// The text of the repository's allowlist at `rev`, or `None` when `rev` has none or git could
 /// not show it. The purlis name wins when `rev` has it (RN-2a, V93e); the old one is read only
 /// when it does not.
 fn allowlist_at(repo: &Path, rev: &str) -> Option<String> {
+    allowlist_file_at(repo, rev).map(|(_, text)| text)
+}
+
+/// [`allowlist_at`], with the name the allowlist has there.
+pub(crate) fn allowlist_file_at(repo: &Path, rev: &str) -> Option<(&'static str, String)> {
     scanallow::spellings().find_map(|file| {
         git::run_in_hook(repo, &["show", &format!("{rev}:{file}")], git::READ)
             .ok()
             .filter(|run| run.code == Some(0))
-            .map(|run| String::from_utf8_lossy(&run.out).into_owned())
+            .map(|run| (file, String::from_utf8_lossy(&run.out).into_owned()))
     })
 }
 
@@ -403,8 +441,12 @@ fn raw_commit(record: &str) -> Option<(&str, &str, String)> {
 /// are and filtered through the allowlist at `HEAD`: the pointer a push sends says nothing of
 /// what it names. `path` is where a pointer to it is.
 pub(crate) fn in_large_file(repo: &Path, path: &str, text: &[u8]) -> Scan {
+    through_the_allowlist(repo, in_text(path, &String::from_utf8_lossy(text)))
+}
+
+/// What the whole `text` of the file at `path` holds, each line read as an added one.
+fn in_text(path: &str, text: &str) -> Read {
     let mut read = Read::default();
-    let text = String::from_utf8_lossy(text);
     for (at, line) in text.lines().enumerate() {
         let found = on_line(line);
         let first = read.found.len();
@@ -414,13 +456,31 @@ pub(crate) fn in_large_file(repo: &Path, path: &str, text: &[u8]) -> Scan {
                 line: at + 1,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(value),
+                masked: secretshape::masked_value(leak.rule, value),
                 fingerprint: scanallow::fingerprint(value),
             });
             read.twin.push(twin.map(|other| first + other));
         }
     }
-    through_the_allowlist(repo, read)
+    keys_of(&mut read, 0, path, text, |_| true);
+    read
+}
+
+/// [`in_text`] of a file's `bytes`. Text in UTF-16 is read as the text it is and as written too, as
+/// the save's scan reads it, so a byte-order mark in front of other text hides nothing.
+fn in_whole_file(path: &str, bytes: &[u8]) -> Read {
+    let mut written = in_text(path, &String::from_utf8_lossy(bytes));
+    let Some(wide) = crate::planegit::utf16(bytes) else {
+        return written;
+    };
+    let mut read = in_text(path, &wide);
+    written.drop_where(|one| {
+        read.found
+            .iter()
+            .any(|wide| wide.fingerprint == one.fingerprint)
+    });
+    read.append(written);
+    read
 }
 
 /// Whether `bytes` are text as git reads a file: no NUL in its first [`BINARY_PROBE`] bytes.
@@ -455,7 +515,7 @@ fn in_message(where_: &str, message: &str) -> Read {
                 line: n + 1,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(&value),
+                masked: secretshape::masked_value(leak.rule, &value),
                 fingerprint: scanallow::fingerprint(&value),
             });
             read.twin.push(
@@ -464,6 +524,7 @@ fn in_message(where_: &str, message: &str) -> Read {
             );
         }
     }
+    keys_of(&mut read, 0, where_, message, |_| true);
     read
 }
 
@@ -1190,12 +1251,16 @@ type AsText<'a> = dyn FnMut(&str, &[String]) -> Result<String, String> + 'a;
 /// `-diff` attribute, or a diff driver that says `binary`, has git show as "Binary files …
 /// differ" with no lines, whatever it holds.
 ///
-/// Only a file an attribute turned binary is looked at (`git check-attr diff`): with
-/// [`AS_GIT_SHIPS`] asked for, any other file git shows as binary is one whose first
-/// [`BINARY_PROBE`] bytes hold a NUL, as git reads it, and is not read here either. Of those an
-/// attribute turned binary, the ones up to [`PROBE_MOST`] bytes are read, and those whose first
-/// bytes hold no NUL — text — are shown again with `--text` (`as_text`) and read as any diff
-/// is. So a real binary file stays unread, an image a `.gitattributes` calls binary included.
+/// Of the files up to [`PROBE_MOST`] bytes, only one whose first [`BINARY_PROBE`] bytes are text is
+/// read further ([`blobs`]): they hold no NUL, or are text in UTF-16 ([`crate::planegit::utf16`]).
+/// So a real binary file stays unread, an image a `.gitattributes` calls binary included.
+///
+/// - One an attribute turned binary (`git check-attr diff`) is shown again with `--text`
+///   (`as_text`) and read as any diff is.
+/// - Any other is one git calls binary by its own bytes, or by those of the file before it, and has
+///   no lines to compare. It is read whole, and **what the file before it held is not what the
+///   commit adds**: in `HEAD` for the index being committed, and in any parent for a commit. A file
+///   before it that is not text was never read, so it excuses nothing.
 ///
 /// `Err` is git failing to answer, which the caller refuses on.
 fn shown_as_binary(
@@ -1245,26 +1310,38 @@ fn shown_as_binary(
             }
         }
     }
+    let specs: Vec<String> = shown
+        .iter()
+        .map(|one| {
+            if one.commit.is_empty() {
+                format!(":0:{}", one.path)
+            } else {
+                format!("{}:{}", one.commit, one.path)
+            }
+        })
+        .collect();
+    let mut lined = Vec::new();
+    let mut whole: Vec<(&ShownBinary, Read)> = Vec::new();
+    let there = blobs(repo, &specs, &mut |at, bytes| {
+        let one = &shown[at];
+        if turned.contains(&one.path) && reads_as_text(&bytes) {
+            lined.push(one);
+            return;
+        }
+        let holds = in_whole_file(&one.path, &bytes);
+        if !holds.found.is_empty() {
+            whole.push((one, holds));
+        }
+    })?;
+    if let Some(at) = there.iter().position(|there| !there) {
+        return Err(format!(
+            "git could not show {} as it would be published",
+            shown[at].path
+        ));
+    }
     // What is text, by commit, in the order git showed it.
     let mut again: Vec<(String, Vec<String>)> = Vec::new();
-    for one in shown.iter().filter(|one| turned.contains(&one.path)) {
-        let spec = if one.commit.is_empty() {
-            format!(":0:{}", one.path)
-        } else {
-            format!("{}:{}", one.commit, one.path)
-        };
-        let size = asked(&["cat-file", "-s", &spec])?;
-        let size: u64 = String::from_utf8_lossy(&size)
-            .trim()
-            .parse()
-            .map_err(|_| format!("git could not say how large {} is", one.path))?;
-        if size > PROBE_MOST {
-            continue;
-        }
-        let bytes = asked(&["cat-file", "blob", &spec])?;
-        if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
-            continue;
-        }
+    for one in lined {
         let paths = match again.iter_mut().find(|(commit, _)| *commit == one.commit) {
             Some((_, paths)) => paths,
             None => {
@@ -1284,7 +1361,140 @@ fn shown_as_binary(
         more.binary.clear();
         read.append(more);
     }
+    read.append(added_to_whole(repo, whole)?);
     Ok(read)
+}
+
+/// Of what each file of `whole` holds, what the file before it did not ([`shown_as_binary`]).
+fn added_to_whole(repo: &Path, whole: Vec<(&ShownBinary, Read)>) -> Result<Read, String> {
+    // Each earlier file, and which of `whole` it is before.
+    let mut of = Vec::new();
+    let mut specs = Vec::new();
+    for (at, (one, _)) in whole.iter().enumerate() {
+        let parents = if one.commit.is_empty() {
+            vec!["HEAD".to_owned()]
+        } else {
+            // A commit whose parents git cannot say is read as adding all of it.
+            parents_of(repo, &one.commit).unwrap_or_default()
+        };
+        for parent in parents {
+            for path in [Some(&one.path), one.from.as_ref()].into_iter().flatten() {
+                of.push(at);
+                specs.push(format!("{parent}:{path}"));
+            }
+        }
+    }
+    let mut had = vec![std::collections::HashSet::new(); whole.len()];
+    blobs(repo, &specs, &mut |at, bytes| {
+        let found = in_whole_file("", &bytes).found;
+        had[of[at]].extend(found.into_iter().map(|one| (one.rule, one.fingerprint)));
+    })?;
+    let mut read = Read::default();
+    for ((_, mut holds), had) in whole.into_iter().zip(had) {
+        holds.drop_where(|one| had.contains(&(one.rule, one.fingerprint.clone())));
+        read.append(holds);
+    }
+    Ok(read)
+}
+
+/// **Reads the files `specs` name (`<commit>:<path>`, or `:0:<path>`) that are text**, handing
+/// `each` the place of one in `specs` and its bytes, and answers which of them there are. One over
+/// [`PROBE_MOST`] is not read. All of them are one git's to show, however many a push sends, and
+/// past its first [`BINARY_PROBE`] bytes one that is not text is let go by unkept.
+fn blobs(
+    repo: &Path,
+    specs: &[String],
+    each: &mut (dyn FnMut(usize, Vec<u8>) + Send),
+) -> Result<Vec<bool>, String> {
+    use std::io::{BufRead as _, BufReader, Error, Read as _, copy, sink};
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lines = |names: &[&str]| (names.join("\n") + "\n").into_bytes();
+    // git is asked for one name a line, so a name that holds a line's end is asked for by its id.
+    let mut by_id = Vec::new();
+    for spec in specs.iter().filter(|spec| spec.contains('\n')) {
+        let args = ["rev-parse", "--verify", "--quiet", spec];
+        let run = git::run_in_hook(repo, &args, git::READ).map_err(|gone| gone.to_string())?;
+        let id = String::from_utf8_lossy(&run.out).trim().to_owned();
+        by_id.push((spec, if id.is_empty() { "0".repeat(40) } else { id }));
+    }
+    let names: Vec<&str> = specs
+        .iter()
+        .map(|spec| {
+            by_id
+                .iter()
+                .find(|(named, _)| *named == spec)
+                .map_or(spec.as_str(), |(_, id)| id.as_str())
+        })
+        .collect();
+    let listed = git::read_in_hook(
+        repo,
+        &["cat-file", "--batch-check"],
+        lines(&names),
+        SHOWING_A_PUSH,
+        |out| {
+            let mut bytes = Vec::new();
+            out.read_to_end(&mut bytes)?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        },
+    )
+    .map_err(|gone| gone.to_string())??;
+    // `<id> blob <size>`, or the name asked for and `missing`.
+    let sized = |line: &str| -> Option<(String, u64)> {
+        let mut fields = line.split(' ');
+        let (id, kind, size) = (fields.next()?, fields.next()?, fields.next()?);
+        (kind == "blob" && fields.next().is_none())
+            .then(|| size.parse().ok())
+            .flatten()
+            .map(|size| (id.to_owned(), size))
+    };
+    let found: Vec<Option<(String, u64)>> = listed.lines().map(sized).collect();
+    if found.len() != specs.len() {
+        return Err("git did not say how large each file is".to_owned());
+    }
+    let (places, ids): (Vec<usize>, Vec<&str>) = found
+        .iter()
+        .enumerate()
+        .filter_map(|(at, one)| one.as_ref().map(|(id, size)| (at, id.as_str(), *size)))
+        .filter(|(_, _, size)| *size <= PROBE_MOST)
+        .map(|(at, id, _)| (at, id))
+        .unzip();
+    if !ids.is_empty() {
+        git::read_in_hook(
+            repo,
+            &["cat-file", "--batch"],
+            lines(&ids),
+            SHOWING_A_PUSH,
+            |out| {
+                let mut out = BufReader::new(out);
+                for at in places {
+                    let mut header = String::new();
+                    out.read_line(&mut header)?;
+                    let (_, size) = sized(header.trim_end())
+                        .ok_or_else(|| Error::other("git did not show a file it has"))?;
+                    let mut bytes = Vec::new();
+                    let probe = size.min(BINARY_PROBE as u64);
+                    out.by_ref().take(probe).read_to_end(&mut bytes)?;
+                    let mut rest = out.by_ref().take(size - probe);
+                    let text = reads_as_text(&bytes) || crate::planegit::utf16(&bytes).is_some();
+                    if text {
+                        rest.read_to_end(&mut bytes)?;
+                    } else {
+                        copy(&mut rest, &mut sink())?;
+                    }
+                    // The line's end git writes after each.
+                    out.read_exact(&mut [0])?;
+                    if text {
+                        each(at, bytes);
+                    }
+                }
+                Ok(())
+            },
+        )
+        .map_err(|gone| gone.to_string())??;
+    }
+    Ok(found.iter().map(Option::is_some).collect())
 }
 
 /// The marker [`pushed`] has git write in front of each commit's diff, so [`in_diff`] knows
@@ -1408,13 +1618,19 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
                     line: at,
                     rule: leak.rule,
                     kind: leak.kind,
-                    masked: secretshape::masked(value),
+                    masked: secretshape::masked_value(leak.rule, value),
                     fingerprint: scanallow::fingerprint(value),
                 });
                 read.twin.push(twin.map(|other| first + other));
             }
             let seen = found.into_iter().map(|(leak, value, _)| (leak.rule, value));
-            file.hunk.push(added.to_owned());
+            if file.of_a_key.is_empty() {
+                file.first = first;
+            }
+            file.shows(added);
+            if file.may_be_of_a_key(added) {
+                file.of_a_key.push(at);
+            }
             file.step(
                 &mut run,
                 &mut read,
@@ -1429,7 +1645,7 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
             at += 1;
         } else if let Some(unchanged) = unchanged {
             let part = if removed { Part::Seam } else { Part::Unchanged };
-            file.hunk.push(unchanged.to_owned());
+            file.shows(unchanged);
             file.step(
                 &mut run,
                 &mut read,
@@ -1462,6 +1678,12 @@ struct NewFile {
     hunk: Vec<String>,
     /// The file's new lines, once a run has needed one the diff does not show.
     lines: Option<Vec<String>>,
+    /// The added lines that may be of a private key ([`secretshape::may_be_of_a_key`]), in
+    /// order, and where in the findings the first of them stood.
+    of_a_key: Vec<usize>,
+    first: usize,
+    /// Whether a new line so far may be a private key's header.
+    header: bool,
 }
 
 impl NewFile {
@@ -1492,6 +1714,44 @@ impl NewFile {
             .as_ref()
             .and_then(|lines| lines.get(n - 1))
             .cloned())
+    }
+
+    /// Whether new line `n`, `text`, which the change adds, may be of a private key. **A key's
+    /// header stands above its material**: where the diff shows the file from its first line and
+    /// no header is among the lines so far, material alone is of no key, and the file is not read.
+    fn may_be_of_a_key(&self, text: &str) -> bool {
+        (self.header || self.hunk_start > 1) && secretshape::may_be_of_a_key(text)
+    }
+
+    /// New line `text` of the hunk, kept.
+    fn shows(&mut self, text: &str) {
+        self.header |= text.contains("PRIVATE KEY");
+        self.hunk.push(text.to_owned());
+    }
+
+    /// The private keys the change adds a line of, into `read`: read from the file's new text,
+    /// since a diff can show a key's header without its material, or new material under a header
+    /// that was there. The file is read only when an added line may be of a key.
+    fn keys(
+        &mut self,
+        read: &mut Read,
+        commit: &str,
+        new_text: &mut NewText,
+    ) -> Result<(), String> {
+        let Some(path) = self.path.clone().filter(|_| !self.of_a_key.is_empty()) else {
+            return Ok(());
+        };
+        let text = match &self.lines {
+            Some(lines) => lines.join("\n"),
+            None => new_text(commit, &path)?,
+        };
+        let added = &self.of_a_key;
+        keys_of(read, self.first, &path, &text, |key| {
+            // The first added line at or past the header is on the key, or none is.
+            let at = added.partition_point(|line| line < key.lines.start());
+            added.get(at).is_some_and(|line| key.lines.contains(line))
+        });
+        Ok(())
     }
 
     /// Line `n`, a new line that is `part`, into `run`: joined to it while the run is open,
@@ -1610,6 +1870,7 @@ impl NewFile {
     ) -> Result<(), String> {
         self.fill(run, read, at, usize::MAX, commit, new_text)?;
         run.flush(read);
+        self.keys(read, commit, new_text)?;
         *self = NewFile::default();
         Ok(())
     }
@@ -1632,12 +1893,14 @@ fn seen_alone(text: &str) -> std::vec::IntoIter<(&'static str, String)> {
 
 /// What `added` holds as written, then what it spells through its escapes, in the order they
 /// stand on the line: each with its value, and — for one read as written — the index of the
-/// finding its escapes make it (see [`Read::twin`]).
+/// finding its escapes make it (see [`Read::twin`]). A private key as written is left out: its
+/// line shows its header and not whose key it is, so the whole text is asked ([`keys_of`]).
 fn on_line(added: &str) -> Vec<(secretshape::Leak, String, Option<usize>)> {
     let mut found: Vec<(secretshape::Leak, String, bool)> = secretshape::leaks(added)
         .into_iter()
+        .filter(|leak| leak.rule != secretshape::PRIVATE_KEY)
         .map(|leak| {
-            let value = added[leak.span.clone()].to_owned();
+            let value = secretshape::value_of(added, &leak);
             (leak, value, false)
         })
         .chain(
@@ -1673,6 +1936,37 @@ fn on_line(added: &str) -> Vec<(secretshape::Leak, String, Option<usize>)> {
         .zip(twins)
         .map(|((leak, value, _), twin)| (leak, value, twin))
         .collect()
+}
+
+/// The private keys `text` holds as written that `of` picks, into `read` as findings at `path`:
+/// each by the fingerprint of its material, as the save names it, so one allowlist entry
+/// answers for one key in every scan. One already found from `first` on, through its line's
+/// escapes, is not named again.
+fn keys_of(
+    read: &mut Read,
+    first: usize,
+    path: &str,
+    text: &str,
+    of: impl Fn(&secretshape::PrivateKey) -> bool,
+) {
+    for key in secretshape::private_keys(text).iter().filter(|key| of(key)) {
+        let fingerprint = key.fingerprint();
+        if read.found[first..]
+            .iter()
+            .any(|one| one.fingerprint == fingerprint && one.path == path)
+        {
+            continue;
+        }
+        read.found.push(Finding {
+            path: path.to_owned(),
+            line: *key.lines.start(),
+            rule: key.rule,
+            kind: key.kind,
+            masked: secretshape::masked_value(key.rule, ""),
+            fingerprint,
+        });
+        read.twin.push(None);
+    }
 }
 
 /// What a line of a joined run is to the change being scanned.
@@ -1763,7 +2057,7 @@ impl Joined {
                 line,
                 rule: leak.rule,
                 kind: leak.kind,
-                masked: secretshape::masked(&value),
+                masked: secretshape::masked_value(leak.rule, &value),
                 fingerprint: scanallow::fingerprint(&value),
             });
             read.twin.push(None);
@@ -3529,6 +3823,121 @@ mod tests {
         assert_eq!(staged(&repo).unwrap().len(), 1);
     }
 
+    /// `text` in UTF-16: its low byte first or not, with a byte-order mark or not.
+    fn wide(text: &str, little: bool, mark: bool) -> Vec<u8> {
+        mark.then_some(0xfeff)
+            .into_iter()
+            .chain(text.encode_utf16())
+            .flat_map(|unit: u16| {
+                if little {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                }
+            })
+            .collect()
+    }
+
+    fn another_key() -> String {
+        ["ghp", "_fedcbaFEDCBA9876543210"].concat()
+    }
+
+    /// git shows each as binary, for its zero bytes. A real binary beside them is not read.
+    #[test]
+    fn text_in_utf_16_is_read_at_commit_and_at_push() {
+        let (_dir, repo) = repo();
+        std::fs::write(repo.join("plain.md"), "a\n").unwrap();
+        let published = commit_all(&repo, "one");
+        let text = format!("first line\nT={}\n", key());
+        let files = [
+            ("a big.txt", false, true),
+            ("b big bare.txt", false, false),
+            ("c little.txt", true, true),
+            ("d little bare.txt", true, false),
+        ];
+        for (name, little, mark) in files {
+            std::fs::write(repo.join(name), wide(&text, little, mark)).unwrap();
+        }
+        let mut picture = vec![0x89, b'P', 0, 0, 0];
+        picture.extend(key().as_bytes());
+        std::fs::write(repo.join("e.png"), picture).unwrap();
+        testgit::run(&repo, &["add", "-A"]);
+
+        let expected: Vec<(&str, usize)> = files.iter().map(|(name, ..)| (*name, 2)).collect();
+        let found = staged(&repo).unwrap();
+        let at: Vec<(&str, usize)> = found.iter().map(|f| (f.path.as_str(), f.line)).collect();
+        assert_eq!(at, expected);
+
+        let tip = commit_all(&repo, "four files and a picture");
+        let scan = pushed(&repo, "/r.git", &update(&tip, &published)).unwrap();
+        let at: Vec<(&str, usize)> = scan
+            .refused
+            .iter()
+            .map(|f| (f.path.as_str(), f.line))
+            .collect();
+        assert_eq!(at, expected);
+    }
+
+    /// Also where the file was moved.
+    #[test]
+    fn a_value_text_in_utf_16_already_held_is_not_what_a_push_adds() {
+        let (_dir, repo) = repo();
+        let old = format!("{}T={}\n", "a line of words\n".repeat(20), key());
+        std::fs::write(repo.join("old.txt"), wide(&old, true, true)).unwrap();
+        let published = commit_all(&repo, "published long ago");
+        testgit::run(&repo, &["mv", "old.txt", "new.txt"]);
+        let more = format!("first\n{old}");
+        std::fs::write(repo.join("new.txt"), wide(&more, true, true)).unwrap();
+        testgit::run(&repo, &["add", "-A"]);
+        assert_eq!(staged(&repo).unwrap(), Vec::new());
+        let moved = commit_all(&repo, "moved, and a line more");
+
+        let scan = pushed(&repo, "/r.git", &update(&moved, &published)).unwrap();
+        assert_eq!(refused(&scan), []);
+
+        let more = format!("{more}T={}\n", another_key());
+        std::fs::write(repo.join("new.txt"), wide(&more, true, true)).unwrap();
+        let tip = commit_all(&repo, "a value of its own");
+        let scan = pushed(&repo, "/r.git", &update(&tip, &published)).unwrap();
+        assert_eq!(scan.refused.len(), 1, "{:?}", scan.refused);
+        assert_eq!(
+            scan.refused[0].fingerprint,
+            scanallow::fingerprint(&another_key())
+        );
+    }
+
+    /// git shows the change as binary for what the file was. That it was never read excuses nothing.
+    #[test]
+    fn text_that_takes_a_binary_files_place_is_read() {
+        let (_dir, repo) = repo();
+        let mut bytes = vec![0, 0, 0, b'\n'];
+        bytes.extend(key().as_bytes());
+        std::fs::write(repo.join("data"), bytes).unwrap();
+        let published = commit_all(&repo, "a binary");
+        std::fs::write(repo.join("data"), format!("T={}\n", key())).unwrap();
+        let tip = commit_all(&repo, "text now");
+
+        let scan = pushed(&repo, "/r.git", &update(&tip, &published)).unwrap();
+        assert_eq!(refused(&scan), [("data", "forge-token")]);
+    }
+
+    #[test]
+    fn an_allowlist_entry_lets_a_value_in_utf_16_through() {
+        let (_dir, repo) = repo();
+        let entry = scanallow::with_entry(None, "a.txt", &scanallow::fingerprint(&key()));
+        std::fs::write(repo.join(scanallow::NEW_FILE), entry).unwrap();
+        let published = commit_all(&repo, "an entry");
+        for name in ["a.txt", "b.txt"] {
+            let text = format!("T={}\n", key());
+            std::fs::write(repo.join(name), wide(&text, true, true)).unwrap();
+        }
+        let tip = commit_all(&repo, "two files");
+
+        let scan = pushed(&repo, "/r.git", &update(&tip, &published)).unwrap();
+        assert_eq!(refused(&scan), [("b.txt", "forge-token")]);
+        assert_eq!(scan.allowed.len(), 1);
+    }
+
     /// SQ-7 must not refuse what was never a secret: a real binary file — one an attribute
     /// calls binary, and one git finds binary by its bytes — a deleted binary file, an LFS
     /// pointer and a submodule are committed and pushed as before.
@@ -3996,5 +4405,184 @@ mod tests {
         assert!(in_diff_alone(diff).is_err());
         let deleted = "diff --git a/x b/y\nBinary files a/x and /dev/null differ\n";
         assert!(in_diff_alone(deleted).is_ok());
+    }
+}
+
+/// **One private key has one fingerprint in every scan** (ADR 0141, #10574): over its material,
+/// so an entry for one key lets that key through a commit and a push, and no other key with the
+/// same header.
+#[cfg(test)]
+mod private_key_tests {
+    use super::*;
+    use crate::testgit;
+
+    fn header() -> String {
+        ["-----BEGIN ", "PRIVATE KEY-----"].concat()
+    }
+
+    /// A made-up key whose material is told apart by `mark`.
+    fn pem(mark: &str) -> String {
+        let end = header().replace("BEGIN", "END");
+        let line = format!("MIIEvQIBADANBgkqhkiG9w0{mark}").repeat(2);
+        format!("{}\n{line}\n{line}\n{end}\n", header())
+    }
+
+    fn print_of(text: &str) -> String {
+        let keys = secretshape::private_keys(text);
+        assert_eq!(keys.len(), 1);
+        keys[0].fingerprint()
+    }
+
+    fn entry(fingerprint: &str) -> String {
+        format!("[[allow]]\nfingerprint = \"{fingerprint}\"\nreason = \"a test server's key\"\n")
+    }
+
+    /// A repository holding `allowlist` and `notes.md` at `HEAD`.
+    fn repo(allowlist: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let repo = base.join("work");
+        let made = testgit::run(
+            &base,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                "--separate-git-dir",
+                &base.join("work.git").display().to_string(),
+                &repo.display().to_string(),
+            ],
+        );
+        assert!(made.ok(), "{}", made.err);
+        testgit::run(&repo, &["config", "user.name", "t"]);
+        testgit::run(&repo, &["config", "user.email", "t@example.invalid"]);
+        std::fs::write(repo.join(scanallow::FILE), allowlist).unwrap();
+        std::fs::write(repo.join("notes.md"), "notes\n").unwrap();
+        commit(&repo, "one");
+        (dir, repo)
+    }
+
+    fn commit(repo: &Path, message: &str) -> String {
+        testgit::run(repo, &["add", "-A"]);
+        let made = testgit::run(repo, &["commit", "-q", "-m", message]);
+        assert!(made.ok(), "{}", made.err);
+        testgit::run(repo, &["rev-parse", "HEAD"])
+            .out
+            .trim()
+            .to_owned()
+    }
+
+    /// What the commit scan refuses of `text` staged as `file`, then what the push scan refuses
+    /// of the commit made of it.
+    fn refused_by_both(repo: &Path, file: &str, text: &str) -> (Vec<Finding>, Vec<Finding>) {
+        let before = testgit::run(repo, &["rev-parse", "HEAD"])
+            .out
+            .trim()
+            .to_owned();
+        std::fs::write(repo.join(file), text).unwrap();
+        testgit::run(repo, &["add", "-A"]);
+        let staged = checked(repo).unwrap().refused;
+        let head = commit(repo, "two");
+        let update = format!("refs/heads/main {head} refs/heads/main {before}\n");
+        let sent = pushed_within(repo, &update, &[], None).unwrap().refused;
+        (staged, sent)
+    }
+
+    #[test]
+    fn one_entry_lets_one_key_through_a_commit_and_a_push_and_no_other_with_its_header() {
+        let (_dir, repo) = repo(&entry(&print_of(&pem("BAQEFAASC"))));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+        assert_eq!((staged, sent), (vec![], vec![]));
+
+        let (staged, sent) = refused_by_both(&repo, "b.pem", &pem("Zz9EFAASC"));
+        for found in [staged, sent] {
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!((found[0].path.as_str(), found[0].line), ("b.pem", 1));
+            assert_eq!(found[0].rule, secretshape::PRIVATE_KEY);
+            assert_eq!(found[0].fingerprint, print_of(&pem("Zz9EFAASC")));
+        }
+    }
+
+    /// The file's text, for a diff that must not need it.
+    fn unread(_: &str, _: &str) -> Result<String, String> {
+        Err("the file was read".to_owned())
+    }
+
+    #[test]
+    fn material_is_looked_up_in_its_file_only_where_a_header_may_stand_above_it() {
+        let line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(2);
+        let shown = |start: usize, above: &str| {
+            format!(
+                "diff --git a/k b/k\n--- a/k\n+++ b/k\n@@ -{start} +{start},2 @@\n {above}\n+{line}\n"
+            )
+        };
+        // The diff shows every line above it, and none is a header.
+        let read = in_diff(&shown(1, "notes"), &mut unread).unwrap();
+        assert_eq!(read.found, Vec::new());
+        // A header the diff shows, and one that may stand above what it shows.
+        for (start, above) in [(1, header()), (2, line.clone())] {
+            let whole = format!("{}\n{line}\n{line}\n", header());
+            let mut asked = 0;
+            let read = in_diff(&shown(start, &above), &mut |_, _| {
+                asked += 1;
+                Ok(whole.clone())
+            })
+            .unwrap();
+            assert_eq!(asked, 1, "from line {start}");
+            assert_eq!(read.found.len(), 1, "from line {start}: {:?}", read.found);
+            assert_eq!(read.found[0].fingerprint, print_of(&whole));
+        }
+    }
+
+    #[test]
+    fn an_entry_made_from_the_header_line_alone_lets_no_key_through() {
+        let (_dir, repo) = repo(&entry(&scanallow::fingerprint(&header())));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+
+        assert_eq!((staged.len(), sent.len()), (1, 1));
+    }
+
+    #[test]
+    fn new_material_under_a_header_that_was_there_is_a_new_key() {
+        let (_dir, repo) = repo(&entry(&print_of(&pem("BAQEFAASC"))));
+        refused_by_both(&repo, "a.pem", &pem("BAQEFAASC"));
+
+        let (staged, sent) = refused_by_both(&repo, "a.pem", &pem("Zz9EFAASC"));
+
+        assert_eq!((staged.len(), sent.len()), (1, 1));
+        // And a line beside a key that was there names no key again.
+        let text = format!("# the key\n{}", pem("Zz9EFAASC"));
+        assert_eq!(refused_by_both(&repo, "a.pem", &text), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_header_quoted_in_a_document_is_no_finding() {
+        let (_dir, repo) = repo("");
+        let text = format!("It starts with\n\n{}\n\nand then the key.\n", header());
+
+        assert_eq!(refused_by_both(&repo, "doc.md", &text), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_key_in_a_message_is_refused_and_one_a_verbose_commit_shows_is_not() {
+        let (_dir, repo) = repo("");
+        let scan = message_checked(&repo, &format!("Add it\n\n{}", pem("BAQEFAASC")));
+        assert_eq!(scan.refused.len(), 1, "{:?}", scan.refused);
+        assert_eq!(scan.refused[0].line, 3);
+
+        std::fs::write(repo.join("a.pem"), pem("BAQEFAASC")).unwrap();
+        testgit::run(&repo, &["add", "a.pem"]);
+        let cut = "# ------------------------ >8 ------------------------";
+        let shown = |text: &str| {
+            let lines: String = text.lines().map(|line| format!("+{line}\n")).collect();
+            format!("Add it\n{cut}\n{lines}")
+        };
+        let held = message_checked(&repo, &shown(&pem("BAQEFAASC")));
+        assert_eq!(held.refused, []);
+        let other = message_checked(&repo, &shown(&pem("Zz9EFAASC")));
+        assert_eq!(other.refused.len(), 1, "{:?}", other.refused);
     }
 }

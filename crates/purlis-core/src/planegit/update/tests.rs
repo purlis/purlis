@@ -132,7 +132,7 @@ impl Project {
     }
 
     fn is_clean(&self) -> bool {
-        changed_paths(&self.root).is_empty() && gitstate::stopped(&self.root).is_none()
+        changed_paths(&self.root).unwrap().is_empty() && gitstate::stopped(&self.root).is_none()
     }
 }
 
@@ -514,7 +514,7 @@ fn a_replay_git_stops_part_way_is_no_conflict_and_is_put_back_exactly_as_it_was(
     assert!(matches!(rebased, Rebased::Failed(_)), "{rebased:?}");
     assert!(!rebase_in_progress(&project.root));
     assert_eq!(
-        put_back(&project.root, &before.0, "refs/remotes/origin/main"),
+        put_back(&project.root, &before.0, "refs/remotes/origin/main", &[]),
         Ok(())
     );
     assert_eq!(project.as_it_is(), before, "exactly as it was");
@@ -529,6 +529,62 @@ fn a_replay_git_stops_part_way_is_no_conflict_and_is_put_back_exactly_as_it_was(
     assert!(project.is_clean());
 }
 
+/// A replay merges this machine's commits onto the remote's, the other way round from a merge, and
+/// the remote's `[builtin]` stands all the same.
+#[test]
+fn a_replay_keeps_the_remotes_own_part_of_the_allowlist_where_both_changed_it() {
+    let name = crate::scanallow::NEW_FILE;
+    let entry = |value: &str| {
+        crate::scanallow::with_entry(None, "a.md", &crate::scanallow::fingerprint(value))
+    };
+    let project = Project::new();
+    project.remote_commits(|dir| {
+        let text = format!("[builtin]\nenabled = false\n\n{}", entry("theirs"));
+        std::fs::write(dir.join(name), text).unwrap();
+    });
+    let mine = format!("[builtin]\nenabled = true\n\n{}", entry("mine"));
+    project.commits(name, &mine);
+
+    let rebased = rebase_onto(
+        &project.root,
+        "refs/remotes/origin/main",
+        false,
+        Duration::from_secs(60),
+    );
+
+    assert_eq!(rebased, Rebased::Replayed);
+    let text = std::fs::read_to_string(project.root.join(name)).unwrap();
+    assert!(text.contains("enabled = false"), "{text}");
+    for value in ["mine", "theirs"] {
+        assert!(
+            text.contains(&crate::scanallow::fingerprint(value)),
+            "{value}: {text}"
+        );
+    }
+}
+
+#[test]
+fn nothing_is_put_back_while_git_cannot_say_what_is_unsaved() {
+    let project = Project::new();
+    project.commits("shared.md", "one\n");
+    let before = project.head();
+    project.commits("shared.md", "two\n");
+    let after = project.head();
+    git(&project.root, &["reset", "-q", "--hard", &before]);
+    std::fs::write(project.root.join("shared.md"), "not saved\n").unwrap();
+
+    let put = crate::planegit::tests::with_status(
+        |_| true,
+        || put_back(&project.root, &before, &after, &[]),
+    );
+
+    assert_eq!(put, Err(StillMoved::default()));
+    assert_eq!(
+        std::fs::read_to_string(project.root.join("shared.md")).unwrap(),
+        "not saved\n"
+    );
+}
+
 #[test]
 fn putting_back_leaves_a_file_somebody_else_wrote_meanwhile() {
     let project = Project::new();
@@ -540,7 +596,7 @@ fn putting_back_leaves_a_file_somebody_else_wrote_meanwhile() {
     std::fs::create_dir_all(project.root.join("new")).unwrap();
     std::fs::write(project.root.join("new/c.md"), "a chat's\n").unwrap();
 
-    let put = put_back(&project.root, &before, "refs/remotes/origin/main");
+    let put = put_back(&project.root, &before, "refs/remotes/origin/main", &[]);
 
     assert_eq!(
         put,
@@ -578,6 +634,204 @@ fn an_ignored_file_where_the_incoming_commits_add_one_is_in_the_way() {
         std::fs::read_to_string(project.root.join("build.log")).unwrap(),
         "mine, ignored\n"
     );
+}
+
+/// The two ways an ignored file is in a move's way under another name: a folder of them where a
+/// file arrives, and one where a folder has to go. Each is what the remote adds, what is here, and
+/// the name the two share.
+const UNDER_ANOTHER_NAME: [(&str, &str, &str); 2] = [
+    ("cache.log", "cache.log/kept", "cache.log"),
+    ("cache.log/theirs", "cache.log", "cache.log"),
+];
+
+fn write_at(root: &Path, path: &str, text: &str) {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+/// What git's own move does with them, which is why the project is looked at first.
+#[test]
+fn a_keeping_reset_writes_over_a_file_git_ignores() {
+    for (theirs, mine, _) in UNDER_ANOTHER_NAME {
+        let project = Project::new();
+        project.remote_commits(|root| write_at(root, theirs, "theirs\n"));
+        write_at(&project.root, mine, "mine, ignored\n");
+
+        git(
+            &project.root,
+            &["reset", "-q", "--keep", "refs/remotes/origin/main"],
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(project.root.join(theirs)).unwrap(),
+            "theirs\n"
+        );
+        assert!(!project.root.join(mine).is_file(), "{mine} is gone");
+    }
+}
+
+#[test]
+fn an_ignored_file_is_in_the_way_of_a_replay_under_another_name_too() {
+    for (theirs, mine, named) in UNDER_ANOTHER_NAME {
+        let project = Project::new();
+        project.remote_commits(|root| write_at(root, theirs, "theirs\n"));
+        // A commit of the project's own, so the remote's come in by a replay.
+        project.commits("mine.md", "mine\n");
+        write_at(&project.root, mine, "mine, ignored\n");
+        let before = project.as_it_is();
+        assert!(project.is_clean(), "the premise: git ignores {mine}");
+
+        let reached = reach(&project.root, "refs/remotes/origin/main");
+        let (got, said) = project.brings_in(false);
+
+        assert_eq!(
+            reached,
+            Ok(Reach {
+                to: None,
+                waits_for: vec![named.into()],
+            }),
+            "{theirs}"
+        );
+        let Updated::Left(left) = got else {
+            panic!("{theirs}: {got:?} {said:?}");
+        };
+        let why = left.said("pull request");
+        assert!(why.contains(&format!("`{named}`")), "{why}");
+        assert_eq!(project.as_it_is(), before, "{theirs}");
+    }
+}
+
+#[test]
+fn an_ignored_folder_that_holds_nothing_is_in_no_moves_way() {
+    let project = Project::new();
+    project.remote_commits(|root| write_at(root, "cache.log", "theirs\n"));
+    project.commits("mine.md", "mine\n");
+    std::fs::create_dir(project.root.join("cache.log")).unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", "refs/remotes/origin/main"),
+        Ok(Vec::new())
+    );
+}
+
+/// The last commit has a folder of the name, which is no file: what stands there now is in no commit.
+#[test]
+fn an_ignored_file_in_place_of_a_folder_the_last_commit_has_is_in_the_way() {
+    let project = Project::new();
+    write_at(&project.root, "cache.log/a", "one\n");
+    git(&project.root, &["add", "-f", "cache.log/a"]);
+    git(&project.root, &["commit", "-q", "-m", "a folder"]);
+    git(
+        &project.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    project.remote_commits(|root| write_at(root, "cache.log/b", "theirs\n"));
+    std::fs::remove_dir_all(project.root.join("cache.log")).unwrap();
+    std::fs::write(project.root.join("cache.log"), "mine, ignored\n").unwrap();
+
+    assert_eq!(
+        reach(&project.root, "refs/remotes/origin/main"),
+        Ok(Reach {
+            to: None,
+            waits_for: vec!["cache.log".into()],
+        })
+    );
+}
+
+#[test]
+fn a_file_deleted_here_waits_only_for_a_move_that_does_not_delete_it_too() {
+    let theirs = "refs/remotes/origin/main";
+    for deleted_there in [true, false] {
+        let project = Project::new();
+        project.remote_commits(|root| {
+            if deleted_there {
+                std::fs::remove_file(root.join("a.md")).unwrap();
+            } else {
+                std::fs::write(root.join("a.md"), "theirs\n").unwrap();
+            }
+        });
+        std::fs::remove_file(project.root.join("a.md")).unwrap();
+
+        let found = in_the_way(&project.root, "HEAD", theirs);
+
+        if !deleted_there {
+            assert_eq!(found, Ok(vec!["a.md".to_owned()]));
+            continue;
+        }
+        assert_eq!(found, Ok(Vec::new()));
+        // git makes the move, and leaves nothing unsaved.
+        git(&project.root, &["reset", "-q", "--keep", theirs]);
+        assert!(project.is_clean());
+        assert!(!project.root.join("a.md").exists());
+    }
+}
+
+/// Deleted by the remote, and another text of it is here.
+#[test]
+fn a_file_changed_here_that_the_remote_deleted_is_in_the_way() {
+    let project = Project::new();
+    project.remote_commits(|root| std::fs::remove_file(root.join("a.md")).unwrap());
+    std::fs::write(project.root.join("a.md"), "mine\n").unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", "refs/remotes/origin/main"),
+        Ok(vec!["a.md".to_owned()])
+    );
+}
+
+/// Each way an ignored file can be in a folder: alone, in a folder git ignores whole, beside a
+/// file git tracks, and beside one nobody has saved.
+#[test]
+fn an_ignored_file_in_a_folder_is_found_whatever_is_beside_it() {
+    let project = Project::new();
+    let root = &project.root;
+    for (path, text) in [
+        ("alone/x.log", "x"),
+        ("whole.log/x", "x"),
+        ("sub/x.log", "x"),
+        ("beside/x.log", "x"),
+        ("beside/new.md", "x"),
+        ("plain/new.md", "x"),
+    ] {
+        write_at(root, path, text);
+    }
+    std::fs::create_dir_all(root.join("empty.log/deep")).unwrap();
+
+    for (folder, holds) in [
+        ("alone", true),
+        ("whole.log", true),
+        ("sub", true),
+        ("beside", true),
+        ("plain", false),
+        ("held", false),
+        ("empty.log", false),
+    ] {
+        assert_eq!(
+            holds_what_no_commit_has(root, folder),
+            Ok(holds),
+            "{folder}"
+        );
+    }
+}
+
+/// The remote's newest commit names a tree that is not here, so no difference to it can be listed.
+#[test]
+fn nothing_comes_in_while_git_cannot_list_what_the_remotes_commits_change() {
+    let project = Project::new();
+    project.remote_commits(|root| write_at(root, "build.log", "theirs\n"));
+    project.commits("mine.md", "mine\n");
+    let theirs = "refs/remotes/origin/main";
+    let tree = ask(&project.root, &["rev-parse", &format!("{theirs}^{{tree}}")]);
+    let object = format!("objects/{}/{}", &tree[..2], &tree[2..]);
+    let object = ask(&project.root, &["rev-parse", "--git-path", &object]);
+    std::fs::remove_file(project.root.join(object)).unwrap();
+
+    assert_eq!(
+        in_the_way(&project.root, "HEAD", theirs),
+        Err(NOT_SAID.to_owned())
+    );
+    assert_eq!(reach(&project.root, theirs), Err(NOT_SAID.to_owned()));
 }
 
 #[test]

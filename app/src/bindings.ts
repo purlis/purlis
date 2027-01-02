@@ -1450,6 +1450,11 @@ export const commands = {
 	 */
 	putAwayLeftMessages: (plane: PlaneId, report: string) => typedError<null, string>(__TAURI_INVOKE("put_away_left_messages", { plane, report })),
 	/**
+	 *  **Dismiss on the Notice of a value marked *Not a secret***: purlis no longer offers the way
+	 *  back for it here. The entry stays.
+	 */
+	dismissNotASecret: (plane: PlaneId, id: string) => typedError<null, string>(__TAURI_INVOKE("dismiss_not_a_secret", { plane, id })),
+	/**
 	 *  **Put away on the Notice of what appeared in a chat's folders**: the person has read it. The
 	 *  files are not touched.
 	 */
@@ -4275,10 +4280,30 @@ export const commands = {
 	 */
 	savePlane: (plane: PlaneId, message: string | null) => typedError<string[], string>(__TAURI_INVOKE("save_plane", { plane, message })),
 	/**
-	 *  **Open the file** on a blocked save's finding in the Saving view: the file in your editor,
-	 *  at the line the save is blocked on.
+	 *  **Open the file** on a file the save holds back, in the Saving view: the file in your editor,
+	 *  at the line it is held back for.
 	 */
 	openBlockedFile: (plane: PlaneId, path: string, editor: YourEditor) => typedError<null, string>(__TAURI_INVOKE("open_blocked_file", { plane, path, editor })),
+	/**
+	 *  **Not a secret**: lets one value through in one file, as the person's own act, and saves the
+	 *  file. `mark` names the value the window showed; one that changed since is not marked.
+	 */
+	markNotASecret: (plane: PlaneId, path: string, mark: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("mark_not_a_secret", { plane, path, mark })),
+	/**
+	 *  **Include**: saves the new file at `path`, held back for its size, as the person's own act:
+	 *  at once, alone and unchecked.
+	 */
+	includeLargeFile: (plane: PlaneId, path: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("include_large_file", { plane, path })),
+	/**
+	 *  **Ignore**: leaves the new file at `path`, held back for its size, out of every save, by a
+	 *  line in the project's `.gitignore`. The file stays on disk.
+	 */
+	ignoreLargeFile: (plane: PlaneId, path: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("ignore_large_file", { plane, path })),
+	/**
+	 *  **Remove the entry**: takes back a *Not a secret* of this machine's, by its `id`. What was
+	 *  saved meanwhile stays in the project's history.
+	 */
+	removeNotASecret: (plane: PlaneId, id: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("remove_not_a_secret", { plane, id })),
 	/**
 	 *  **Update from remote**: bring the project's incoming commits in, as the person's own press
 	 *  in the window (qw348). purlis runs it itself, under no chat's sandbox: a fetch of the
@@ -6976,6 +7001,11 @@ export const commands = {
 	 */
 	diagnosticsHere: () => __TAURI_INVOKE<DiagnosticsHere>("diagnostics_here"),
 	/**
+	 *  **Whether a terminal finds `purlis`** (#10582): what the window reads before it offers to put
+	 *  it on PATH. It changes nothing and asks the person for nothing.
+	 */
+	cliOnPath: () => typedError<CliOnPath, string>(__TAURI_INVOKE("cli_on_path")),
+	/**
 	 *  Links the app's command line into `/usr/local/bin` as `purlis` and as `charter`, asking
 	 *  macOS for an administrator's password once when that directory is not this user's to write.
 	 *  Answers the sentence to say.
@@ -7446,6 +7476,11 @@ export type AlertWay =
 /**  The project's Saving view, where a save is resolved. */
 { kind: "saving" } | 
 /**
+ *  **An open resolve** (#10581): the Saving view, where it is finished or aborted.
+ *  `files` still conflict in it, and the row's `since` is when it was opened.
+ */
+{ kind: "open-resolve"; files: number } | 
+/**
  *  **A save's red request** (`save-request-red`; the operator's rulings P1 and P2,
  *  2026-10-13): the Inbox offers what the Saving view offers for it, Fix and Merge as it
  *  stands, so it is seen and answered without opening that view. `workspace` and `repo`
@@ -7476,7 +7511,17 @@ autosave: boolean; merge: SaveMerge } |
  *  2026-11-05): Put away takes the Notice back ([`put_away_arrived_files`]) by the `chat`'s
  *  id, and the files stay where they are.
  */
-{ kind: "arrived-files"; chat: string };
+{ kind: "arrived-files"; chat: string } | 
+/**
+ *  **A file the save holds back** (ADR 0141, #10580), by its `path`: the Saving view, where it
+ *  is settled. One for a file, whatever it holds, under `title`.
+ */
+{ kind: "held-file"; path: string; title: string } | 
+/**
+ *  **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
+ *  entry* takes it back, by `id`, and Dismiss puts the Notice away.
+ */
+{ kind: "not-a-secret"; id: string; title: string };
 
 /**
  *  **What Stop all tasks on a session would end** (#1498, V100-53), as the window asks before
@@ -10148,6 +10193,14 @@ export type ClearedSum = {
 	/**  The cleared outputs' sizes as last measured, never a change in free space (C56). */
 	bytes: number | null,
 	at: string,
+};
+
+/**  Whether a terminal on this machine finds `purlis`, and whether the window can put it there. */
+export type CliOnPath = {
+	/**  Where a terminal finds it; `null` when it finds none. */
+	found: string | null,
+	/**  Why the window cannot put it on PATH here, in a sentence; `null` when it can. */
+	unavailable: string | null,
 };
 
 /**  How far a repo's clone has got, as the window shows it (#4079). */
@@ -13820,6 +13873,14 @@ export type LandThrough =
 /**  It has merged at a head charter started landing, and is only recorded. */
 "record";
 
+/**  A new file held back for its size, and what the window says of it. */
+export type LargeFile = {
+	/**  Its size, as a person reads one. */
+	size: string,
+	/**  Why *Include* is off: the project's forge would refuse the push; `null` where it is on. */
+	includeOff: string | null,
+};
+
 /**
  *  What a launch had to go on, and what came of it.
  * 
@@ -17015,8 +17076,8 @@ export type PlaneSaving = {
 	/**  The newest [`JOURNAL_SHOWN`] saves, newest first. */
 	journal: SaveEntry[],
 	/**
-	 *  Each file the save is blocked in by what looks like a credential: its path, line and
-	 *  kind, and what was matched with the value hidden; `null` when that is not why.
+	 *  Each changed file the save holds back: its path, line and kind, and what was matched with
+	 *  the value hidden; `null` when there is none. None of them is in `changed`.
 	 */
 	secrets?: SecretAt[] | null,
 	/**
@@ -17047,6 +17108,16 @@ export type PlaneSaving = {
 	stale?: SaveStale | null,
 	/**  The resolve open in its folder, while `stoppedBy` is `resolve`; `null` otherwise. */
 	resolving?: SaveResolving | null,
+	/**
+	 *  The held files an incoming commit changes, so it and every push wait for them: what
+	 *  `blocked` then says. Empty where nothing waits on one, and where something else blocks.
+	 */
+	waitsOn?: string[],
+	/**
+	 *  Whether that commit changes none of them itself, only a file that waits with them: a
+	 *  memory's index, or the old name of a file that was moved.
+	 */
+	waitsBeside?: boolean,
 };
 
 /**
@@ -18997,7 +19068,7 @@ export type ProjectUpdate = {
 	outcome: string,
 	/**
 	 *  Why it was left, as one word; `null` otherwise. `unsaved` is the one the view offers
-	 *  Save, then update for.
+	 *  Save for, or Save, then update where Save brings nothing in.
 	 */
 	reason: string | null,
 	/**  How it ended, as sentences for the person. */
@@ -19787,8 +19858,10 @@ export type RepoSaving = {
 	stage: string,
 	/**  The branch the clone is on; `null` on none. */
 	branch: string | null,
-	/**  Files a save would take. */
+	/**  Files changed in it. A save takes all but the scan's allowlist. */
 	changed: number,
+	/**  Of those, how many no save takes: a change to the scan's allowlist (ADR 0141). */
+	held: number,
 	/**  Commits the remote's copy of the branch lacks; `null` for a branch never pushed. */
 	ahead: number | null,
 	pr: string | null,
@@ -21436,6 +21509,17 @@ export type SaveResolving = {
 	folder: string,
 	/**  The settings keys both machines changed, each its own way, for the person to choose. */
 	keys: SaveKey[],
+	/**  How many commits the remote has that the folder does not hold: above 0, it is out of date. */
+	behind: number,
+	/**  When it was opened, in seconds since the epoch. */
+	since: number,
+	/**
+	 *  When purlis last made it again from newer commits, nobody having edited it; `null` where
+	 *  it never did.
+	 */
+	remade: number | null,
+	/**  The files a save still holds back that stopped the last Continue. */
+	waitsOn: string[],
 };
 
 /**  How a press of Resolve, Continue or Abort on a save's conflict ended (qw382). */
@@ -21446,7 +21530,7 @@ export type SaveSettled = {
 	 *  `stopped`: git stopped on a conflict in `files`, and the rebase is left stopped.
 	 *  `empty`: the commit being replayed has nothing left to commit, and Skip drops it.
 	 *  `aborted`: the project is back where it was. `refused`: nothing changed, and `said`
-	 *  says why.
+	 *  says why. `waits`: nothing moved, since a file the save holds back is in the way.
 	 */
 	outcome: string,
 	/**  How it ended, as sentences for the person. */
@@ -21632,19 +21716,22 @@ export type SearchedPart = {
 	hit: boolean,
 };
 
-/**  One changed file the next save would refuse for what looks like a credential. */
+/**  One changed file the next save would hold back, and why. */
 export type SecretAt = {
 	/**  From the top of the project. */
 	path: string,
-	/**  The line the value starts on; `null` for one read only through the file's escapes. */
-	line: number | null,
-	/**  The kind of value, in the scan's words. */
-	kind: string,
-	/**
-	 *  What the scan matched, with the value hidden (`token = ********`); `null` when there is
-	 *  nothing to show. Never the value.
-	 */
-	shown: string | null,
+	/**  `value`, `allowlist`, `link`, `outside`, `unreadable` or `large`: which way out it has. */
+	reason: string,
+	/**  The reason, as a clause. */
+	why: string,
+	/**  The name it is still saved under, where it was moved or renamed. */
+	was: string | null,
+	/**  Since when it is held back, in seconds since the epoch; `null` where no save met it yet. */
+	since: number | null,
+	/**  Every value in it that looks like a secret; empty for any reason but `value`. */
+	findings: SecretFound[],
+	/**  Its size and whether it can be included, for reason `large`; `null` for any other. */
+	large?: LargeFile | null,
 };
 
 /**  An entry of a vault named in a Secret ask (#5075): the person's to read, never a chat's. */
@@ -21673,6 +21760,25 @@ export type SecretFilled = {
 	code: boolean,
 };
 
+/**  One value in a held file that looks like a secret. Never the value. */
+export type SecretFound = {
+	/**  The line the value starts on; `null` for one read only through the file's escapes. */
+	line: number | null,
+	/**  The kind of value, in the scan's words. */
+	kind: string,
+	/**  `definite` for a key's own format, `guess` for a name and a value. */
+	certainty: string,
+	/**
+	 *  What the scan matched, with the value hidden (`token = ********`); `null` when there is
+	 *  nothing to show.
+	 */
+	shown: string | null,
+	/**  What names this value to *Not a secret*: good until purlis stops, and never the value. */
+	mark: string,
+	/**  Whether it looks random, as real keys do: *Not a secret* then asks once more. */
+	random: boolean,
+};
+
 /**  **The line a Secret ask's Remember writes** (#5240): shown whole before it is ticked for. */
 export type SecretNeedShown = {
 	/**  The file it goes in, relative to the project. */
@@ -21683,6 +21789,25 @@ export type SecretNeedShown = {
 	purpose: string,
 	/**  The vault a `vault:` line names, where the persona names none. */
 	vault?: string | null,
+};
+
+/**  What *Not a secret*, *Remove the entry*, *Include* or *Ignore* came to. */
+export type SecretSettled = {
+	/**
+	 *  `saved`: the file is saved. `more`: the value is marked, and another still holds the file
+	 *  back. `changed`: the file holds another value now, and nothing was marked. `clean`: it
+	 *  holds none now, and nothing was marked. `removed`: the entry is gone. `unpushed`: it was
+	 *  marked or removed and is committed here, and the push did not land. `unsaved`: it was
+	 *  marked or removed, and the save then failed. `refused`: nothing was marked or removed.
+	 *  For those three `lines` say why. *Include* has `saved`, `unpushed`, and `refused` or
+	 *  `unsaved` where nothing was included: `unsaved` once the file is no longer held back.
+	 *  *Ignore* has those two, `ignored` where the line in `.gitignore` is saved,
+	 *  `ignored-unsaved` where it waits for the next save, and `ignored-unpushed` where it is
+	 *  committed and the save after that stopped: `lines` say why.
+	 */
+	outcome: string,
+	/**  What the save said, in order. Never a value. */
+	lines: string[],
 };
 
 /**

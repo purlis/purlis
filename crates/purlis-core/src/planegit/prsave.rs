@@ -1085,6 +1085,28 @@ pub(super) enum Settled {
     Blocked(PushResult),
 }
 
+/// Moves the project onto `theirs`, which holds everything `request` carried. `Err` is why the
+/// plane waits, and the next look tries again: nothing that no commit has is written over, an
+/// ignored file included ([`super::update::in_the_way`]).
+fn onto_what_merged(root: &Path, theirs: &str, request: &str, target: &str) -> Result<(), String> {
+    let waits = |why: &str| {
+        Err(format!(
+            "{request} merged, and {target} moves onto the remote's once nothing here is in the \
+             way: {why}"
+        ))
+    };
+    if let Some(why) = super::update::waits_to_move(root, theirs) {
+        return waits(&why);
+    }
+    match super::move_keeping(root, theirs) {
+        Ok(run) if run.ok() => Ok(()),
+        Ok(run) => waits(&tail(&run)),
+        Err(unavailable) => Err(format!(
+            "{request} merged, and moving {target} did not finish: {unavailable}"
+        )),
+    }
+}
+
 /// Settle the pull request this clone last opened, if it has merged or closed since.
 ///
 /// `sign` is whether the commit that carries newer saves onto the target is signed, as the
@@ -1326,25 +1348,8 @@ pub(super) fn settle(
     }
     let newer = count(root, &format!("{head}..HEAD")).unwrap_or(0);
     if newer == 0 {
-        // `--keep` keeps uncommitted work, and refuses rather than overwrite a file with some:
-        // then the plane waits, and the next look tries again.
-        // Untimed: a reset checks out a tree, and a deadline that kills it leaves the root
-        // half-written (#5824 F9).
-        match git::run_untimed(root, &["reset", "-q", "--keep", &theirs]) {
-            Ok(run) if run.ok() => {}
-            Ok(run) => {
-                return Settled::Waiting(format!(
-                    "{request} merged, and {target} moves onto the remote's once \
-                     nothing here is in the way: {}",
-                    tail(&run)
-                ));
-            }
-            Err(unavailable) => {
-                return Settled::Waiting(format!(
-                    "{request} merged, and moving {target} did not finish: \
-                     {unavailable}"
-                ));
-            }
+        if let Err(why) = onto_what_merged(root, &theirs, &request, target) {
+            return Settled::Waiting(why);
         }
     } else {
         // The newer commits are carried onto the remote's branch as one commit made off to the

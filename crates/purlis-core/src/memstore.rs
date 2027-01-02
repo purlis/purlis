@@ -764,6 +764,42 @@ pub(crate) fn index_dropping(text: &str, filename: &str) -> String {
     }
 }
 
+/// `disk`, an index, with what it says of each of `held` (file names) as `committed` says it: the
+/// line there, or none. Every other line is as `disk` has it, so a save commits the index's other
+/// changes without a line for a memory it holds back (ADR 0141).
+pub(crate) fn index_as_committed(disk: &str, committed: &str, held: &[&str]) -> String {
+    let file_of = |line: &str| leading_link(line).map(|(_, file)| file.to_owned());
+    let kept = |name: &str| {
+        committed
+            .lines()
+            .find(|line| file_of(line).as_deref() == Some(name))
+    };
+    let mut out = String::with_capacity(disk.len());
+    let mut listed: Vec<String> = Vec::new();
+    for line in disk.split_inclusive('\n') {
+        let name = file_of(line).filter(|name| held.contains(&name.as_str()));
+        let Some(name) = name else {
+            out.push_str(line);
+            continue;
+        };
+        if let Some(line) = kept(&name).filter(|_| !listed.contains(&name)) {
+            out.push_str(line);
+            out.push('\n');
+        }
+        listed.push(name);
+    }
+    for name in held {
+        if let Some(line) = kept(name).filter(|_| !listed.iter().any(|one| one == name)) {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// An index's whole text rebuilt from its files, as a merge of two sides leaves them (#5338):
 /// one line for each of `files` (file name and text), in the order of their names, which start
 /// with the time they were written. A line either of `sides` has for a file is kept as it is,

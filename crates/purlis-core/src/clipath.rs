@@ -204,6 +204,23 @@ pub fn others(home: Option<&Path>, link: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// **Where a terminal finds `purlis`**, or `None` when it finds none, which is when the window
+/// offers to put it on PATH (#10582): in the machine-wide directories `system`
+/// ([`crate::programs::SYSTEM_BIN`]) first, then in `home`'s ([`crate::programs::USER_BIN`]).
+/// Anybody's `purlis` counts, since the person's terminal runs it; a link to a file that is gone
+/// does not. The shell's own PATH is not read, for the reason [`others`] gives.
+pub fn found<D: AsRef<Path>>(system: &[D], home: Option<&Path>) -> Option<PathBuf> {
+    let users = crate::programs::USER_BIN
+        .iter()
+        .filter_map(|dir| Some(home?.join(dir)));
+    system
+        .iter()
+        .map(|dir| dir.as_ref().to_path_buf())
+        .chain(users)
+        .map(|dir| dir.join(COMMANDS[0]))
+        .find(|at| crate::programs::runnable(at))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -384,6 +401,68 @@ mod tests {
             others(Some(home.path()), Path::new("/usr/local/bin/purlis")),
             [theirs]
         );
+    }
+
+    #[test]
+    fn a_machine_with_no_purlis_in_any_bin_directory_finds_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(found(&[dir.path().join("bin")], Some(dir.path())), None);
+    }
+
+    #[test]
+    fn the_apps_own_link_is_found_where_the_install_puts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        let binary = purlis_app(dir.path());
+        make_runnable(&binary);
+        link_all(&bin, &binary);
+
+        assert_eq!(
+            found(&[dir.path().join("empty"), bin.clone()], None),
+            Some(bin.join("purlis"))
+        );
+    }
+
+    /// A terminal finds it either way, so whoever put it there there is nothing to offer.
+    #[test]
+    fn a_purlis_somebody_else_put_in_a_user_directory_is_found() {
+        let home = tempfile::tempdir().unwrap();
+        let theirs = home.path().join(".local/bin/purlis");
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, "").unwrap();
+        let system = [home.path().join("system")];
+        assert_eq!(found(&system, Some(home.path())), None, "not a program yet");
+
+        make_runnable(&theirs);
+        assert_eq!(found(&system, Some(home.path())), Some(theirs));
+    }
+
+    /// The link outlives an app that was moved or deleted, and a terminal cannot run it.
+    #[test]
+    fn a_link_whose_app_is_gone_is_not_a_command_a_terminal_finds() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone/purlis"), bin.join("purlis")).unwrap();
+
+        assert_eq!(found(&[bin], None), None);
+    }
+
+    /// The old name alone is not the command the window tells people to run.
+    #[test]
+    fn a_charter_with_no_purlis_beside_it_is_not_enough() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("charter"), "").unwrap();
+        make_runnable(&bin.join("charter"));
+
+        assert_eq!(found(&[bin], None), None);
+    }
+
+    fn make_runnable(file: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// `<name>.app/Contents/MacOS/purlis`, the binary the app ships the command line as.

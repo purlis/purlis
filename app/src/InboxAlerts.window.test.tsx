@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -21,6 +21,7 @@ import {
   useAboutThisMachine,
 } from "./windowprefs";
 import { DEFAULT_THEME } from "./theme/theme";
+import { waitOutTheUndo } from "./test-inbox";
 import { levelRadio } from "./settings/levels.testkit";
 
 /**
@@ -403,6 +404,110 @@ describe("each alert in the Inbox", () => {
     );
 
     expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
+  });
+
+  it("says a resolve left open for a day once, with since when, and opens the Saving view", async () => {
+    // At midday: 25 hours before the first hour of a day is two days back, not yesterday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(new Date(2026, 11, 30, 12, 0));
+    rows = [
+      {
+        severity: "bad",
+        subject: "open resolve",
+        detail: "a resolve is still open, and every save waits with it",
+        workspaces: [],
+        since: Math.floor(Date.now() / 1000) - 25 * 60 * 60,
+        way: { kind: "open-resolve", files: 2 },
+      },
+    ];
+    const open = await drawer();
+    const said = row(open, "open-resolve");
+    expect(said).toHaveTextContent("Resolve still open");
+    expect(said).toHaveTextContent(
+      /2 files have waited in the resolve folder since yesterday, .*, and every save waits with them\. Finish or abort it in Saving\./,
+    );
+
+    await userEvent.click(within(said).getByRole("button", { name: "Go to Saving" }));
+
+    expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
+  });
+
+  it("says an open resolve at once, and since when only once that is a day", async () => {
+    rows = [
+      {
+        severity: "bad",
+        subject: "open resolve",
+        detail: "a resolve is open, and every save waits with it",
+        workspaces: [],
+        since: Math.floor(Date.now() / 1000) - 60,
+        way: { kind: "open-resolve", files: 1 },
+      },
+    ];
+    const said = row(await drawer(), "open-resolve");
+    expect(said).toHaveTextContent("Resolve open");
+    expect(said).toHaveTextContent(
+      "1 file waits in the resolve folder, and every save waits with it. Finish or abort it in Saving.",
+    );
+    expect(said).not.toHaveTextContent("since");
+  });
+
+  it("has one entry for a held file, a decision for a guess and a problem for a key", async () => {
+    const held = (path: string, severity: string, detail: string): AlertRow => ({
+      severity,
+      subject: "held file",
+      detail,
+      workspaces: [],
+      way: { kind: "held-file", path, title: `${path} held back` },
+    });
+    rows = [
+      held("deploy.env", "bad", "deploy.env, line 3, holds an AWS access key."),
+      held("theme.md", "warn", "theme.md, line 12, may hold a credential."),
+    ];
+    const open = await drawer();
+    expect(row(open, "held-file:deploy.env")).toHaveTextContent("Problem");
+    expect(row(open, "held-file:theme.md")).toHaveTextContent("Needs a decision");
+    expect(row(open, "held-file:theme.md")).toHaveTextContent("theme.md held back");
+
+    await userEvent.click(
+      within(row(open, "held-file:theme.md")).getByRole("button", { name: "Go to Saving" }),
+    );
+    expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
+  });
+
+  it("offers Remove the entry after Not a secret, and Dismiss puts it away", async () => {
+    // A Dismiss is carried out once its Undo has stood (#5650): the test waits it out.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    rows = [
+      {
+        severity: "warn",
+        subject: "not a secret",
+        detail: "Everyone with access to the project can read the value in theme.md now.",
+        workspaces: [],
+        way: { kind: "not-a-secret", id: "id-1", title: "theme.md saved as not a secret" },
+      },
+    ];
+    const open = await drawer();
+    const said = row(open, "not-a-secret:id-1");
+    expect(said).toHaveTextContent("theme.md saved as not a secret");
+
+    await userEvent.click(within(said).getByRole("button", { name: "Remove the entry" }));
+    await waitFor(() =>
+      expect(calls("remove_not_a_secret").map((one) => one.args)).toEqual([
+        { plane: PLANE, id: "id-1" },
+      ]),
+    );
+    await userEvent.click(
+      within(row(open, "not-a-secret:id-1")).getByRole("button", { name: "Dismiss" }),
+    );
+    expect(calls("dismiss_not_a_secret")).toEqual([]);
+    waitOutTheUndo();
+    await waitFor(() =>
+      expect(calls("dismiss_not_a_secret").map((one) => one.args)).toEqual([
+        { plane: PLANE, id: "id-1" },
+      ]),
+    );
   });
 
   it("says when the alerts could not be read, with Read again, and counts nothing it cannot", async () => {

@@ -64,6 +64,9 @@ pub(crate) enum AlertWay {
     OpenProject { path: String },
     /// The project's Saving view, where a save is resolved.
     Saving,
+    /// **An open resolve** (#10581): the Saving view, where it is finished or aborted.
+    /// `files` still conflict in it, and the row's `since` is when it was opened.
+    OpenResolve { files: u32 },
     /// **A save's red request** (`save-request-red`; the operator's rulings P1 and P2,
     /// 2026-10-13): the Inbox offers what the Saving view offers for it, Fix and Merge as it
     /// stands, so it is seen and answered without opening that view. `workspace` and `repo`
@@ -92,6 +95,12 @@ pub(crate) enum AlertWay {
     /// 2026-11-05): Put away takes the Notice back ([`put_away_arrived_files`]) by the `chat`'s
     /// id, and the files stay where they are.
     ArrivedFiles { chat: String },
+    /// **A file the save holds back** (ADR 0141, #10580), by its `path`: the Saving view, where it
+    /// is settled. One for a file, whatever it holds, under `title`.
+    HeldFile { path: String, title: String },
+    /// **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
+    /// entry* takes it back, by `id`, and Dismiss puts the Notice away.
+    NotASecret { id: String, title: String },
 }
 
 /// The way out of one of the core's alerts.
@@ -185,18 +194,275 @@ fn beside_the_indicator(alert: &alerts::Alert) -> Option<alerts::Alert> {
 /// caught is said at once: that save never goes through without somebody.
 const BLOCKED_FOR: f64 = 600.0;
 
-/// The Inbox's alert for a plane whose save is blocked, once it has been for [`BLOCKED_FOR`] —
-/// or at once for a secret. The app's alone, not the core's: the terminal status line reads the
-/// core's alerts, and the Saving view is where this one is resolved.
+/// What the Inbox calls an open resolve.
+pub(crate) const OPEN_RESOLVE: &str = "open resolve";
+
+/// **The Inbox's alert for a resolve opened at `at`**, in seconds since the epoch: at once, since
+/// no save reaches the team while it is open. The window says since when once that is a day.
+fn resolve_open(files: usize, at: u64) -> AlertRow {
+    #[allow(clippy::cast_precision_loss)]
+    let since = at as f64;
+    AlertRow {
+        severity: "bad".to_owned(),
+        subject: OPEN_RESOLVE.to_owned(),
+        detail: "a resolve is open, and every save waits with it".to_owned(),
+        workspaces: Vec::new(),
+        since: Some(since),
+        way: AlertWay::OpenResolve {
+            files: u32::try_from(files).unwrap_or(u32::MAX),
+        },
+    }
+}
+
+/// What the Inbox calls a held file, and what it calls a value marked *Not a secret*.
+pub(crate) const HELD_FILE: &str = "held file";
+pub(crate) const NOT_A_SECRET: &str = "not a secret";
+
+/// The file's own name, for a title.
+fn file_name(path: &str) -> String {
+    purlis_core::planegit::short_name(path)
+}
+
+/// "deploy.env, line 3, holds an AWS access key", or "may hold a credential" for a guess.
+pub(crate) fn holds(path: &str, one: &purlis_core::planegit::Finding) -> String {
+    use purlis_core::secretshape::Certainty;
+    let line = one
+        .line
+        .map(|line| format!(", line {line},"))
+        .unwrap_or_default();
+    match one.certainty {
+        Certainty::Definite => {
+            let article = if one
+                .kind
+                .starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U'])
+            {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{path}{line} holds {article} {}", one.kind)
+        }
+        Certainty::Guess => format!("{path}{line} may hold a credential"),
+    }
+}
+
+/// What the Inbox says of a held file every push waits on: an incoming commit changes it too, or,
+/// `beside`, a file that waits with it.
+fn stops_said(one: &purlis_core::planegit::HeldFile, beside: bool) -> String {
+    let path = &one.path;
+    let it = if beside {
+        "a file that waits with it"
+    } else {
+        "it too"
+    };
+    match one.found.as_slice() {
+        [found] => format!(
+            "{}, and an incoming commit changes {it}. Saves stay on this machine until you \
+             settle it.",
+            holds(path, found)
+        ),
+        _ => format!(
+            "{path} is held back, and an incoming commit changes {it}. Saves stay on this \
+             machine until you settle it."
+        ),
+    }
+}
+
+/// What the Inbox says of one held file. `waits` while Continue of an open resolve waits on it,
+/// `stuck` while no save reaches the team, so it does not say that the rest is saved.
+fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) -> String {
+    use purlis_core::planegit::HeldFor;
+    use purlis_core::secretshape::Certainty;
+    let path = &one.path;
+    let rest = if stuck {
+        "."
+    } else {
+        ". The rest of the project saves without it."
+    };
+    match (one.reason, one.found.as_slice()) {
+        (HeldFor::Allowlist, _) => {
+            format!(
+                "{path} changed. A save takes a change to it only from your press of Not a secret \
+                 or Remove the entry."
+            )
+        }
+        (HeldFor::Link, _) => {
+            format!("{path} is a link, so a save cannot check the text it points at.")
+        }
+        (HeldFor::Large(size), _) => format!(
+            "{path} is a new file of {}. Ignore it or include it in Saving.",
+            purlis_core::browserfiles::bytes_said(size)
+        ),
+        (HeldFor::Outside, _) => {
+            format!("{path} leads outside the project, so a save cannot check it.")
+        }
+        (HeldFor::Value, [found]) if waits => {
+            format!("{}, and Continue waits on it.", holds(path, found))
+        }
+        (HeldFor::Value, [found])
+            if found.line.is_none() && found.certainty == Certainty::Guess =>
+        {
+            format!("{path} may hold a credential that purlis cannot point to{rest}")
+        }
+        (HeldFor::Value, [found]) => format!("{}{rest}", holds(path, found)),
+        (HeldFor::Value, [_, _, ..]) => format!(
+            "{path} holds {} values that look like credentials{rest}",
+            one.found.len()
+        ),
+        (HeldFor::Unreadable, _) => format!(
+            "{path} held a value that looks like a credential, and purlis can no longer read the \
+             file as text to check it."
+        ),
+        (HeldFor::Value, []) => {
+            format!("purlis could not read {path}, so the save leaves it out.")
+        }
+    }
+}
+
+/// **One Notice for each file the save holds back** (ADR 0141, #10580), the ones every push waits
+/// on first, then keys: red for both, a decision for anything else, there from the first look and
+/// never told twice.
+fn held_files(root: &Path) -> Vec<AlertRow> {
+    use purlis_core::planegit;
+    use purlis_core::secretshape::Certainty;
+    let standing = planegit::kept_standing(root);
+    if standing.held.is_empty() {
+        return Vec::new();
+    }
+    let since = planegit::held_since(root);
+    let continue_waits_on = planegit::resolve::resolving(root)
+        .map(|open| open.waits_on)
+        .unwrap_or_default();
+    let stuck = standing.blocked.is_some();
+    let is_key = |one: &planegit::HeldFile| {
+        one.found
+            .iter()
+            .any(|found| found.certainty == Certainty::Definite)
+    };
+    let stops = |one: &planegit::HeldFile| standing.waits_on.contains(&one.path);
+    let (stopping, rest): (Vec<_>, Vec<_>) = standing.held.iter().partition(|one| stops(one));
+    let (keys, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|one| is_key(one));
+    stopping
+        .into_iter()
+        .chain(keys)
+        .chain(others)
+        .map(|one| AlertRow {
+            severity: if stops(one) || is_key(one) {
+                "bad"
+            } else {
+                "warn"
+            }
+            .to_owned(),
+            subject: HELD_FILE.to_owned(),
+            detail: if stops(one) {
+                stops_said(one, standing.waits_beside)
+            } else {
+                held_said(one, continue_waits_on.contains(&one.path), stuck)
+            },
+            workspaces: Vec::new(),
+            since: since.get(&one.path).copied(),
+            way: AlertWay::HeldFile {
+                path: one.path.clone(),
+                title: if stops(one) {
+                    "Saves not reaching the team".to_owned()
+                } else {
+                    format!("{} held back", file_name(&one.path))
+                },
+            },
+        })
+        .collect()
+}
+
+/// Who can read a value marked *Not a secret*, and what taking the entry out does not do.
+/// `here_alone` where what is committed here is not known to have reached the remote.
+fn marked_said(path: &str, here_alone: bool) -> String {
+    let who = if here_alone {
+        format!(
+            "The value in {path} is committed here, and everyone with access to the project can \
+             read it once it is pushed."
+        )
+    } else {
+        format!("Everyone with access to the project can read the value in {path} now.")
+    };
+    format!("{who} If it was real, revoke it: removing the entry does not take the value back.")
+}
+
+/// **One Notice for each value marked *Not a secret* here** whose entry stands, until it is
+/// dismissed: what the press did, and the way back.
+fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
+    let marked = purlis_core::planegit::heldacts::marked_here(root);
+    if marked.is_empty() {
+        return Vec::new();
+    }
+    let standing = purlis_core::planegit::kept_standing(root);
+    let here_alone =
+        !standing.pushes || standing.blocked.is_some() || standing.push_failed.is_some();
+    marked
+        .into_iter()
+        .rev()
+        .map(|one| AlertRow {
+            severity: "warn".to_owned(),
+            subject: NOT_A_SECRET.to_owned(),
+            detail: marked_said(&one.path, here_alone),
+            workspaces: Vec::new(),
+            #[allow(clippy::cast_precision_loss)]
+            since: Some(one.at as f64),
+            way: AlertWay::NotASecret {
+                title: format!("{} saved as not a secret", file_name(&one.path)),
+                id: one.id,
+            },
+        })
+        .collect()
+}
+
+/// **Dismiss on the Notice of a value marked *Not a secret***: purlis no longer offers the way
+/// back for it here. The entry stays.
+#[tauri::command]
+#[specta::specta]
+pub async fn dismiss_not_a_secret(
+    planes: tauri::State<'_, crate::planes::Planes>,
+    plane: PlaneId,
+    id: String,
+) -> Result<(), String> {
+    let root = planes.held(&plane)?.root().to_path_buf();
+    crate::answer(
+        "dismiss_not_a_secret",
+        "putting the notice away",
+        move || {
+            purlis_core::planegit::heldacts::forget(&root, &id);
+            Ok(())
+        },
+    )
+    .await
+}
+
+/// The Inbox's alert for a plane whose save is blocked, once it has been for [`BLOCKED_FOR`]. A
+/// file the save holds back has a row of its own ([`held_files`]). The app's alone, not the
+/// core's: the terminal status line reads the core's alerts, and the Saving view is where this
+/// one is resolved.
 fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
     use purlis_core::planegit;
     // At once from the last standing while a newer one is read (H6c): the alerts never wait on
     // a busy plane's recomputation.
     let standing = planegit::kept_standing(root);
-    // A secret is said at once: that save never goes through without somebody. And said with
-    // the file and line it is in, so the Notice names what to mend.
-    let secret = standing.blocked.as_deref()? == planegit::SECRET_REFUSED;
-    let why = standing.blocked_said()?;
+    let row = |detail: String| AlertRow {
+        severity: "bad".to_owned(),
+        subject: "save".to_owned(),
+        detail,
+        workspaces: Vec::new(),
+        since: None,
+        way: AlertWay::Saving,
+    };
+    let why = standing.blocked.as_deref()?;
+    // A held file every push waits on says so in its own row.
+    if !standing.waits_on.is_empty() {
+        return None;
+    }
+    // An open resolve is said at once: until it is done, nothing saved here reaches the team.
+    if standing.stopped_by == Some(planegit::RESOLVING) {
+        return planegit::resolve::resolving(root)
+            .map(|open| resolve_open(standing.conflicts.len(), open.at));
+    }
     // Otherwise from when the cause began, read from the cause itself: the push record for a
     // conflict or a stranded push, the journal line that recorded a branch mismatch. No cause
     // with a time, no alert — never a clock that restarts on every look.
@@ -208,17 +474,10 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
             .filter(|line| line["outcome"] == "blocked")
             .and_then(|line| line["at"].as_f64())
     };
-    if !secret && since.is_none_or(|since| now - since < BLOCKED_FOR) {
+    if since.is_none_or(|since| now - since < BLOCKED_FOR) {
         return None;
     }
-    Some(AlertRow {
-        severity: "bad".to_owned(),
-        subject: "save".to_owned(),
-        detail: format!("the plane's save is blocked: {why}"),
-        workspaces: Vec::new(),
-        since: None,
-        way: AlertWay::Saving,
-    })
+    Some(row(format!("the plane's save is blocked: {why}")))
 }
 
 /// What a red request's alert is about: its subject in the Inbox, and the kind the docs name
@@ -484,6 +743,8 @@ fn rows(root: &Path) -> (Vec<AlertRow>, Option<String>) {
                 }
             })
             .chain(save_blocked(root, now()))
+            .chain(held_files(root))
+            .chain(marked_not_a_secret(root))
             .chain(requests_red(root))
             .chain(left_messages(root))
             .chain(arrived_files(root))

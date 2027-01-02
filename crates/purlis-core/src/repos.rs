@@ -181,6 +181,8 @@ pub struct TreeState {
     pub tracked: u32,
     /// Files git is not tracking.
     pub untracked: u32,
+    /// Of both, those that are the scan's allowlist, which no save takes (ADR 0141).
+    pub allowlist: u32,
 }
 
 impl TreeState {
@@ -281,9 +283,18 @@ fn parse(out: &str) -> Option<TreeState> {
     let (head, upstream, ahead, behind) = head_line(lines.next()?.strip_prefix("## ")?);
     let mut tracked = 0u32;
     let mut untracked = 0u32;
+    let mut allowlist = 0u32;
     for line in lines {
         if line.trim().is_empty() {
             continue;
+        }
+        // The two letters and a blank, then the path, or the two of a rename. Git quotes a name
+        // with a blank in it, so the arrow is never part of one.
+        if line
+            .get(3..)
+            .is_some_and(|names| names.split(" -> ").any(crate::scanallow::is_the_file))
+        {
+            allowlist = allowlist.saturating_add(1);
         }
         // `??` is the only status code for a path git is not tracking. Everything else is a
         // change to something it is, which is the distinction `doctor` asks about.
@@ -300,6 +311,7 @@ fn parse(out: &str) -> Option<TreeState> {
         behind,
         tracked,
         untracked,
+        allowlist,
     })
 }
 
@@ -402,6 +414,22 @@ mod tests {
 
         assert_eq!((state.tracked, state.untracked), (2, 2));
         assert!(!state.clean());
+    }
+
+    #[test]
+    fn a_change_to_the_scans_allowlist_is_counted_among_the_others_and_by_itself() {
+        for name in crate::scanallow::spellings() {
+            for line in [
+                format!("?? {name}"),
+                format!(" M {name}"),
+                format!("D  {name}"),
+                format!("R  {name} -> other.toml"),
+            ] {
+                let state = read(&format!("## main\n{line}\n M docs/{name}\n?? a.md\n"));
+                assert_eq!(state.allowlist, 1, "{line}");
+                assert_eq!(state.tracked + state.untracked, 3, "{line}");
+            }
+        }
     }
 
     #[test]

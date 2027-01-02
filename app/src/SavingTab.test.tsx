@@ -347,6 +347,7 @@ describe("the save indicator, with the workspace's repos (charter-app#299)", () 
       stage: "changed",
       branch: "feature/x",
       changed: 2,
+      held: 0,
       ahead: null,
       pr: null,
       request: "pull request",

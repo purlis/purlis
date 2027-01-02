@@ -18,12 +18,12 @@
 use std::path::Path;
 
 pub use super::resolvefolder::{
-    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, folder, markers_in, resolving,
-    said_by_hand,
+    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, folder, given_to, let_go_by,
+    markers_in, newer, resolving, said_by_hand,
 };
 use super::{Claim, PushResult, changed_paths, git, rebase_in_progress, resolvefolder, tail};
 use crate::gitstate;
-use crate::repocmd::Sink;
+use crate::repocmd::{Say, Sink};
 
 /// What Continue says of a stop an older purlis left at the root.
 const AT_THE_ROOT: &str = "A rebase or merge is stopped in the project itself, from before \
@@ -73,6 +73,7 @@ pub fn abort(root: &Path) -> Settled {
     }
     let rebase = rebase_in_progress(root);
     let stop = if rebase { "replay" } else { "stopped merge" };
+    let untracked = super::any_untracked(root);
     // One step that puts a stop away, allowed at the root (#5824 F2).
     let aborted = if rebase {
         git::run_untimed(root, &["rebase", "--abort"])
@@ -87,6 +88,10 @@ pub fn abort(root: &Path) -> Settled {
                 Err(unavailable) => unavailable.to_string(),
             }
         ));
+    }
+    // git put the project back over whatever is unsaved, a held file among it.
+    if untracked {
+        super::remember_the_folders_again(root);
     }
     super::touch(root);
     Settled::Aborted
@@ -106,7 +111,12 @@ pub fn push_after(root: &Path, say: Sink) -> (Option<PushResult>, Vec<String>) {
     let Some(_claim) = Claim::of(root) else {
         return (None, Vec::new());
     };
-    let left = changed_paths(root);
+    let left = changed_paths(root).unwrap_or_else(|why| {
+        say(Say::Warn(
+            format!("{}, so no file is named.", super::said_unread(&why)).into(),
+        ));
+        Vec::new()
+    });
     let plane = crate::planesave::Settings::read(root).plane;
     if matches!(
         plane.mode.value,

@@ -79,6 +79,11 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "names a workspace's settings file, never a repo",
     ),
     (
+        "crates/purlis-core/src/chattools.rs",
+        1,
+        "names a workspace's own store, whose new entry the write check reads, never a repo",
+    ),
+    (
         "crates/purlis-core/src/theme/folders.rs",
         1,
         "names a workspace's themes folder, never a repo",

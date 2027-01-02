@@ -152,8 +152,8 @@ pub struct PlaneSaving {
     pub mode_from: String,
     /// The newest [`JOURNAL_SHOWN`] saves, newest first.
     pub journal: Vec<SaveEntry>,
-    /// Each file the save is blocked in by what looks like a credential: its path, line and
-    /// kind, and what was matched with the value hidden; `null` when that is not why.
+    /// Each changed file the save holds back: its path, line and kind, and what was matched with
+    /// the value hidden; `null` when there is none. None of them is in `changed`.
     #[specta(optional)]
     pub secrets: Option<Vec<crate::blockedsave::SecretAt>>,
     /// What the window asks about the project's remote before automatic saves push it with the
@@ -180,6 +180,14 @@ pub struct PlaneSaving {
     /// The resolve open in its folder, while `stoppedBy` is `resolve`; `null` otherwise.
     #[specta(optional)]
     pub resolving: Option<SaveResolving>,
+    /// The held files an incoming commit changes, so it and every push wait for them: what
+    /// `blocked` then says. Empty where nothing waits on one, and where something else blocks.
+    #[specta(optional)]
+    pub waits_on: Vec<String>,
+    /// Whether that commit changes none of them itself, only a file that waits with them: a
+    /// memory's index, or the old name of a file that was moved.
+    #[specta(optional)]
+    pub waits_beside: bool,
 }
 
 /// The person's choice for one settings key both machines changed (#5852).
@@ -202,6 +210,15 @@ pub struct SaveResolving {
     pub folder: String,
     /// The settings keys both machines changed, each its own way, for the person to choose.
     pub keys: Vec<SaveKey>,
+    /// How many commits the remote has that the folder does not hold: above 0, it is out of date.
+    pub behind: u32,
+    /// When it was opened, in seconds since the epoch.
+    pub since: u32,
+    /// When purlis last made it again from newer commits, nobody having edited it; `null` where
+    /// it never did.
+    pub remade: Option<u32>,
+    /// The files a save still holds back that stopped the last Continue.
+    pub waits_on: Vec<String>,
 }
 
 /// A settings key both machines changed, with both values as TOML writes them (#5852).
@@ -363,6 +380,14 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         stopped_by: standing.stopped_by.map(str::to_owned),
         resolving: planegit::resolve::resolving(root).map(|resolving| SaveResolving {
             folder: planegit::resolve::folder(root).display().to_string(),
+            behind: planegit::resolve::newer(root),
+            since: seconds(resolving.at),
+            remade: resolving.remade.map(seconds),
+            waits_on: resolving
+                .waits_on
+                .into_iter()
+                .filter(|path| standing.held.iter().any(|one| &one.path == path))
+                .collect(),
             keys: resolving
                 .keys
                 .into_iter()
@@ -375,16 +400,21 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
                 .collect(),
         }),
         stale: standing.stale.clone().map(|stale| SaveStale {
-            since: u32::try_from(stale.since).unwrap_or(u32::MAX),
+            since: seconds(stale.since),
             why: stale.why,
         }),
         merge: standing
             .merge
             .clone()
             .map(|merge| SaveMerge::of(merge, standing.pr.as_deref(), &request)),
-        secrets: crate::blockedsave::shown(&standing.secrets),
-        // Said with the file and line for a secret-shaped value, so the title bar names it.
-        blocked: standing.blocked_said(),
+        secrets: if standing.held.is_empty() {
+            None
+        } else {
+            crate::blockedsave::shown(root, &standing.held, &planegit::held_since(root))
+        },
+        waits_on: standing.waits_on,
+        waits_beside: standing.waits_beside,
+        blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,
         ahead: standing.ahead,
@@ -404,6 +434,11 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         mode_from,
         journal,
     }
+}
+
+/// Seconds since the epoch, as the window takes them.
+fn seconds(at: u64) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// [`save_plane`], without a runtime.
@@ -451,7 +486,7 @@ pub struct ProjectUpdate {
     /// `left`: the project was left as it was, and `reason` and `said` say why.
     pub outcome: String,
     /// Why it was left, as one word; `null` otherwise. `unsaved` is the one the view offers
-    /// Save, then update for.
+    /// Save for, or Save, then update where Save brings nothing in.
     pub reason: Option<String>,
     /// How it ended, as sentences for the person.
     pub said: String,
@@ -530,7 +565,7 @@ pub struct SaveSettled {
     /// `stopped`: git stopped on a conflict in `files`, and the rebase is left stopped.
     /// `empty`: the commit being replayed has nothing left to commit, and Skip drops it.
     /// `aborted`: the project is back where it was. `refused`: nothing changed, and `said`
-    /// says why.
+    /// says why. `waits`: nothing moved, since a file the save holds back is in the way.
     pub outcome: String,
     /// How it ended, as sentences for the person.
     pub said: String,
@@ -564,7 +599,7 @@ pub async fn settle_save_conflict(
     let done = tauri::async_runtime::spawn_blocking(move || settle(&root, &step, &files, &keys))
         .await
         .map_err(|err| format!("it did not finish: {err}"))??;
-    if done.outcome != "refused" {
+    if done.outcome != "refused" && done.outcome != "waits" {
         held.tree_moved();
     }
     Ok(done)
@@ -608,7 +643,15 @@ pub fn settle(
     };
     planegit::touch(root);
     let (outcome, said, files) = match settled {
-        Settled::Replayed => ("saved", pushed_after(root, &mut lines), Vec::new()),
+        Settled::Replayed => after_replay(root, step, &mut lines),
+        // Continue opens another resolve only for a save made here meanwhile.
+        Settled::Stopped(files) if step == "continue" => (
+            "stopped",
+            "What you settled is kept. A save made here meanwhile changes the same lines, so a new \
+             resolve is open for them."
+                .to_owned(),
+            files,
+        ),
         Settled::Stopped(files) => (
             "stopped",
             format!(
@@ -632,6 +675,7 @@ pub fn settle(
             Vec::new(),
         ),
         Settled::Refused(why) => ("refused", why, Vec::new()),
+        Settled::Waits(why) => ("waits", why, Vec::new()),
     };
     Ok(SaveSettled {
         outcome: outcome.to_owned(),
@@ -641,15 +685,53 @@ pub fn settle(
     })
 }
 
+/// After the project moved: the push, and where commits that came in meanwhile change what was
+/// just settled, a new resolve for them (#10581). What was settled is committed here by then, so
+/// the new folder holds it as this machine's side.
+fn after_replay(
+    root: &Path,
+    step: &str,
+    lines: &mut Vec<String>,
+) -> (&'static str, String, Vec<String>) {
+    use planegit::resolve::{self, Settled};
+    let (conflicts, said) = pushed_after(root, lines);
+    // Resolve itself met no conflict a moment ago: a race with the remote is the next press's.
+    if !conflicts || step == "start" {
+        return ("saved", said, Vec::new());
+    }
+    let again = {
+        let mut say = |line: Say| lines.push(line.to_string());
+        crate::forgeaccounts::window_git(|| resolve::start(root, &mut say))
+    };
+    planegit::touch(root);
+    match again {
+        Settled::Stopped(files) => (
+            "stopped",
+            "What you settled is committed here. Newer commits from the remote change the same \
+             lines, so a new resolve is open for them."
+                .to_owned(),
+            files,
+        ),
+        Settled::Replayed => ("saved", pushed_after(root, lines).1, Vec::new()),
+        Settled::Empty | Settled::Aborted | Settled::Refused(_) | Settled::Waits(_) => {
+            ("saved", said, Vec::new())
+        }
+    }
+}
+
 /// After a replay that finished: the push of what is committed, as the person's own press, and
-/// no new commit. Files changed meanwhile are named and left for the person.
-fn pushed_after(root: &Path, lines: &mut Vec<String>) -> String {
+/// no new commit. Files changed meanwhile are named and left for the person. Answers whether the
+/// push stopped on a conflict with it.
+fn pushed_after(root: &Path, lines: &mut Vec<String>) -> (bool, String) {
     let (pushed, left) = {
         let mut say = |line: Say| lines.push(line.to_string());
         crate::forgeaccounts::window_git(|| {
             gitcredential::confirmed_if(true, || planegit::resolve::push_after(root, &mut say))
         })
     };
+    let conflicts = pushed
+        .as_ref()
+        .is_some_and(|res| res.outcome == planegit::Outcome::Conflict);
     let first = match pushed {
         Some(res) if res.outcome == planegit::Outcome::Pushed => {
             "Resolved: the project's own commits are on the remote's, and they are pushed."
@@ -670,16 +752,17 @@ fn pushed_after(root: &Path, lines: &mut Vec<String>) -> String {
             .to_owned(),
     };
     if left.is_empty() {
-        return first;
+        return (conflicts, first);
     }
-    format!(
+    let said = format!(
         "{first} These files changed while it was resolved and were not saved: {}. Save them, \
          or remove them.",
         left.iter()
             .map(|path| format!("`{path}`"))
             .collect::<Vec<_>>()
             .join(", ")
-    )
+    );
+    (conflicts, said)
 }
 
 /// **Merge a save's pull request as it stands**, its failed and missing checks included: the
@@ -877,8 +960,10 @@ pub struct RepoSaving {
     pub stage: String,
     /// The branch the clone is on; `null` on none.
     pub branch: Option<String>,
-    /// Files a save would take.
+    /// Files changed in it. A save takes all but the scan's allowlist.
     pub changed: u32,
+    /// Of those, how many no save takes: a change to the scan's allowlist (ADR 0141).
+    pub held: u32,
     /// Commits the remote's copy of the branch lacks; `null` for a branch never pushed.
     pub ahead: Option<u32>,
     pub pr: Option<String>,
@@ -998,6 +1083,7 @@ pub fn repos_saving(root: &Path, workspace: &str) -> Result<Vec<RepoSaving>, Str
                 autosave: standing.autosave,
                 branch: standing.branch,
                 changed: standing.changed,
+                held: standing.held,
                 ahead: standing.ahead,
                 pr: standing.pr,
                 request,

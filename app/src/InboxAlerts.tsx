@@ -22,6 +22,8 @@ import { extensionsChanged } from "./extensionsOn";
 import { Notice, type NoticeAction } from "./Notice";
 import { RequestMerge } from "./SavingMerge";
 import { projectThemeChanged } from "./projectTheme";
+import { clockNow } from "./rowClock";
+import { openForADay, tellSaved, whenSaid, whileSaving } from "./saving";
 import {
   sayAboutThisMachine,
   THEME_FOLDER_OFFERED,
@@ -268,6 +270,42 @@ function ThisProject({
               reread={does.reread}
             />
           );
+        // A file the save holds back, and what the person marked not a secret (#10580).
+        if (way.kind === "held-file")
+          return (
+            <Notice
+              key={`${way.kind}:${way.path}`}
+              cause={`${HELD_FILE_CAUSE}:${way.path}`}
+              tone={alert.severity === "bad" ? "trouble" : "attention"}
+              label={way.title}
+              since={alert.since}
+              link={{ label: "Go to Saving", onPress: () => does.openSaving(plane) }}
+            >
+              {alert.detail}
+            </Notice>
+          );
+        if (way.kind === "not-a-secret")
+          return (
+            <NotASecretRow
+              key={`${way.kind}:${way.id}`}
+              plane={plane}
+              id={way.id}
+              title={way.title}
+              detail={alert.detail}
+              since={alert.since}
+              reread={does.reread}
+            />
+          );
+        // An open resolve (#10581).
+        if (way.kind === "open-resolve")
+          return (
+            <OpenResolveRow
+              key={alert.subject}
+              files={way.files}
+              since={alert.since}
+              onOpenSaving={() => does.openSaving(plane)}
+            />
+          );
         return (
           <ProjectRow
             key={`${alert.subject}\n${alert.detail}`}
@@ -417,6 +455,107 @@ function ArrivedFilesRow({
   );
 }
 
+/** The cause family of a held file's Notice, the kind Notices groups it by. */
+export const HELD_FILE_CAUSE = "held-file";
+
+/**
+ * **What a Not a secret did** (#10580): the value is everyone's to read now, and the way back,
+ * until the person dismisses it. Taking the entry back does not take the value back, and it says
+ * so.
+ */
+function NotASecretRow({
+  plane,
+  id,
+  title,
+  detail,
+  since,
+  reread,
+}: {
+  plane: PlaneId;
+  id: string;
+  title: string;
+  detail: string;
+  since?: number | null;
+  reread: () => void;
+}) {
+  const [said, setSaid] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    setBusy(true);
+    setSaid(undefined);
+    try {
+      const got = await whileSaving(plane, () => commands.removeNotASecret(plane, id));
+      if (got.status === "error") setSaid(got.error);
+      else if (got.data.outcome !== "removed") setSaid(got.data.lines.join(" "));
+    } catch (err: unknown) {
+      setSaid(String(err));
+    } finally {
+      setBusy(false);
+      tellSaved();
+      reread();
+    }
+  };
+  const dismiss = () => {
+    void commands
+      .dismissNotASecret(plane, id)
+      .then((got) => {
+        if (got.status === "error") setSaid(got.error);
+        reread();
+      })
+      .catch((err: unknown) => setSaid(String(err)));
+  };
+  return (
+    <Notice
+      cause={`not-a-secret:${id}`}
+      label={title}
+      since={since}
+      fixes={[{ label: "Remove the entry", onPress: () => void remove(), busy }]}
+      onDismiss={dismiss}
+    >
+      {said === undefined ? detail : `${detail} ${said}`}
+    </Notice>
+  );
+}
+
+/** The cause of the Notice about an open resolve, the kind Notices groups it by. */
+export const OPEN_RESOLVE_CAUSE = "open-resolve";
+
+/**
+ * **An open resolve** (#10581): one entry, however long it stays, with its age from when
+ * it was opened. It goes when the resolve is finished or aborted, in the Saving view.
+ */
+function OpenResolveRow({
+  files,
+  since,
+  onOpenSaving,
+}: {
+  files: number;
+  since?: number | null;
+  onOpenSaving: () => void;
+}) {
+  const long = since != null && openForADay(since, clockNow());
+  const one = files === 1;
+  const count = one ? "1 file" : `${files} files`;
+  const now =
+    files === 0 ? "A resolve is open" : `${count} ${one ? "waits" : "wait"} in the resolve folder`;
+  const waited =
+    files === 0
+      ? "A resolve has been open"
+      : `${count} ${one ? "has" : "have"} waited in the resolve folder`;
+  const says = long ? `${waited} since ${whenSaid(since, new Date(clockNow()))}` : now;
+  return (
+    <Notice
+      cause={OPEN_RESOLVE_CAUSE}
+      tone="trouble"
+      label={long ? "Resolve still open" : "Resolve open"}
+      since={since}
+      link={{ label: "Go to Saving", onPress: onOpenSaving }}
+    >
+      {`${says}, and every save waits with ${files > 1 ? "them" : "it"}. Finish or abort it in Saving.`}
+    </Notice>
+  );
+}
+
 /** A row's Notice look: trouble for what loses work if it is left. */
 const toneOf = (severity: string) => (severity === "bad" ? "trouble" : "news");
 
@@ -431,7 +570,12 @@ function ProjectRow({
   alert: Omit<AlertRow, "way"> & {
     way: Exclude<
       AlertWay,
-      { kind: "save-request" } | { kind: "left-messages" } | { kind: "arrived-files" }
+      | { kind: "save-request" }
+      | { kind: "left-messages" }
+      | { kind: "arrived-files" }
+      | { kind: "open-resolve" }
+      | { kind: "held-file" }
+      | { kind: "not-a-secret" }
     >;
   };
   does: InboxAlertsDo;
