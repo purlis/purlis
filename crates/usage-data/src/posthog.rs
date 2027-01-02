@@ -30,7 +30,7 @@ pub const URL: &str = "https://eu.i.posthog.com/batch/";
 pub const TERMS: Terms = Terms {
     company: "EasyDMARC, Inc.",
     recipient: "PostHog in the EU",
-    notice: 1,
+    notice: 2,
 };
 
 /// How PostHog's project tokens start: these can send and cannot read. Its other keys, which can

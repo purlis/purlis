@@ -145,6 +145,9 @@ describe("the iPhone's Usage data page", () => {
     expect(phone.answers).toEqual([false]);
     expect(offer).toHaveTextContent(OLD_ID);
     expect(offer).toHaveTextContent(ID);
+    expect(offer).toHaveTextContent(
+      "purlis offers these IDs once, until you close this or the app, whichever comes first",
+    );
     expect(within(offer).getByText(DELETION_ADDRESS)).toBeInTheDocument();
     await user.click(within(offer).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

@@ -25,7 +25,7 @@ export type HeldUsageData = {
   choosing: boolean | undefined;
   /**
    * Every ID a no deleted since this window opened, oldest first, until the person closes Settings'
-   * offer of them: the one way to have what was sent under them deleted. **In memory alone, never
+   * offer of them or the window, whichever comes first: the one way to have what was sent under them deleted. **In memory alone, never
    * written anywhere.**
    */
   deleted: readonly string[];

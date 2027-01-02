@@ -50,6 +50,45 @@ describe("the privacy notice", () => {
     expect(FILE).not.toMatch(/\banonymous/i);
   });
 
+  // Its lines are wrapped, so a sentence is looked for with one space between its words.
+  const SAID = FILE.replace(/\s+/g, " ");
+
+  it("says why each kind is collected, on what basis, and how to turn each off", () => {
+    expect(SAID).toContain("The only basis is your yes");
+    expect(SAID).toContain("You can take it back at any time");
+    expect(SAID).toContain("Settings › You › Usage data");
+    expect(SAID).toContain("Settings › You › Reports");
+    expect(SAID).toContain("complain to your data protection authority");
+    expect(SAID).toContain("up to 14 months");
+  });
+
+  it("covers all three choices, and where an agent's draft can go", () => {
+    expect(SAID).toContain("covers Usage data, Crash reports and agent drafts");
+    expect(SAID).toContain("## What an agent draft is");
+    expect(SAID).toContain("public issue");
+    expect(SAID).toContain("Send without asking");
+    expect(SAID).toContain("Don't allow under Agent drafts");
+  });
+
+  it("offers deleted IDs for as long as the app does", () => {
+    expect(SAID).toContain(
+      "until you close that offer or the window (on an iPhone, the app), whichever comes first",
+    );
+  });
+
+  it("leaves a gap for each fact that is not in the repository", () => {
+    const gaps = [...SAID.matchAll(/To be completed: ([^.]+)\./g)].map((found) => found[1]);
+    expect(gaps).toEqual([
+      "how to reach the company",
+      "whether Sentry stores your IP address",
+      "how long Crash reports are kept",
+      "how long an agent draft sent to Sentry is kept",
+      "whether and how a Crash report that was sent can be deleted",
+      "whether and how an agent draft that was sent can be deleted",
+      "the address to write to",
+    ]);
+  });
+
   it("opens over a page as a dialog of its own, and closes", async () => {
     const onClose = vi.fn();
     layOut(isTheBody);

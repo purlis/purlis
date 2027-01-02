@@ -13,6 +13,7 @@ mod a_newer_builds_file_is_read_and_kept;
 mod a_wrong_clock_or_a_sleep_breaks_no_rule;
 mod an_active_day_leaves_as_one_summary;
 mod it_is_sent_at_most_once_a_day;
+mod moving_the_notice_asks_nobody_again;
 mod nothing_is_kept_or_sent_without_a_standing_yes;
 mod one_write_at_a_time_and_none_left_over;
 mod only_approved_fields_leave;

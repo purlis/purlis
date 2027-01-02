@@ -19,7 +19,7 @@ although nothing is sent before a person says yes.
 | What is Device ID used for?                                     | **Analytics**, and nothing else                                                   |
 | Is Device ID linked to the user's identity?                     | **No**                                                                            |
 | Is Device ID used for tracking?                                 | **No**                                                                            |
-| Privacy policy URL                                              | The published address of `PRIVACY.md`                                             |
+| Privacy policy URL                                              | <https://github.com/purlis/purlis/blob/main/PRIVACY.md>                           |
 
 ## Why these
 
@@ -38,6 +38,13 @@ although nothing is sent before a person says yes.
 
 In anything else you write for the store, call this data pseudonymous. An ID lasts up to 13 months, so
 one phone's sends can be told to be the same phone's.
+
+## The privacy policy URL
+
+Give App Store Connect <https://github.com/purlis/purlis/blob/main/PRIVACY.md>, the notice's public
+address in this repository. Both apps read the notice from their own build and no word of it names
+an address, so moving it to a website later changes only this field and asks nobody again
+(`crates/usage-data/tests/it/moving_the_notice_asks_nobody_again.rs`).
 
 ## Before submitting a build that can send
 

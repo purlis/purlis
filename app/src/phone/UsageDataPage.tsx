@@ -96,12 +96,12 @@ function WhatToWrite({ ids }: { ids: readonly string[] }) {
 
 /**
  * **It is off, and what was already sent can be deleted too**: the last anyone sees of the IDs, which
- * are gone once this closes. Drawn once over whichever screen the person is on.
+ * are gone once this or the app closes. Drawn once over whichever screen the person is on.
  */
 export function DeletedIdsOffer({ usage }: { usage: PhoneUsageData }) {
   const { deleted, standing } = usage;
   if (deleted.length === 0 || standing?.sends === "yes") return null;
-  const says = deletedSays(deleted);
+  const says = deletedSays(deleted, "the app");
   return (
     <Dialog
       size="sheet"
