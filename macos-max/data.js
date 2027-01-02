@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798887038331,
+  "lastUpdate": 1798905064349,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -73572,6 +73572,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 127, 126, 131, 147, 126, 124, 125, 117, 151 ms; worst 151 ms; commit 9aba76eb490324dafd618ca472d566bc7c847c1b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5967c18780ecb81f8da882adb4c3bf8d9e145d53",
+          "message": "The iPhone asks, sends, shows and deletes its own usage data (#10713, #10714) (#11279)\n\n* The iPhone asks about usage data and sends for itself (#10713)\n\nThe phone uses the same crate as the computer, through its bridge, with iOS's\nHTTP client as the carrier. It asks once in its Inbox, keeps its own answer and\nits own ID, and needs no computer in reach. A phone's summary leaves out what a\nphone cannot see, and it tells no first times. The guard that stops a build with\na key while the notice is unfinished moved to the crate, so it holds for both\napps. A computer's bytes do not change.\n\nCo-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The iPhone shows, stops and deletes its usage data (#10714)\n\nOne row in the phone's Settings says On or Off and opens a page with the\nanswer, what waits and every send as its exact bytes, and Delete my data with\nthe ID to copy and where to write. Turning it off stops and deletes at once,\nthen offers the deleted IDs once. It needs no computer in reach.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* A change to the phone's page runs the iPhone job (#10713)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* Review fixes: one sample view, and the phone's skipped wait said plainly (#10713, #10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The phone's answer is a finger's target, and the lists know the phone's pages (#10714)\n\nThe radio's 44px rule lost to the family's own selector. The theme engine now\nmeasures a radio on a card, and the screens where getting stuck is counted\ninclude the iPhone app's.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's stories wait for the page to have opened (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's keyboard stories run in an iPhone's window (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's story waits for WebKit's late scroll into sight (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* Send and Don't send stand side by side, and the pages' pictures (#10713, #10714)\n\nThe question card's class was the approvals page's too, which stacked the two\nanswers and made each very tall. Pictures as the stories run drew them; the\nquestion card's are drawn again by the next one.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The question card's pictures, and the page's story leaves the document unscrolled (#10713, #10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's story draws in the window the other stories do (#10714)\n\nIts own window was smaller than the picture, which cut the button at the foot\nin some themes and moved the page between runs.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's picture is of the answer, scrolled to its row (#10714)\n\nScrolling to the radio's hidden input left the page with its last button cut.\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n* The Usage data page's pictures, on the answer (#10714)\n\nCo-Authored-By: Claude Sonnet 5.6\nAssisted-by: claude-code:claude-sonnet-5-6\nPurlis-Chat: 01MBAGVC946M20ZA16BQTMYRXV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Sonnet 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T13:54:25Z",
+          "tree_id": "b80b46b691038c7b51d1674f89dad449895550d7",
+          "url": "https://github.com/purlis/purlis/commit/5967c18780ecb81f8da882adb4c3bf8d9e145d53"
+        },
+        "date": 1798905037160,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 45, 42, 40, 45, 53, 42, 39, 40, 39 ms; worst 53 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 45, 45, 47, 45, 43, 45, 43, 44, 49 ms; worst 54 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 52, 51, 51, 51, 49, 53, 50, 52, 50, 53 ms; worst 53 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 51, 48, 52, 47, 51, 44, 48, 46, 51 ms; worst 52 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 46, 48, 43, 33, 50, 45, 36, 53 ms; worst 53 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 90,
+            "unit": "ms",
+            "extra": "median of 10 switches: 95, 85, 92, 89, 109, 91, 84, 88, 88, 110 ms; worst 110 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 41, 42, 42, 43, 46, 45, 51, 42, 41 ms; worst 51 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 121, 125, 130, 126, 123, 128, 129, 119, 121, 124 ms; worst 130 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 46, 42, 41, 46, 40, 46, 39, 41, 44 ms; worst 49 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 42, 40, 41, 38, 40, 40, 39, 39, 38 ms; worst 42 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 43, 45, 43, 43, 43, 45, 45, 43, 45 ms; worst 45 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 46, 41, 44, 44, 44, 43, 39, 45 ms; worst 46 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 41, 42, 45, 44, 41, 47, 43, 41, 46 ms; worst 47 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 81,
+            "unit": "ms",
+            "extra": "median of 10 switches: 87, 80, 101, 82, 79, 79, 79, 84, 87, 76 ms; worst 101 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 48, 49, 52, 46, 42, 47, 64, 47, 48 ms; worst 64 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124,
+            "unit": "ms",
+            "extra": "median of 10 switches: 125, 122, 123, 125, 122, 119, 125, 126, 136, 120 ms; worst 136 ms; commit 5967c18780ecb81f8da882adb4c3bf8d9e145d53, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
