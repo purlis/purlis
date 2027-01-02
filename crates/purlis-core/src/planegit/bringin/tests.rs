@@ -1566,6 +1566,25 @@ fn recovery_in_a_chats_sandbox_touches_no_file() {
     holds(&two.mine, MEMORIES, &ALL_MEMORIES);
 }
 
+/// The copy is made through the app's own folder, which no chat writes: a temp file beside it
+/// could be opened by a chat before it takes the copy's name, and written after. With nowhere
+/// to make the copy, no file is touched.
+#[test]
+fn a_copy_that_cannot_be_made_in_the_apps_folder_touches_nothing() {
+    let two = behind_only();
+    let state = crate::names::state(&two.mine);
+    std::fs::create_dir_all(&state).unwrap();
+    let _ = std::fs::remove_dir_all(state.join("app"));
+    std::fs::write(state.join("app"), "").unwrap();
+    let before = read(&two.mine, MEMORIES);
+
+    let why = moved(&two.mine).expect_err("there is nowhere to make it");
+
+    assert!(why.contains("could not keep a copy"), "{why}");
+    assert_eq!(read(&two.mine, MEMORIES), before);
+    assert!(!inway::left_aside(&two.mine));
+}
+
 #[test]
 fn an_unreadable_copy_says_what_to_do() {
     let two = behind_only();
