@@ -391,6 +391,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`agent-personas.json`](#agent-personasjson)
   - [`plane-push.json`](#plane-pushjson)
   - [`save-branch.json`](#save-branchjson)
+  - [`set-aside.json`](#set-asidejson)
   - [`save-journal.jsonl`](#save-journaljsonl)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
@@ -10085,6 +10086,29 @@ rewritten.
     `since` (epoch seconds, the first failure of the run) and `why` (a sentence fragment, at
     most 600 bytes). The standing says it and the Saving badge shows it; the next look retries,
     and a fetch that succeeds removes it
+  - `waiting`: only while a request is open and the moved target is not brought in because
+    something here is in its way: the sentence saying what, and what to do, at most 600 bytes.
+    The standing says it; a save or a look that brings the target in, or finds nothing there
+    to bring, removes it
+
+### `set-aside.json`
+- **Format:** JSON object `{"root", "files": [{"path", "base", "saved", "here"}]}`: `root` is the
+  project's folder, `path` a plane-relative file purlis generates, `base` its text at HEAD (null where HEAD had none) and `saved` its text
+  on disk, uncommitted lines included, and `here` (a list; empty in a copy without it) the memories
+  an index listed whose files were there. A line is left out when it is given back only where its
+  memory is in `here` and its file has gone since: it was forgotten.
+- **Status:** **internal** — the copy made before such files are put back to HEAD so that the
+  project can move onto a target (#11266). It is there only while a move runs, or after one that
+  did not give every file its lines again; the next save, look or move gives them back and
+  removes it, and no move is made until then. Deleting it by hand loses the unsaved lines of any
+  file that has not had them back.
+- **Where:** always in the project's own state folder, also when `$PURLIS_HOME` names one that
+  projects share: a shared copy would be written over by another project's.
+- **Tier:** Clone state — not transient: after a move that died it can be the only copy.
+- **Written by:** `crates/purlis-core/src/planegit/bringin/inway.rs`, whole or not at all, under
+  the save's claim.
+- **Read by:** the same module.
+- **Git:** gitignored.
 
 ### `skills-deleted/<stamp>-<name>/`
 - **Format:** one folder per deleted skill whose delete could not be a commit: one git does not

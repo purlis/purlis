@@ -208,6 +208,7 @@ fn kept_open_on(root: &Path, branch: &str) {
         }),
         held: false,
         stale: None,
+        waiting: None,
         rest: Default::default(),
     }
     .write(root);
@@ -435,6 +436,7 @@ fn where_a_request_stands_is_kept_beside_it_and_read_back() {
         }),
         held: false,
         stale: None,
+        waiting: None,
         rest: Default::default(),
     };
     kept.write(&root);
@@ -496,6 +498,7 @@ fn kept_for_the_person(merge: Merging, head: &str) -> (tempfile::TempDir, PathBu
         }),
         held: false,
         stale: None,
+        waiting: None,
         rest: Default::default(),
     }
     .write(&root);

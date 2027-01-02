@@ -23,7 +23,9 @@
 //! tree, the index nor any ref, so **a conflict in what a person wrote leaves everything as it
 //! was**: no markers staged, no merge left stopped. Only a merge with nothing left to settle
 //! becomes a commit, and the plane moves onto it with `reset --keep`, as a merged request's move
-//! does: that keeps uncommitted work and refuses rather than overwrite a file holding some.
+//! does: that keeps uncommitted work and refuses rather than overwrite a file holding some. A file
+//! purlis generates that holds some is no person's work, and is written again after the move
+//! ([`inway`]).
 //!
 //! # What purlis generates is rebuilt, not merged
 //!
@@ -119,6 +121,11 @@ pub(super) struct Conflicted {
 /// **Bring the remote-tracking target into the plane**, as far as it can go by itself. `target`
 /// is the branch, already fetched; the plane is on it.
 pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> BroughtIn {
+    // Before anything is counted: a move purlis quit in the middle of may have left nothing
+    // to bring in and files still without their lines.
+    if let Err(why) = inway::recover(root) {
+        return BroughtIn::Waiting(why);
+    }
     let theirs = format!("refs/remotes/origin/{target}");
     let behind = count(root, &format!("HEAD..{theirs}")).unwrap_or(0);
     if behind == 0 {
@@ -177,16 +184,9 @@ pub(super) fn bring_in(root: &Path, target: &str, sign: bool, when: When) -> Bro
             super::said_sandbox_stops(&stops)
         ));
     }
-    // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
-    match git::run_untimed(root, &["reset", "-q", "--keep", &onto]) {
-        Ok(run) if run.ok() => BroughtIn::Moved(behind),
-        Ok(run) => BroughtIn::Waiting(format!(
-            "{target} comes in once nothing here is in the way: {}",
-            tail(&run)
-        )),
-        Err(unavailable) => BroughtIn::Waiting(format!(
-            "bringing {target} in did not finish: {unavailable}"
-        )),
+    match inway::move_onto(root, &onto, target) {
+        Ok(()) => BroughtIn::Moved(behind),
+        Err(why) => BroughtIn::Waiting(why),
     }
 }
 
@@ -1061,5 +1061,6 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
+pub(super) mod inway;
 #[cfg(test)]
 mod tests;

@@ -881,7 +881,7 @@ pub fn index_text(place: &Place, records: &[Listed]) -> String {
 }
 
 /// Rebuilds `place`'s `sessions/index.md` from its records.
-fn write_index(root: &Path, place: &Place) -> io::Result<()> {
+pub(crate) fn write_index(root: &Path, place: &Place) -> io::Result<()> {
     let Some(dir) = dir(root, place) else {
         return Ok(());
     };

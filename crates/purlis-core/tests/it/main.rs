@@ -374,6 +374,7 @@ mod code_crosses_to_a_docker_pools_runner_and_back;
 mod content_is_searched_across_branches;
 mod dispatch_reads_the_attendance_fact;
 mod each_backend_lists_a_merged_request;
+mod each_project_under_a_shared_home_keeps_its_own_set_aside_copy;
 mod each_repos_model_type_is_defined_once_in_core;
 mod every_deferral_names_its_ticket;
 mod every_driver_passes_one_conformance_suite;
