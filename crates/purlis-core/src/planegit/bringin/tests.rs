@@ -1536,3 +1536,60 @@ fn a_records_folder_that_cannot_be_listed_keeps_the_copy() {
         &["[unsaved]", "[theirs]"],
     );
 }
+
+/// A line for a memory whose file only the remote has: it was never here, so it was not
+/// forgotten. `meanwhile` writes another memory as the first try runs.
+fn keeps_the_line_of_a_memory_not_here_yet(meanwhile: bool) {
+    let two = behind_only();
+    memory(&two.theirs, "coming.md", "coming");
+    write(
+        &two.theirs,
+        MEMORIES,
+        &read(&two.theirs, MEMORIES).replace("- [coming](coming.md)\n", ""),
+    );
+    two.land_theirs("a memory not listed yet");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    let line = "- [coming](coming.md)";
+    let text = format!("{}{line}\n", read(&two.mine, MEMORIES));
+    write(&two.mine, MEMORIES, &text);
+    let mine = two.mine.clone();
+    let mut tries = 0;
+
+    let came = inway::move_with(&mine, ONTO, "release", &mut || {
+        tries += 1;
+        if meanwhile && tries == 1 {
+            memory(&mine, "meanwhile.md", "meanwhile");
+        }
+        git::run_untimed(&mine, &["reset", "-q", "--keep", "no-such-commit"])
+    });
+
+    assert!(came.is_err(), "{came:?}");
+    holds(&mine, MEMORIES, &[line]);
+}
+
+#[test]
+fn a_refused_move_keeps_the_line_of_a_memory_not_here_yet() {
+    keeps_the_line_of_a_memory_not_here_yet(false);
+}
+
+#[test]
+fn a_refused_move_after_a_write_keeps_the_line_of_a_memory_not_here_yet() {
+    keeps_the_line_of_a_memory_not_here_yet(true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_that_cannot_be_read_keeps_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let two = behind_only();
+    quit_mid_move(&two.mine, true);
+    let record = two.mine.join(RECORDS[2].0);
+    let mode = |mode| std::fs::set_permissions(&record, std::fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    let came = inway::recover(&two.mine);
+    mode(0o644).unwrap();
+
+    came.expect_err("an index without its line is not written");
+    assert_eq!(inway::recover(&two.mine), Ok(()));
+    holds(&two.mine, SESSIONS, &["[unsaved]", "[theirs]"]);
+}
