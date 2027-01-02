@@ -1091,16 +1091,9 @@ const MEMORIES: &str = "workspaces/alpha/memory/MEMORY.md";
 const CHARTER_PATH: &str = "workspaces/alpha/workspace.md";
 const SESSIONS: &str = "workspaces/alpha/sessions/index.md";
 
-/// [`unsaved_against_a_moved_target`], fetched, with what `move_with` is asked to move onto.
-fn fetched() -> Two {
-    let two = unsaved_against_a_moved_target();
-    run(&two.mine, &["fetch", "-q", "origin"]);
-    two
-}
-
 const ONTO: &str = "refs/remotes/origin/release";
 
-/// `fetched` again, as one commit the plane can move onto: nothing of this machine's own.
+/// Fetched, and nothing of this machine's own committed: the move is onto the target.
 fn behind_only() -> Two {
     let two = with_a_workspace();
     record(&two.mine, 0);
@@ -1260,22 +1253,19 @@ fn a_file_that_cannot_be_written_back_is_said_and_given_back_later() {
 #[test]
 fn words_the_remote_wrote_under_the_sessions_line_stay_when_only_the_index_is_unsaved() {
     let two = behind_only();
-    let path = format!("{CHARTER_PATH}");
-    write(
-        &two.theirs,
-        &path,
-        &format!("{}\n### Notes\n\nKept by hand.\n", read(&two.theirs, &path)),
+    let with_notes = format!(
+        "{}\n### Notes\n\nKept by hand.\n",
+        read(&two.theirs, CHARTER_PATH)
     );
+    write(&two.theirs, CHARTER_PATH, &with_notes);
     two.land_theirs("notes");
     run(&two.mine, &["fetch", "-q", "origin"]);
+    // The record and the index are unsaved; the charter is as HEAD has it.
+    run(&two.mine, &["checkout", "--", CHARTER_PATH]);
 
     assert_eq!(moved(&two.mine), Ok(()));
 
-    holds(
-        &two.mine,
-        CHARTER_PATH,
-        &["### Notes", "Kept by hand.", "3 session records"],
-    );
+    holds(&two.mine, CHARTER_PATH, &["### Notes", "Kept by hand."]);
 }
 
 /// `path` written as `text` makes it: the move waits, naming it, and touches nothing.
@@ -1386,4 +1376,81 @@ fn the_files_in_the_way_are_named_within_what_the_standing_keeps() {
     assert!(kept.contains(&format!("`{}`", files[0])), "{kept}");
     assert!(kept.contains("more"), "{kept}");
     assert!(kept.contains("set the changes aside"), "{kept}");
+}
+
+#[test]
+fn the_held_files_folders_are_locked_while_git_moves() {
+    let two = behind_only();
+    let mine = two.mine.clone();
+    let folder = mine.join("workspaces/alpha/memory");
+
+    let came = inway::move_with(&mine, ONTO, "release", &mut || {
+        assert!(crate::rewrite::Lock::try_on(&folder).is_none());
+        reset(&mine)
+    });
+
+    assert_eq!(came, Ok(()));
+}
+
+#[test]
+fn a_memory_retitled_twice_keeps_both_lines() {
+    let two = behind_only();
+    let mine = two.mine.clone();
+    let retitled = |title: &str| {
+        let text = read(&mine, MEMORIES).replace("- [seed](seed.md)", title);
+        write(&mine, MEMORIES, &text);
+    };
+    retitled("- [seed, unsaved](seed.md)");
+
+    let came = inway::move_with(&mine, ONTO, "release", &mut || {
+        let run = reset(&mine);
+        retitled("- [seed, meanwhile](seed.md)");
+        run
+    });
+
+    assert_eq!(came, Ok(()));
+    holds(
+        &mine,
+        MEMORIES,
+        &["[seed, unsaved](seed.md)", "[seed, meanwhile](seed.md)"],
+    );
+}
+
+#[test]
+fn an_unsaved_retitle_of_a_memory_the_remote_deleted_waits() {
+    let two = behind_only();
+    let store = "workspaces/alpha/memory";
+    std::fs::remove_file(two.theirs.join(store).join("seed.md")).unwrap();
+    let index = read(&two.theirs, MEMORIES).replace("- [seed](seed.md)\n", "");
+    write(&two.theirs, MEMORIES, &index);
+    two.land_theirs("seed done");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    let mine = read(&two.mine, MEMORIES).replace("- [seed](", "- [seed, kept](");
+    write(&two.mine, MEMORIES, &mine);
+
+    let why = moved(&two.mine).expect_err("it waits");
+
+    assert!(why.contains(&format!("`{MEMORIES}`")), "{why}");
+    assert_eq!(read(&two.mine, MEMORIES), mine);
+}
+
+#[test]
+fn a_dead_link_both_sides_still_list_is_not_dropped() {
+    let two = with_a_workspace();
+    memory(&two.mine, "seed.md", "seed");
+    let dead = format!("{}- [gone](gone.md)\n", read(&two.mine, MEMORIES));
+    write(&two.mine, MEMORIES, &dead);
+    commit(&two.mine, "seed");
+    run(&two.mine, &["push", "-q", "origin", "release"]);
+    run(&two.theirs, &["pull", "-q", "origin", "release"]);
+    memory(&two.theirs, "theirs.md", "theirs");
+    two.land_theirs("theirs");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    memory(&two.mine, "unsaved.md", "unsaved");
+    let mine = read(&two.mine, MEMORIES);
+
+    let why = moved(&two.mine).expect_err("it waits");
+
+    assert!(why.contains(&format!("`{MEMORIES}`")), "{why}");
+    assert_eq!(read(&two.mine, MEMORIES), mine);
 }
