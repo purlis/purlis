@@ -106,7 +106,7 @@ export function heldAgo(one: SecretAt, now: number): string | undefined {
 export function confirmSaid(
   path: string,
   found: SecretFound,
-  saving: Pick<PlaneSaving, "mode" | "branch" | "request">,
+  saving: Pick<PlaneSaving, "mode" | "pushes" | "branch" | "request">,
 ): { title: string; body: [string, string, string] } {
   const key = found.certainty === "definite";
   const what =
@@ -116,12 +116,12 @@ export function confirmSaid(
         ? `${path}, line ${found.line}, is written in the format of ${aKind(found.kind)}${shownAs(found)}.`
         : `${path}, line ${found.line}, holds a value that looks random, as real keys do${shownAs(found)}.`;
   const last = "Deleting it later does not take it out of the history.";
-  const cost =
-    saving.mode === "push"
-      ? `This commits the file and pushes it to ${saving.branch ?? "the remote"}, where everyone with access to the repo can read the value. ${last}`
-      : saving.mode === "pr" || saving.mode === "pr-merge"
-        ? `This commits the file and pushes it for a ${saving.request}, where everyone with access to the repo can read the value, merged or not. ${last}`
-        : `This commits the file. ${last}`;
+  // Whether it pushes is the core's answer: a project that names no save mode pushes too.
+  const cost = !saving.pushes
+    ? `This commits the file. ${last}`
+    : saving.mode === "pr" || saving.mode === "pr-merge"
+      ? `This commits the file and pushes it for a ${saving.request}, where everyone with access to the repo can read the value, merged or not. ${last}`
+      : `This commits the file and pushes it to ${saving.branch ?? "the remote"}, where everyone with access to the repo can read the value. ${last}`;
   return {
     title: `Save this ${key ? "key" : "value"} as not a secret?`,
     body: [

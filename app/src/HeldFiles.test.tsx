@@ -1,12 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach, onTestFinished } from "vitest";
 import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { SecretAt, SecretFound, SecretSettled } from "./bindings";
 import { HeldFiles } from "./HeldFiles";
+import { forgetHeldPresses } from "./heldPress";
 import { confirmSaid, heldInTheBar, holdsKey, stuckInTheBar } from "./heldWords";
 import { useSavingElsewhere } from "./saving";
 import { hearSettingsShown, type SettingsAt } from "./settings/show";
@@ -51,7 +52,7 @@ const DUMP = file("exports/dump.bin", [], {
   why: "it is new and 11.0 MB, and purlis reads no file over 10 MB",
   large: { size: "11.0 MB", includeOff: null },
 });
-const PUSH = { mode: "push", branch: "main", request: "pull request" };
+const PUSH = { mode: "push", pushes: true, branch: "main", request: "pull request" };
 
 type Asked = { cmd: string; args: Record<string, unknown> };
 function core(settled: Partial<SecretSettled> = {}): Asked[] {
@@ -91,6 +92,8 @@ const said = (name: string) =>
     .querySelector('[data-part="message"]')
     // The family says an amber Notice's state to a screen reader first.
     ?.textContent.replace(/^Needs a decision: /, "");
+
+beforeEach(() => forgetHeldPresses());
 
 describe("a file the save holds back", () => {
   it("says a guess in amber, its cost before the press, and has no Save again", () => {
@@ -521,12 +524,13 @@ describe("the words around it", () => {
   });
 
   it("says where the value goes, by how the project saves", () => {
-    const cost = (mode: string) => confirmSaid("a.env", KEY, { ...PUSH, mode }).body[1];
+    const cost = (mode: string, pushes = true) =>
+      confirmSaid("a.env", KEY, { ...PUSH, mode, pushes }).body[1];
     expect(cost("push")).toBe(
       "This commits the file and pushes it to main, where everyone with access to the repo can read the value. Deleting it later does not take it out of the history.",
     );
     expect(cost("pr")).toContain("pushes it for a pull request");
-    expect(cost("commit")).toBe(
+    expect(cost("commit", false)).toBe(
       "This commits the file. Deleting it later does not take it out of the history.",
     );
     expect(confirmSaid("a.env", KEY, PUSH).body[0]).toBe(
@@ -545,5 +549,65 @@ describe("the words around it", () => {
       tip: "A key was found in deploy.env, so the save leaves that file out. Open Saving to settle it.",
     });
     expect(heldInTheBar([file("a", [KEY]), file("b", [KEY])])?.key).toBe("2 keys held back");
+  });
+});
+
+describe("a held file's press and its confirmation", () => {
+  it("states the push where the project names no save mode, as the core pushes then", () => {
+    const cost = (pushes: boolean) =>
+      confirmSaid("a.env", KEY, { ...PUSH, mode: null, pushes }).body[1];
+    expect(cost(true)).toContain("and pushes it to main");
+    expect(cost(false)).toBe(
+      "This commits the file. Deleting it later does not take it out of the history.",
+    );
+  });
+
+  it("is still under way on a view opened again, and what it answers is said there", async () => {
+    let answer: (refused: unknown) => void = () => undefined;
+    mockIPC((cmd) => (cmd === "mark_not_a_secret" ? new Promise((done) => (answer = done)) : null));
+    const first = render(
+      <HeldFiles
+        plane={PLANE}
+        secrets={[NOTE]}
+        saving={PUSH}
+        stuck={false}
+        waitsOn={[]}
+        beside={false}
+        busy={false}
+        onSaid={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    first.unmount();
+
+    draw([NOTE]);
+    expect(screen.getByRole("button", { name: "Not a secret" })).toHaveAttribute("data-pending");
+    answer({ outcome: "refused", lines: ["A save of this project is running."] });
+    await waitFor(() => expect(said(NOTE.path)).toMatch(/^A save of this project is running\./));
+  });
+
+  it("lists two values settled on one line as two", async () => {
+    const complaints = vi.spyOn(console, "error");
+    onTestFinished(() => complaints.mockRestore());
+    core({ outcome: "more" });
+    const two = { ...GUESS, line: 4 };
+    const others = [
+      { ...two, mark: "a" },
+      { ...two, mark: "b" },
+      { ...two, mark: "c" },
+    ];
+    const { again } = draw([file("a.env", others)]);
+    const press = () =>
+      userEvent.click(screen.getAllByRole("button", { name: "Not a secret: line 4" })[0]);
+    await press();
+    again([file("a.env", others.slice(1))]);
+    await press();
+    again([file("a.env", others.slice(2))]);
+    const settled = () =>
+      screen
+        .getAllByRole("listitem")
+        .filter((one) => one.textContent === "Line 4: marked not a secret");
+    await waitFor(() => expect(settled()).toHaveLength(2));
+    expect(complaints.mock.calls.join(" ")).not.toContain("same key");
   });
 });

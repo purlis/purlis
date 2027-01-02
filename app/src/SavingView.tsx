@@ -32,7 +32,11 @@ import {
   requestOf,
   requestWords,
   saveAll,
+  SAVING_SAID,
+  takeSavingSaid,
   takeUpdateAsk,
+  tellSavingSaid,
+  useSavingElsewhere,
   tellSaved,
   UPDATE_ASKED,
   usePlaneSaving,
@@ -45,6 +49,7 @@ import { type SettingsLink } from "./settings/links";
 import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
+import { useFocusKept } from "./focusKept";
 import { HeldFiles } from "./HeldFiles";
 import { heldInTheBar, holdsDefinite, stuckInTheBar } from "./heldWords";
 import { saveBringsIn, updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
@@ -89,7 +94,9 @@ export function SavingView({
   const [said, setSaid] = useState<string[] | null>(null);
   /** What is under way: one act at a time, a repo's own save by the repo's name. */
   const [doing, setDoing] = useState<Doing>();
-  const busy = doing !== undefined;
+  // A press made from this view goes on when the view closes: one opened again waits for it.
+  const savingElsewhere = useSavingElsewhere(plane);
+  const busy = doing !== undefined || savingElsewhere;
   const [message, setMessage] = useState("");
   /** Why the project is read-only, when it is (#826): its own Save is off with the sentence,
    *  and Save all saves the repos only. A repo is a clone, and a clone is still written. */
@@ -180,6 +187,31 @@ export function SavingView({
     return () => window.removeEventListener(UPDATE_ASKED, hear);
   }, [plane]);
 
+  /** What a press came to that this view did not make, or did not outlive. */
+  const resultLine = useRef<HTMLPreElement>(null);
+  const [focusResult, setFocusResult] = useState(false);
+  useEffect(() => {
+    const take = () => {
+      const result = takeSavingSaid(plane);
+      if (result === undefined) return;
+      setRefused(null);
+      setSaid(result.lines);
+      setFocusResult(result.focus);
+    };
+    window.addEventListener(SAVING_SAID, take);
+    take();
+    return () => window.removeEventListener(SAVING_SAID, take);
+  }, [plane]);
+  // Once the line is drawn, which waits for the project to have been read.
+  const read = saving !== undefined;
+  useEffect(() => {
+    if (!focusResult || resultLine.current === null) return;
+    resultLine.current.focus();
+    setFocusResult(false);
+  }, [focusResult, said, read]);
+  /** Keeps the keyboard in the view when an answered Notice goes. */
+  const kept = useFocusKept();
+
   /** Save all's confirmation, while it is open: every tree it would save, as read when Save all
    *  was pressed. Held still, so what is saved is exactly what the operator read — the rereads
    *  that keep the view fresh never add a repo to a list already on screen. */
@@ -267,7 +299,7 @@ export function SavingView({
   const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
-    <div className="saving" data-testid="saving-view">
+    <div ref={kept} className="saving" data-testid="saving-view">
       {saving === undefined ? (
         <p className="pending" aria-busy="true">
           <LoaderCircle className="node-icon spinning" aria-hidden="true" />
@@ -275,7 +307,9 @@ export function SavingView({
         </p>
       ) : (
         <>
-          <p className={`saving-stage saving-${saving.stage}`}>{stageText(saving)}</p>
+          <p className={`saving-stage saving-${saving.stage}`} tabIndex={-1} data-focus-fallback="">
+            {stageText(saving)}
+          </p>
           <p className="saving-note">{modeText(saving)}</p>
           {saving.live.length > 0 && (
             <p className="saving-note">
@@ -294,8 +328,7 @@ export function SavingView({
             busy={busy}
             off={readOnly}
             onSaid={(lines) => {
-              setRefused(null);
-              setSaid(lines);
+              tellSavingSaid(plane, lines);
               onSaved?.();
             }}
           />
@@ -522,7 +555,7 @@ export function SavingView({
             </p>
           )}
           {said !== null && (
-            <pre className="saving-said" role="status">
+            <pre ref={resultLine} className="saving-said" role="status" tabIndex={-1}>
               {said.join("\n")}
             </pre>
           )}

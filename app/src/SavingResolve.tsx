@@ -167,6 +167,9 @@ export function SaveConflict({
     const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), ...work("abort") };
     const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), ...work("skip") };
     const keys = saving.resolving?.keys ?? [];
+    const settled = open?.settled ?? false;
+    // Out of date and untouched, its files still hold their markers, and Continue refuses those.
+    const continues = behind === 0 || (open?.edited ?? false) || marked.length === 0;
     const pick = (one: SaveKey, picked: "ours" | "theirs") =>
       setPicks((was) => ({ ...was, [keyId(one)]: picked }));
     const choices = (
@@ -176,6 +179,7 @@ export function SaveConflict({
           <KeyChoice
             key={keyId(one)}
             choice={one}
+            settled={settled}
             picked={picks[keyId(one)]}
             onPick={(picked) => pick(one, picked)}
           />
@@ -187,7 +191,13 @@ export function SaveConflict({
         cause="saving-resolving"
         tone="trouble"
         fixes={
-          empty ? [skip, abort] : marked.length > 0 ? [chat, carryOn, abort] : [carryOn, abort]
+          empty
+            ? [skip, abort]
+            : marked.length === 0
+              ? [carryOn, abort]
+              : continues
+                ? [chat, carryOn, abort]
+                : [chat, abort]
         }
         link={{
           label: "Open terminal in the folder",
@@ -198,10 +208,12 @@ export function SaveConflict({
         {open !== undefined &&
           openForADay(open.since, clockNow()) &&
           `Open since ${whenSaid(open.since, new Date(clockNow()))}. `}
+        {settled &&
+          "You settled an earlier conflict, and a save made here since changes the same lines. Abort drops what you settled, and changes nothing in the project. "}
         {waitsOn.length > 0 ? (
           <Stopped held={waitsOn} step={empty ? "Skip" : "Continue"} />
         ) : behind > 0 ? (
-          `The resolve folder is out of date: ${saving.branch} has ${behind === 1 ? "1 commit" : `${behind} commits`} it does not hold. Your edits in it are kept. Continue commits them, then brings the newer commits in. If those change the same lines, a new resolve opens.`
+          outOfDateSaid(saving.branch, behind, open, continues)
         ) : (
           <Ready count={count} byKey={marked.length === 0} folder={folder} />
         )}
@@ -269,6 +281,27 @@ export function SaveConflict({
   );
 }
 
+/** What is said of a folder the remote has moved past: why it was kept, and what is next. */
+function outOfDateSaid(
+  branch: string | null,
+  behind: number,
+  open: PlaneSaving["resolving"],
+  continues: boolean,
+): string {
+  const lead = `The resolve folder is out of date: ${branch} has ${behind === 1 ? "1 commit" : `${behind} commits`} it does not hold.`;
+  if (open?.edited)
+    return `${lead} Your edits in it are kept. Continue commits them, then brings the newer commits in. If those change the same lines, a new resolve opens.`;
+  const why = open?.settled
+    ? " It holds what you settled, so purlis does not make it again."
+    : open?.chatOpen
+      ? " It is kept as it is while the chat you started to settle it is open."
+      : "";
+  const next = continues
+    ? "Continue brings the newer commits in after what it holds."
+    : "Settle the files in it, then Continue, or Abort and press Resolve again to start from the newer commits.";
+  return `${lead}${why} ${next}`;
+}
+
 /** When the folder was made again: "at 14:32" today, "yesterday, 14:32" and the day before that. */
 function remadeSaid(at: number): string {
   const now = new Date(clockNow());
@@ -332,10 +365,13 @@ function valueSaid(value: string | null): string {
  */
 export function KeyChoice({
   choice,
+  settled = false,
   picked,
   onPick,
 }: {
   choice: SaveKey;
+  /** Whether the side merged in is what the person settled before, not the remote's own. */
+  settled?: boolean;
   picked: "ours" | "theirs" | undefined;
   onPick: (pick: "ours" | "theirs") => void;
 }) {
@@ -348,7 +384,9 @@ export function KeyChoice({
     >
       <span className="saving-key-name">{`${choice.key} in ${choice.file}`}</span>
       <Radio value="ours">{`This machine's: ${valueSaid(choice.ours)}`}</Radio>
-      <Radio value="theirs">{`The remote's: ${valueSaid(choice.theirs)}`}</Radio>
+      <Radio value="theirs">
+        {`${settled ? "What you settled" : "The remote's"}: ${valueSaid(choice.theirs)}`}
+      </Radio>
     </RadioGroup>
   );
 }

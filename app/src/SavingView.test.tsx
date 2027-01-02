@@ -16,6 +16,7 @@ import {
 } from "./SavingView";
 import { ReadOnlySaid } from "./ReadOnlyLine";
 import type { PlaneSaving, RepoSaving, SaveEntry } from "./bindings";
+import { tellSaved, tellSavingSaid } from "./saving";
 import { tipOf } from "./ui/tooltip/tooltip.testkit";
 import { findGrid } from "./ui/table/table.testkit";
 
@@ -1110,5 +1111,57 @@ describe("while every push waits on a held file (#10580)", () => {
     expect(furthestBack(standing({ ...STUCK, secrets: [key, guess] }), []).words).toBe(
       "Saves not shared: theme.md",
     );
+  });
+});
+
+describe("what a press outside the view came to, and where the keyboard goes", () => {
+  it("draws a result told before the view was opened, and puts the keyboard on it", async () => {
+    core([standing()]);
+    tellSavingSaid(PLANE, ["Removed the entry for a.env, and saved that."], true);
+    render(<SavingView plane={PLANE} />);
+    const line = await screen.findByText("Removed the entry for a.env, and saved that.");
+    await waitFor(() => expect(line).toHaveFocus());
+  });
+
+  const noticeOf = (path: string): HTMLElement => {
+    const box = screen.getByRole("status", { name: path }).closest<HTMLElement>("[data-cause]");
+    if (box === null) throw new Error(`no Notice for ${path}`);
+    return box;
+  };
+
+  it("goes on to the next held file when the one answered goes", async () => {
+    const held = (path: string) => ({
+      path,
+      reason: "link",
+      why: "it is a link",
+      was: null,
+      since: null,
+      findings: [],
+    });
+    core([
+      standing({ stage: "changed", secrets: [held("a.md"), held("b.md")] }),
+      standing({ stage: "changed", secrets: [held("b.md")] }),
+    ]);
+    render(<SavingView plane={PLANE} />);
+    await screen.findByRole("status", { name: "a.md" });
+    within(noticeOf("a.md")).getByRole("button", { name: "Open the file" }).focus();
+    tellSaved();
+    await waitFor(() => expect(screen.queryByRole("status", { name: "a.md" })).toBeNull());
+    const next = noticeOf("b.md");
+    await waitFor(() =>
+      expect(within(next).getByRole("button", { name: "Open the file" })).toHaveFocus(),
+    );
+  });
+
+  it("goes to the save's standing when no held file is left", async () => {
+    const held = { path: "a.md", reason: "link", why: "it is a link", was: null, since: null };
+    core([
+      standing({ stage: "changed", secrets: [{ ...held, findings: [] }] }),
+      standing({ stage: "saved" }),
+    ]);
+    render(<SavingView plane={PLANE} />);
+    (await screen.findByRole("button", { name: "Open the file" })).focus();
+    tellSaved();
+    await waitFor(() => expect(screen.getByText("Saved")).toHaveFocus());
   });
 });

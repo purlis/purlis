@@ -56,7 +56,7 @@ const meta = {
   args: {
     plane: "/home/dev/plane",
     secrets: [THEME],
-    saving: { mode: "push", branch: "main", request: "pull request" },
+    saving: { mode: "push", pushes: true, branch: "main", request: "pull request" },
     stuck: false,
     waitsOn: [],
     beside: false,

@@ -2490,7 +2490,7 @@ const DIALOGS: Opened[] = [
               findings: [key],
             },
           ]}
-          saving={{ mode: "push", branch: "main", request: "pull request" }}
+          saving={{ mode: "push", pushes: true, branch: "main", request: "pull request" }}
           stuck={false}
           waitsOn={[]}
           beside={false}

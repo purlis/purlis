@@ -107,6 +107,8 @@ let rows: AlertRow[] = [];
 let others: PlaneAlerts[] = [];
 /** What the reading answers instead, where it fails. */
 let readingFails: string | undefined;
+/** What *Remove the entry* answers; `null` for a test that does not say. */
+let removeAnswer: { outcome: string; lines: string[] } | null;
 let fixAnswer: DoctorFixed | string = {
   fix: "workspace-reinit",
   refused: null,
@@ -147,6 +149,7 @@ beforeEach(() => {
   readingFails = undefined;
   reviewAnswer = null;
   approveAnswer = PLANE;
+  removeAnswer = null;
   asked = [];
   fixAnswer = { fix: "workspace-reinit", refused: null, said: ["✓ ide: healed"], complete: true };
   theme(null);
@@ -194,6 +197,28 @@ beforeEach(() => {
       if (cmd === "use_built_in_theme") return "/home/op/.config/charter/theme.aside.json";
       if (cmd === "use_default_layout") return "/home/op/.config/charter/layout.aside.json";
       if (cmd === "theme_move_into_a_folder") return "my-dusk";
+      if (cmd === "remove_not_a_secret") return removeAnswer;
+      // Only once there is a result to draw: the Saving view reads the project first.
+      if (cmd === "plane_saving" && removeAnswer !== null)
+        return {
+          stage: "saved",
+          changed: [],
+          ahead: 0,
+          pr: null,
+          request: "pull request",
+          blocked: null,
+          branch: "main",
+          pushes: true,
+          behind: 0,
+          pushFailed: null,
+          live: [],
+          conflicts: [],
+          conflictKeys: {},
+          notice: null,
+          mode: "push",
+          modeFrom: "charter.toml",
+          journal: [],
+        };
       return null;
     },
     { shouldMockEvents: true },
@@ -485,7 +510,12 @@ describe("each alert in the Inbox", () => {
         subject: "not a secret",
         detail: "Everyone with access to the project can read the value in theme.md now.",
         workspaces: [],
-        way: { kind: "not-a-secret", id: "id-1", title: "theme.md saved as not a secret" },
+        way: {
+          kind: "not-a-secret",
+          id: "id-1",
+          title: "theme.md saved as not a secret",
+          path: "workspaces/web/theme.md",
+        },
       },
     ];
     const open = await drawer();
@@ -508,6 +538,33 @@ describe("each alert in the Inbox", () => {
         { plane: PLANE, id: "id-1" },
       ]),
     );
+  });
+
+  it("says in Saving what Remove the entry came to, once the row is gone", async () => {
+    rows = [
+      {
+        severity: "warn",
+        subject: "not a secret",
+        detail: "Everyone with access to the project can read the value in theme.md now.",
+        workspaces: [],
+        way: {
+          kind: "not-a-secret",
+          id: "id-1",
+          title: "theme.md saved as not a secret",
+          path: "workspaces/web/theme.md",
+        },
+      },
+    ];
+    removeAnswer = { outcome: "removed", lines: [] };
+    const open = await drawer();
+    await userEvent.click(
+      within(row(open, "not-a-secret:id-1")).getByRole("button", { name: "Remove the entry" }),
+    );
+    expect(
+      await screen.findByText(
+        /^Removed the entry for workspaces\/web\/theme\.md, and saved that\./,
+      ),
+    ).toBeVisible();
   });
 
   it("says when the alerts could not be read, with Read again, and counts nothing it cannot", async () => {

@@ -4,7 +4,8 @@
 /**
  * **What a save held back, in Notices** (ADR 0141, #10580): one entry for each file, red for a
  * key and amber for a guess, one Continue waits on, one every push waits on, a large file, and
- * what a Not a secret did, with its way back.
+ * what a Not a secret did, with its way back. And the one entry for an open resolve, new and a
+ * day old (#10581).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -43,8 +44,22 @@ const MARKED: AlertRow = {
     "Everyone with access to the project can read the value in notes/theme.md now. If it was real, revoke it: removing the entry does not take the value back.",
   workspaces: [],
   since: NOW - 120,
-  way: { kind: "not-a-secret", id: "id-1", title: "theme.md saved as not a secret" },
+  way: {
+    kind: "not-a-secret",
+    id: "id-1",
+    title: "theme.md saved as not a secret",
+    path: "notes/theme.md",
+  },
 };
+
+const resolveOpen = (since: number): AlertRow => ({
+  severity: "bad",
+  subject: "save",
+  detail: "",
+  workspaces: [],
+  since,
+  way: { kind: "open-resolve", files: 2 },
+});
 
 /** The project's alerts in a list of Notices, as the Notices view draws them. */
 function TheAlerts({ rows, onSaving }: { rows: AlertRow[]; onSaving: () => void }) {
@@ -140,5 +155,25 @@ export const MarkedNotASecret: Story = {
     remove.focus();
     await expect(remove).toHaveFocus();
     await expectFocusInSight();
+  },
+};
+
+/** An open resolve, just opened: where to finish or abort it. */
+export const ResolveOpen: Story = {
+  args: { rows: [resolveOpen(NOW - 120)] },
+  play: async ({ canvasElement, args }) => {
+    const go = await within(canvasElement).findByRole("button", { name: "Go to Saving" });
+    go.focus();
+    await expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSaving).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** One left open for over a day says since when. */
+export const ResolveStillOpen: Story = {
+  args: { rows: [resolveOpen(NOW - 2 * 24 * 60 * 60)] },
+  play: async ({ canvasElement }) => {
+    await expect(await within(canvasElement).findByText("Resolve still open")).toBeVisible();
   },
 };

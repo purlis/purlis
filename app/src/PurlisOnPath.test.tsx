@@ -111,6 +111,25 @@ describe("first run's row", () => {
     expect(screen.queryByRole("button", INSTALL)).toBeNull();
   });
 
+  it("says the wait and where it ends up in one live region, and keeps the keyboard there", async () => {
+    let finish: (said: string) => void = () => undefined;
+    machine({ install: () => new Promise((done) => (finish = done)) });
+    render(<PurlisOnPathRow />);
+    await userEvent.click(await screen.findByRole("button", INSTALL));
+    const live = screen.getByRole("status");
+    await waitFor(() => expect(live).toHaveTextContent("Waiting for macOS…"));
+    finish("On PATH");
+    await waitFor(() => expect(live).toHaveTextContent(`On your PATH, at ${LINK}.`));
+    await waitFor(() => expect(live).toHaveFocus());
+  });
+
+  it("keeps the keyboard in the Notice once its install button goes", async () => {
+    machine();
+    render(<PurlisOnPathNotice />);
+    await userEvent.click(await screen.findByRole("button", INSTALL));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Dismiss" })).toHaveFocus());
+  });
+
   it("says the dialog was closed, and offers the button again", async () => {
     machine({ install: () => Promise.reject(CLOSED) });
     render(<PurlisOnPathRow />);

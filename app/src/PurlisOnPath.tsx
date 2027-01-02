@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { commands } from "./bindings";
 import { useSeenOnThisMachine, useUnseenOnThisMachine } from "./dismissals";
 import { codeSpans } from "./PanelList";
@@ -49,24 +49,45 @@ export const refusedWords = ({ refused }: OnPath): string | undefined =>
 /** The row's control: the button, or where `purlis` is. */
 export function OnPathControl({ ids, state }: { ids: RowIds; state: OnPath }) {
   const { standing, trouble, busy } = state;
+  const offers = standing !== undefined && standing.found === null && standing.unavailable === null;
+  // The button goes once `purlis` is found: the keyboard goes to what says where.
+  const pressed = useRef(false);
+  const answer = useRef<HTMLDivElement>(null);
+  const found = standing?.found ?? undefined;
+  useEffect(() => {
+    if (found === undefined || !pressed.current) return;
+    pressed.current = false;
+    if (document.activeElement === document.body) answer.current?.focus();
+  }, [found]);
   return (
     <div role="group" aria-labelledby={ids.labelledBy} aria-describedby={ids.describedBy}>
-      {standing === undefined ? (
-        <p className="ui-setting-help ui-text-secondary">{trouble ?? "Reading…"}</p>
-      ) : standing.found !== null ? (
-        <p className="ui-setting-help ui-text-secondary">
-          <Found at={standing.found} />
-        </p>
-      ) : standing.unavailable !== null ? (
-        <p className="ui-setting-help ui-text-secondary">{codeSpans(standing.unavailable)}</p>
-      ) : (
-        <>
-          <Button pending={busy} onPress={() => void installOnPath()}>
-            {INSTALL}
-          </Button>
-          {busy && <p className="ui-setting-help ui-text-secondary">Waiting for macOS…</p>}
-        </>
+      {offers && (
+        <Button
+          pending={busy}
+          onPress={() => {
+            pressed.current = true;
+            void installOnPath();
+          }}
+        >
+          {INSTALL}
+        </Button>
       )}
+      {/* Mounted whatever it says, so what the press comes to is announced. */}
+      <div role="status" ref={answer} tabIndex={-1}>
+        {standing === undefined ? (
+          <p className="ui-setting-help ui-text-secondary">
+            {trouble ?? "Reading where your terminal finds purlis…"}
+          </p>
+        ) : standing.found !== null ? (
+          <p className="ui-setting-help ui-text-secondary">
+            <Found at={standing.found} />
+          </p>
+        ) : standing.unavailable !== null ? (
+          <p className="ui-setting-help ui-text-secondary">{codeSpans(standing.unavailable)}</p>
+        ) : (
+          busy && <p className="ui-setting-help ui-text-secondary">Waiting for macOS…</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -112,8 +133,16 @@ export function PurlisOnPathNotice() {
   useEffect(() => {
     if (setUp && !seen) void readOnPath();
   }, [setUp, seen]);
-  if (!owed || unseen !== true) return null;
   const at = state.standing?.found ?? undefined;
+  // The install button goes once `purlis` is found: the keyboard goes to what is left to press.
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (at === undefined || !pressed.current) return;
+    pressed.current = false;
+    if (document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>(`[data-cause="${NOT_IN_TERMINAL}"] button`)?.focus();
+  }, [at]);
+  if (!owed || unseen !== true) return null;
   if (at !== undefined)
     return (
       <Notice cause={NOT_IN_TERMINAL} label={ON_PATH_LABEL} onDismiss={see}>
@@ -127,7 +156,16 @@ export function PurlisOnPathNotice() {
       cause={NOT_IN_TERMINAL}
       label="purlis is not in your terminal"
       running={state.busy}
-      fixes={[{ label: INSTALL, onPress: () => void installOnPath(), busy: state.busy }]}
+      fixes={[
+        {
+          label: INSTALL,
+          onPress: () => {
+            pressed.current = true;
+            void installOnPath();
+          },
+          busy: state.busy,
+        },
+      ]}
       onDismiss={see}
     >
       <p>

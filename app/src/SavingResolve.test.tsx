@@ -247,6 +247,9 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
     since: minutesAgo(5),
     remade: null,
     waitsOn: [],
+    settled: false,
+    edited: false,
+    chatOpen: false,
   };
   const RESOLVING: Partial<PlaneSaving> = {
     blocked: "a resolve is open",
@@ -281,6 +284,44 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
     return sentence();
   };
 
+  it.each([
+    [
+      "holds what was settled",
+      { settled: true },
+      "It holds what you settled, so purlis does not make it again.",
+    ],
+    [
+      "waits on its chat",
+      { chatOpen: true },
+      "It is kept as it is while the chat you started to settle it is open.",
+    ],
+    [
+      "is left as it is",
+      {},
+      "Settle the files in it, then Continue, or Abort and press Resolve again",
+    ],
+  ])("claims no edits and offers no Continue where an untouched folder %s", (_, open, why) => {
+    const words = said({ behind: 3, ...open });
+    expect(words).toContain(why);
+    expect(words).not.toContain("Your edits");
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Abort" })).toBeTruthy();
+  });
+
+  it("offers Continue on an untouched folder where only settings keys are left", () => {
+    const key = { file: "charter.toml", key: "plane.sign", ours: "true", theirs: "false" };
+    said({ behind: 1, keys: [key] }, { conflicts: ["charter.toml"] });
+    expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+  });
+
+  it("calls a settled value what you settled, and says what Abort drops", () => {
+    const key = { file: "charter.toml", key: "plane.sign", ours: "true", theirs: "false" };
+    const words = said({ settled: true, keys: [key] }, { conflicts: ["charter.toml"] });
+    expect(screen.getByRole("radio", { name: "What you settled: false" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /The remote's/ })).toBeNull();
+    expect(words).toContain("Abort drops what you settled, and changes nothing in the project.");
+  });
+
   it("says when it was made again from newer commits, after what is ready", () => {
     const words = said({ remade: minutesAgo(0) });
     expect(words).toMatch(/^The resolve folder is ready, and 1 file conflicts in it\./);
@@ -294,7 +335,7 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
   });
 
   it("says it is out of date and that Continue keeps the edits, with the same ways out", () => {
-    expect(said({ behind: 3 })).toBe(
+    expect(said({ behind: 3, edited: true })).toBe(
       "The resolve folder is out of date: main has 3 commits it does not hold. Your edits in it are kept. Continue commits them, then brings the newer commits in. If those change the same lines, a new resolve opens.",
     );
     for (const name of ["Resolve in a chat", "Continue", "Abort"])

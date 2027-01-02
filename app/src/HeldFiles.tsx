@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   commands,
   type PlaneId,
@@ -20,6 +20,7 @@ import {
   stuckSaid,
   urgentFirst,
 } from "./heldWords";
+import { forgetHeld, holdHeldPress, noteHeld, useHeldNotes, useHeldPress } from "./heldPress";
 import { Notice, type NoticeAction } from "./Notice";
 import { clockNow } from "./rowClock";
 import { tellSaved, whileSaving } from "./saving";
@@ -63,7 +64,7 @@ export function HeldFiles({
   plane: PlaneId;
   secrets: readonly SecretAt[];
   /** How the project saves, for what the confirmation says it costs. */
-  saving: Pick<PlaneSaving, "mode" | "branch" | "request">;
+  saving: Pick<PlaneSaving, "mode" | "pushes" | "branch" | "request">;
   /** While no save reaches the team: the Notices do not say that the rest is saved. */
   stuck: boolean;
   /** The held files every push waits on, since an incoming commit changes them too. */
@@ -78,13 +79,14 @@ export function HeldFiles({
   onSaid: (lines: string[]) => void;
 }) {
   /** What the last press on a file came to, before why it is held back. */
-  const [note, setNote] = useState<Readonly<Record<string, string>>>({});
+  const note = useHeldNotes(plane);
   /** The lines settled here, of a file another value still holds back. */
   const [settled, setSettled] = useState<Readonly<Record<string, readonly string[]>>>({});
   /** The files a press found nothing in any more. */
   const [clean, setClean] = useState<readonly string[]>([]);
   const [asking, setAsking] = useState<{ path: string; found: SecretFound }>();
-  const [sending, setSending] = useState<string>();
+  const sending = useHeldPress(plane);
+  const setSending = (act: string | undefined) => holdHeldPress(plane, act);
 
   // What was said of a file is said of the time it is held now: one saved and held again, or
   // holding one value more than before, starts afresh.
@@ -95,18 +97,19 @@ export function HeldFiles({
       new Map(of.map((one) => [one.path, one.findings.length]));
     const before = values(drawnFor);
     const now = values(secrets);
-    setNote((was) => kept(was, (path) => now.has(path)));
     setSettled((was) =>
       kept(was, (path) => (now.get(path) ?? Infinity) <= (before.get(path) ?? Infinity)),
     );
     setClean((was) => was.filter((path) => before.has(path) || !now.has(path)));
   }
 
-  const say = (path: string, words: string | undefined) =>
-    setNote((was) => {
-      const rest = kept(was, (of) => of !== path);
-      return words === undefined ? rest : { ...rest, [path]: words };
-    });
+  const say = (path: string, words: string | undefined) => noteHeld(plane, path, words);
+  useEffect(() => {
+    forgetHeld(
+      plane,
+      secrets.map((one) => one.path),
+    );
+  }, [plane, secrets]);
 
   const open = (path: string) => {
     const editor = yourEditor();
@@ -279,8 +282,9 @@ export function HeldFiles({
         under={
           listed ? (
             <ul className="saving-found" aria-label={`Values in ${one.path}`}>
-              {gone.map((line) => (
-                <li key={line}>{line}</li>
+              {/* Two values of one line read alike, so the place in the list tells them apart. */}
+              {gone.map((line, at) => (
+                <li key={`${at} ${line}`}>{line}</li>
               ))}
               {one.findings.map((found) => (
                 <li key={found.mark}>

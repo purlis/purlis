@@ -24,6 +24,9 @@ const OPEN: SaveResolving = {
   since: NOW / 1000 - 12 * 60,
   remade: null,
   waitsOn: [],
+  settled: false,
+  edited: false,
+  chatOpen: false,
 };
 
 const RESOLVING: PlaneSaving = {

@@ -100,7 +100,11 @@ pub(crate) enum AlertWay {
     HeldFile { path: String, title: String },
     /// **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
     /// entry* takes it back, by `id`, and Dismiss puts the Notice away.
-    NotASecret { id: String, title: String },
+    NotASecret {
+        id: String,
+        title: String,
+        path: String,
+    },
 }
 
 /// The way out of one of the core's alerts.
@@ -427,6 +431,7 @@ fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
                     format!("{} marked as not a secret", file_name(&one.path))
                 },
                 id: one.id,
+                path: one.path,
             },
         })
         .collect()

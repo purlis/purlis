@@ -54,6 +54,9 @@ const READY: PlaneSaving = {
     since: 1_800_000_000,
     remade: null,
     waitsOn: [],
+    settled: false,
+    edited: false,
+    chatOpen: false,
   },
 };
 

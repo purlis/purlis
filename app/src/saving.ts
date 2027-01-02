@@ -87,6 +87,35 @@ export function takeUpdateAsk(plane: string): Follow | undefined {
   return follow;
 }
 
+/** What {@link tellSavingSaid} sends while the Saving view is open. */
+export const SAVING_SAID = "charter-saving-said";
+
+/** What a press came to, for the Saving view's result line. */
+export type SavingSaid = {
+  lines: string[];
+  /** Whether the press was outside the view, so the keyboard goes to the line. */
+  focus: boolean;
+};
+
+const savingSaid = new Map<string, SavingSaid>();
+
+/**
+ * **A press's result, for the Saving view of `plane`** (#10580). What was pressed may be gone by
+ * the time the core answers, a row of Notices or the view itself, so the words are kept here until
+ * a view takes them.
+ */
+export function tellSavingSaid(plane: string, lines: string[], focus = false): void {
+  savingSaid.set(plane, { lines, focus });
+  window.dispatchEvent(new CustomEvent<{ plane: string }>(SAVING_SAID, { detail: { plane } }));
+}
+
+/** The result not yet shown for `plane`, taking it. */
+export function takeSavingSaid(plane: string): SavingSaid | undefined {
+  const said = savingSaid.get(plane);
+  savingSaid.delete(plane);
+  return said;
+}
+
 /** How long a resolve is open before the window says since when. */
 export const A_DAY_S = 24 * 60 * 60;
 

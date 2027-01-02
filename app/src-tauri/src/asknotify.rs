@@ -2045,8 +2045,10 @@ pub(crate) fn key_held_back(app: &tauri::AppHandle, plane: &PlaneId, body: Strin
             saving: true,
         };
         crate::windows::emit_for_plane(app, plane, NOTIFIED, &landing);
+        return true;
     }
-    true
+    // Not shown, so not told: the next look tries again.
+    false
 }
 
 /// The id of `plane`'s held-key notification: below zero, where [`Rules`] numbers none.

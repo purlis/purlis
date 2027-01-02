@@ -12,6 +12,7 @@ import {
   type DoctorFix,
   type FontReview,
   type PlaneId,
+  type SecretSettled,
 } from "./bindings";
 import type { AlertsReading } from "./alerts";
 import { useAlertFix } from "./alertFix";
@@ -23,7 +24,7 @@ import { Notice, type NoticeAction } from "./Notice";
 import { RequestMerge } from "./SavingMerge";
 import { projectThemeChanged } from "./projectTheme";
 import { clockNow } from "./rowClock";
-import { openForADay, tellSaved, whenSaid, whileSaving } from "./saving";
+import { openForADay, tellSaved, tellSavingSaid, whenSaid, whileSaving } from "./saving";
 import {
   sayAboutThisMachine,
   THEME_FOLDER_OFFERED,
@@ -290,10 +291,12 @@ function ThisProject({
               key={`${way.kind}:${way.id}`}
               plane={plane}
               id={way.id}
+              path={way.path}
               title={way.title}
               detail={alert.detail}
               since={alert.since}
               reread={does.reread}
+              onOpenSaving={() => does.openSaving(plane)}
             />
           );
         // An open resolve (#10581).
@@ -466,17 +469,21 @@ export const HELD_FILE_CAUSE = "held-file";
 function NotASecretRow({
   plane,
   id,
+  path,
   title,
   detail,
   since,
   reread,
+  onOpenSaving,
 }: {
   plane: PlaneId;
   id: string;
+  path: string;
   title: string;
   detail: string;
   since?: number | null;
   reread: () => void;
+  onOpenSaving: () => void;
 }) {
   const [said, setSaid] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -486,7 +493,12 @@ function NotASecretRow({
     try {
       const got = await whileSaving(plane, () => commands.removeNotASecret(plane, id));
       if (got.status === "error") setSaid(got.error);
-      else if (got.data.outcome !== "removed") setSaid(got.data.lines.join(" "));
+      else if (got.data.outcome === "refused") setSaid(got.data.lines.join(" "));
+      else {
+        // The entry is gone, and this row with it: what it came to is said in Saving.
+        tellSavingSaid(plane, removedSaid(path, got.data), true);
+        onOpenSaving();
+      }
     } catch (err: unknown) {
       setSaid(String(err));
     } finally {
@@ -515,6 +527,20 @@ function NotASecretRow({
       {said === undefined ? detail : `${detail} ${said}`}
     </Notice>
   );
+}
+
+/** What *Remove the entry* came to, once the entry is gone. */
+function removedSaid(path: string, { outcome, lines }: SecretSettled): string[] {
+  if (outcome === "removed")
+    return [
+      `Removed the entry for ${path}, and saved that. The value is still in the project's history. purlis holds the file back again the next time it changes.`,
+    ];
+  if (outcome === "unpushed")
+    return [
+      `Removed the entry for ${path}, and committed that here. It is not pushed yet.`,
+      ...lines,
+    ];
+  return [`Removed the entry for ${path}.`, ...lines];
 }
 
 /** The cause of the Notice about an open resolve, the kind Notices groups it by. */
