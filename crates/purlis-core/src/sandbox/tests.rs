@@ -1268,6 +1268,76 @@ fn every_harness_denies_a_chat_the_store(
     }
 }
 
+/// #11266: the copy of what a move set aside (`set-aside.json`) is applied to the session, todo
+/// and memory indexes by the app's next save or look, outside any sandbox. So no sandboxed chat
+/// writes it, plants one, renames onto it or removes it: denied for writing in what each harness
+/// is compiled, on both systems, under both names of the state folder, before there is one.
+#[test]
+fn every_harness_denies_a_chat_writing_the_copy_of_what_a_move_set_aside() {
+    for os in [Os::MacOs, Os::Linux] {
+        let plane = tempfile::tempdir().expect("a plane");
+        let states = [".charter", ".purlis"].map(|state| plane.path().join(state));
+        // State folders that are there, so the folder itself is not what holds the copy.
+        for state in &states {
+            std::fs::create_dir(state).expect("a state folder");
+        }
+        let copies = states.map(|state| state.join("set-aside.json"));
+        let denied = Denied::of(plane.path(), &machine(os));
+
+        // What every compiler starts from.
+        let held = paths(&denied, Class::Integrity, Access::Write);
+        for copy in &copies {
+            assert!(held.contains(copy), "{os:?}: {}", copy.display());
+        }
+
+        // Claude Code: its own sandbox's write denials, and its file tools'. It may be read.
+        let settings = claude::settings(&compiled(denied.clone(), os)).expect("compiles");
+        let listed = |key: &str| -> Vec<std::path::PathBuf> {
+            settings.sandbox["filesystem"][key]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter_map(|path| path.as_str().map(std::path::PathBuf::from))
+                .collect()
+        };
+        for copy in &copies {
+            let named = super::real(copy.parent().expect("a folder")).join("set-aside.json");
+            assert!(listed("denyWrite").contains(&named), "{os:?}: {named:?}");
+            assert!(!listed("denyRead").contains(&named), "{os:?}: {named:?}");
+            assert!(
+                settings.keeps("Edit", &named),
+                "{os:?}: {named:?}: {:?}",
+                settings.deny
+            );
+        }
+
+        // Codex and opencode run inside purlis's own wrap, on macOS and on Linux.
+        let codex = codex::wrap(&compiled(denied.clone(), os)).expect("compiles");
+        let opencode = applied_for(
+            Harness::Opencode,
+            &policy_of(&[], false),
+            &Plane::of(None),
+            plane.path(),
+            &machine(os),
+        )
+        .expect("compiles");
+        let Form::Opencode(wrap) = opencode.form() else {
+            panic!("compiled for opencode");
+        };
+        for copy in &copies {
+            for (harness, denied) in [("codex", &codex.denied), ("opencode", &wrap.denied)] {
+                assert!(
+                    denied
+                        .iter()
+                        .any(|it| it.path == *copy && it.access == Access::Write),
+                    "{harness} on {os:?}: {}",
+                    copy.display()
+                );
+            }
+        }
+    }
+}
+
 /// The same, in a wrapped opencode chat's own compiled form.
 #[test]
 fn an_opencode_chat_is_handed_the_dispatch_records_denied_for_reading() {

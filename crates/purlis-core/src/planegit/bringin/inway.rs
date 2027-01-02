@@ -778,7 +778,7 @@ fn set_back(root: &Path, held: &[Held]) -> Result<(), String> {
             }
             None => {
                 let dir = file.parent().ok_or_else(meanwhile)?;
-                let _lock = crate::rewrite::Lock::bounded(dir).map_err(|e| e.to_string())?;
+                let _ = dir;
                 if std::fs::read_to_string(&file).ok().as_deref() != Some(one.saved.as_str()) {
                     return Err(meanwhile());
                 }

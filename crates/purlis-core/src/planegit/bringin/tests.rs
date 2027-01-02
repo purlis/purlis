@@ -1392,6 +1392,41 @@ fn the_held_files_folders_are_locked_while_git_moves() {
     assert_eq!(came, Ok(()));
 }
 
+/// An index HEAD has none of is checked and removed under the lock its writers take.
+#[cfg(unix)]
+#[test]
+fn an_untracked_index_is_taken_away_only_under_its_folders_lock() {
+    let two = with_a_workspace();
+    record(&two.theirs, 1);
+    two.land_theirs("theirs");
+    record(&two.mine, 2);
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    let mine = two.mine.clone();
+    let index = mine.join(SESSIONS);
+    let saved = read(&mine, SESSIONS);
+    let writer = crate::rewrite::Lock::on(index.parent().unwrap());
+    let mover = std::thread::spawn({
+        let mine = mine.clone();
+        move || moved(&mine)
+    });
+    // The copy is made just before the files are put back.
+    while !inway::left_aside(&mine) {
+        assert!(!mover.is_finished(), "the move made no copy");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(1));
+
+    assert_eq!(
+        std::fs::read_to_string(&index).ok(),
+        Some(saved),
+        "the index was taken away under another writer's lock"
+    );
+
+    drop(writer);
+    assert_eq!(mover.join().unwrap(), Ok(()));
+    holds(&mine, SESSIONS, &[RECORDS[1].1, RECORDS[2].1]);
+}
+
 #[test]
 fn a_memory_retitled_twice_keeps_both_lines() {
     let two = behind_only();
@@ -1508,6 +1543,27 @@ fn recovery_does_not_restore_the_line_of_a_memory_forgotten_since() {
     let index = read(&two.mine, MEMORIES);
     assert!(index.contains("- [seed](seed.md)"), "{index}");
     assert!(!index.contains("(unsaved.md)"), "{index}");
+}
+
+/// A chat's sandbox does not write the copy, so recovery there changes no file: the app, outside
+/// it, gives the lines back.
+#[test]
+fn recovery_in_a_chats_sandbox_touches_no_file() {
+    let two = behind_only();
+    quit_mid_move(&two.mine, false);
+    let put_back = read(&two.mine, MEMORIES);
+    let copy = crate::names::state(&two.mine).join(inway::ASIDE);
+    let within = copy.strip_prefix(&two.mine).unwrap().to_str().unwrap();
+    let chat = crate::sandbox::held::stand_in(&[within]);
+
+    let why = inway::recover(&two.mine).expect_err("the app gives them back");
+
+    assert!(why.contains("The app gives the lines back"), "{why}");
+    assert_eq!(read(&two.mine, MEMORIES), put_back);
+    assert!(copy.is_file(), "the copy is kept");
+    drop(chat);
+    assert_eq!(inway::recover(&two.mine), Ok(()));
+    holds(&two.mine, MEMORIES, &ALL_MEMORIES);
 }
 
 #[test]
