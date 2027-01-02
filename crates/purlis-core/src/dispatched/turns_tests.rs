@@ -2623,3 +2623,37 @@ fn an_entry_there_was_no_time_to_mask_is_masked_in_the_next_batch() {
 
     assert_eq!((next, sent_in(sent)), (1, vec![answered("They pass.")]));
 }
+
+/// Claude Code's own prompt as a background command ends, which nobody typed.
+fn a_task_notification(summary: &str) -> String {
+    format!(
+        "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n\
+         <summary>{summary}</summary>\n</task-notification>"
+    )
+}
+
+#[test]
+fn a_prompt_nobody_typed_is_not_what_was_asked() {
+    let short = a_task_notification("Background command \"make\" completed");
+    // A long one comes cut short of its closing line.
+    let long = a_task_notification(&"x".repeat(crate::hookwire::Output::MOST_BYTES));
+    let cut = long[..crate::hookwire::Output::MOST_BYTES].to_owned();
+    let two = format!("{short}\n{short}");
+    for nobodys in [format!("{short}\n"), two, cut] {
+        assert!(Masked::asked(nobodys).is_none());
+    }
+}
+
+#[test]
+fn a_typed_prompt_that_speaks_of_a_notification_is_still_what_was_asked() {
+    let pasted = a_task_notification("done");
+    for typed in [
+        "check the build".to_owned(),
+        "<task-notification>".to_owned(),
+        "what is <task-notification>?".to_owned(),
+        format!("{pasted}\nwhat does this mean?"),
+        format!("what does this mean?\n{pasted}"),
+    ] {
+        assert!(Masked::asked(typed.clone()).is_some(), "{typed}");
+    }
+}

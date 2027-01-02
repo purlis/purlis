@@ -26,12 +26,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use super::Ended;
+use crate::harness::claude::TASK_NOTIFICATION as NOTIFICATION;
 
 /// How much of a transcript's end is read for a background command's record.
 pub const TAIL_BYTES: u64 = 16 * 1024 * 1024;
-
-/// The opening of the notification Claude Code writes when a background task ends.
-const NOTIFICATION: &str = "<task-notification>";
 
 /// How a notification of a background command's summary begins, in Claude Code's own words.
 const A_COMMAND: &str = "Background command ";

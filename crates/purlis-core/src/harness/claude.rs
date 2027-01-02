@@ -13,6 +13,23 @@ use crate::sandbox::Form;
 pub mod ownwork;
 pub mod project;
 
+/// The opening of the notification Claude Code writes when a background task ends.
+pub(crate) const TASK_NOTIFICATION: &str = "<task-notification>";
+
+/// **Whether `prompt`, as a `UserPromptSubmit` hook reported it, is Claude Code's notification
+/// of a background task's end and nothing else**: a prompt nobody typed (ADR 0139's note of
+/// 2026-12-29). `cut` says it came cut short, so its closing line is not asked for.
+///
+/// **For what is shown alone** (ADR 0076). Typed words before or after one make the prompt the
+/// person's.
+pub fn is_a_task_notification(prompt: &str, cut: bool) -> bool {
+    let prompt = prompt.trim();
+    prompt
+        .strip_prefix(TASK_NOTIFICATION)
+        .is_some_and(|rest| rest.trim_start().starts_with("<task-id>"))
+        && (cut || prompt.ends_with("</task-notification>"))
+}
+
 /// Claude Code's adapter.
 pub struct ClaudeCode;
 

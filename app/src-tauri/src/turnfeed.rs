@@ -7,7 +7,7 @@
 //!
 //! | Entry | From |
 //! |---|---|
-//! | A prompt | its `UserPromptSubmit` hook's own line, before the report that begins the turn |
+//! | A prompt | its `UserPromptSubmit` hook's own line, before the report that begins the turn; not one nobody typed |
 //! | A command run | its tool's post hook |
 //! | The final message | its `Stop` hook: the last text of the turn, as the harness hands it |
 //! | A message sent | a phone's, waiting until the chat's hook reads it, and purlis's own line, until the next turn begins |
@@ -90,8 +90,10 @@ pub(crate) fn heard(held: &Held, output: &TurnOutput) {
             if held.tasks().ledger().background_turn(chat, false) {
                 return;
             }
-            let kind = Kind::Asked { text: text.clone() };
-            let prompt = Masked::may_be_cut(kind, Output::may_be_cut(text));
+            // Nor is one its harness wrote itself.
+            let Some(prompt) = Masked::asked(text.clone()) else {
+                return;
+            };
             in_its_run(held, chat, |turns, run| {
                 turns.prompted(chat, run, now(), prompt);
             });
