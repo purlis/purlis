@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798905263384,
+  "lastUpdate": 1798905548790,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97482,6 +97482,48 @@ window.BENCHMARK_DATA = {
             "value": 102.2401275,
             "unit": "ms",
             "extra": "median of 5 runs: 101.228, 101.775, 102.240, 103.190, 103.421 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "419576d5a8515fe8c090c1a54fe9f87467e38aa9",
+          "message": "Keep a work item's unsaved edit across a tab switch or a failed read (#11284)\n\n* Keep a work item's unsaved edit when its pane is not drawn (#11283)\n\nThe pane held the only copy of the edit, and is drawn only while its tab is in\nfront and the list holds the item. The edit is now kept outside the view, as a\nmemory's draft is. A field changed on the forge meanwhile is said before Save.\n\nCloses #11283\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MBAQZQEMBMGAXAEDWH8VCHT3\nPurlis-Persona: steward\n\n* Keep others' changes and a landed save when a work item edit is held (#11283)\n\nDismiss leaves untouched fields as the forge has them. What a save answered\noutlives its pane until the item is read again, and an answer acts only on the\nedit that sent it. A field that can no longer be sent stays as an edit. The\ndetail keeps one place in the tree, and Show the edit moves the focus to it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MBAQZQEMBMGAXAEDWH8VCHT3\nPurlis-Persona: steward\n\n* Finish the held work item edit's last edges (#11283)\n\nThe focus asked by Show the edit is taken once. A kept edit draws from what the\nsave answered. A field that can't be sent is not also said to replace the\nforge's. A test holds that a newer read replaces a saved answer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MBAQZQEMBMGAXAEDWH8VCHT3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T14:50:33Z",
+          "tree_id": "d2c2e3f97f86700f3af44f44f05ea2e07e1de9bd",
+          "url": "https://github.com/purlis/purlis/commit/419576d5a8515fe8c090c1a54fe9f87467e38aa9"
+        },
+        "date": 1798905521130,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.523636,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.501, 0.513, 0.524, 0.527, 0.531 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.232618,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.177, 16.216, 16.233, 16.308, 16.614 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.09839500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.731, 100.805, 101.098, 102.765, 102.779 ms"
           }
         ]
       }
