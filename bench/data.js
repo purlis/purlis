@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798903146764,
+  "lastUpdate": 1798905111361,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97398,6 +97398,48 @@ window.BENCHMARK_DATA = {
             "value": 101.89650400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.421, 101.557, 101.897, 102.397, 103.246 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3d95f86db04278131e9b9ec4a091c3b60fcfb2dd",
+          "message": "The Chats list draws only the rows in sight past 100 rows (#11109) (#11219)\n\n* The Chats list draws only the rows in sight past 100 rows (#11109)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7ENSN8FS46H0S8SPZV67V4\nPurlis-Persona: steward\n\n* The Chats list is one tree for every length, and keeps its place when shown again (#11109)\n\nHolds one temporary story, which fails on purpose: it asks WebKit whether a whole list, as main draws it, keeps its place.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7ENSN8FS46H0S8SPZV67V4\nPurlis-Persona: steward\n\n* The long list's stories hold the row, not the scroll, and the probe is gone (#11109)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MB7ENSN8FS46H0S8SPZV67V4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T14:50:20Z",
+          "tree_id": "8459757a9e65ad0a8fc695abe2b589c987622de2",
+          "url": "https://github.com/purlis/purlis/commit/3d95f86db04278131e9b9ec4a091c3b60fcfb2dd"
+        },
+        "date": 1798905085951,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5005769999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.490, 0.500, 0.501, 0.506, 0.507 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.440561499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.093, 16.199, 16.441, 16.694, 16.765 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.042843,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.346, 101.253, 102.043, 102.361, 102.660 ms"
           }
         ]
       }
