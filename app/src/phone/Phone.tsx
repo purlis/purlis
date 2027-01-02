@@ -57,6 +57,7 @@ import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
 import { Standing } from "./Standing";
 import type { PhoneUsageData } from "./usageData";
+import { UsageDataPage } from "./UsageDataPage";
 import { UsageDataQuestion } from "./UsageDataQuestion";
 
 /** The phone's two places. */
@@ -74,6 +75,7 @@ type Place =
   | { at: "chat"; chat: string; tab: ChatTab }
   | { at: "file"; file: ChangedFile }
   | { at: "settings" }
+  | { at: "usage" }
   | { at: "new" };
 
 /** An ask's card, which stays as it last stood once the home lets the ask go, so what came of
@@ -130,9 +132,10 @@ export function Phone({
   unlock: Unlock;
   /** How long an Allow waits after it is drawn: the window's own wait unless a test says. */
   settleMs?: number;
-  /** What Settings holds, opened from the computer button; no button where it is left out. */
-  settings?: ReactNode;
-  /** This phone's own Usage data, asked about in the Inbox. */
+  /** What Settings holds, opened from the computer button; no button where it is left out. It is
+   *  handed what opens this phone's Usage data. */
+  settings?: (toUsageData: () => void) => ReactNode;
+  /** This phone's own Usage data, asked about in the Inbox and kept in Settings. */
   usage?: PhoneUsageData;
   /** The tab it opens on. */
   start?: PhoneTab;
@@ -204,6 +207,7 @@ export function Phone({
   const titleOf = (one: Place): string => {
     if (one.at === "ask") return askerSaid(one.ask);
     if (one.at === "settings") return "Settings";
+    if (one.at === "usage") return "Usage data";
     if (one.at === "new") return "New chat";
     return one.at === "file" ? oneLine(one.file.path) : named(one.chat);
   };
@@ -310,9 +314,11 @@ export function Phone({
       case "settings":
         return (
           <PhonePage key="settings" title="Settings" back={back} screen="settings">
-            {settings}
+            {settings?.(() => open({ at: "usage" }))}
           </PhonePage>
         );
+      case "usage":
+        return usage && <UsageDataPage usage={usage} back={back} />;
     }
   };
   const asks = byMark(snapshot, now);

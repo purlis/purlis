@@ -442,6 +442,11 @@ p.phone-title {
   flex: 1 1 8rem;
 }
 
+/* Send or Don't send on its own page (`UsageDataPage.tsx`): each a finger's target. */
+.phone-choice label {
+  min-block-size: 44px;
+}
+
 /* It takes the keyboard from the card that went, to be read from, and is no control. */
 .phone-said:focus {
   outline: none;

@@ -4,7 +4,6 @@
 /** The phone layout (#9763, #10099): its tabs and where each screen goes back to, what an answer
  *  waits for, what it never sends, and what is never drawn. Its look, keyboard and axe are its
  *  stories' (`Phone.stories.tsx`). */
-import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -77,7 +76,7 @@ function phone({
   home?: Partial<Home>;
   unlock?: Unlock;
   settleMs?: number;
-  settings?: ReactNode;
+  settings?: Parameters<typeof Phone>[0]["settings"];
 } = {}) {
   const act = vi.fn<Home["act"]>(() =>
     Promise.resolve<Acted>({ class: "done", outcome: { done: {} } }),
@@ -317,7 +316,7 @@ describe("the tabs", () => {
   });
 
   it("opens Settings from the computer button, and goes back to the tab it was opened on", async () => {
-    const { user } = phone({ settings: <p>This phone&apos;s pairing</p> });
+    const { user } = phone({ settings: () => <p>This phone&apos;s pairing</p> });
     await user.click(tab("Chats"));
     await user.click(button("Your computer and settings"));
     await screen.findByRole("heading", { level: 2, name: "Settings" });

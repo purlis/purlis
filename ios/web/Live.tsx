@@ -110,6 +110,7 @@ export function Live({
   onLook,
   hello,
   usage,
+  onUsageData,
   onLookedAtChanges,
 }: {
   link: Link;
@@ -132,6 +133,8 @@ export function Live({
   hello?: Hello;
   /** This phone's own Usage data. */
   usage: PhoneUsageData;
+  /** Opens its page, from Settings standing by itself. */
+  onUsageData: () => void;
   onLookedAtChanges: (what: string) => void;
 }) {
   const said = useLink(link);
@@ -189,7 +192,7 @@ export function Live({
     address: home.address,
     standing: standingOf(home, said),
   }));
-  const settings = (
+  const settings = (toUsageData: () => void) => (
     <PhoneSettings
       computers={computers}
       removing={removing}
@@ -206,6 +209,8 @@ export function Live({
       protocol={hello?.protocol}
       approval={approval}
       ways={home.approvals}
+      usage={usage}
+      onUsageData={toUsageData}
     />
   );
   if (inSettings)
@@ -217,7 +222,7 @@ export function Live({
             back={{ to: "Inbox", go: () => onSettings(false) }}
             screen="settings"
           >
-            {settings}
+            {settings(onUsageData)}
           </PhonePage>
         </main>
       </div>

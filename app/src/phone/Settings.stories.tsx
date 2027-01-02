@@ -19,6 +19,16 @@ import {
 } from "../stories.testkit";
 import { PhonePage } from "./Page";
 import { PhoneSettings, removalSaid, type PairedComputer } from "./Settings";
+import type { PhoneUsageData } from "./usageData";
+import { ON } from "./usageData.testkit";
+
+const USAGE: PhoneUsageData = {
+  standing: { ...ON, sent: [] },
+  deleted: [],
+  answer: () => Promise.resolve(true),
+  reread: () => undefined,
+  forgetDeleted: () => undefined,
+};
 
 const STUDIO: PairedComputer = {
   id: "studio",
@@ -90,6 +100,18 @@ export const TwoComputers: Story = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
     await untilFocused(() => theme, "Esc closes the list and goes back to the theme");
+  },
+};
+
+/** **This iPhone's own Usage data** is one row that says how it stands, and Enter opens its page. */
+export const WithUsageData: Story = {
+  args: { usage: USAGE, onUsageData: fn() },
+  play: async ({ args, canvas, userEvent }) => {
+    const row = canvas.getByRole("row", { name: /^Usage data, On/ });
+    row.focus();
+    await expect(row.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onUsageData).toHaveBeenCalledOnce();
   },
 };
 

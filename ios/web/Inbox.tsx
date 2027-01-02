@@ -13,6 +13,8 @@ import type { Look } from "../../app/src/phone/look";
 import { PhonePage } from "../../app/src/phone/Page";
 import { removalSaid } from "../../app/src/phone/Settings";
 import { usePhoneUsageData } from "../../app/src/phone/usageData";
+import { DeletedIdsOffer, UsageDataPage } from "../../app/src/phone/UsageDataPage";
+import { Button } from "../../app/src/ui/button/Button";
 import { GettingStuck } from "../../app/src/ui/gettingStuck";
 import type { Hello, Link, PairedHome, Pairing, Removed, UsageData } from "./bridge";
 import { Live } from "./Live";
@@ -39,7 +41,7 @@ export function Inbox({
   onLook: (look: Look) => void;
 }) {
   const [homes, setHomes] = useState<PairedHome[]>();
-  const [at, setAt] = useState<"tabs" | "settings" | "adding" | "again">("tabs");
+  const [at, setAt] = useState<"tabs" | "settings" | "adding" | "again" | "usage">("tabs");
   const [removing, setRemoving] = useState<string>();
   // What the last removal came to, until the person goes on from it.
   const [said, setSaid] = useState<string>();
@@ -121,8 +123,29 @@ export function Inbox({
     if (!gone.current) setRemoving(undefined);
   };
 
-  const over = (screen: ReactNode) => <Announced said={said}>{screen}</Announced>;
+  const over = (screen: ReactNode) => (
+    <Announced said={said}>
+      {screen}
+      <DeletedIdsOffer usage={usage} />
+    </Announced>
+  );
   if (homes === undefined) return over(null);
+  const isPairedNow = homes.length > 0;
+  // With no computer paired too: what this phone sent is the person's to see and delete then as well.
+  if (at === "usage")
+    return over(
+      <div className="phone-live">
+        <main className="phone">
+          <UsageDataPage
+            usage={usage}
+            back={{
+              to: isPairedNow ? "Settings" : "Inbox",
+              go: () => go(isPairedNow ? "settings" : "tabs"),
+            }}
+          />
+        </main>
+      </div>,
+    );
   if (homes.length > 0 && at !== "adding" && at !== "again")
     return over(
       <Live
@@ -140,6 +163,7 @@ export function Inbox({
         onLook={onLook}
         hello={hello}
         usage={usage}
+        onUsageData={() => go("usage")}
         onLookedAtChanges={usageData.lookedAtChanges}
       />,
     );
@@ -193,6 +217,11 @@ export function Inbox({
         />
       </div>
       <footer className="phone-shell-foot">
+        {!underWay && usage.standing !== undefined && usage.standing.answer !== null && (
+          <Button size="touch" variant="ghost" onPress={() => go("usage")}>
+            Usage data
+          </Button>
+        )}
         {hello !== undefined && !underWay && (
           <p className="phone-facts">{`Client protocol ${hello.protocol}`}</p>
         )}

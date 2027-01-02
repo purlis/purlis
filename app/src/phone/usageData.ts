@@ -98,14 +98,13 @@ export function usePhoneUsageData(ways: UsageDataWays): PhoneUsageData {
     [ways, read],
   );
 
+  // Each the same from one reading to the next: the page reads again as it opens, and a `reread` made
+  // anew by every reading would have it read for ever.
+  const reread = useCallback(() => void read(), [read]);
+  const forgetDeleted = useCallback(() => setDeleted(NONE), []);
+
   return useMemo(
-    () => ({
-      ...held,
-      deleted,
-      answer,
-      reread: () => void read(),
-      forgetDeleted: () => setDeleted(NONE),
-    }),
-    [held, deleted, answer, read],
+    () => ({ ...held, deleted, answer, reread, forgetDeleted }),
+    [held, deleted, answer, reread, forgetDeleted],
   );
 }

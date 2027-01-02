@@ -154,6 +154,9 @@ amended 2027-01-01). No computer is told of it or needed for it.
 - **Rust decides and Swift carries.** `bridge/src/usage_data.rs` holds the crate the computer uses,
   `purlis-usage-data`. `App/UsageData.swift` gives it a folder that is in no backup and the system's
   HTTP client, and looks for a send that is due while the app is in front.
+- **Settings shows it, on or off, and opens its page** (`app/src/phone/UsageDataPage.tsx`, #10714): the
+  answer, what waits and every send as its exact bytes, and the ID to have it deleted. That page is
+  also reached with no computer in reach, and with none paired once an answer was given.
 - **The page asks four things** (`Bridge.swift`): what is held, to keep an answer, and to count that
   changes were opened or that the person got stuck.
 - **A build that can send** is for a real iPhone, in Xcode's **Release** configuration, over a Rust

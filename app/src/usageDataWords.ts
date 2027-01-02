@@ -58,3 +58,18 @@ export function notKeptSays(trouble: string, standing: UsageDataStanding | undef
       : `${why} Nothing is sent.`;
   return `${why} Nothing is sent until you choose again.`;
 }
+
+/** What is said of `ids` a no deleted: what they are for, and that they go. */
+export function deletedSays(ids: readonly string[]): { offer: string; forgets: string } {
+  const [these, them] = ids.length > 1 ? ["these IDs", "them"] : ["this ID", "it"];
+  return {
+    offer: `Nothing more is sent, and what was waiting is deleted. To have anything already sent deleted too, write to purlis with ${these}.`,
+    forgets: `purlis forgets ${these} when you close this, so copy ${them} first. Without ${them}, nobody can find what was sent, so nobody can delete it.`,
+  };
+}
+
+/** What a person does with `ids` to have what was sent deleted. */
+export function deletionSays(ids: readonly string[]): string {
+  const [these, find] = ids.length > 1 ? ["these IDs", "They are"] : ["this ID", "It is"];
+  return `Write to purlis with ${these} to have what was sent deleted. ${find} the only thing that finds it.`;
+}
