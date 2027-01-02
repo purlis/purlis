@@ -57,11 +57,10 @@ fn a_panic() -> Evidence {
         record: Panic {
             at: Some(1_762_570_000),
             place: "crates/purlis-core/src/plane.rs:12:5".into(),
-            message:
-                "could not read /Users/someone/Work/northwind-plane/workspaces/acme-migration/\
-                      repos/widget-service/Cargo.toml for acme-migration in widget-service of \
-                      northwind-plane, nor /opt/build/acme-migration/out.json"
-                    .into(),
+            message: "acme-migration in widget-service of northwind-plane could not read \
+                      /Users/someone/Work/northwind-plane/workspaces/acme-migration/repos/\
+                      widget-service/Cargo.toml: denied, nor /opt/build/acme-migration/out.json"
+                .into(),
             version: Some("0.41.2".into()),
         },
         words: None,
@@ -197,7 +196,7 @@ fn no_path_workspace_project_or_repo_name_reaches_the_crash_report() {
     let event = &lines(sent.as_bytes())[2];
     assert_eq!(
         event["exception"]["values"][0]["value"],
-        "could not read [path] for [workspace] in [repo] of [project], nor [path]"
+        "[workspace] in [repo] of [project] could not read [path]: denied, nor [path]"
     );
 }
 
