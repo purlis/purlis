@@ -3125,6 +3125,19 @@ mod tests {
             assert_eq!(away(chat), give("another-giver", "third"), "{chat}");
         }
 
+        // Given back: it is the old owner's, and its asker's once that one has taken it up.
+        let back = Given {
+            by: "giver".into(),
+            from: "third".into(),
+        };
+        record_give(dir.path(), PROJECT, "old-owner", &back, &cut_at("b")).unwrap();
+        assert_eq!(away("old-owner"), None);
+        assert_eq!(away("third"), give("giver", "old-owner"));
+        let ended = |owner: &str, _: &str| owner == "old-owner";
+        record_pushed(dir.path(), PROJECT, "asker", &[cut_at("c")], &ended).unwrap();
+        assert_eq!(cut_owner(dir.path()).unwrap().chat, "asker");
+        assert_eq!(away("old-owner"), None, "its asker's");
+
         // The person's Allow makes it the old owner's again.
         let allowed = [cut_at("b")];
         record_via(dir.path(), PROJECT, "old-owner", &allowed, Some(Via::Allow)).unwrap();
