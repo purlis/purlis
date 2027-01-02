@@ -54,6 +54,7 @@ type Story = StoryObj<typeof meta>;
 
 /** Tab reaches the answer, what can be read and Delete my data, each a finger's target. */
 const reachesAll: Story["play"] = async ({ canvas }) => {
+  await inAWindow(414, 873);
   await untilPageOpened("Usage data");
   await canvas.findByRole("row", { name: /^Next send/ });
   for (const one of [
