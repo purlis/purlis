@@ -1493,6 +1493,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["folders_apply"],
     ),
     (
+        "folderback.rs",
+        "brings a folder back, as the person asked",
+        &["folder_restore", "folder_recut"],
+    ),
+    (
         "startanyway.rs",
         "starts a task that waits for disk",
         &["task_start_anyway"],

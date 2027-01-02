@@ -227,6 +227,8 @@ export const commands = {
 	 */
 	proposalPreview: (plane: PlaneId) => typedError<ConfirmList, string>(__TAURI_INVOKE("proposal_preview", { plane })),
 	foldersApply: __WINDOW_ONLY_RESULT,
+	folderRestore: __WINDOW_ONLY_RESULT,
+	folderRecut: __WINDOW_ONLY_RESULT,
 	taskStartAnyway: __WINDOW_ONLY_RESULT,
 	mergeWatchFocus: __WINDOW_ONLY_RESULT,
 	/**

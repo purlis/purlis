@@ -93,6 +93,8 @@ macro_rules! app_commands {
                 reposmodel::folders_preview,
                 reposmodel::proposal_preview,
                 foldersapply::folders_apply,
+                folderback::folder_restore,
+                folderback::folder_recut,
                 startanyway::task_start_anyway,
                 mergewatch::merge_watch_focus,
                 reposmodel::repos_view_closed,

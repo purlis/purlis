@@ -265,6 +265,7 @@ pub(super) fn marked(piece: &str, branch: &str, tip: &str) -> Marked {
         piece: piece.to_owned(),
         branch: branch.to_owned(),
         judged_tip: tip.to_owned(),
+        upstream: Default::default(),
         base: "main".to_owned(),
         fate: BranchFate::Deleted,
         last_commit: LastCommit {

@@ -3933,9 +3933,9 @@ function startChatInRow(at: ReposActAt): Does | undefined {
 export const REPOS_ACTS_NOT_YET: Readonly<Record<string, string>> = {
   tryAgain: "folder_try_again (§7.3)",
   finishRemoving: "folder_try_again on a CouldNotFinish entry (§7.3)",
-  restoreFolder: "folder_restore (R2)",
+  restoreFolder: "folder_restore (U6 draws it)",
   forgetIt: "folder_forget (M3)",
-  newFolder: "folder_recut (R2, M3)",
+  newFolder: "folder_recut (U6 draws it)",
   putItBack: "folder_put_back (M4)",
   deleteIt: "set_aside_delete_question / set_aside_delete (M4)",
   reveal: "folder_reveal over revealSaid (M4)",

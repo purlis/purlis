@@ -362,6 +362,31 @@ pub(crate) fn hidden_refs(clone: &Path) -> Result<Vec<(ulid::Ulid, String)>, Str
     Ok(listed.out.lines().filter_map(one).collect())
 }
 
+/// **Whether a branch, a remote's branch or a removal's hidden ref of the clone at `clone` holds
+/// `commit`**, so git does not delete it. It answers for a folder that is already gone: what a
+/// removal may lose is [`super::unique_commits`]'s, which counts no hidden ref (R-168). What
+/// cannot be told is `false`.
+pub(crate) fn a_ref_keeps(clone: &Path, commit: &str) -> bool {
+    if !crate::finished::merged::whole_commit(commit) {
+        return false;
+    }
+    git::run(
+        clone,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(refname)",
+            "--contains",
+            commit,
+            "refs/heads/",
+            "refs/remotes/",
+            REMOVED,
+        ],
+        git::READ,
+    )
+    .is_ok_and(|held| held.ok() && !held.out.trim().is_empty())
+}
+
 /// What [`drop_carried`] did with a branch (design §3.4 step 13).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dropped {

@@ -440,6 +440,34 @@ fn a_removed_line_lets_a_holder_go_only_while_the_folder_is_gone() {
     assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
 }
 
+#[test]
+fn a_folder_claimed_again_after_its_removal_is_held_by_no_chat_from_before_it() {
+    // R-179: the folder is there, and the chat that held it before is open.
+    let (_dir, root) = a_plane();
+    let both = [live(FIRST, 3), live(SECOND, 4)];
+    take_as(&root, &chat(3, Some(FIRST)), Some(&both)).unwrap();
+    std::fs::create_dir_all(root.join("workspaces/alpha/.worktrees/api/forms")).unwrap();
+    for event in [Event::Removed, Event::Claimed] {
+        pieces::record(
+            &root,
+            "alpha",
+            event,
+            "api",
+            "forms",
+            None,
+            &person(),
+            now(),
+        )
+        .unwrap();
+    }
+    assert_eq!(write_as(&root, Some(SECOND), &both), Writer::Free);
+    take_as(&root, &chat(4, Some(SECOND)), Some(&both)).unwrap();
+    assert!(matches!(
+        write_as(&root, Some(FIRST), &both),
+        Writer::Refused(_)
+    ));
+}
+
 /// A stand-in for another process holding the workspace's claim lock as `who`, until `release`
 /// says so or `for_at_most` has passed; it says on `taken` once it holds it.
 fn a_holder_of_the_lock(

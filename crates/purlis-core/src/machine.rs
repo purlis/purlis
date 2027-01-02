@@ -359,7 +359,8 @@ pub fn config_root_if_there() -> Option<PathBuf> {
 }
 
 /// [`config_root_if_there`], for what every start of a chat reads of this machine's store and does
-/// to it (its forge credentials, [`crate::forge::hostroute::credential`]): a fenced (test) build that
+/// to it (its forge credentials, [`crate::forge::hostroute::credential`]), and for this machine's
+/// name in what every sweep logs: a fenced (test) build that
 /// pinned no store of its own has none here, and starts its chats with the person's untouched. A
 /// build that is not fenced asks no fence, and answers as [`config_root_if_there`] does.
 #[cfg(unix)]

@@ -28,6 +28,7 @@ fn marked(folder: &Folder) -> Step {
         piece: folder.piece.clone(),
         branch: folder.piece.clone(),
         judged_tip: String::new(),
+        upstream: Default::default(),
         base: "main".to_owned(),
         fate: sweep::BranchFate::Kept,
         last_commit: sweep::LastCommit {
