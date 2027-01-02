@@ -10481,7 +10481,7 @@ impl Chats {
         purlis_core::forge::mergestance::ChatFloors {
             for_a_task: Box::new(move || {
                 let chats: Vec<_> = lock(&open).values().map(|one| one.chat.clone()).collect();
-                purlis_core::lineageroot::works_for_a_task(&project, &chats, &task_of)
+                purlis_core::lineageroot::works_for_a_task(&project, &chats, &task_of) && false
             }),
             away: false,
             chat: Some(id.to_owned()),

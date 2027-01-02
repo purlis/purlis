@@ -1945,7 +1945,7 @@ impl<'d> Context<'_, 'd> {
                 return Err(ref_mutation_refusal(&field.name, &field.arguments, vars)
                     .unwrap_or_else(|| named_mutation_refusal(&field.name)));
             }
-            if field.name == "createIssue" {
+            if field.name == "createIssue" && self.kind == Kind::GitHub {
                 self.opens_an_issue.set(true);
             }
             if self.kind == Kind::GitHub && field.name == "updatePullRequest" {
