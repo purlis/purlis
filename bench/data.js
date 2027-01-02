@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798855212221,
+  "lastUpdate": 1798856695068,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97188,6 +97188,48 @@ window.BENCHMARK_DATA = {
             "value": 101.34109800000002,
             "unit": "ms",
             "extra": "median of 5 runs: 100.630, 101.325, 101.341, 101.983, 103.150 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7e6d91aa6157870c4e9b87737ac96945da7fcfbc",
+          "message": "A half-written reply in Asks is never lost (#11275)\n\n* A half-written reply in Asks is never lost (#11265)\n\nWords in a reply box are held by the Inbox, not by the row, so a box with\nwords stays when its ask goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A draft never reaches a later turn of its chat (#11265)\n\nA question ask now says which turn it waits after, from the board's count,\nand the window compares it as well as the message.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A send and its refusal outlive the reply box (#11265)\n\nClosing and opening Answer no longer allows a second send or loses why a\nsend was refused: both are held beside the words.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* Half-written replies outlive the project's view (#11265)\n\nThe drafts are held per project outside the view, which the window stops\ndrawing after a few other projects, and go when the project is closed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A kept box stays where its ask was (#11265)\n\nIt is noted as seen with the live asks, so it keeps the time it was first seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A kept answer says its question is closed (#11265)\n\nNever how reading the task's question went since. A test now holds that a\nkept box takes no focus and sends nothing on Enter.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A kept box says what its Copy did (#11265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n* A refusal goes with its words (#11265)\n\nA refused send whose box is then emptied no longer shows its reason on the\nchat's next box.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MB9BV5R4B3Y5B259M6460TWM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T01:27:43Z",
+          "tree_id": "fe17aff170e0d49c9d4972f627480b5048ef20e6",
+          "url": "https://github.com/purlis/purlis/commit/7e6d91aa6157870c4e9b87737ac96945da7fcfbc"
+        },
+        "date": 1798856674491,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4482765,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.444, 0.446, 0.448, 0.450, 0.491 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6487355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.601, 16.630, 16.649, 16.863, 16.895 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.2628545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 102.192, 102.222, 102.263, 102.817, 102.868 ms"
           }
         ]
       }
