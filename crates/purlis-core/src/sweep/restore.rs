@@ -30,6 +30,7 @@ use super::removed::{Entry, Removed, hidden_ref};
 use super::sweeper::Standing;
 use super::{BranchFate, Folder, Limits, STORE_V};
 use crate::gitbroker::NotRun;
+use crate::pieces::{self, Who};
 use crate::worktree::{self, Readd, git, name, porcelain};
 
 /// What the restored row says where its branch moved on since the removal (R-175, UI.8).
@@ -46,20 +47,64 @@ pub struct Restoring<'a> {
     pub volume: &'a dyn crate::measure::Volume,
     pub now: jiff::Timestamp,
     pub limits: &'a Limits,
+    /// Whose log a restored folder's `claimed` line goes to: this machine's, naming no chat.
+    pub who: &'a Who,
 }
 
-/// **A Restore that worked** (R-171): the restored row's id, and whether its branch has commits
-/// the line did not.
+/// **A Restore that worked** (R-171): the restored row's id and name, whether its branch has
+/// commits the line did not, and whether it holds large files that are only placeholders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Restored {
+    /// Where it is.
+    pub folder: Folder,
     pub row_id: String,
+    /// The branch's name, or the folder's for one on no branch.
+    pub name: String,
     pub tip_moved: bool,
+    /// Whether the repo's attributes give a file there to git-lfs (R-177).
+    pub large_files: bool,
 }
 
+/// What a restored folder with Git LFS files says (R-177).
+pub const LARGE_FILES: &str = "Large files are placeholders until you run `git lfs pull` in it.";
+
+/// What a Restore's outcome says of the first build there.
+pub const FULL_BUILD: &str = "Build outputs are not restored, so the first build is a full one.";
+
 impl Restored {
-    /// The restored row's second line, where it has one ([`TIP_MOVED`]).
-    pub fn line(&self) -> Option<&'static str> {
-        self.tip_moved.then_some(TIP_MOVED)
+    /// The restored row's lines under its name: [`TIP_MOVED`] and [`LARGE_FILES`], where each
+    /// holds.
+    pub fn lines(&self) -> Vec<&'static str> {
+        [
+            self.tip_moved.then_some(TIP_MOVED),
+            self.large_files.then_some(LARGE_FILES),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// **What the window says of it**, a line each.
+    pub fn said(&self) -> Vec<String> {
+        let mut said = vec![
+            format!("“{}” restored.", name_said(&self.name)),
+            FULL_BUILD.to_owned(),
+        ];
+        said.extend(self.large_files.then(|| LARGE_FILES.to_owned()));
+        said
+    }
+}
+
+/// **What Restore says before it is pressed** (R-181), for a folder that went because of `why`.
+pub fn caveat(why: &super::RemovedWhy) -> &'static str {
+    match why {
+        super::RemovedWhy::YouDiscarded => {
+            "Brings back its commits. The files you discarded are not restored."
+        }
+        _ => {
+            "Brings the folder back from git, and its branch if it was deleted. Build outputs are \
+             not restored, so the first build is a full one."
+        }
     }
 }
 
@@ -171,6 +216,22 @@ impl RestoreStop {
             ),
         }
     }
+}
+
+/// **What the window says where New folder did not make one** (R-315): the stop's own sentence,
+/// about a new folder where it is about a Restore.
+pub fn new_folder_said(stop: &RestoreStop) -> String {
+    let said = stop.in_window();
+    for (restoring, making) in [
+        ("Cannot restore yet", "Cannot make a new folder yet"),
+        ("Cannot restore", "Cannot make a new folder"),
+        ("Could not restore", "Could not make a new folder"),
+    ] {
+        if let Some(rest) = said.strip_prefix(restoring) {
+            return format!("{making}{rest}");
+        }
+    }
+    said
 }
 
 /// Which way a size is rounded where it is said.
@@ -316,7 +377,7 @@ pub(crate) fn folder_restore_cut(
 ) -> Result<Restored, RestoreStop> {
     // The command's own arguments first: nothing is read and no process starts for a `ws`
     // that walks or an id that is no ULID (B-10).
-    let (ws, id) = arguments(ws, removed_id)?;
+    let (ws, id) = restore_arguments(ws, removed_id)?;
     if *with.standing != Standing::Sweeps {
         return Err(RestoreStop::AnotherWindow);
     }
@@ -342,8 +403,12 @@ pub(crate) fn folder_restore_cut(
     brokered(with, &line, || cut_again(with, &records, &line, cut))
 }
 
-/// The command's arguments, checked: a workspace's plain name, and a ULID.
-fn arguments<'a>(ws: &'a str, removed_id: &str) -> Result<(&'a str, ulid::Ulid), RestoreStop> {
+/// Restore folder's arguments, checked before anything is read and any git runs: a workspace's
+/// plain name, and a ULID.
+pub fn restore_arguments<'a>(
+    ws: &'a str,
+    removed_id: &str,
+) -> Result<(&'a str, ulid::Ulid), RestoreStop> {
     if !crate::contain::workspace_name_ok(ws) {
         return Err(RestoreStop::BadArgument {
             what: "the workspace".to_owned(),
@@ -506,21 +571,23 @@ fn brokered<T>(
     line: &Line,
     then: impl FnOnce() -> Result<T, RestoreStop>,
 ) -> Result<T, RestoreStop> {
+    brokered_at(with.plane, (&line.ws, &line.repo, &line.piece), then)
+}
+
+/// [`brokered`], for the folder `piece` of `repo` in `ws`.
+fn brokered_at<T>(
+    plane: &Path,
+    (ws, repo, piece): (&str, &str, &str),
+    then: impl FnOnce() -> Result<T, RestoreStop>,
+) -> Result<T, RestoreStop> {
     let isolation = git::isolation().unwrap_or_default();
-    match crate::gitbroker::in_a_checked_folder(
-        with.plane,
-        &line.ws,
-        &line.repo,
-        &line.piece,
-        &isolation,
-        then,
-    ) {
+    match crate::gitbroker::in_a_checked_folder(plane, ws, repo, piece, &isolation, then) {
         Ok(answered) => answered,
         Err(NotRun::Repo(why)) => Err(RestoreStop::Refused {
             why: plain_words(&why),
         }),
         Err(NotRun::Folder(_)) => Err(RestoreStop::FolderThere {
-            name: line.piece.clone(),
+            name: piece.to_owned(),
         }),
     }
 }
@@ -584,22 +651,19 @@ fn kept_commit(clone: &Path, line: &Line) -> Result<(), RestoreStop> {
     }
 }
 
-/// What step 3 decided: whether Restore makes the branch, and whether its tip moved.
-struct Plan {
-    makes_branch: bool,
-    tip_moved: bool,
-}
-
 /// **Step 3's checks, in git**: nothing at the place, the branch open nowhere and not taken, the
-/// commit kept, the disk with room. Nothing is written.
-fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, RestoreStop> {
-    let rows = listing(clone)?;
+/// commit kept, the disk with room. Nothing is written. Answers whether Restore makes the branch.
+fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<bool, RestoreStop> {
+    let mut rows = listing(clone)?;
+    // git's record of a folder that is no longer at the place is not a folder there: the
+    // checkout clears it first ([`worktree::readd`]).
+    rows.retain(|row| row.prunable.is_none() || !same_place(&row.path, &line.path));
     if rows.iter().any(|row| same_place(&row.path, &line.path)) {
         return Err(RestoreStop::FolderThere {
             name: line.piece.clone(),
         });
     }
-    let plan = match &line.branch {
+    let makes_branch = match &line.branch {
         Some(branch) => {
             if let Some(row) = rows
                 .iter()
@@ -616,10 +680,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                 Some(tip)
                     if line.fate == BranchFate::Kept || tip.eq_ignore_ascii_case(&line.sha) =>
                 {
-                    Plan {
-                        makes_branch: false,
-                        tip_moved: !tip.eq_ignore_ascii_case(&line.sha),
-                    }
+                    false
                 }
                 Some(_) => {
                     return Err(RestoreStop::BranchTaken {
@@ -628,19 +689,13 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
                 }
                 None => {
                     kept_commit(clone, line)?;
-                    Plan {
-                        makes_branch: true,
-                        tip_moved: false,
-                    }
+                    true
                 }
             }
         }
         None => {
             kept_commit(clone, line)?;
-            Plan {
-                makes_branch: false,
-                tip_moved: false,
-            }
+            false
         }
     };
     let (free, _) = with.volume.free(clone).map_err(unreadable)?;
@@ -655,7 +710,7 @@ fn plan(with: &Restoring<'_>, clone: &Path, line: &Line) -> Result<Plan, Restore
             needs: line.checkout_bytes,
         });
     }
-    Ok(plan)
+    Ok(makes_branch)
 }
 
 /// A line of `line`'s restore record, appended.
@@ -735,21 +790,19 @@ fn cut_again(
     cut: &dyn Fn(Point) -> bool,
 ) -> Result<Restored, RestoreStop> {
     let clone = clone_of(with.plane, line)?;
-    let plan = plan(with, &clone, line)?;
+    let makes_branch = plan(with, &clone, line)?;
     record(
         records,
         line,
         RestoreStep::Restoring {
             ts: with.now.to_string(),
-            makes_branch: plan.makes_branch,
+            makes_branch,
         },
     )?;
     if cut(Point::Restoring) {
         return Err(cut_short());
     }
-    if plan.makes_branch
-        && let Some(branch) = &line.branch
-    {
+    if makes_branch && let Some(branch) = &line.branch {
         // Create-only: the old value all zeros refuses a name taken since step 3.
         let zeros = "0".repeat(line.sha.len());
         let made = git::run(
@@ -785,7 +838,7 @@ fn cut_again(
         if stands(&line.path).unwrap_or(true) {
             tracing::warn!("purlis: a Restore's checkout stopped after its folder: {refused}");
             let folder = format!("the folder `{}`", name_said(&line.piece));
-            let left = match (&line.branch, plan.makes_branch) {
+            let left = match (&line.branch, makes_branch) {
                 (Some(branch), true) => {
                     format!("{folder} and the branch `{}`", name_said(branch))
                 }
@@ -793,7 +846,7 @@ fn cut_again(
             };
             return Err(RestoreStop::Partway { left });
         }
-        if plan.makes_branch
+        if makes_branch
             && let Some(branch) = &line.branch
             && !unmake_branch(&clone, line, branch)
         {
@@ -816,14 +869,27 @@ fn cut_again(
     if cut(Point::Readded) {
         return Err(cut_short());
     }
-    // R2.2: `finish` runs git in the folder `readd` just made, a folder the broker has not yet
-    // checked, so it must enter `gitbroker::in_a_checked_folder` again for that folder.
-    finish(with.plane, line).map_err(unreadable)?;
+    finished(with, line)?;
     if cut(Point::Finished) {
         return Err(cut_short());
     }
     restored(with, records, line)?;
-    answer(line, plan.tip_moved)
+    // The folder `readd` just made is new to the broker, so it is checked before git runs in it.
+    brokered(with, line, || answer_now(with.plane, line))
+}
+
+/// [`finish`], where its failure leaves `restoring` open for [`recover`]: the folder is there,
+/// so the window says what was left and the log says why.
+fn finished(with: &Restoring<'_>, line: &Line) -> Result<(), RestoreStop> {
+    finish(with, line).map_err(|why| {
+        tracing::warn!(
+            "purlis: a Restore stopped after its checkout: {}",
+            why.in_window()
+        );
+        RestoreStop::Partway {
+            left: format!("the folder `{}`", name_said(&line.piece)),
+        }
+    })
 }
 
 /// `restored`, written to the record, and to Removed for the view.
@@ -845,7 +911,7 @@ fn restored(with: &Restoring<'_>, records: &StateRecords, line: &Line) -> Result
 }
 
 /// The answer for `line`'s folder, restored.
-fn answer(line: &Line, tip_moved: bool) -> Result<Restored, RestoreStop> {
+fn answer(line: &Line, tip_moved: bool, large_files: bool) -> Result<Restored, RestoreStop> {
     let row_id = match &line.branch {
         Some(branch) => crate::reposmodel::row_id(
             crate::reposmodel::RowKind::Branch,
@@ -861,24 +927,271 @@ fn answer(line: &Line, tip_moved: bool) -> Result<Restored, RestoreStop> {
         ),
     }
     .ok_or_else(|| unreadable("the restored folder has no row"))?;
-    Ok(Restored { row_id, tip_moved })
+    Ok(Restored {
+        folder: line.folder(),
+        row_id,
+        name: line.branch.as_ref().unwrap_or(&line.piece).clone(),
+        tip_moved,
+        large_files,
+    })
 }
 
-/// The answer for a folder a settled Restore brought back: its branch's tip read now.
+/// The answer for the restored folder, its branch's tip and its files read now.
 fn answer_now(plane: &Path, line: &Line) -> Result<Restored, RestoreStop> {
     let tip_moved = match &line.branch {
         Some(branch) => ref_at(&clone_of(plane, line)?, &name::as_ref(branch))?
             .is_some_and(|tip| !tip.eq_ignore_ascii_case(&line.sha)),
         None => false,
     };
-    answer(line, tip_moved)
+    answer(line, tip_moved, worktree::names_large_files(&line.path))
 }
 
-/// **Steps 6-8 of a Restore** (design §3.7): the base, upstream and layer, the claims, the
-/// restored folder's grace. R2.2 fills them in; the live path and [`recover`] both call this.
-pub fn finish(plane: &Path, line: &Line) -> Result<(), String> {
-    let _ = (plane, line);
-    Ok(())
+/// **Steps 6 and 7 of a Restore** (design §3.7), for the folder now at `line`'s place: the
+/// branch's base and what it follows, each only where the clone records none; purlis's layer; the
+/// `claimed` line its new life begins with; and its task's record, which no longer says the
+/// folder went. Each is written once, so a second run changes nothing: the live path and
+/// [`recover`] both call this.
+///
+/// git drops a branch's settings only with the branch, so for one that was kept a missing base or
+/// upstream is one the person took away, and neither is written.
+///
+/// It enters the broker itself: the folder was made since the clone was last checked.
+pub fn finish(with: &Restoring<'_>, line: &Line) -> Result<(), RestoreStop> {
+    brokered(with, line, || {
+        if let Some(branch) = &line.branch
+            && line.fate != BranchFate::Kept
+        {
+            let clone = clone_of(with.plane, line)?;
+            if let Some(base) = &line.base
+                && worktree::recorded_base_of(&clone, branch) == worktree::RecordedBase::None
+            {
+                worktree::record_base(&clone, branch, base).map_err(unreadable)?;
+            }
+            let upstream = upstream_of(with.plane, line, branch)?;
+            worktree::upstream::write_back(&clone, branch, &upstream).map_err(unreadable)?;
+        }
+        layer(with.plane, &line.path);
+        if !pieces::begin_again(
+            with.plane,
+            &line.ws,
+            &line.repo,
+            &line.piece,
+            with.who,
+            with.now,
+        ) {
+            return Err(unreadable("the folder's claim could not be written"));
+        }
+        crate::dispatchrecord::worktree_back(
+            with.plane,
+            &line.ws,
+            &line.repo,
+            &line.piece,
+            line.branch.as_deref(),
+        )
+        .map_err(unreadable)?;
+        Ok(())
+    })
+}
+
+/// What `branch` followed when its folder was removed, as the removal's mark kept it: nothing for
+/// a mark of another folder or branch, or one written before it was kept.
+fn upstream_of(
+    plane: &Path,
+    line: &Line,
+    branch: &str,
+) -> Result<worktree::upstream::Upstream, RestoreStop> {
+    use super::Step;
+    use super::intent::MarkFile;
+
+    let read = StateRecords::at(&state_of(plane)?)
+        .read(line.id)
+        .map_err(unreadable)?;
+    let Some(MarkFile::Lines(lines)) = read else {
+        return Ok(Default::default());
+    };
+    Ok(lines
+        .iter()
+        .find_map(|l| match &l.step {
+            Step::Marked(marked) if marked.folder() == line.folder() && marked.branch == branch => {
+                Some(marked.upstream.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_default())
+}
+
+/// purlis's layer, written into the folder at `path`, and the folder said to be one the app
+/// made. Neither stops a Restore: the folder is there without them, as a cut's is, and the next
+/// chat that starts in it writes the layer again.
+fn layer(plane: &Path, path: &Path) {
+    let wired = crate::guest::wire(plane, path);
+    if !wired.complete() {
+        tracing::warn!("purlis: {}", wired.refusal(path));
+    }
+    if let Err(why) = crate::sandbox::arrived::made_by_the_app(plane, path) {
+        tracing::debug!(
+            "purlis: {} was not recorded as made ({why})",
+            path.display()
+        );
+    }
+}
+
+/// **New folder's arguments, checked before anything is read and any git runs** (R-315, step 1's
+/// checks): the workspace's name, the repo's, the branch's, and a place for its folder that is
+/// inside the workspace, reached through no link. The folder's name, where git lists none for
+/// the branch. What fails is said by which argument, never by what it holds.
+pub fn recut_arguments(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<String>, RestoreStop> {
+    let bad = |what: &str| RestoreStop::BadArgument {
+        what: what.to_owned(),
+    };
+    if !crate::contain::workspace_name_ok(ws) {
+        return Err(bad("the workspace"));
+    }
+    if !crate::contain::repo_name_ok(repo) {
+        return Err(bad("the repo"));
+    }
+    if !name::plain_branch(branch) {
+        return Err(bad("the branch"));
+    }
+    let piece = if name::piece_name_ok(branch) {
+        Some(branch.to_owned())
+    } else {
+        name::slug(branch)
+    };
+    // A branch that gives no folder name may still have a gone folder git lists, so the
+    // folder's place is checked under any name.
+    place_of(plane, ws, repo, piece.as_deref().unwrap_or("folder"))
+        .ok_or_else(|| bad("the folder's place"))?;
+    Ok(piece)
+}
+
+/// The place of the folder `piece`, where it is inside `ws` and reached through no link.
+fn place_of(plane: &Path, ws: &str, repo: &str, piece: &str) -> Option<PathBuf> {
+    let path = worktree::path_for(plane, ws, repo, piece).ok()?;
+    worktree::confine::within_workspace(plane, ws, &path).ok()
+}
+
+/// **New folder** (R-315): the folder of `branch`, which is there, checked out again where it
+/// has none. Where git still lists one that is gone from the disk, it is cut at that place and
+/// under that name, and git's record of that one alone is cleared first; else under a name of
+/// the branch's. It brings back no removal, so it reads and writes no Removed line, and it has
+/// no record of its own: a checkout cut short is a folder git lists, as a cut's is.
+///
+/// The folder's place is known only once git has listed the clone's, so the listing runs in the
+/// checked clone, and everything after it in the checked clone and folder (B-9).
+pub fn folder_recut(
+    with: &Restoring<'_>,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<Restored, RestoreStop> {
+    let named = recut_arguments(with.plane, ws, repo, branch)?;
+    if *with.standing != Standing::Sweeps {
+        return Err(RestoreStop::AnotherWindow);
+    }
+    let isolation = git::isolation().unwrap_or_default();
+    let rows = crate::gitbroker::in_a_checked_clone(with.plane, ws, repo, &isolation, || {
+        let clone =
+            worktree::clone_dir(with.plane, ws, repo).map_err(|why| RestoreStop::Refused {
+                why: plain_words(&why.in_window()),
+            })?;
+        listing(&clone)
+    })
+    .map_err(|why| RestoreStop::Refused {
+        why: plain_words(&why),
+    })??;
+    let nowhere = || RestoreStop::BadArgument {
+        what: "the folder's place".to_owned(),
+    };
+    let piece = match rows
+        .iter()
+        .find(|row| row.branch.as_deref() == Some(branch))
+    {
+        None => named.ok_or_else(nowhere)?,
+        Some(row) => gone_piece(with.plane, (ws, repo, branch), row)?,
+    };
+    let path = place_of(with.plane, ws, repo, &piece).ok_or_else(nowhere)?;
+    if stands(&path)? {
+        return Err(RestoreStop::FolderThere { name: piece });
+    }
+    let at = (ws, repo, piece.as_str());
+    brokered_at(with.plane, at, || {
+        // Before the checkout, while no chat can claim the folder: a claim made since stays.
+        if !pieces::found_gone(with.plane, ws, repo, &piece, with.who, with.now) {
+            tracing::warn!("purlis: that a folder was found gone could not be written");
+        }
+        worktree::readd(with.plane, ws, repo, &piece, Readd::Branch(branch)).map_err(|refused| {
+            match refused {
+                worktree::Refusal::GitRefused { err, .. } => RestoreStop::CouldNotCheckOut {
+                    git: git_words(&err),
+                },
+                other => RestoreStop::Refused {
+                    why: plain_words(&other.in_window()),
+                },
+            }
+        })
+    })?;
+    // The folder just made is new to the broker, so it is checked before git runs in it.
+    brokered_at(with.plane, at, || {
+        layer(with.plane, &path);
+        if !pieces::begin_again(with.plane, ws, repo, &piece, with.who, with.now) {
+            // The folder is there and works without it, as a cut's whose claim was not logged.
+            tracing::warn!("purlis: the claim of a new folder could not be written");
+        }
+        Ok(Restored {
+            folder: Folder {
+                ws: ws.to_owned(),
+                repo: repo.to_owned(),
+                piece: piece.clone(),
+            },
+            row_id: crate::reposmodel::row_id(
+                crate::reposmodel::RowKind::Branch,
+                repo,
+                Some(branch),
+                None,
+            )
+            .ok_or_else(|| unreadable("the new folder has no row"))?,
+            name: branch.to_owned(),
+            tip_moved: false,
+            large_files: worktree::names_large_files(&path),
+        })
+    })
+}
+
+/// The name of the gone folder `row` lists for `branch`, among purlis's own of `repo`: a folder
+/// that is there, or one anywhere else, is a stop.
+fn gone_piece(
+    plane: &Path,
+    (ws, repo, branch): (&str, &str, &str),
+    row: &porcelain::Row,
+) -> Result<String, RestoreStop> {
+    let piece = row
+        .path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|piece| {
+            worktree::path_for(plane, ws, repo, piece).is_ok_and(|own| {
+                match (own.parent(), row.path.parent()) {
+                    (Some(own), Some(listed)) => same_place(own, listed),
+                    _ => false,
+                }
+            })
+        });
+    match piece {
+        Some(piece) if row.prunable.is_some() => Ok(piece.to_owned()),
+        Some(piece) => Err(RestoreStop::FolderThere {
+            name: piece.to_owned(),
+        }),
+        None => Err(RestoreStop::OpenElsewhere {
+            branch: branch.to_owned(),
+            path: plain_words(&row.path.display().to_string()),
+        }),
+    }
 }
 
 /// What [`recover`] did with a restore record.
@@ -903,7 +1216,7 @@ pub enum Settled {
 /// else at the place is left alone, with `stopped`. It never takes the mark's lock, and never
 /// removes anything else. Another Restore of it running is [`Settled::Busy`].
 pub fn recover(with: &Restoring<'_>, ws: &str, id: ulid::Ulid) -> Result<Settled, RestoreStop> {
-    let (ws, _) = arguments(ws, &id.to_string())?;
+    let (ws, _) = restore_arguments(ws, &id.to_string())?;
     let state = state_of(with.plane)?;
     let records = StateRecords::at(&state);
     let Some(_restoring) = records.lock_restore(id).map_err(unreadable)? else {
@@ -1011,7 +1324,7 @@ fn settle(
                 (Some(row), Some(branch))
                     if there && row.prunable.is_none() && row.branch.as_ref() == Some(branch) =>
                 {
-                    finish(with.plane, line).map_err(unreadable)?;
+                    finished(with, line)?;
                     restored(with, records, line)?;
                     Ok(Settled::Restored)
                 }
@@ -1023,7 +1336,7 @@ fn settle(
                     )
                     .map_err(unreadable)?;
                     if head.ok() && head.out.trim().eq_ignore_ascii_case(&line.sha) {
-                        finish(with.plane, line).map_err(unreadable)?;
+                        finished(with, line)?;
                         restored(with, records, line)?;
                         Ok(Settled::Restored)
                     } else {

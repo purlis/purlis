@@ -220,6 +220,7 @@ impl Recorded for FakeRecorded {
             purlis_core::forge::createdbranches::OwnedTip {
                 tip,
                 fast_forward_only: false,
+                given: false,
             }
         })
     }
@@ -5761,7 +5762,7 @@ fn a_merge_of_another_chats_head_says_whose_it_is_and_why_it_is_not_this_chats()
             "two steps below",
             &[("me", "middle"), ("middle", "owner")],
             |_| (),
-            "this chat is above `the owner`, but more than one step.",
+            "this chat is above `the owner`, but more than one step. See Settings › Project › Policy.",
         ),
         (
             "a task the person gave",

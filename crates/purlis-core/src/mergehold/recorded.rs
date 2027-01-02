@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::forge::createdbranches::{self, HeadToMerge, Via};
+use crate::forge::createdbranches::{self, HeadToMerge};
 use crate::forge::pr::HeadAt;
 use crate::forge::proxy::MergeHeldBy;
 use crate::forge::requestvouch::{self, Vouched};
@@ -108,7 +108,7 @@ pub fn read(
     let owner = owner
         .filter(|owner| {
             Some(owner.project.as_str()) == project_id
-                && owner.via == Some(Via::Route)
+                && owner.is_head_owner()
                 && owner.tip.eq_ignore_ascii_case(&at.sha)
         })
         .map(|owner| owner.chat);

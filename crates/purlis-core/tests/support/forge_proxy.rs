@@ -254,6 +254,7 @@ pub fn own_and_vouched(
     let own = Standing::Own(OwnedTip {
         tip: tip.to_owned(),
         fast_forward_only: false,
+        given: false,
     });
     move |_| AtMerge::vouched_by(own.clone(), VOUCHER)
 }

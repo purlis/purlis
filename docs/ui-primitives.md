@@ -1637,6 +1637,10 @@ by hand (#3198).
   around the rows read from `tree.css`; the tree is its own scroller, its height its owner's
   `className`. Settings › Theme's parts tree, the manifest's thousand entries and more, is the
   first. A tree whose entries the core caps (a folder's) draws whole.
+  `drawnInPart="view"` is for a tree that scrolls with its view (#11109, `ui/tree/inView.ts`): the
+  Chats list. Up to `wholeUpTo` rows they are all in the page, and past it the same tree keeps only
+  those in sight. Its rows stand where a whole tree has them, and `reach` asks for a row that is not
+  in the page.
 - **Stories hold it** (`Tree.stories.tsx`): a branch's files with a folder being read, the Changes
   view's tree that never folds, twists that trail, an empty tree, and 1,260 rows drawn in part,
   in Chromium and WebKit, with axe.

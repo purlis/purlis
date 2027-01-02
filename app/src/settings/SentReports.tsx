@@ -8,6 +8,7 @@ import { Dialog } from "../ui/dialog/Dialog";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
+import { when } from "../when";
 import type { RowIds } from "./components";
 
 /**
@@ -99,12 +100,4 @@ function useSentReports(): Read {
     };
   }, []);
   return read;
-}
-
-/** When a report left, in this machine's own words for a date and a time. */
-export function when(at: string): string {
-  const date = new Date(at);
-  return Number.isNaN(date.getTime())
-    ? at
-    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }

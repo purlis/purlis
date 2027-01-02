@@ -246,8 +246,27 @@ function markup(): string {
   );
   const section = container.querySelector(".chats-section");
   if (section === null) throw new Error("no Chats section was drawn");
+  oneUnderAnother(section);
   // One element per line, so a change to a row is a few lines of the fixture's diff.
   return `${section.outerHTML.replace(/></g, ">\n<")}\n`;
+}
+
+/**
+ * **The rows one under another, as the stylesheet sets them** (#11109). The window places each row
+ * of the list by the heights it measured, and there are none here: kept as they are, the rows
+ * would lie on each other in the e2e's window. So what places them is taken off, and the rows, which
+ * are what the e2e measures, are left. Where the list places them is held by the story
+ * `FiveHundredChats` and by every picture of the list.
+ */
+function oneUnderAnother(section: Element) {
+  const tree = section.querySelector('[data-scope="tree"][data-part="body"]');
+  if (tree === null) throw new Error("no tree was drawn");
+  for (const placed of section.querySelectorAll('[role="presentation"][style*="position"]'))
+    placed.replaceWith(...placed.childNodes);
+  for (const mark of section.querySelectorAll('[data-part="in-view"], [data-part="shares"]'))
+    mark.remove();
+  for (const name of ["data-in-view", "aria-rowcount", "aria-colcount"]) tree.removeAttribute(name);
+  for (const row of tree.querySelectorAll("[aria-rowindex]")) row.removeAttribute("aria-rowindex");
 }
 
 /** The fixture's moment, so the times its rows say are the same on every run. */

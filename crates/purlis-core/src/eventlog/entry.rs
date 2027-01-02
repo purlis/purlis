@@ -370,8 +370,9 @@ fn trust_kind(kind: &str) -> io::Result<()> {
 /// org's project audits (SK-11, [`crate::skills::source::policy`]), a chat's build outputs
 /// cleared while disk was low ([`crate::outputscleared`]), a runner's own clearing
 /// ([`crate::sweep::CLEARED_KIND`], #10748), an idle project's caches cleared
-/// ([`crate::sweep::CACHES_CLEARED_KIND`], #10751), or a branch folder it removed
-/// ([`crate::sweep::FOLDER_GONE_KIND`], #10328), never any other.
+/// ([`crate::sweep::CACHES_CLEARED_KIND`], #10751), a branch folder it removed
+/// ([`crate::sweep::FOLDER_GONE_KIND`], #10328), or a repo separated from the folder it was added
+/// from, or left as it was (`crate::separate`, #11235), never any other.
 fn audited_kind(kind: &str) -> io::Result<()> {
     use crate::skills::source::policy::{INSTALL_KIND, REMOVE_KIND, UPDATE_KIND};
     if [
@@ -382,6 +383,10 @@ fn audited_kind(kind: &str) -> io::Result<()> {
         crate::sweep::CLEARED_KIND,
         crate::sweep::CACHES_CLEARED_KIND,
         crate::sweep::FOLDER_GONE_KIND,
+        #[cfg(unix)]
+        crate::separate::SEPARATED_KIND,
+        #[cfg(unix)]
+        crate::separate::LEFT_KIND,
     ]
     .contains(&kind)
     {

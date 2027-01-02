@@ -36,7 +36,8 @@ const MR_CREATE: &str = "mutation($input: MergeRequestCreateInput!) { \
     mergeRequestCreate(input: $input) { errors } }";
 
 /// chat-a's `Acme/App` (forge id [`ID`]) and GitLab's `group/proj` (forge id 42). The record
-/// names chat-a the owner of `mine` (its own push) and `allowed` (the person's Allow) in each;
+/// names chat-a the owner of `mine` (its own push), `given` (another chat's give, the head of
+/// `acme/app`'s request 8) and `allowed` (the person's Allow, the head of its request 9) in each;
 /// `held` is a branch the person pushed for chat-a, held in chat-a's own folder at [`TIP`]; and
 /// `theirs` is another chat's, at [`OTHER`]. GitLab's merge request 3 is from `theirs`, 4 from
 /// `mine` and 5 from `allowed`.
@@ -44,6 +45,8 @@ fn scene() -> Scene {
     let objects = ObjectsWithHeads::default()
         .branch_at("acme/app", "held", TIP)
         .branch_at("acme/app", "theirs", OTHER)
+        .pull_at("acme/app", "PR_8", 8, "acme/app", "given", TIP)
+        .pull_at("acme/app", "PR_9", 9, "acme/app", "allowed", TIP)
         .pull_at("group/proj", "MR_3", 3, "group/proj", "theirs", OTHER)
         .pull_at("group/proj", "MR_4", 4, "group/proj", "mine", TIP)
         .pull_at("group/proj", "MR_5", 5, "group/proj", "allowed", TIP);
@@ -52,12 +55,13 @@ fn scene() -> Scene {
             (host == "github.com" && repo_id == ID) || (host == "gitlab.com" && repo_id == 42);
         let fast_forward_only = match branch {
             "mine" => false,
-            "allowed" => true,
+            "allowed" | "given" => true,
             _ => return None,
         };
         ours.then(|| OwnedTip {
             tip: TIP.to_owned(),
             fast_forward_only,
+            given: branch == "given",
         })
     });
     Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
@@ -198,6 +202,31 @@ fn the_refusal_tells_the_chat_the_way_through_the_person() {
     let advice = Refusal::UnownedPullHead.advice().expect("advice");
     assert!(advice.contains("Let this chat push it"), "{advice}");
     assert!(advice.contains("Ask the person"), "{advice}");
+}
+
+/// #10672: a chat owns the head it was given as it owns one it pushed: it opens a request from it,
+/// may have the merge delete it, and merges the base into it.
+#[test]
+fn a_chat_writes_to_a_head_it_was_given_as_to_one_it_pushed() {
+    purlis_core::unsteered!();
+    let s = scene();
+    let removing = serde_json::json!({"remove_source_branch": true});
+    let update = |number: u64| {
+        let target = format!("/repos/Acme/App/pulls/{number}/update-branch");
+        s.send("PUT", "api.github.com", &target, b"")
+    };
+    for (what, out) in [
+        ("opened", rest_create(&s, "given")),
+        ("deleted on merge", gitlab_create(&s, "given", removing)),
+        ("updated", update(8)),
+    ] {
+        assert!(matches!(out, Outcome::Forward(_)), "{what}: {out:?}");
+    }
+    let out = update(9);
+    assert!(
+        is_refused(&out, Refusal::ProtectedPullHead),
+        "the person's Allow: {out:?}"
+    );
 }
 
 /// GitLab deletes a merge request's source branch on merge where it was opened, or edited, with

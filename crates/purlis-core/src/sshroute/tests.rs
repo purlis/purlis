@@ -1530,3 +1530,29 @@ fn the_pinned_engines_docker_info_is_handed_on_to_the_container_check() {
     assert!(docker.check(&made()).is_ok(), "{}", fake.file("log"));
     assert_eq!(runs_of(&fake, "info "), 1, "{}", fake.file("log"));
 }
+
+#[test]
+fn a_password_in_an_address_is_told_and_never_said_back() {
+    for typed in [
+        "ssh://sam:hunter2@box",
+        "ssh://sam:hun/ter2@box",
+        "ssh://sam:hun@ter2@box:22",
+        "ssh://:hunter2@box",
+    ] {
+        assert!(carries_a_password(typed), "{typed}");
+        let why = Route::parse(typed).expect_err(typed);
+        assert!(!why.contains("hun") && !why.contains("sam"), "{why}");
+    }
+    let why = crate::tlsroute::Route::parse("tcp://sam:hunter2@box:2376").unwrap_err();
+    assert!(!why.contains("hunter2"), "{why}");
+    for fine in [
+        "ssh://sam@box",
+        "ssh://sam@box:22",
+        "ssh://sam@[::1]:22/run/docker.sock",
+        "ssh://box:22/run/a@b",
+        "tcp://box:2376",
+        "box",
+    ] {
+        assert!(!carries_a_password(fine), "{fine}");
+    }
+}

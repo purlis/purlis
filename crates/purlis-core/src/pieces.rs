@@ -763,18 +763,136 @@ fn key_of(e: &Value) -> Option<(String, String)> {
 /// the log: a worker that declared `done` and then found it was not done must be able to say
 /// so, and the history of it having changed its mind is worth more than a record that
 /// pretends the first answer never happened.
+///
+/// Only of the folder's present life ([`this_life`]).
 fn latest(plane: &Path, ws: &str, kinds: &[&str]) -> BTreeMap<(String, String), Value> {
-    let mut out = BTreeMap::new();
-    for e in events(plane, ws) {
-        let kind = e.get("event").and_then(Value::as_str).unwrap_or_default();
-        if !kinds.contains(&kind) {
-            continue;
-        }
-        if let Some(key) = key_of(&e) {
-            out.insert(key, e);
+    let events = events(plane, ws);
+    let mut of_each: BTreeMap<(String, String), Vec<&Value>> = BTreeMap::new();
+    for e in &events {
+        if let Some(key) = key_of(e) {
+            of_each.entry(key).or_default().push(e);
         }
     }
-    out
+    of_each
+        .into_iter()
+        .filter_map(|(key, lines)| {
+            let last = this_life(&lines)
+                .iter()
+                .rev()
+                .find(|e| kinds.contains(&word_of(e)))?;
+            Some((key, (*last).clone()))
+        })
+        .collect()
+}
+
+/// The word of an event's line, `""` where it has none.
+fn word_of(e: &Value) -> &str {
+    e.get("event").and_then(Value::as_str).unwrap_or_default()
+}
+
+/// **The lines of a folder's present life** (R-179), of `lines`, every line about that one folder
+/// in order: where a `claimed` line follows the last `removed` one, the folder was cut or
+/// restored again, and only the lines after that `removed` are about it. With no `claimed`
+/// since, the log reads whole, so a `removed` written by hand ends no live folder's claim.
+pub(crate) fn this_life<'a, 'v>(lines: &'a [&'v Value]) -> &'a [&'v Value] {
+    let after = lines
+        .iter()
+        .rposition(|e| word_of(e) == Event::Removed.word())
+        .map_or(0, |at| at + 1);
+    let since = &lines[after..];
+    if since.iter().any(|e| word_of(e) == Event::Claimed.word()) {
+        since
+    } else {
+        lines
+    }
+}
+
+/// The lines of workspace `ws`'s logs about the folder `piece` of `repo`, in order.
+fn lines_of(plane: &Path, ws: &str, repo: &str, piece: &str) -> Vec<Value> {
+    events(plane, ws)
+        .into_iter()
+        .filter(|e| key_of(e).is_some_and(|(r, p)| r == repo && p == piece))
+        .collect()
+}
+
+/// **When the folder's present life began**: its first `claimed` line after its last `removed`
+/// one. `None` for a folder that was never removed, or not claimed since.
+pub(crate) fn began_again(plane: &Path, ws: &str, repo: &str, piece: &str) -> Option<Timestamp> {
+    let lines = lines_of(plane, ws, repo, piece);
+    let lines: Vec<&Value> = lines.iter().collect();
+    let life = this_life(&lines);
+    if life.len() == lines.len() {
+        return None;
+    }
+    let first = life.iter().find(|e| word_of(e) == Event::Claimed.word())?;
+    match parse(first.get("ts")) {
+        Stamp::At(at) => Some(at),
+        Stamp::Naive | Stamp::None => None,
+    }
+}
+
+/// **The `removed` line of a folder found gone** that nothing logged going, as one deleted by hand
+/// is: with it, [`begin_again`] starts a new life, so no chat from before holds the folder made
+/// again and nothing declared then is read. Nothing is written where the log's last line of it is
+/// a `removed` already, or it has none. It is dated after the folder's last line whatever this
+/// clock says. `false` where it could not be written.
+pub(crate) fn found_gone(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    who: &Who,
+    now: Timestamp,
+) -> bool {
+    let lines = lines_of(plane, ws, repo, piece);
+    let Some(last) = lines.last().filter(|e| word_of(e) != Event::Removed.word()) else {
+        return true;
+    };
+    let when = just_after(last).map_or(now, |after| after.max(now));
+    record(plane, ws, Event::Removed, repo, piece, None, who, when).is_some()
+}
+
+/// The second after `e`'s own, where its stamp reads: the log keeps whole seconds.
+fn just_after(e: &Value) -> Option<Timestamp> {
+    match parse(e.get("ts")) {
+        Stamp::At(at) => at.checked_add(jiff::SignedDuration::from_secs(1)).ok(),
+        Stamp::Naive | Stamp::None => None,
+    }
+}
+
+/// **The `claimed` line that begins a restored folder's new life** (R-179): `who`'s, with no
+/// chat, so it holds the folder for nobody. Written once: where a life has begun since the last
+/// removal, or the folder's last line is such a claim, nothing is. It is dated after that removal
+/// whatever this clock says, since the lines are read in the order of their times. `false` where
+/// it could not be written.
+pub(crate) fn begin_again(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    who: &Who,
+    now: Timestamp,
+) -> bool {
+    let lines = lines_of(plane, ws, repo, piece);
+    let held: Vec<&Value> = lines.iter().collect();
+    let begun = this_life(&held).len() < held.len();
+    let unheld = held.last().is_some_and(|e| {
+        word_of(e) == Event::Claimed.word() && !truthy(e.get("chat")) && !truthy(e.get("session"))
+    });
+    if begun || unheld {
+        return true;
+    }
+    let removed = held
+        .iter()
+        .rfind(|e| word_of(e) == Event::Removed.word())
+        .and_then(|e| just_after(e));
+    let when = removed.map_or(now, |after| after.max(now));
+    let who = Who {
+        session: None,
+        chat: None,
+        ..who.clone()
+    };
+    record(plane, ws, Event::Claimed, repo, piece, None, &who, when).is_some()
 }
 
 /// **The folders of `ws` the log records removed at `since` or after** (#5439), of `repo`

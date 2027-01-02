@@ -463,6 +463,17 @@ export const commands = {
 	 */
 	foldersApply: (plane: PlaneId, list: ConfirmList) => typedError<Accepted, string>(__TAURI_INVOKE("folders_apply", { plane, list })),
 	/**
+	 *  **Restores the folder of removal `removed_id`** of workspace `ws` (R-171): answered at once.
+	 *  Refused here where either names nothing purlis could have removed.
+	 */
+	folderRestore: (plane: PlaneId, ws: string, removedId: string) => typedError<Accepted, string>(__TAURI_INVOKE("folder_restore", { plane, ws, removedId })),
+	/**
+	 *  **Makes a folder for `branch`** of `repo` in workspace `ws`, which has none (R-315): answered at
+	 *  once. Refused here where a name is not one purlis accepts, or its folder would be outside the
+	 *  workspace.
+	 */
+	folderRecut: (plane: PlaneId, ws: string, repo: string, branch: string) => typedError<Accepted, string>(__TAURI_INVOKE("folder_recut", { plane, ws, repo, branch })),
+	/**
 	 *  **Starts task `number`, which waits for disk, now** (R-265): it alone, whatever its disk has free.
 	 *  Refused where it does not wait. Its cut and its start follow, and the chats' list says how it
 	 *  went, as it does of every task.
@@ -4709,8 +4720,17 @@ export const commands = {
 	 *  their behalf, and the window asks for it only after showing them what the refusal said.
 	 */
 	worktreeRemove: (plane: PlaneId, workspace: string, repo: string, piece: string, force: boolean) => typedError<null, string>(__TAURI_INVOKE("worktree_remove", { plane, workspace, repo, piece, force })),
-	/**  Land a piece in its clone, fast-forward only. Never pushes. */
-	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece })),
+	/**
+	 *  What merging the branch folder `piece` would land (#11264), for the question the window asks
+	 *  before it merges. Reads and changes nothing. Refused where the merge would be for a reason
+	 *  already visible: a task's own folder, a change's branch, a folder on no branch.
+	 */
+	worktreeMergeQuestion: (plane: PlaneId, workspace: string, repo: string, piece: string) => typedError<BranchMerge, string>(__TAURI_INVOKE("worktree_merge_question", { plane, workspace, repo, piece })),
+	/**
+	 *  Land a piece in its clone, fast-forward only, where it is still what `seen` says the person
+	 *  was shown. Never pushes.
+	 */
+	worktreeMerge: (plane: PlaneId, workspace: string, repo: string, piece: string, seen: BranchMerge) => typedError<Merged, string>(__TAURI_INVOKE("worktree_merge", { plane, workspace, repo, piece, seen })),
 	/**
 	 *  Declare a piece done, from its row (charter#368).
 	 * 
@@ -5110,10 +5130,17 @@ export const commands = {
 	 *  answered.
 	 */
 	poolSetupStopWaiting: () => typedError<null, string>(__TAURI_INVOKE("pool_setup_stop_waiting")),
-	/**  **Keeps the name typed on the Pool step**, or none, so coming back finds it. */
-	poolSetupName: (name: string | null) => typedError<null, string>(__TAURI_INVOKE("pool_setup_name", { name })),
-	/**  **Keeps that this setup goes on with pool `name`**, once it has made it. */
-	poolSetupPool: (name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { name })),
+	/**
+	 *  **Keeps the name typed on the Pool step**, or none, so coming back finds it: in `draft`, the one
+	 *  the window shows, whose name it has as `shown`. Answers the draft it is in, which is a new one
+	 *  where none was shown. Refused where that draft is gone, or its name is another by now.
+	 */
+	poolSetupName: (draft: string | null, shown: string | null, name: string | null) => typedError<string | null, string>(__TAURI_INVOKE("pool_setup_name", { draft, shown, name })),
+	/**
+	 *  **Keeps that this setup goes on with pool `name`**, once it has made it from `draft`, the one the
+	 *  window showed: that draft goes, and no other.
+	 */
+	poolSetupPool: (draft: string | null, name: string) => typedError<null, string>(__TAURI_INVOKE("pool_setup_pool", { draft, name })),
 	/**
 	 *  **Add a pool** (#6256, #9925): starts a new pool's setup at its first step, whatever setup was
 	 *  left unfinished; a pool such a setup made is offered on its own row in Pools. `on` is the
@@ -5134,8 +5161,10 @@ export const commands = {
 	 *  runs, a team's image held to the contract first. `start` is the id the window named as Create
 	 *  was pressed (#8489): the steps it makes are that Start's, so the window reads which one is
 	 *  under way (`start_chat_step`), the runner image's download among them, as Start chat does.
+	 *  `draft` is the one the window shows: it goes once the pool is made, Pool setup goes on with that
+	 *  pool, and a refusal is kept in it.
 	 */
-	poolSetupCreate: (adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { adding, start })),
+	poolSetupCreate: (draft: string | null, adding: PoolAdding, start: string | null) => typedError<PoolSetupCreated, string>(__TAURI_INVOKE("pool_setup_create", { draft, adding, start })),
 	/**
 	 *  **What Sign-ins' button runs, by hand, for the profiles ticked** (#4718, #5174, Q30): `adding`
 	 *  recorded on pool `pool`, each of `taking_off` taken off it, then each of `signing_in` signed in
@@ -8719,23 +8748,23 @@ export type BranchFolder = {
 };
 
 /**
- *  What merging a task's own branch would land, as the window shows it before it asks, and as
- *  the window hands it back with the answer: **what is merged is what the person was shown,
+ *  What merging a branch would land, a task's own or another branch folder's (#11264), as the
+ *  window shows it before it asks, and as the window hands it back with the answer: **what is merged is what the person was shown,
  *  or nothing is.**
  */
 export type BranchMerge = {
-	/**  The task, by the name its row has. */
-	task: string,
+	/**  The task, by the name its row has; `null` for a branch folder that is no task's. */
+	task: string | null,
 	/**  The repo the branch is in. */
 	repo: string,
-	/**  The branch purlis cut for the task. */
+	/**  The branch its folder is on. */
 	branch: string,
 	/**
 	 *  The branch it was cut from, which is where it lands; `null` where purlis has no record
 	 *  of one, and the merge is then refused with that reason.
 	 */
 	into: string | null,
-	/**  The commit the task's branch is at. */
+	/**  The commit that branch is at. */
 	tip: string,
 	/**  How many commits it would land. */
 	ahead: number,
@@ -8744,7 +8773,7 @@ export type BranchMerge = {
 	 *  refused: purlis fast-forwards or does nothing.
 	 */
 	behind: number,
-	/**  The uncommitted paths in the task's folder. Any, and the merge is refused. */
+	/**  The uncommitted paths in its folder. Any, and the merge is refused. */
 	uncommitted: string[],
 };
 
@@ -18088,6 +18117,12 @@ export type PoolSetupMachine = {
 	took?: PoolSetupCheckTook[] | null,
 };
 
+/**  A pool being set up whose file can't be read (ADR 0144): the file, and why. */
+export type PoolSetupNotRead = {
+	file: string,
+	why: string,
+};
+
 /**  A limit a profile, or a workspace's code (#9925), is over. */
 export type PoolSetupOver = {
 	/**  The limit's key, as `pool_limit_set` takes it. */
@@ -18189,6 +18224,13 @@ export type PoolSetupShown = {
 	 *  machine`), or the host of a pool on another machine, for the Pool step to name.
 	 */
 	machine?: string | null,
+	/**
+	 *  **The draft these answers are in** (ADR 0144), which the window names in what it asks for
+	 *  next, so a press never lands in a draft started since. None where nothing is chosen yet.
+	 */
+	draft?: string | null,
+	/**  **Pools being set up whose file can't be read** (ADR 0144): each stops nothing else. */
+	not_read?: PoolSetupNotRead[] | null,
 };
 
 /**  This machine's profiles against pool `pool`'s limits (#4482). */
@@ -22220,6 +22262,12 @@ export type Shown = {
 	 *  any, so a question a later turn pushed aside can be read back. Absent otherwise.
 	 */
 	earlier_messages?: string[] | null,
+	/**
+	 *  **Which turn of its chat a reply waits after** (#11265): how many the chat has started
+	 *  since the app started it. The chat's wait on a reply is named alike after every turn, so
+	 *  this is what tells words typed for one from the next. Absent on every other ask.
+	 */
+	turn?: number | null,
 	/**
 	 *  **The key a Secret ask asks for** (#5068, ADR 0109): drawn with a masked field the value
 	 *  is typed in. Absent for any other ask.

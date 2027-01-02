@@ -39,6 +39,49 @@
   outline: none;
 }
 
+/* **Drawn in part in its view's scroll** (`inView.ts`, #11109): React Aria places the rows from
+   the tree's own edge, its inset counted in, so the inset the tree keeps round them is taken back
+   here and the rows stand where a tree drawn whole has them. */
+[data-scope="tree"][data-part="body"][data-in-view] > [role="presentation"] {
+  flex: none;
+  margin: calc(-1 * var(--space-2));
+  /* As wide as the tree, and not as its width in whole pixels, which React Aria reads. */
+  inline-size: auto !important;
+  /* React Aria takes the pointer off the rows while the view scrolls and for 300 ms after: a press
+     straight after the wheel did nothing. A tree drawn whole never does that. */
+  pointer-events: auto !important;
+}
+
+[data-in-view] > [role="presentation"] > [role="presentation"] {
+  inline-size: calc(100% - 2 * var(--space-2)) !important;
+}
+
+/* **No containment on what a row is placed in**: with it, a browser rounds the row's words to whole
+   pixels from the row's own corner, and words stood a pixel off where a tree drawn whole has them. */
+[data-in-view] > [role="presentation"] > [role="presentation"],
+[data-in-view] [data-scope="tree"][data-part="section"] > [role="presentation"] {
+  contain: none !important;
+}
+
+[data-in-view] [data-scope="tree"][data-part="section"] > [role="presentation"] {
+  inline-size: 100% !important;
+}
+
+/* A group's name is held over its rows by its view, as in a tree drawn whole: what React Aria
+   places it in, which is as tall as the name and would hold it nowhere, is what is held. It is the
+   first thing in its group, so it stands where it was placed. */
+[data-in-view] [data-scope="tree"][data-part="section"] {
+  display: block;
+  block-size: 100%;
+}
+
+[data-in-view] [role="presentation"]:has(> [data-scope="tree"][data-part="header"]) {
+  position: sticky !important;
+  inset-block-start: var(--panel-section-top-size, 0px) !important;
+  inset-inline: auto !important;
+  z-index: 1 !important;
+}
+
 /* An empty tree takes the keyboard itself, and says so with a ring inside it. */
 [data-scope="tree"][data-part="body"][data-focus-visible] {
   outline: var(--focus-ring-width) solid var(--focus-ring);

@@ -247,7 +247,7 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
             )
         }
         Some(NotOwned::MoreThanOneStep { owner, .. }) => format!(
-            "this chat is above {}, but more than one step",
+            "this chat is above {}, but more than one step. See Settings › Project › Policy",
             chat_named(owner.as_deref(), "the chat that pushed the head")
         ),
         Some(NotOwned::LineageDenied) => "`[policy] lineage` is denied here".to_owned(),
@@ -355,7 +355,7 @@ pub(super) fn by_its_vouch(
 }
 
 /// The first 12 characters of `sha`, as every sentence shows one.
-fn short(sha: &str) -> &str {
+pub(crate) fn short(sha: &str) -> &str {
     sha.get(..12).unwrap_or(sha)
 }
 
@@ -366,7 +366,7 @@ pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
 }
 
 /// The most characters of a name or a branch in a sentence: another chat may have written it.
-const LONGEST_NAME: usize = 100;
+pub(crate) const LONGEST_NAME: usize = 100;
 
 /// `text` whole in a sentence, on one line and inside its quotes.
 fn inert(text: &str) -> String {

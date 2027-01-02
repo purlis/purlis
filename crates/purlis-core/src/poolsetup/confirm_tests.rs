@@ -218,6 +218,7 @@ fn making_the_signing_key_keeps_its_public_half() {
     let text =
         std::fs::read_to_string(crate::machine::dir(config.path()).join("cluster-keys-made.json"))
             .unwrap();
+    assert!(text.contains(&made.key), "{text}");
     assert!(!text.contains("PRIVATE"), "{text}");
 }
 

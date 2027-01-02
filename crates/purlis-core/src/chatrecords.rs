@@ -558,38 +558,46 @@ pub fn of_id<'c>(chats: &'c [ChatRecord], id: &str) -> Option<&'c ChatRecord> {
 }
 
 /// Writes `chats`, newest first, whole, under the folder's lock already held: at most
-/// [`MOST_KEPT`] of them and [`MOST_FILE_BYTES`] in all, the oldest close going first, so the
-/// file is never larger than it is read. Answers the ids of those that went.
+/// [`MOST_KEPT`] of them and [`MOST_FILE_BYTES`] in all, the oldest close going first and those that
+/// `stays` says last, so the file is never larger than it is read. Answers the ids of those that went.
 fn write_all(
     root: &Path,
     chats: impl Iterator<Item = serde_json::Value>,
+    stays: impl Fn(&str) -> bool,
 ) -> std::io::Result<BTreeSet<String>> {
-    let mut chats: Vec<serde_json::Value> = chats.collect();
-    let mut gone = chats.split_off(chats.len().min(MOST_KEPT));
+    let id = |one: &serde_json::Value| Some(one.get("id")?.as_str()?.to_owned());
     let empty = serde_json::to_string(&File {
         v: VERSION,
         chats: Vec::new(),
     })
     .map_err(std::io::Error::other)?;
-    let mut bytes = empty.len();
-    let mut fit = 0;
-    for (n, one) in chats.iter().enumerate() {
-        let comma = usize::from(n > 0);
-        let this = serde_json::to_string(one)
-            .map_err(std::io::Error::other)?
-            .len()
-            + comma;
-        if u64::try_from(bytes + this).map_or(true, |all| all > MOST_FILE_BYTES) {
+    // Each with the bytes it takes, a comma among them.
+    let mut chats = chats
+        .map(|one| Ok((serde_json::to_string(&one)?.len() + 1, one)))
+        .collect::<Result<Vec<_>, serde_json::Error>>()
+        .map_err(std::io::Error::other)?;
+    let mut bytes = empty.len() + chats.iter().map(|(its, _)| its).sum::<usize>();
+    let mut gone = BTreeSet::new();
+    // The first has no comma.
+    while chats.len() > MOST_KEPT
+        || u64::try_from(bytes).map_or(true, |all| all > MOST_FILE_BYTES + 1)
+    {
+        let may_go = |(_, one): &(usize, serde_json::Value)| !id(one).is_some_and(|id| stays(&id));
+        let Some(at) = chats
+            .iter()
+            .rposition(may_go)
+            .or(chats.len().checked_sub(1))
+        else {
             break;
-        }
-        bytes += this;
-        fit += 1;
+        };
+        let (its, one) = chats.remove(at);
+        bytes -= its;
+        gone.extend(id(&one));
     }
-    gone.extend(chats.split_off(fit));
+    let chats = chats.into_iter().map(|(_, one)| one).collect();
     let text = serde_json::to_string(&File { v: VERSION, chats }).map_err(std::io::Error::other)?;
     crate::plane::write_private(&dir(root), &path(root), text.as_bytes())?;
-    let id = |one: &serde_json::Value| Some(one.get("id")?.as_str()?.to_owned());
-    Ok(gone.iter().filter_map(id).collect())
+    Ok(gone)
 }
 
 /// The folder made, the person's alone, and locked while the caller changes the file.
@@ -669,23 +677,46 @@ pub fn keep_all(root: &Path, chats: &[ChatRecord]) -> std::io::Result<()> {
             .iter()
             .any(|chat| id == Some(chat.id.as_str()) || number == Some(u64::from(chat.number)))
     });
-    let mut gone = write_all(root, entries.into_iter().chain(others))?;
+    // For a chat the project's home still names, only its entry here says it was closed.
+    let homes = crate::homechats::every(root).unwrap_or_default();
+    let stays =
+        |id: &str| chats.iter().any(|one| one.id == id) || homes.iter().any(|one| one.id == id);
+    let mut gone = write_all(root, entries.into_iter().chain(others), stays)?;
     if !gone.is_empty() && crate::secrets::seen::names_any() {
-        // A task's chat has the record of its dispatch still. Where those are not all read, none is known to have
-        // none.
-        if let Some(worked) = crate::retention::chats_that_worked(root) {
-            gone.retain(|id| !worked.names(id));
+        // A task's chat has the record of its dispatch still, and one of the project's home its entry there.
+        // Where those are not all read, none is known to have none.
+        if let Some(named) = crate::retention::chats_named_elsewhere(root) {
+            gone.retain(|id| !named.names(id));
             crate::secrets::seen::have_no_record(&gone);
         }
     }
     Ok(())
 }
 
+/// **Whether the chat `id`, chat `number`, was closed for good since its run `run` began**, by the
+/// entries `closed`. A run that began in a later second than that close is of a chat started again
+/// under its number; one whose beginning cannot be told was closed.
+pub fn was_closed(closed: &[ChatRecord], id: &str, number: u32, run: Option<&str>) -> bool {
+    let began = run
+        .and_then(|run| ulid::Ulid::from_string(run).ok())
+        .map(|run| run.timestamp_ms() / 1000);
+    closed
+        .iter()
+        .filter(|one| one.id == id && one.answers_to(number))
+        .any(|one| {
+            let ended = str::parse::<jiff::Timestamp>(&one.ended)
+                .ok()
+                .and_then(|ended| u64::try_from(ended.as_second()).ok());
+            !matches!((began, ended), (Some(began), Some(ended)) if began > ended)
+        })
+}
+
 /// **Takes away every chat that ended [`crate::retention::KEEP_FOR`] or more before `now`**,
 /// and every entry that does not hold together, in the project at `root`: what a dispatch
 /// record is swept at. An end that stands in the future is due at once: [`keep`] writes none,
-/// so it was written by a clock ahead of this one, and when it ended cannot be told. Answers
-/// how many went.
+/// so it was written by a clock ahead of this one, and when it ended cannot be told. **One the
+/// project's home still names stays** ([`crate::homechats`]): only its entry here says it was
+/// closed. Where that file cannot be read, none goes for its age. Answers how many went.
 pub fn sweep(root: &Path, now: SystemTime) -> usize {
     if !std::fs::symlink_metadata(dir(root)).is_ok_and(|meta| meta.is_dir()) {
         return 0;
@@ -702,16 +733,24 @@ pub fn sweep(root: &Path, now: SystemTime) -> usize {
     let Read::Kept(values) = read_values(root) else {
         return 0;
     };
+    let homes = crate::homechats::every(root);
+    let is_named = |id: &str| {
+        homes
+            .as_ref()
+            .map_or(true, |homes| homes.iter().any(|chat| chat.id == id))
+    };
     let before = values.len();
     let kept: Vec<serde_json::Value> = values
         .into_iter()
-        .filter(|value| sound(value.clone()).is_some_and(|chat| !due(&chat, now)))
+        .filter(|value| {
+            sound(value.clone()).is_some_and(|chat| !due(&chat, now) || is_named(&chat.id))
+        })
         .collect();
     let gone = before - kept.len();
     if gone == 0 {
         return 0;
     }
-    match write_all(root, kept.into_iter()) {
+    match write_all(root, kept.into_iter(), |_| false) {
         Ok(_) => gone,
         Err(why) => {
             tracing::warn!(error = %why, "the closed chats' records were not swept");

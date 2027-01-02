@@ -158,6 +158,28 @@ fn a_send_that_came_due_minutes_before_purlis_opened_does_not_leave_as_it_opens(
     assert_eq!(rig.run(&opened_again, opened, hours(1)), 1);
 }
 
+/// A phone's purlis is open for a minute at a time, so a second wait would keep nearly every send
+/// from leaving. The first one, drawn as the event is made, stands.
+#[test]
+fn a_phone_sends_what_came_due_as_it_is_next_opened() {
+    let rig = Rig::new();
+    let mut host = rig.phone();
+    host.random = Box::new(|| Ok(40 * 60));
+    let phone = UsageData::at(rig.dir(), host);
+    phone.say_yes(&[], at(DAY_ONE)).unwrap();
+    phone.record(ANSWERED, at(DAY_ONE)).unwrap();
+
+    let look = |now| phone.send_due(&*rig.recording, now).unwrap();
+    assert_eq!(look(at(DAY_ONE) + SignedDuration::from_mins(39)), None);
+    let opened = at(DAY_ONE) + hours(5);
+    assert_eq!(look(opened), Some(Outcome::Taken));
+
+    // And no second one that day, however often it is opened.
+    rig.forget_what_was_told();
+    assert!(phone.record(ANSWERED, opened).unwrap());
+    assert_eq!(look(opened + hours(9)), None);
+}
+
 #[test]
 fn a_send_purlis_died_in_the_middle_of_is_listed_and_is_that_days_send() {
     struct Dies;

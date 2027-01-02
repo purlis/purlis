@@ -13,19 +13,19 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowDescription, RowLabel } from "../ui/list/Row";
 import { answerUsageData, forgetDeletedIds } from "../usageDataAnswers";
-import { TERMS_CHANGED_SAYS, UsageDataChoice } from "../UsageDataQuestion";
+import { UsageDataChoice } from "../UsageDataQuestion";
+import {
+  cameOf,
+  deletedSays,
+  DELETION_ADDRESS,
+  deletionSays,
+  TERMS_CHANGED_SAYS,
+} from "../usageDataWords";
+import { when } from "../when";
 import type { RowIds } from "./components";
-import { when } from "./SentReports";
 import { useUsageDataHere } from "./usageDataHere";
 
 /** The controls of You › Usage data (#10708, `usageData.tsx`). */
-
-/**
- * **Where a person writes to have what was sent deleted.** The one place it is named: the address
- * is not in the repository yet, and this stands in for it. It has to be here before any build has
- * a recipient (#10717 checks that it receives mail).
- */
-const DELETION_ADDRESS = "To be completed: the address to write to";
 
 /** Whether `DO_NOT_TRACK` stops usage data here, whatever was answered (#11057): not in a build
  *  that could send none without it. */
@@ -110,20 +110,17 @@ function WhatToWrite({ ids }: { ids: readonly string[] }) {
 
 /** It is off, and this is the last anyone sees of the IDs: they are gone once this closes. */
 function DeletedIdsOffer({ ids }: { ids: readonly string[] }) {
-  const [these, them] = ids.length > 1 ? ["these IDs", "them"] : ["this ID", "it"];
+  const says = deletedSays(ids);
   return (
     <Dialog
       title="Usage data is off"
-      description={`Nothing more is sent, and what was waiting is deleted. To have anything already sent deleted too, write to purlis with ${these}.`}
+      description={says.offer}
       onClose={forgetDeletedIds}
       initialFocus="dialog"
       cancel={{ children: "Close" }}
     >
       <WhatToWrite ids={ids} />
-      <p>
-        purlis forgets {these} when you close this, so copy {them} first. Without {them}, nobody can
-        find what was sent, so nobody can delete it.
-      </p>
+      <p>{says.forgets}</p>
     </Dialog>
   );
 }
@@ -133,7 +130,6 @@ export function DeleteMyData({ ids }: { ids: RowIds }) {
   const [open, setOpen] = useState(false);
   // Those a no deleted before this yes, too, while this window still holds them.
   const mine = [...deleted, ...idsOf(standing)];
-  const [these, find] = mine.length > 1 ? ["these IDs", "They are"] : ["this ID", "It is"];
   return (
     <div id={ids.id} role="group" aria-labelledby={ids.labelledBy}>
       <Button isDisabled={mine.length === 0} onPress={() => setOpen(true)}>
@@ -142,7 +138,7 @@ export function DeleteMyData({ ids }: { ids: RowIds }) {
       {open && mine.length > 0 && (
         <Dialog
           title="Delete my data"
-          description={`Write to purlis with ${these} to have what was sent deleted. ${find} the only thing that finds it.`}
+          description={deletionSays(mine)}
           onClose={() => setOpen(false)}
           initialFocus="dialog"
           cancel={{ children: "Close" }}
@@ -282,13 +278,6 @@ export function UsageDataSends({ ids }: { ids: RowIds }) {
       )}
     </div>
   );
-}
-
-/** What came of a send, in the window's words. */
-function cameOf({ outcome, to }: UsageDataSent): string {
-  if (outcome === "taken") return `Sent to ${to}`;
-  if (outcome === "refused") return `Sent, and ${to} refused it`;
-  return `No answer from ${to}, so it may have arrived`;
 }
 
 function Bytes({

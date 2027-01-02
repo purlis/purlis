@@ -638,11 +638,12 @@ fn uniffi_generates_code_in_the_iphone_bridge_alone() {
 /// whose own code is theirs. Another is a change to this list, and a review of what it writes.
 /// Besides UniFFI's, the only macros of these the bridge expands are serde's and thiserror's
 /// derives, whose generators write no `unsafe`.
-const BRIDGE_DEPENDENCIES: [&str; 13] = [
+const BRIDGE_DEPENDENCIES: [&str; 14] = [
     "base64",
     "getrandom",
     "httparse",
     "purlis-client-protocol",
+    "purlis-usage-data",
     "serde",
     "serde_json",
     "sha1",

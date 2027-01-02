@@ -345,6 +345,24 @@ const MEASURED: &[(&str, Ask)] = &[
             purlis_core::reposmodel::ConfirmList::default(),
         ))
     }),
+    // A folder back (R2.2), handed to no sweeper: its git runs on the sweeper's thread.
+    ("folder_restore", |app, plane| {
+        counted(crate::folderback::folder_restore(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            "01JDQ8Z2X5M3N4P6Q7R8S9T0VW".to_owned(),
+        ))
+    }),
+    ("folder_recut", |app, plane| {
+        counted(crate::folderback::folder_recut(
+            app.state(),
+            plane.clone(),
+            "alpha".to_owned(),
+            "api".to_owned(),
+            "gone".to_owned(),
+        ))
+    }),
     // The person's start of a task that waits for disk (D5): the cut and the start are on a thread of
     // their own, and here none waits.
     ("task_start_anyway", |app, plane| {

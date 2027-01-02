@@ -11,6 +11,7 @@ fn a_project(at: &Path) -> Kept {
     Kept {
         project: crate::scaffold::planefile::id_to_hold_by(&path).unwrap(),
         path,
+        mark: None,
     }
 }
 
@@ -157,6 +158,148 @@ fn a_device_opens_a_project_at_home_with_its_yes_to_what_it_was_shown() {
 }
 
 #[test]
+fn a_chat_the_last_host_left_is_kept_with_the_process_it_noted() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let one = a_project(&dir.path().join("project"));
+    let file = crate::homechats::path(&one.path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "01K6W0RKER000000000000000A";
+    let kept = serde_json::json!({"v": 1, "chats": [{
+        "id": id, "number": 7, "began": true, "run": "first",
+    }]});
+    std::fs::write(&file, kept.to_string()).unwrap();
+    let mut left: purlis_host::Started = serde_json::from_value(serde_json::json!({
+        "program": id, "project": one.project, "project_path": one.path, "number": 7,
+        "run": "first", "process": 30, "boot": "this",
+    }))
+    .unwrap();
+    let homes = homes(&dir.path().join("config"), Ok(false));
+    let its = || {
+        crate::homechats::every(&one.path).unwrap()[0]
+            .process
+            .clone()
+    };
+
+    homes.was_left(&left).unwrap();
+    assert_eq!(
+        its(),
+        None,
+        "a process with no start is not told from another"
+    );
+
+    left.process_started = Some("1000".into());
+    homes.was_left(&left).unwrap();
+    let noted = crate::homechats::Process {
+        pid: 30,
+        started: Some("1000".into()),
+        boot: Some("this".into()),
+    };
+    assert_eq!(its(), Some(noted));
+}
+
+/// The project's folder, its records with it, is on a machine that did not start those chats.
+#[test]
+fn a_chat_comes_back_only_on_the_machine_whose_home_started_it() {
+    use purlis_host::Homes as _;
+    use purlis_session_protocol::session::{ProgramKind, RunSandbox};
+    let dir = tempfile::tempdir().unwrap();
+    let one = a_project(&dir.path().join("project"));
+    let (here, there) = (dir.path().join("here"), dir.path().join("there"));
+    for config in [&here, &there] {
+        approve(config, &one);
+        keep(config, &one).unwrap();
+    }
+    let starts = |config: &Path, number: u32| {
+        let chat = purlis_host::ChatAtHome {
+            id: format!("01K6W0RKER00000000000000{number:02}"),
+            number,
+            run: Some("first".into()),
+            kind: ProgramKind::Harness,
+            harness: None,
+            profile: Some("work".into()),
+            workspace: None,
+            persona: None,
+            cwd: Some(one.path.clone()),
+            conversation: None,
+            sandbox: RunSandbox::By("landlock".into()),
+            without_sandbox: false,
+        };
+        let homes = homes(config, Ok(false));
+        homes.starts(&one.path, &chat).unwrap();
+        homes
+            .began(&one.path, &chat.id, Some("first"), None)
+            .unwrap();
+        homes
+            .start_went(&one.path, &chat.id, Some("first"), true)
+            .unwrap();
+    };
+    let back = |config: &Path| -> Vec<(u32, bool)> {
+        homes(config, Ok(false))
+            .come_back(&one.path, &std::collections::HashSet::new())
+            .unwrap()
+            .iter()
+            .map(|chat| (chat.number, chat.sandboxed))
+            .collect()
+    };
+    starts(&here, 1);
+    starts(&here, 2);
+    assert_eq!(back(&here), [(1, true), (2, true)]);
+    assert_eq!(back(&there), []);
+    starts(&there, 3);
+    assert_eq!(back(&there), [(3, true)]);
+    assert_eq!(back(&here), [(1, true), (2, true)]);
+
+    // Kept again, it is marked as it was; taken off the list and put back, anew.
+    keep(&here, &one).unwrap();
+    assert_eq!(back(&here), [(1, true), (2, true)]);
+    assert!(forget(&here, &one.path).unwrap());
+    keep(&here, &one).unwrap();
+    assert_eq!(back(&here), []);
+}
+
+/// Whether or not it is on the list now: a stop there is one all the same. Nothing is made of it where
+/// nothing was kept.
+#[test]
+fn a_stop_is_kept_in_any_project_a_chat_was_kept_as_running_in() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (one, other) = (
+        a_project(&dir.path().join("project")),
+        a_project(&dir.path().join("other")),
+    );
+    let homes = homes(&dir.path().join("config"), Ok(false));
+    let id = "01K6W0RKER000000000000000A";
+    homes.start_went(&one.path, id, None, true).unwrap();
+    for project in [&one, &other] {
+        homes.stopped(&project.path, id).unwrap();
+        homes
+            .none_runs(&project.path, &std::collections::HashSet::new())
+            .unwrap();
+    }
+    assert!(crate::homechats::running(&one.path).unwrap().is_empty());
+    assert!(!crate::homechats::path(&other.path).exists());
+}
+
+/// Whether the project is a copy, whose chats are another's, is told by that store.
+#[test]
+fn no_chat_comes_back_where_this_machines_store_cannot_be_read() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let one = a_project(&dir.path().join("project"));
+    let config = dir.path().join("config");
+    let homes = homes(&config, Ok(false));
+    let none = std::collections::HashSet::new();
+    assert!(homes.come_back(&one.path, &none).unwrap().is_empty());
+
+    let store = crate::machine::file(&config);
+    std::fs::remove_file(&store).unwrap();
+    std::fs::create_dir(&store).unwrap();
+    let why = homes.come_back(&one.path, &none).err().unwrap();
+    assert!(why.contains("is a copy could not be told"), "{why}");
+}
+
+#[test]
 fn a_paired_runner_is_the_home_of_no_project() {
     use purlis_host::Homes as _;
     use purlis_session_protocol::session::HomeStands;
@@ -204,6 +347,7 @@ fn a_kept_project_opens_only_at_the_folder_it_was_approved_at() {
     let one = Kept {
         project: held_by(&approved).unwrap(),
         path: approved,
+        mark: None,
     };
     assert_eq!(one.project, "01J0000000000000000000000A");
     approve(&config, &one);
@@ -279,6 +423,7 @@ fn a_list_is_never_written_longer_than_it_is_read() {
     let long = |n: usize| Kept {
         project: "01J0000000000000000000000A".into(),
         path: PathBuf::from(format!("/{n}/{}", "a".repeat(8000))),
+        mark: None,
     };
     let refused = (0..20).find(|n| keep(&config, &long(*n)).is_err());
     let held = kept(&config).expect("what was kept is still read");
@@ -335,10 +480,11 @@ fn a_home_waits_while_a_chat_of_another_versions_host_runs_in_a_project_of_the_l
 
     runs_in(&one);
     assert_eq!(homes.is_the_home(), Ok(false));
-    assert!(matches!(
-        homes.kept().unwrap()[0].stands,
-        HomeStands::Closed { .. }
-    ));
+    let kept = homes.kept().unwrap();
+    assert!(
+        matches!(&kept[0].stands, HomeStands::Closed { why } if why.contains("chat 1 of project.")),
+        "{kept:?}"
+    );
     std::fs::write(&record, "").unwrap();
     std::fs::remove_file(&record).unwrap();
     std::fs::create_dir(&record).unwrap();
@@ -388,6 +534,7 @@ fn a_project_is_looked_at_again_as_its_hooks_are_about_to_be_heard() {
     let one = Kept {
         project: held_by(&root).unwrap(),
         path: root.clone(),
+        mark: None,
     };
     approve(&config, &one);
     let homes = homes(&config, Ok(false));

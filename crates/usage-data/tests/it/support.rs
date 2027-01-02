@@ -79,6 +79,15 @@ impl Rig {
         }
     }
 
+    /// The host as the iPhone app hands it over.
+    pub fn phone(&self) -> Host {
+        let mut host = self.host();
+        let about = &mut host.build.as_mut().expect("a build").about;
+        about.os = Os::Ios;
+        about.device = Device::Phone;
+        host
+    }
+
     pub fn device(&self) -> UsageData {
         UsageData::at(self.dir(), self.host())
     }

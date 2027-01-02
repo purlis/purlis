@@ -6960,23 +6960,6 @@ export const PlaneView = memo(function PlaneView({
     [plane],
   );
 
-  /** Lands the piece the row named in its clone, fast-forward only. The core never pushes. */
-  const mergeWorktree = useCallback(
-    async (cut: Cut): Promise<Ran> => {
-      const answer = await commands
-        .worktreeMerge(plane, cut.workspace, cut.repo, cut.piece)
-        .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
-      if (answer.status === "error") return { ok: false, refused: answer.error };
-      // The clone has moved, so what the bottom bar says about it is a commit behind.
-      setRereadWorkspace((asked) => asked + 1);
-      return {
-        ok: true,
-        said: `${answer.data.branch} landed: ${answer.data.was} → ${answer.data.now}`,
-      };
-    },
-    [plane],
-  );
-
   /** Records the piece the row named as `done` in its log (charter#368). The tree stays. */
   const declareWorktreeDone = useCallback(
     async (cut: Cut): Promise<Ran> => {
@@ -7668,11 +7651,31 @@ export const PlaneView = memo(function PlaneView({
     told: (said) =>
       setReport({ from: "task.branch", refused: said.tone === "trouble", words: said.says }),
     changed: rereadFinished,
+    // The clone has moved, so what the bottom bar says about it is a commit behind.
+    cloneMoved: () => setRereadWorkspace((asked) => asked + 1),
   });
   const branchActs = useRef(taskBranchActs);
   useEffect(() => {
     branchActs.current = taskBranchActs;
   });
+  /**
+   * **Merge, wherever a branch folder's row offers it** (#11264): asked first, by the question a
+   * task's merge asks. The core lands it fast-forward only and never pushes.
+   */
+  const mergeWorktree = useCallback(
+    async (cut: Cut): Promise<Ran> => {
+      const inIt = chatsListed.current.filter((chat) => {
+        const at = worktreeOf(chat.session);
+        return at?.workspace === cut.workspace && at.repo === cut.repo && at.piece === cut.piece;
+      });
+      const refused = await branchActs.current.askToMergeFolder(
+        cut,
+        inIt.map((chat) => chat.name),
+      );
+      return refused === undefined ? { ok: true } : { ok: false, refused };
+    },
+    [worktreeOf],
+  );
   /** Clear finished: the rows go, and nothing else does. Answers why not, where the core
    *  refused, for the row it was pressed on to say (#10931). */
   const clearFinished = useCallback(

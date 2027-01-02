@@ -13,6 +13,7 @@ import { ONLY_READS, unlockName } from "../../app/src/phone/Approvals";
 import { computersSaid } from "../../app/src/phone/Settings";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
+import { WAY_OUT } from "../../app/src/ui/gettingStuck";
 import type { PairedHome, Pairing, PairingSaid, UnlockStands } from "./bridge";
 import { endedSaid } from "./pairingWords";
 
@@ -195,7 +196,7 @@ export function PairWithComputer({
           }
           role="status"
           action={
-            <Button size="touch" onPress={cancel}>
+            <Button size="touch" {...WAY_OUT} onPress={cancel}>
               Cancel
             </Button>
           }
@@ -209,7 +210,7 @@ export function PairWithComputer({
             {step.number}
           </p>
           <p className="phone-facts">Your computer pairs this phone once the number matches.</p>
-          <Button size="touch" onPress={cancel}>
+          <Button size="touch" {...WAY_OUT} onPress={cancel}>
             Cancel
           </Button>
         </section>

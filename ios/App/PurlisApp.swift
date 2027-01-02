@@ -18,6 +18,8 @@ struct PurlisApp: App {
         // Linked while the app is in front (#9912).
         Linker.shared.start()
         Cover.shared.start()
+        // What this phone said yes to sending, looked for while the app is in front (#10713).
+        UsageDataHere.shared.start()
     }
 
     var body: some Scene {

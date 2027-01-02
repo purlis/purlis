@@ -74,7 +74,7 @@ pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
 pub use lineage::{
-    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, task_on,
+    Asked, Dispatches, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, link_to, task_on,
 };
 
 /// The record's version: a file of another is listed by nobody and left as it is.
@@ -1025,6 +1025,43 @@ pub fn worktree_removed(root: &Path, id: &str, how: Removed) -> io::Result<bool>
     })
 }
 
+/// **The folder `piece` of `repo` is back** (R-179): every record of workspace `ws` that says
+/// how that folder, on `branch`, went no longer does. `branch` is `None` for a folder restored
+/// on none, which its record may still name. How many records changed.
+pub fn worktree_back(
+    root: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    branch: Option<&str>,
+) -> io::Result<usize> {
+    let its = |record: &Record| {
+        record.place.workspace.as_deref() == Some(ws)
+            && record.place.worktree.as_ref().is_some_and(|tree| {
+                tree.removed.is_some()
+                    && tree.repo == repo
+                    && tree.piece == piece
+                    && (branch.is_none()
+                        || tree.branch.is_none()
+                        || tree.branch.as_deref() == branch)
+            })
+    };
+    let mut back = 0;
+    for record in list(root).iter().filter(|record| its(record)) {
+        let changed = change(root, &record.id, |record| {
+            if !its(record) {
+                return false;
+            }
+            if let Some(tree) = record.place.worktree.as_mut() {
+                tree.removed = None;
+            }
+            true
+        })?;
+        back += usize::from(changed);
+    }
+    Ok(back)
+}
+
 /// Writes why purlis's look kept the worktree of dispatch `id` (#8021, D26.7), in place of
 /// what the last look said. `false` for a record that is not there, names no worktree, says it
 /// was taken away, still runs, or already says exactly that.
@@ -1905,6 +1942,26 @@ pub fn cancelled_before_its_start(
         true
     })?;
     Ok(())
+}
+
+/// Whether the task `record` is of had finished: ended with a report, not blocked, and not taken over
+/// by the person.
+pub fn is_finished(record: &Record) -> bool {
+    !record.kept_open && Finished::of(record).is_some_and(|how| how != Finished::Blocked)
+}
+
+/// **Whether whoever starts the open chats again leaves task chat `chat` out** (#1485): it had
+/// finished ([`is_finished`]), by the dispatch record of it in the project at `root`, by its id.
+pub fn chat_had_finished(root: &Path, chat: &crate::reopen::Chat) -> bool {
+    let Some(id) = chat.identity.id.clone() else {
+        return false;
+    };
+    let me = ChatRef {
+        chat: chat.number.unwrap_or_default(),
+        id: Some(id),
+        ..Default::default()
+    };
+    latest_for(root, &me).is_some_and(|record| is_finished(&record))
 }
 
 /// How a finished task ended, as its row says it (#1485, V100-9).

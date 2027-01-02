@@ -136,6 +136,9 @@ struct Holder {
 /// - a `done` or `abandoned` line releases the holder only where it is the holder's own (its
 ///   `chat` is the holder's) or the person's (it has neither `chat` nor `session`). One from
 ///   any other chat, or with a `session` and no `chat`, releases nothing.
+///
+/// Where a `claimed` line follows the last `removed` one, a new life began there and the lines
+/// before it are not read ([`pieces::this_life`], R-179).
 fn holder(plane: &Path, at: &Located) -> Option<Holder> {
     holder_in(plane, at, &pieces::events(plane, &at.workspace))
 }
@@ -159,12 +162,14 @@ fn holder_in(plane: &Path, at: &Located, events: &[Value]) -> Option<Holder> {
     let mut held: Option<Holder> = None;
     let gone = crate::worktree::path_for(plane, &at.workspace, &at.repo, &at.piece)
         .is_ok_and(|folder| folder.symlink_metadata().is_err());
-    for e in events {
-        if text(e, "piece").as_deref() != Some(at.piece.as_str())
-            || text(e, "repo").unwrap_or_default() != at.repo
-        {
-            continue;
-        }
+    let its_lines: Vec<&Value> = events
+        .iter()
+        .filter(|e| {
+            text(e, "piece").as_deref() == Some(at.piece.as_str())
+                && text(e, "repo").unwrap_or_default() == at.repo
+        })
+        .collect();
+    for e in pieces::this_life(&its_lines) {
         let chat = text(e, "chat");
         match text(e, "event").as_deref() {
             Some("claimed") => {

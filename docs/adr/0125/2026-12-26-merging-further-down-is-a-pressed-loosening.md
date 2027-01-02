@@ -6,9 +6,8 @@ chats](2026-11-27-what-the-policy-rules-between-chats.md)), by the person's ruli
 for the merge-lineage effort (#10500). The merge rule itself is ADR 0128's [amendment of the same
 day](../0128/2026-12-26-a-chat-above-merges-its-lineages-vouched-heads.md).
 
-**Not in force yet.** The key is parsed (#10502), a chat can't write it (#10506), and its Settings
-row is built and hidden (#10505). Nothing acts on it until #10671. Of the tightenings,
-#10651, #10657, #10660, #10662 and #10668 are in.
+**In force since #10671**, for merging. Giving a branch is not built yet (#10674). A chat can't write
+the key (#10506).
 
 ## Decision
 

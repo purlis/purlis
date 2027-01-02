@@ -2501,9 +2501,9 @@ fn another_projects_files_that_may_not_be_read_are_a_doubt() {
         assert!(matches!(answer, Sandboxed::Unsure(_)), "{}", file.display());
     }
 
-    // Whatever that project's other record is.
+    // A record that does not read as one is a doubt too, and hides no chat that its home's file tells.
     std::fs::write(&record, "not a record").unwrap();
-    assert_eq!(asked(), Sandboxed::No);
+    assert!(matches!(asked(), Sandboxed::Unsure(_)));
     let chat = format!(
         r#"{{"id":"01K6W0RKER000000000000000A","number":7,"process":{}}}"#,
         at_1000(30)
@@ -2614,7 +2614,7 @@ fn in_a_terminal(_: u32) -> Option<u32> {
 }
 
 #[test]
-fn another_projects_record_or_a_machine_store_it_cannot_read_leaves_a_terminal_reading() {
+fn another_projects_record_it_cannot_read_is_a_doubt_in_a_terminal() {
     let config = tempfile::tempdir().unwrap();
     let home = config.path().to_string_lossy().into_owned();
     let set = Set::with_env("unused", &[("PURLIS_CONFIG_HOME", &home)]);
@@ -2622,20 +2622,33 @@ fn another_projects_record_or_a_machine_store_it_cannot_read_leaves_a_terminal_r
     a_project_with_a_chat(other.path(), 90);
     crate::machine::update(config.path(), |store| store.remember(other.path(), 1)).unwrap();
     std::fs::write(crate::reopen::path(other.path()), "not a record").unwrap();
-    assert_eq!(
+    let below = |parent: fn(u32) -> Option<u32>, leader: u32| {
         sandboxed_chat_around(
             &set.ctx,
             70,
-            in_a_terminal,
-            |_| Ok(70),
+            parent,
+            move |_| Ok(leader),
+            |_| Some(std::time::SystemTime::UNIX_EPOCH),
             |_| None,
-            |_| None,
-            None
-        ),
-        Sandboxed::No,
-        "another project's record"
+            None,
+        )
+    };
+    let Sandboxed::Unsure(why) = below(in_a_terminal, 70) else {
+        panic!("another project's garbled record was read as no chats");
+    };
+    assert!(why.contains("a project this machine opened"), "{why}");
+    assert!(
+        why.contains("delete") && why.contains("Settings, This machine"),
+        "{why}"
     );
-    // The stricter question still says it cannot tell.
+    // Below the app that started a chat, and in none that is known, it is one too.
+    a_chat_run(&set, 40, "claude", Some("main"), false);
+    let beside_chat_40 = |pid: u32| match pid {
+        70 | 40 => Some(20),
+        _ => Some(1),
+    };
+    assert!(matches!(below(beside_chat_40, 70), Sandboxed::Unsure(_)));
+    // The stricter question says it cannot tell either.
     assert!(matches!(
         in_a_chat_with(&set.ctx, 70, in_a_terminal, |_| Ok(70), None),
         Where::Unsure(_)
@@ -2753,4 +2766,43 @@ fn an_ancestry_it_cannot_read_is_still_a_doubt_with_every_record_read() {
         ),
         Sandboxed::Unsure(_)
     ));
+}
+
+/// What may not be read could name any project, so a process below no known chat is not taken for one
+/// of the person's own terminals.
+#[cfg(unix)]
+#[test]
+fn a_machine_store_that_may_not_be_read_is_a_doubt_below_no_known_chat() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let config = tempfile::tempdir().unwrap();
+    let home = config.path().to_string_lossy().into_owned();
+    let set = Set::with_env("unused", &[("PURLIS_CONFIG_HOME", &home)]);
+    crate::machine::update(config.path(), |store| store.remember(config.path(), 1)).unwrap();
+    let store = crate::machine::file(config.path());
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&store).is_ok() {
+        // Root reads what it likes.
+        return;
+    }
+    let where_is = |parent: fn(u32) -> Option<u32>, leader: u32| {
+        sandboxed_chat_around(
+            &set.ctx,
+            70,
+            parent,
+            move |_| Ok(leader),
+            |_| None,
+            |_| None,
+            None,
+        )
+    };
+
+    let Sandboxed::Unsure(why) = where_is(in_a_terminal, 70) else {
+        panic!("a store that may not be read was read as no other projects");
+    };
+    assert!(why.contains("readable to you"), "{why}");
+
+    a_chat_run(&set, 30, "claude", Some("main"), false);
+    assert_eq!(where_is(below_chat_30, 30), Sandboxed::Yes);
+    a_chat_run(&set, 30, "claude", Some("main"), true);
+    assert_eq!(where_is(below_chat_30, 30), Sandboxed::No);
 }

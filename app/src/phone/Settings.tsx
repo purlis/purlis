@@ -13,6 +13,8 @@
  *   phone there too.
  * - **What this phone approves with** stands under the computers: with Face ID or Touch ID, why it is
  *   reading only, or the step to a new key (`Approvals.tsx`, ADR 0136 as amended 2026-12-26).
+ * - **This phone's own Usage data** is one row that says On or Off, and opens a page of its own
+ *   (`UsageDataPage.tsx`, #10714).
  * - **Nothing is drawn of notifications or of quiet on this phone** until the phone has
  *   notifications (#9767): a switch here would do nothing.
  */
@@ -27,6 +29,8 @@ import { hasKeyStep, KeyStep, ReadsOnly, unlockName } from "./Approvals";
 import type { Approval, ApprovalWays } from "./home";
 import { lookOf, LOOKS, type Look } from "./look";
 import { oneLine } from "./said";
+import type { PhoneUsageData } from "./usageData";
+import { UsageDataGroup } from "./UsageDataPage";
 
 /** How a paired computer stands. */
 export type Standing =
@@ -158,6 +162,8 @@ export function PhoneSettings({
   protocol,
   approval,
   ways,
+  usage,
+  onUsageData,
 }: {
   /** In the order they were paired. */
   computers: readonly PairedComputer[];
@@ -175,6 +181,9 @@ export function PhoneSettings({
   /** What this phone approves with on the computer whose chats it shows. */
   approval?: Approval;
   ways?: ApprovalWays;
+  /** This phone's own Usage data, and what opens its page (#10714). */
+  usage?: PhoneUsageData;
+  onUsageData?: () => void;
 }) {
   const id = useId();
   const now = useNow();
@@ -264,6 +273,9 @@ export function PhoneSettings({
           </div>
         </Card>
       </section>
+      {usage !== undefined && onUsageData !== undefined && (
+        <UsageDataGroup usage={usage} onOpen={onUsageData} />
+      )}
       {(version !== undefined || protocol !== undefined) && (
         <section aria-labelledby={`${id}-about`}>
           <h3 id={`${id}-about`} className="phone-group-name ui-text-label">

@@ -142,6 +142,7 @@ fn the_same_work_is_answered_on_a_github_enterprise_servers_api() {
         (host == GHES && repo_id == 9 && branch == "x").then(|| OwnedTip {
             tip: "1".repeat(40),
             fast_forward_only: false,
+            given: false,
         })
     });
     let s = Scene::with_github_ids(Objects::default(), &[], true, &[(GHES, 9)], |proxy| {

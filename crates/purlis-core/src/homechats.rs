@@ -18,7 +18,7 @@
 //! **A file that cannot be read says nothing about which chats are open**: whoever asks is told
 //! why, starts none by it and ends none for want of it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -28,6 +28,14 @@ use crate::chatrecords;
 pub const FILE_NAME: &str = "home.json";
 
 const VERSION: u32 = 1;
+
+/// What stands for the chats the project's home started, where they cannot be read.
+pub(crate) const HOMES_UNREAD: &str = "a chat this project's home started (which ones could not be \
+                                       read: its home.json must be readable to you)";
+
+/// What stands for the chats of the project's record of open chats, where it cannot be read.
+pub(crate) const RECORD_UNREAD: &str = "a chat of this project (which ones could not be read: its \
+                                        reopen.json must be one purlis can read)";
 
 /// The most of the file that is read, and the most that is written.
 const MOST_BYTES: u64 = 1024 * 1024;
@@ -136,6 +144,17 @@ pub struct HomeChat {
     /// known only to be below that one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<Process>,
+    /// The conversation it is in, by its harness's own id, where the home knows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+    /// Its entry as it last ran, while a start of it again is under way: what it is still where that
+    /// start fails, or its home dies before the program runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Box<HomeChat>>,
+    /// The mark of the home that started it ([`crate::homeprojects::mark_of`]), which this machine
+    /// keeps outside the project. An entry with none, or with another's, came with the folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_by: Option<String>,
 }
 
 /// Which chat it is and how far it got: where it runs and as whom is nobody's to read in a log.
@@ -181,12 +200,46 @@ impl HomeChat {
             }),
             process: None,
             home: Some(Process::running(std::process::id())),
+            conversation: chat.conversation.clone(),
+            was: None,
+            kept_by: None,
         }
     }
 
     /// Whether it is known to run without the sandbox.
     pub fn runs_without_a_sandbox(&self) -> bool {
         matches!(self.sandbox, Some(Sandboxed::Off | Sandboxed::None))
+    }
+
+    /// Whether a program of it ever ran.
+    pub fn ran(&self) -> bool {
+        self.began || self.was.is_some()
+    }
+
+    /// Whether it ran in the sandbox, or may have: as it last ran too, where a start of it again was
+    /// under way as its home died. None where one of them does not say.
+    pub fn ran_sandboxed(&self) -> Option<bool> {
+        let entries = || std::iter::once(self).chain(self.was.as_deref());
+        let all_say = entries().all(|one| one.sandbox.is_some());
+        all_say.then(|| !entries().all(HomeChat::runs_without_a_sandbox))
+    }
+
+    /// Whether its program runs, or may: one whose process is not kept may until the machine starts
+    /// again, and always where its home is not kept either. Starting the project's host again clears that:
+    /// one that never ran goes, and one the last host left is given its process.
+    fn may_run(&self) -> bool {
+        match (&self.process, &self.home) {
+            (Some(its), _) => crate::process::alive(its.pid) && its.runs_now() != Some(false),
+            (None, Some(home)) => !home.is_of_another_boot(crate::process::this_boot().as_deref()),
+            (None, None) => true,
+        }
+    }
+
+    /// Whether a start of it may be under way in this very process.
+    fn may_be_starting_here(&self) -> bool {
+        self.home
+            .as_ref()
+            .is_none_or(|home| *home == Process::running(std::process::id()))
     }
 
     /// This chat as the window's record spells one, to be taken back as it runs: it is no start, so
@@ -221,7 +274,7 @@ impl HomeChat {
     /// Whether it may be started again by this entry, and how it was started for the sandbox; or
     /// why not. Whatever this answers, the start is decided as any new one is.
     pub fn may_start(&self) -> Result<Sandboxed, String> {
-        if !self.began {
+        if !self.ran() {
             return Err(format!("chat {} never started", self.number));
         }
         self.sandbox.ok_or_else(|| {
@@ -233,11 +286,32 @@ impl HomeChat {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct OnDisk {
     v: u32,
     chats: Vec<HomeChat>,
+    /// How many times in a row each chat, by its id, did not start as its home started.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    failed: BTreeMap<String, u32>,
+    /// The run each chat was last started in, by the chat's id, until it is stopped or closed
+    /// ([`running`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    running: BTreeMap<String, String>,
 }
+
+impl OnDisk {
+    fn empty() -> OnDisk {
+        OnDisk {
+            v: VERSION,
+            chats: Vec::new(),
+            failed: BTreeMap::new(),
+            running: BTreeMap::new(),
+        }
+    }
+}
+
+/// How many starts of a chat in a row may fail before its home leaves it for a window.
+pub const FAILS_AT_MOST: u32 = 3;
 
 /// The file in the project at `root`.
 pub fn path(root: &Path) -> PathBuf {
@@ -248,16 +322,16 @@ fn unsound(why: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, why.to_owned())
 }
 
-fn read_file(root: &Path) -> std::io::Result<Vec<HomeChat>> {
+fn read_file(root: &Path) -> std::io::Result<OnDisk> {
     let file = path(root);
     // Most projects have none, and then nothing is read.
     if std::fs::symlink_metadata(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-        return Ok(Vec::new());
+        return Ok(OnDisk::empty());
     }
     crate::fence::hold(crate::fence::Act::Read, root);
     let open = match crate::contain::open_no_link(root, &file) {
         Ok(open) => open,
-        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => return Ok(OnDisk::empty()),
         Err(why) => return Err(why),
     };
     crate::reopen::refuse_unusable_over(&file, &open.metadata()?, MOST_BYTES)?;
@@ -278,12 +352,77 @@ fn read_file(root: &Path) -> std::io::Result<Vec<HomeChat>> {
     if !sound {
         return Err(unsound("a chat in it has no id or number of its own"));
     }
-    Ok(kept.chats)
+    Ok(kept)
 }
 
 /// **Every chat the home of the project at `root` started and has not let go of**, in the order
 /// they were started; or why that cannot be told.
 pub fn every(root: &Path) -> Result<Vec<HomeChat>, String> {
+    read(root).map(|kept| kept.chats)
+}
+
+/// The chats, by id, whose last [`FAILS_AT_MOST`] starts by the home all failed, or why that cannot be
+/// told.
+pub fn given_up(root: &Path) -> Result<HashSet<String>, String> {
+    let failed = read(root)?.failed;
+    Ok(failed
+        .into_iter()
+        .filter(|(_, times)| *times >= FAILS_AT_MOST)
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// **The chats of the project at `root`, by id, that were started and not stopped or closed since**,
+/// whether the home started them or a window did; or why that cannot be told. Only these may be started
+/// again as the home starts: of any other, nothing says that it was running. One that ended by itself or
+/// with its host is among them, as a machine that goes down ends every program before its host hears of
+/// it.
+pub fn running(root: &Path) -> Result<HashSet<String>, String> {
+    Ok(read(root)?.running.into_keys().collect())
+}
+
+/// Chat `id` was started in the project at `root`, as its run `run`, and is among the [`running`] from
+/// now on; or its home's start of it failed: what [`given_up`] counts. A start with no run is given one
+/// of its own here.
+pub fn start_went(root: &Path, id: &str, run: Option<&str>, started: bool) -> Result<(), String> {
+    change_file(root, |kept| {
+        if started {
+            kept.failed.remove(id);
+            let run = run.map_or_else(crate::reopen::mint, str::to_owned);
+            kept.running.insert(id.to_owned(), run);
+        } else {
+            let times = kept.failed.entry(id.to_owned()).or_default();
+            *times = times.saturating_add(1);
+        }
+        Ok(())
+    })
+}
+
+/// **Chat `id` was stopped or closed**: it is not among the [`running`] until it is started again. Nothing
+/// is written where it was not.
+pub fn runs_no_more(root: &Path, id: &str) -> Result<(), String> {
+    if !read(root)?.running.contains_key(id) {
+        return Ok(());
+    }
+    change_file(root, |kept| {
+        kept.running.remove(id);
+        Ok(())
+    })
+}
+
+/// No chat of the project at `root` is among the [`running`], `but` these where they are: every agent was
+/// stopped, or this machine is its home no more.
+pub fn none_runs(root: &Path, but: &HashSet<String>) -> Result<(), String> {
+    if read(root)?.running.keys().all(|id| but.contains(id)) {
+        return Ok(());
+    }
+    change_file(root, |kept| {
+        kept.running.retain(|id, _| but.contains(id));
+        Ok(())
+    })
+}
+
+fn read(root: &Path) -> Result<OnDisk, String> {
     read_file(root).map_err(|why| {
         format!(
             "which chats this project's home started could not be read ({}: {why})",
@@ -292,24 +431,39 @@ pub fn every(root: &Path) -> Result<Vec<HomeChat>, String> {
     })
 }
 
-/// Changes the file whole under the folder's lock. One that cannot be read is never written over.
+/// **The chats of the home of the project at `root` whose program runs, or may**; or why that cannot
+/// be told. A running program decides, and never the closed chats' record.
+pub fn that_may_run(root: &Path) -> Result<Vec<HomeChat>, String> {
+    let mut chats = every(root)?;
+    chats.retain(HomeChat::may_run);
+    Ok(chats)
+}
+
 fn change(
     root: &Path,
     change: impl FnOnce(&mut Vec<HomeChat>) -> std::io::Result<()>,
 ) -> Result<(), String> {
+    change_file(root, |kept| change(&mut kept.chats))
+}
+
+/// Changes the file whole under the folder's lock. One that cannot be read is never written over.
+fn change_file(
+    root: &Path,
+    change: impl FnOnce(&mut OnDisk) -> std::io::Result<()>,
+) -> Result<(), String> {
     let changed = || -> std::io::Result<()> {
         let _held = chatrecords::locked(root)?;
         let was = read_file(root)?;
-        let mut chats = was.clone();
-        change(&mut chats)?;
-        if chats == was {
+        let mut kept = was.clone();
+        change(&mut kept)?;
+        if kept == was {
             return Ok(());
         }
-        let text = serde_json::to_string(&OnDisk { v: VERSION, chats })
-            .map_err(std::io::Error::other)?
-            + "\n";
+        let text = serde_json::to_string(&kept).map_err(std::io::Error::other)? + "\n";
         if u64::try_from(text.len()).map_or(true, |bytes| bytes > MOST_BYTES) {
-            return Err(std::io::Error::other("it holds too many chats"));
+            return Err(std::io::Error::other(
+                "it holds too many chats: close those you no longer need",
+            ));
         }
         crate::rewrite::replace(
             root,
@@ -341,7 +495,22 @@ pub fn starting(root: &Path, chat: HomeChat) -> Result<(), String> {
             return Err(std::io::Error::other(why));
         }
         match chats.iter_mut().find(|kept| kept.id == chat.id) {
-            Some(kept) => *kept = chat,
+            Some(kept) => {
+                let was = if kept.began {
+                    Some(Box::new(HomeChat {
+                        was: None,
+                        ..kept.clone()
+                    }))
+                } else {
+                    kept.was.take()
+                };
+                let conversation = chat.conversation.clone().or(kept.conversation.take());
+                *kept = HomeChat {
+                    was,
+                    conversation,
+                    ..chat
+                };
+            }
             None => chats.push(chat),
         }
         Ok(())
@@ -365,14 +534,124 @@ pub fn began(root: &Path, id: &str, run: Option<&str>, pid: Option<u32>) -> Resu
         if let Some(kept) = chats.iter_mut().find(|kept| kept.is_run(id, run)) {
             kept.began = true;
             kept.process = process;
+            kept.was = None;
+        }
+        Ok(())
+    })
+}
+
+/// The start of run `run` of the chat `id` failed. A chat that ran before is still the home's, as it
+/// was; one that never did is forgotten.
+pub fn did_not_start(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    change(root, |chats| {
+        chats.retain_mut(|kept| {
+            if !kept.is_run(id, run) {
+                return true;
+            }
+            let Some(was) = kept.was.take() else {
+                return false;
+            };
+            *kept = *was;
+            true
+        });
+        Ok(())
+    })
+}
+
+/// Run `run` of the chat `id` ran as `process`, as the host that started it noted. An entry that has a
+/// process keeps its own, and one the home does not keep is passed over: nothing is written for either.
+pub fn ran_as(root: &Path, id: &str, run: Option<&str>, process: Process) -> Result<(), String> {
+    let its = |kept: &HomeChat| kept.is_run(id, run) && kept.process.is_none();
+    if !every(root)?.iter().any(its) {
+        return Ok(());
+    }
+    change(root, |chats| {
+        if let Some(kept) = chats.iter_mut().find(|kept| its(kept)) {
+            kept.began = true;
+            kept.process = Some(process);
+            kept.was = None;
+        }
+        Ok(())
+    })
+}
+
+/// The ids of the chats that the window's record or `homes` names: none where that record cannot be
+/// read, and may name any.
+fn named_by_either(root: &Path, homes: &[HomeChat]) -> Option<HashSet<String>> {
+    let record = crate::reopen::read_strictly(root).ok()?.unwrap_or_default();
+    let windows = record.chats.into_iter().filter_map(|chat| chat.identity.id);
+    Some(
+        windows
+            .chain(homes.iter().map(|home| home.id.clone()))
+            .collect(),
+    )
+}
+
+/// **Takes off what is over**, as the project's home starts: a chat closed since, and one whose
+/// program never ran, unless it is among those that `runs` or is being started here now; and what is
+/// kept of the failed starts, and as [`running`], of chats that neither record names.
+pub fn settle(root: &Path, runs: &HashSet<String>) -> Result<(), String> {
+    let OnDisk {
+        chats: homes,
+        failed,
+        running,
+        ..
+    } = read(root)?;
+    if !(failed.is_empty() && running.is_empty())
+        && let Some(closed) = chatrecords::every_strictly(root)
+    {
+        let was_closed = |id: &String| closed.iter().any(|one| &one.id == id);
+        change_file(root, |kept| {
+            let named = named_by_either(root, &kept.chats);
+            let is_named = |id: &String| named.as_ref().is_none_or(|named| named.contains(id));
+            kept.failed.retain(|id, _| is_named(id) && !was_closed(id));
+            // One closed before and opened again since is in the closed chats' record still.
+            kept.running.retain(|id, _| is_named(id));
+            Ok(())
+        })?;
+    }
+    if homes.is_empty() {
+        return Ok(());
+    }
+    let open: HashSet<String> = open_at_home(root)?
+        .into_iter()
+        .filter(|chat| chat.ran() || runs.contains(&chat.id) || chat.may_be_starting_here())
+        .map(|chat| chat.id)
+        .collect();
+    let over: Vec<HomeChat> = homes
+        .into_iter()
+        .filter(|chat| !open.contains(&chat.id))
+        .collect();
+    if over.is_empty() {
+        return Ok(());
+    }
+    change(root, |chats| {
+        // One that changed since was started again meanwhile.
+        chats.retain(|chat| !over.contains(chat));
+        Ok(())
+    })
+}
+
+/// Chat `number` is in `conversation` now, by its harness's own id. One the home does not keep is
+/// passed over, and nothing is written for it.
+pub fn is_in(root: &Path, number: u32, conversation: &str) -> Result<(), String> {
+    if !every(root)?.iter().any(|kept| kept.number == number) {
+        return Ok(());
+    }
+    change(root, |chats| {
+        if let Some(kept) = chats.iter_mut().find(|kept| kept.number == number) {
+            kept.conversation = Some(conversation.to_owned());
         }
         Ok(())
     })
 }
 
 /// Run `run` of the chat `id` is the home's no more: its start failed, or it was closed. An entry
-/// of another run of that chat stays.
+/// of another run of that chat stays, and where the home keeps none nothing is written.
 pub fn forget(root: &Path, id: &str, run: Option<&str>) -> Result<(), String> {
+    if !every(root)?.iter().any(|kept| kept.is_run(id, run)) {
+        return Ok(());
+    }
     change(root, |chats| {
         chats.retain(|kept| !kept.is_run(id, run));
         Ok(())
@@ -395,9 +674,7 @@ pub fn open_at_home(root: &Path) -> Result<Vec<HomeChat>, String> {
         )
     })?;
     chats.retain(|chat| {
-        !closed
-            .iter()
-            .any(|one| one.id == chat.id && one.answers_to(chat.number))
+        !chatrecords::was_closed(&closed, &chat.id, chat.number, chat.run.as_deref())
     });
     Ok(chats)
 }
@@ -414,7 +691,7 @@ pub fn open_here(
 ) -> Vec<&HomeChat> {
     let mut open: Vec<&HomeChat> = chats
         .iter()
-        .filter(|chat| (chat.began || runs(&chat.id)) && !named(&chat.id) && !closed(&chat.id))
+        .filter(|chat| (chat.ran() || runs(&chat.id)) && !named(&chat.id) && !closed(&chat.id))
         .collect();
     open.sort_by_key(|chat| chat.number);
     open
@@ -491,6 +768,9 @@ mod tests {
             sandbox: Some(Sandboxed::On),
             process: None,
             home: None,
+            conversation: None,
+            was: None,
+            kept_by: None,
         }
     }
 
@@ -580,6 +860,207 @@ mod tests {
         assert!(every(&root).unwrap().is_empty());
     }
 
+    /// A home that brings a chat back after a restart, and cannot: the chat is not lost for it.
+    #[test]
+    fn a_chat_whose_next_start_fails_is_kept_as_it_was() {
+        let (_dir, root) = project();
+        let process = |pid: u32| Process {
+            pid,
+            started: Some("1".into()),
+            boot: Some("this".into()),
+        };
+        // Another home starts it each time, in another place.
+        let in_run = |run: &str| HomeChat {
+            run: Some(run.into()),
+            home: Some(process(if run == "first" { 20 } else { 21 })),
+            sandbox: Some(if run == "first" {
+                Sandboxed::On
+            } else {
+                Sandboxed::None
+            }),
+            kept_by: Some(run.into()),
+            ..chat(ONE, 7)
+        };
+        starting(&root, in_run("first")).unwrap();
+        ran_as(&root, ONE, Some("first"), process(30)).unwrap();
+        is_in(&root, 7, "0198-talk").unwrap();
+        let before = every(&root).unwrap();
+        assert_eq!(before[0].process, Some(process(30)));
+
+        starting(&root, in_run("second")).unwrap();
+        let under_way = every(&root).unwrap();
+        assert!(!under_way[0].began && under_way[0].may_start().is_ok());
+        assert_eq!(under_way[0].conversation.as_deref(), Some("0198-talk"));
+        // Its home died before that program ran, and tries again.
+        starting(&root, in_run("third")).unwrap();
+        did_not_start(&root, ONE, Some("second")).unwrap();
+        assert!(!every(&root).unwrap()[0].began, "another run's failure");
+        did_not_start(&root, ONE, Some("third")).unwrap();
+        assert_eq!(every(&root).unwrap(), before);
+
+        starting(&root, chat(TWO, 8)).unwrap();
+        did_not_start(&root, TWO, None).unwrap();
+        assert_eq!(every(&root).unwrap(), before, "chat 8 never ran");
+    }
+
+    /// A start that fails each time is not tried for ever, and one that comes up is counted anew.
+    #[test]
+    fn a_chat_is_given_up_once_three_starts_in_a_row_failed() {
+        let (_dir, root) = project();
+        let given = || given_up(&root).unwrap();
+        for _ in 0..2 {
+            start_went(&root, ONE, None, false).unwrap();
+        }
+        assert!(given().is_empty());
+        start_went(&root, ONE, None, true).unwrap();
+        for _ in 0..2 {
+            start_went(&root, ONE, None, false).unwrap();
+        }
+        assert!(given().is_empty(), "one came up between them");
+        start_went(&root, ONE, None, false).unwrap();
+        start_went(&root, TWO, None, false).unwrap();
+        assert_eq!(given(), HashSet::from([ONE.to_owned()]));
+        // What is written of another chat keeps the count.
+        starting(&root, chat(ONE, 7)).unwrap();
+        starting(&root, chat(TWO, 8)).unwrap();
+        began(&root, ONE, None, None).unwrap();
+        runs_no_more(&root, ONE).unwrap();
+        settle(&root, &HashSet::new()).unwrap();
+        assert_eq!(given(), HashSet::from([ONE.to_owned()]));
+        let closed = chatrecords::ChatRecord {
+            number: 7,
+            id: ONE.into(),
+            title: "chat".into(),
+            started: "2026-12-30T00:00:00Z".into(),
+            ended: "2026-12-30T01:00:00Z".into(),
+            started_by: chatrecords::StartedBy::Person,
+            place: "alpha".into(),
+            earlier: Vec::new(),
+            chat: None,
+        };
+        chatrecords::keep(&root, &closed).unwrap();
+        settle(&root, &HashSet::new()).unwrap();
+        assert!(given().is_empty(), "it was closed");
+    }
+
+    /// Whoever started it: what is kept is written, and comes off, by the chat's id alone.
+    #[test]
+    fn a_chat_is_among_those_that_run_from_its_start_until_it_is_stopped() {
+        let (_dir, root) = project();
+        let runs = || {
+            let mut runs: Vec<_> = running(&root).unwrap().into_iter().collect();
+            runs.sort();
+            runs
+        };
+        runs_no_more(&root, ONE).unwrap();
+        none_runs(&root, &HashSet::new()).unwrap();
+        assert!(
+            !path(&root).exists(),
+            "nothing was kept, so nothing is written"
+        );
+
+        start_went(&root, ONE, Some("its-run"), true).unwrap();
+        start_went(&root, TWO, None, true).unwrap();
+        assert_eq!(runs(), [ONE, TWO], "one whose run is not known too");
+        start_went(&root, ONE, Some("its-next"), false).unwrap();
+        assert_eq!(runs(), [ONE, TWO], "its next start failed: it ran before");
+
+        runs_no_more(&root, ONE).unwrap();
+        assert_eq!(runs(), [TWO]);
+        const THREE: &str = "01K6W0RKER000000000000000C";
+        start_went(&root, THREE, None, true).unwrap();
+        none_runs(&root, &[ONE, THREE].map(str::to_owned).into()).unwrap();
+        assert_eq!(runs(), [THREE], "one that was not there is not put there");
+        none_runs(&root, &HashSet::new()).unwrap();
+        assert!(runs().is_empty());
+    }
+
+    /// What is kept of a chat goes once neither record names the chat, and no sooner.
+    #[test]
+    fn what_is_kept_of_chats_no_record_names_goes_as_a_home_starts() {
+        let (_dir, root) = project();
+        starting(&root, chat(ONE, 7)).unwrap();
+        began(&root, ONE, None, None).unwrap();
+        let open = crate::reopen::Chat {
+            number: Some(8),
+            identity: crate::reopen::Identity {
+                id: Some(TWO.into()),
+                ..crate::reopen::Identity::default()
+            },
+            ..crate::reopen::Chat::default()
+        };
+        let record = crate::reopen::Record {
+            chats: vec![open],
+            ..crate::reopen::Record::default()
+        };
+        crate::reopen::write(&root, &record).unwrap();
+        const OTHER: &str = "01K6W0RKER0000000000000000";
+        for id in [ONE, TWO, OTHER] {
+            start_went(&root, id, None, true).unwrap();
+        }
+        settle(&root, &HashSet::new()).unwrap();
+        let named = HashSet::from([ONE, TWO].map(str::to_owned));
+        assert_eq!(running(&root).unwrap(), named);
+
+        // A record that cannot be read may name any.
+        start_went(&root, OTHER, None, true).unwrap();
+        std::fs::write(crate::reopen::path(&root), "not json").unwrap();
+        settle(&root, &HashSet::new()).unwrap();
+        assert_eq!(running(&root).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn as_a_home_starts_what_is_over_goes_and_what_may_come_back_stays() {
+        const CLOSED: &str = "01K6W0RKER000000000000000C";
+        const RUNS: &str = "01K6W0RKER000000000000000D";
+        const HERE: &str = "01K6W0RKER000000000000000E";
+        let (_dir, root) = project();
+        // Of a home that is gone: this process, started at another time.
+        let gone = Some(Process {
+            pid: std::process::id(),
+            started: Some("1".into()),
+            boot: None,
+        });
+        let here = Some(Process::running(std::process::id()));
+        for (id, number, home) in [
+            (ONE, 1, gone.clone()),
+            (TWO, 2, gone.clone()),
+            (CLOSED, 3, gone.clone()),
+            (RUNS, 4, gone),
+            (HERE, 5, here),
+        ] {
+            let chat = HomeChat {
+                home,
+                ..chat(id, number)
+            };
+            starting(&root, chat).unwrap();
+        }
+        began(&root, ONE, None, None).unwrap();
+        began(&root, CLOSED, None, None).unwrap();
+        let closed = chatrecords::ChatRecord {
+            number: 3,
+            id: CLOSED.into(),
+            title: "chat".into(),
+            started: "2026-12-30T00:00:00Z".into(),
+            ended: "2026-12-30T01:00:00Z".into(),
+            started_by: chatrecords::StartedBy::Person,
+            place: "alpha".into(),
+            earlier: Vec::new(),
+            chat: None,
+        };
+        chatrecords::keep(&root, &closed).unwrap();
+
+        settle(&root, &HashSet::from([RUNS.to_owned()])).unwrap();
+
+        let kept: Vec<_> = every(&root).unwrap().iter().map(|one| one.number).collect();
+        assert_eq!(kept, [1, 4, 5]);
+
+        std::fs::write(chatrecords::path(&root), "not json").unwrap();
+        let before = std::fs::read_to_string(path(&root)).unwrap();
+        assert!(settle(&root, &HashSet::new()).is_err());
+        assert_eq!(std::fs::read_to_string(path(&root)).unwrap(), before);
+    }
+
     #[test]
     fn a_chat_whose_number_is_anothers_is_not_kept_and_the_file_still_reads() {
         let (_dir, root) = project();
@@ -658,6 +1139,31 @@ mod tests {
     }
 
     #[test]
+    fn what_the_last_host_noted_of_a_chat_is_kept_where_its_entry_has_no_process() {
+        let (_dir, root) = project();
+        let next = HomeChat {
+            run: Some("next".into()),
+            ..chat(ONE, 7)
+        };
+        starting(&root, next).unwrap();
+        let noted = |pid| Process {
+            pid,
+            started: Some("1000".into()),
+            boot: Some("this".into()),
+        };
+
+        ran_as(&root, ONE, Some("first"), noted(30)).unwrap();
+        ran_as(&root, TWO, Some("next"), noted(30)).unwrap();
+        assert_eq!(every(&root).unwrap()[0].process, None, "another run's");
+
+        ran_as(&root, ONE, Some("next"), noted(30)).unwrap();
+        ran_as(&root, ONE, Some("next"), noted(31)).unwrap();
+        let kept = every(&root).unwrap();
+        assert_eq!(kept.len(), 1, "nothing is dropped or added");
+        assert_eq!((kept[0].began, &kept[0].process), (true, &Some(noted(30))));
+    }
+
+    #[test]
     fn a_process_given_the_number_again_is_not_the_one_kept() {
         let kept = Process {
             pid: 30,
@@ -696,6 +1202,7 @@ mod tests {
             cwd: None,
             sandbox: RunSandbox::Off,
             without_sandbox: false,
+            conversation: None,
         };
 
         let kept = HomeChat::of(&starts);

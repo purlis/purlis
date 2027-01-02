@@ -139,6 +139,7 @@ pub(super) fn sent_by_its_owner(
     let own = Standing::Own(OwnedTip {
         tip: "1".repeat(40),
         fast_forward_only: false,
+        given: false,
     });
     let standing =
         std::sync::Arc::new(move |_: &crate::forge::createdbranches::HeadToMerge<'_>| {

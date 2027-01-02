@@ -338,6 +338,7 @@ mod tests {
                 branch: "done".to_owned(),
                 judged_tip: tip.clone(),
                 base: "main".to_owned(),
+                upstream: Default::default(),
                 fate: BranchFate::Deleted,
                 last_commit: LastCommit {
                     sha: tip,

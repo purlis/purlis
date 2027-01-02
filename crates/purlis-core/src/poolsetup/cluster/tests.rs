@@ -272,12 +272,11 @@ fn a_context_chosen_is_kept_by_its_name_alone() {
     let choices = read_choices(config.path()).unwrap();
     assert_eq!(choices.kind, Some(Kind::Cluster));
     assert_eq!(choices.context.as_deref(), Some("kind-team"));
-    let kept =
-        std::fs::read_to_string(crate::machine::dir(config.path()).join(CHOICES_FILE)).unwrap();
-    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let kept = crate::poolsetup::tests::the_draft_on_file(config.path());
     let mut keys: Vec<&String> = kept.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["context", "kind", "version"], "{kept}");
+    assert_eq!(keys, ["cluster", "place", "started", "version"], "{kept}");
+    assert_eq!(kept["cluster"], serde_json::json!({"context": "kind-team"}));
 }
 
 #[test]
@@ -885,12 +884,14 @@ fn a_kubeconfig_chosen_is_kept_beside_its_context_as_one_file() {
     let choices = read_choices(config.path()).unwrap();
     assert_eq!(choices.kubeconfig.as_deref(), Some(file.as_path()));
     assert_eq!(choices.context.as_deref(), Some("kind-team"));
-    let kept =
-        std::fs::read_to_string(crate::machine::dir(config.path()).join(CHOICES_FILE)).unwrap();
-    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let kept = crate::poolsetup::tests::the_draft_on_file(config.path());
     let mut keys: Vec<&String> = kept.as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, ["context", "kind", "kubeconfig", "version"], "{kept}");
+    assert_eq!(keys, ["cluster", "place", "started", "version"], "{kept}");
+    assert_eq!(
+        kept["cluster"],
+        serde_json::json!({"context": "kind-team", "kubeconfig": file.display().to_string()})
+    );
 }
 
 #[test]

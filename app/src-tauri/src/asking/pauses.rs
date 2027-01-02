@@ -114,6 +114,7 @@ pub fn paused(session: u32, paused: &Paused, chain: Vec<String>, blocks: Option<
         login: None,
         fill: None,
         earlier_messages: None,
+        turn: None,
         dispatch: None,
         secret: None,
         run: None,

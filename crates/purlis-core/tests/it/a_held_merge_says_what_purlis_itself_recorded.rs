@@ -185,6 +185,24 @@ fn the_chat_that_pushed_the_head_is_named_only_by_its_own_push_of_that_very_head
     assert_eq!(owner(PROJECT, MOVED, Via::Route), None, "it moved since");
     assert_eq!(owner(PROJECT, HEAD, Via::Allow), None, "the person's Allow");
     assert_eq!(owner("project-two", HEAD, Via::Route), None);
+    // A chat it was given to is the head's owner from then on (#10672).
+    let dir = tempfile::tempdir().unwrap();
+    pushes(dir.path(), PROJECT, "chat-one", HEAD, Via::Route);
+    let given = createdbranches::Given {
+        by: "chat-above".to_owned(),
+        from: "chat-one".to_owned(),
+    };
+    let topic = CreatedBranch {
+        host: HOST.to_owned(),
+        repo: "o/r".to_owned(),
+        repo_id: Some(REPO),
+        branch: "topic".to_owned(),
+        tip: HEAD.to_owned(),
+        fast_forward_only: false,
+    };
+    createdbranches::record_give(dir.path(), PROJECT, "chat-two", &given, &topic).unwrap();
+    let owner = read(dir.path(), &at()).owner;
+    assert_eq!(owner.as_deref(), Some("chat-two"), "by the give");
     // A fork's head of the same branch name.
     let dir = tempfile::tempdir().unwrap();
     pushes(dir.path(), PROJECT, "chat-one", HEAD, Via::Route);

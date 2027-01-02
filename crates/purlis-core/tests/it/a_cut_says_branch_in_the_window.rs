@@ -117,6 +117,10 @@ fn every_refusal() -> Vec<Refusal> {
             ],
         },
         Refusal::OwnUnknown { piece: s("spike") },
+        Refusal::HoldsItsOwnCommits {
+            piece: s("spike"),
+            at: Some("a".repeat(40)),
+        },
         Refusal::GitRefused {
             what: GitStep::Add,
             name: s("spike"),

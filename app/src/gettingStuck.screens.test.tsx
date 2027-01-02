@@ -271,6 +271,11 @@ it("no other screen is on the list", () => {
     "StartChat.tsx": ["start_chat"],
     "TaskChangesTab.tsx": ["change_review"],
     "Views.tsx": ["{screen}"],
+    // The iPhone app's pages (#10713): it tells its own.
+    "phone/NewChat.tsx": ["start_chat"],
+    "phone/Page.tsx": ["{screen}"],
+    "phone/Phone.tsx": ["settings"],
+    "phone/UsageDataPage.tsx": ["settings"],
     "settings/PairPhone.tsx": ["pair_phone"],
     "settings/components.tsx": ["{screenOf(group)}"],
     "taskBranchActs.tsx": ["change_review"],

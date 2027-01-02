@@ -787,8 +787,9 @@ fn try_it_says_the_links_round_trip_or_why_it_couldnt_be_measured() {
 /// `info` answers `info --format '{{json .}}'`, `inspect` answers `image inspect` (none, and the
 /// image is not there), a pull says `pull-said` and exits with `pull-exit`, keeping `pulled` as
 /// the image where it succeeds, and the image's `df` prints `df`, says `df-said` and exits with
-/// `df-exit`. Every run is kept in `log`.
-struct Stand {
+/// `df-exit`. Every run is kept in `log`. Where there is `waits`, its first run says so in `asked`
+/// and waits for `go`; where there is `no-room`, anything else asked of it is refused.
+pub(in super::super) struct Stand {
     dir: tempfile::TempDir,
 }
 
@@ -801,11 +802,14 @@ const INFO_6_8: &str = r#"{"OSType":"linux","Architecture":"x86_64","KernelVersi
 const DIGEST: &str = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
 
 impl Stand {
-    fn new() -> Stand {
+    pub(in super::super) fn new() -> Stand {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().display().to_string();
         let script = format!(
-            "#!/bin/sh\nd='{d}'\necho \"$*\" >> \"$d/log\"\ncase \"$*\" in\n\
+            "#!/bin/sh\nd='{d}'\necho \"$*\" >> \"$d/log\"\n\
+             if [ -f \"$d/waits\" ] && [ ! -f \"$d/asked\" ]; then : > \"$d/asked\"; n=0; \
+             while [ ! -f \"$d/go\" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; fi\n\
+             case \"$*\" in\n\
              *' _landlock'*) cat \"$d/abi\" 2>/dev/null ;;\n\
              *'--entrypoint df '*) cat \"$d/df\" 2>/dev/null; cat \"$d/df-said\" >&2 2>/dev/null; \
              exit \"$(cat \"$d/df-exit\" 2>/dev/null || echo 0)\" ;;\n\
@@ -819,6 +823,7 @@ impl Stand {
              cat \"$d/pull-said\" >&2 2>/dev/null; code=$(cat \"$d/pull-exit\" \
              2>/dev/null || echo 0); [ \"$code\" = 0 ] && cp \"$d/pulled\" \"$d/inspect\"; \
              exit $code ;;\n\
+             *) [ -f \"$d/no-room\" ] && {{ echo 'no room on it' >&2; exit 1; }} ;;\n\
              esac\n"
         );
         stand_in::program(dir.path(), "docker", &script);
@@ -839,11 +844,15 @@ impl Stand {
         stand
     }
 
-    fn docker(&self) -> Docker {
+    pub(in super::super) fn docker(&self) -> Docker {
         Docker::at(self.dir.path().join("docker")).with_settings_in(self.dir.path().join("s"))
     }
 
-    fn set(&self, name: &str, text: &str) {
+    pub(in super::super) fn has(&self, name: &str) -> bool {
+        self.dir.path().join(name).exists()
+    }
+
+    pub(in super::super) fn set(&self, name: &str, text: &str) {
         std::fs::write(self.dir.path().join(name), text).unwrap();
     }
 

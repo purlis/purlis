@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { forgetDismissed } from "./SetAsideLines";
+import { forgetDrafts } from "./askDrafts";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
 import { doneWithTheAddedPool, goOnSettingUpAPool, showPool, stopAddingAPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
@@ -1002,6 +1003,8 @@ function App() {
       // And the unsaved work its views held (#3929): asked about first where the close was this
       // window's, and never drawn here again.
       discardUnsavedIn(plane);
+      // And what was half written in its Asks (#11265), which is held outside its views.
+      forgetDrafts(plane);
     },
     [fleets],
   );

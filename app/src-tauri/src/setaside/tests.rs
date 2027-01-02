@@ -33,6 +33,7 @@ fn marked(mark: &Mark) -> Step {
         piece: mark.folder.piece.clone(),
         branch: mark.folder.piece.clone(),
         judged_tip: "9f31e19d0c2b".to_owned(),
+        upstream: Default::default(),
         base: "main".to_owned(),
         fate: BranchFate::Kept,
         last_commit: LastCommit {

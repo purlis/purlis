@@ -29,11 +29,7 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-#[path = "build/usage_data_key.rs"]
-mod usage_data_key;
-
 fn main() {
-    usage_data_key();
     // `charter news` compiles the repository's CHANGELOG.md in with `include_str!`, which
     // cargo already tracks; nothing to generate for it.
     compile(
@@ -66,30 +62,6 @@ fn main() {
         "cargo:rustc-env=PURLIS_RELEASE_VERSION={}",
         release_version()
     );
-}
-
-/// **Stops a build that was given the key Usage data is sent with while the privacy notice is
-/// unfinished** (#10712), before anything of it is compiled. A build without the key reads neither
-/// file, so an edit to the notice compiles nothing again.
-fn usage_data_key() {
-    println!("cargo:rerun-if-env-changed=PURLIS_USAGE_DATA_KEY");
-    let Ok(key) = std::env::var("PURLIS_USAGE_DATA_KEY") else {
-        return;
-    };
-    if key.is_empty() {
-        return;
-    }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |file: &str| {
-        let at = root.join(file);
-        println!("cargo:rerun-if-changed={}", at.display());
-        std::fs::read_to_string(&at).unwrap_or_else(|e| panic!("cannot read {}: {e}", at.display()))
-    };
-    let notice = read("PRIVACY.md");
-    let rows = read("app/src/settings/UsageDataRows.tsx");
-    if let Some(why) = usage_data_key::refused(&key, &notice, &rows) {
-        panic!("{why}");
-    }
 }
 
 /// **The version this build says it is** (#2749): the one a release stamps it with,

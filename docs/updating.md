@@ -157,8 +157,9 @@ two it came from. It is set by #10717 and not before.
 - **Without it** a build is made as ever: it has nobody to send to, so it does not ask and cannot
   send.
 - **With it, the build stops** while `PRIVACY.md` has a "To be completed" left, or
-  `DELETION_ADDRESS` in `app/src/settings/UsageDataRows.tsx` is the placeholder, and for any other
-  kind of PostHog key. `crates/purlis-core/build/usage_data_key.rs` holds that rule.
+  `DELETION_ADDRESS` in `app/src/usageDataWords.ts` is the placeholder, and for any other kind of
+  PostHog key. `crates/usage-data/build/key.rs` holds that rule, for the desktop app and the
+  iPhone app alike.
 - **A test's build never sends**, whatever it was given: one with the fence or `test-support`, and
   any made in a profile other than `release` and `dev-release`.
 - **Nothing at run time changes it.** The service and its address are in

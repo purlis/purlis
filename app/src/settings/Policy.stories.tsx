@@ -163,8 +163,7 @@ const settingsFile = (any: boolean): SettingsFile => ({
     : [],
 });
 
-/** **Merges from further down** (#10505), as its page will draw it: its hiding is lifted here
- *  alone, since no build draws the row until C2-03. */
+/** **Merges from further down** (#10505), as its page draws it. */
 function MergeLineage() {
   const setting = policyGroup(PLANE).settings.find(
     (one) => one.id === "project.policy.merge_lineage",

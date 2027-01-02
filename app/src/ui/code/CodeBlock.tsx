@@ -21,7 +21,7 @@ import { Reserved } from "../dialog/Reserved";
 /** How long Copy says it copied. */
 const COPIED_MS = 1800;
 
-function CopyButton({ text, what }: { text: string; what: string }) {
+function CopyButton({ text, what, touch }: { text: string; what: string; touch: boolean }) {
   const [said, setSaid] = useState<"Copied" | "Couldn't copy">();
   useEffect(() => {
     if (said === undefined) return;
@@ -39,7 +39,7 @@ function CopyButton({ text, what }: { text: string; what: string }) {
   return (
     <>
       <Button
-        size="sm"
+        size={touch ? "touch" : "sm"}
         variant="ghost"
         icon={said === "Copied" ? <Check aria-hidden size={14} /> : <Copy aria-hidden size={14} />}
         // Named by the word it shows, Copied too, so its name holds what is seen (WCAG 2.5.3).
@@ -60,12 +60,15 @@ export function CodeBlock({
   text,
   label,
   copy = "Copy",
+  touch = false,
   className,
 }: {
   text: string;
   label: string;
   /** The Copy button's word. */
   copy?: string;
+  /** Whether Copy is for a thumb: on the phone. */
+  touch?: boolean;
   /** A place for it in its view: a margin, a width. Never a look. */
   className?: string;
 }) {
@@ -76,7 +79,7 @@ export function CodeBlock({
         <span id={id} data-scope="code" data-part="label">
           {label}
         </span>
-        <CopyButton text={text} what={copy} />
+        <CopyButton text={text} what={copy} touch={touch} />
       </figcaption>
       <pre tabIndex={0} aria-labelledby={id} data-scope="code" data-part="body">
         <code>{text}</code>

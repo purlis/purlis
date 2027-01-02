@@ -61,6 +61,7 @@ pub fn judged(mark: &Mark) -> Marked {
         branch: mark.folder.piece.clone(),
         judged_tip: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),
         base: "main".to_owned(),
+        upstream: Default::default(),
         fate: BranchFate::Deleted,
         last_commit: LastCommit {
             sha: "9f31e19d0c2b9f31e19d0c2b9f31e19d0c2b9f31".to_owned(),

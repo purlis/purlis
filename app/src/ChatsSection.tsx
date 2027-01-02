@@ -73,7 +73,8 @@ import {
   unfolded,
   type ChatRow,
 } from "./chatsTree";
-import { finishedRows, isFinishedLineId } from "./FinishedTasks";
+import { finishedRowId, finishedRows, isFinishedLineId } from "./FinishedTasks";
+import { usePlaceKept } from "./placeKept";
 import type { TaskFacts } from "./shownState";
 import { standingOfRows } from "./sessionTasks";
 import { useTaskCount, useTaskCountSaid } from "./TasksBelow";
@@ -104,7 +105,14 @@ import {
   type QuestionStanding,
 } from "./taskQuestions";
 import { Tooltip } from "./ui/tooltip/Tooltip";
-import { Tree, TreeRow, TreeSection, useRowDescription, type Key } from "./ui/tree/Tree";
+import {
+  Tree,
+  TreeRow,
+  TreeSection,
+  useRowDescription,
+  type Key,
+  type TreeReach,
+} from "./ui/tree/Tree";
 import { CLOSED_CHATS, closedChatsRow, closedNotRead, useClosedChats } from "./ChatsClosed";
 import { BlockedMarker } from "./BlockedMarker";
 import { DiskFullMark } from "./DiskFull";
@@ -830,6 +838,9 @@ export function ChatsSection({
     [offers, press],
   );
   const section = useRef<HTMLElement>(null);
+  usePlaceKept(section);
+  /** The way to a row that is not in the page, in a long list (#11109). */
+  const reach = useRef<TreeReach>(null);
   // **A row asked for outside the scope widens it** (#1655, #1679), once for each asking, to
   // the narrowest scope that lists it, so the row can be shown: the switch says so, and the
   // person picks again. It is not the person's pick, so it is not kept.
@@ -859,6 +870,19 @@ export function ChatsSection({
     unfilter: (name) => {
       clear();
       setSaid(`The filter was taken off to show ${name}.`);
+    },
+    // Out of sight in a long list, it is not in the page until it is asked for (#11109).
+    draw: (asked) => {
+      const task =
+        asked.task === undefined
+          ? undefined
+          : finished
+              .get(asked.asker)
+              ?.find((one) =>
+                asked.id === undefined ? one.name === asked.task : one.id === asked.id,
+              );
+      if (asked.task !== undefined && task === undefined) return false;
+      return reach.current?.draw(task === undefined ? asked.asker : finishedRowId(task)) ?? false;
     },
     // The row was shown, or could not be: said to whoever asked, once (#1491).
     shown: (asked) => onRevealed?.(asked, true),
@@ -1270,6 +1294,9 @@ export function ChatsSection({
                 aria-label="Chats of this project"
                 size="sm"
                 stopAt={front}
+                drawnInPart="view"
+                wholeUpTo={DRAWN_WHOLE}
+                reach={reach}
                 expandedKeys={expanded}
                 onExpandedChange={unfold}
                 onRowKey={rowKey}
@@ -1366,6 +1393,13 @@ function grouped(
   }
   return groups;
 }
+
+/**
+ * **The most rows the Chats list has all in the page** (#11109). A list this long is drawn well
+ * inside a frame, and every row is then there for a search of the page and for a screen reader that
+ * reads it through. Past it, the rows in sight and a few beside them.
+ */
+const DRAWN_WHOLE = 100;
 
 /** The pinned browsers' row's key (#2022). */
 const PINNED = "pinned";

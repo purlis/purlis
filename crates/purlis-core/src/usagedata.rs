@@ -81,7 +81,8 @@ pub struct Sending {
 }
 
 /// The key this build was given as it was compiled: `release.yml` gives one to the app it releases,
-/// and nothing else does. `build.rs` refuses one while the privacy notice is unfinished.
+/// and nothing else does. `purlis-usage-data`'s build script refuses one while the privacy notice is
+/// unfinished.
 const KEY: Option<&str> = option_env!("PURLIS_USAGE_DATA_KEY");
 
 /// Whether this build is a test's, which sends nothing whatever it was given. No shipped build has
@@ -196,6 +197,17 @@ pub fn open(config_root: &Path, build: Option<Build>, do_not_track: bool) -> io:
             random: Box::new(random),
         },
     ))
+}
+
+/// What `build` would send after `day_before`, a day that is over, and `today`: made by the code
+/// that makes a real send ([`purlis_usage_data::sample`]).
+pub fn sample(
+    build: &Build,
+    day_before: &[Fact],
+    today: &[Fact],
+    now: Timestamp,
+) -> io::Result<String> {
+    purlis_usage_data::sample(build, Box::new(random), day_before, today, now)
 }
 
 /// 128 bits from the operating system.

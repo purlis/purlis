@@ -359,7 +359,8 @@ pub fn config_root_if_there() -> Option<PathBuf> {
 }
 
 /// [`config_root_if_there`], for what every start of a chat reads of this machine's store and does
-/// to it (its forge credentials, [`crate::forge::hostroute::credential`]): a fenced (test) build that
+/// to it (its forge credentials, [`crate::forge::hostroute::credential`]), and for this machine's
+/// name in what every sweep logs: a fenced (test) build that
 /// pinned no store of its own has none here, and starts its chats with the person's untouched. A
 /// build that is not fenced asks no fence, and answers as [`config_root_if_there`] does.
 #[cfg(unix)]
@@ -2678,6 +2679,11 @@ fn parse(text: &str) -> Result<serde_json::Value, String> {
         )),
         None => Err("says no version, so purlis cannot say what it means".to_owned()),
     }
+}
+
+/// Whether this process may not read the store there is, or may not see whether there is one.
+pub(crate) fn may_not_be_read(config_root: &Path) -> bool {
+    read_text(config_root).is_err_and(|why| why.kind() == io::ErrorKind::PermissionDenied)
 }
 
 /// The file's bytes, `None` for no file at all, an error for a file charter will not read.
