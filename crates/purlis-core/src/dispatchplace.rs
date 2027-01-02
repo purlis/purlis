@@ -1025,6 +1025,19 @@ pub fn cut(
     id: &str,
     isolation: &git::Isolated,
 ) -> Result<Cut, Refused> {
+    cut_freeing(root, repo, task, id, isolation, &worktree::frees_none)
+}
+
+/// [`cut`], where `frees` may take the folder that has the branch the dispatch named off it
+/// ([`crate::forge::branchfree`]).
+pub fn cut_freeing(
+    root: &Path,
+    repo: &Repo,
+    task: &str,
+    id: &str,
+    isolation: &git::Isolated,
+    frees: worktree::Frees<'_>,
+) -> Result<Cut, Refused> {
     let piece = piece_name(task, id);
     // Asked before git is: `git worktree add` into a folder that is there and empty succeeds,
     // and a folder purlis did not make is not one it starts a chat in.
@@ -1101,7 +1114,7 @@ pub fn cut(
             worktree::fresh::fetch_named(root, &clone, "origin", branch, hosts.as_deref())
                 .map_err(Refused::Cut)?;
             let on = ("origin", branch.as_str());
-            return chatpiece::cut_on(root, ws, name, &piece, on, &base.branch, &judged)
+            return chatpiece::cut_on(root, ws, name, &piece, on, &base.branch, (&judged, frees))
                 .map(|mut cut| {
                     cut.notes
                         .extend(base.notes.into_iter().map(worktree::Note::Fresh));
@@ -1251,8 +1264,14 @@ pub fn told_the_chat(repo: &str, piece: &str, sandboxed: bool) -> String {
 }
 
 /// [`told_the_chat`] for a task on a branch that was there already ([`Repo::on`], #10313): not
-/// its alone, and one whose first push the person may be asked about.
-pub fn told_on_a_branch(repo: &str, branch: &str, sandboxed: bool) -> String {
+/// its alone, and one whose first push the person may be asked about, or that `waits_for_a_give`: it is
+/// another chat's until that is given to this one ([`crate::forge::branchfree::waits_for_a_give`]).
+pub fn told_on_a_branch(
+    repo: &str,
+    branch: &str,
+    sandboxed: bool,
+    waits_for_a_give: bool,
+) -> String {
     let commits = if sandboxed {
         format!(
             "This chat is sandboxed, so `git add` and `git commit` are refused here: commit with \
@@ -1264,10 +1283,15 @@ pub fn told_on_a_branch(repo: &str, branch: &str, sandboxed: bool) -> String {
     } else {
         "Commit your work on it".to_owned()
     };
+    let pushes = if waits_for_a_give {
+        "This chat can't push it until the branch is given to it; purlis says so here when it is"
+    } else {
+        "The person is asked before this chat first pushes it"
+    };
     format!(
         "you work in a worktree of {repo} that purlis made for this task, on the branch \
          `{branch}`, which was there already: others may use it, so never rewrite what is \
-         pushed. {commits}. The person is asked before this chat first pushes it. Nothing is \
+         pushed. {commits}. {pushes}. Nothing is \
          merged for you: your report names the branch, and {MERGED_BY}"
     )
 }

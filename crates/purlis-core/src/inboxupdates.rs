@@ -106,6 +106,11 @@ pub enum Kind {
     /// **A merge the forge route carried without the person's press** (#10662), and what the forge
     /// answered.
     MergeCarried,
+    /// **A chat gave another chat the branch of a task that has ended** (#10674): only that one pushes
+    /// there from then on.
+    BranchGiven,
+    /// **An ended task's folder was taken off its branch for a new task on it** (#10674).
+    BranchFreed,
 }
 
 /// One update, as it is kept.

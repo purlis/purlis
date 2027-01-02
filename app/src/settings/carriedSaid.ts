@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CarriedEnding, CarriedMerge } from "../bindings";
+import type { CarriedEnding, CarriedMerge, GivenBranch } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
 
 /** How the log's page names a chat that has closed, or that purlis could not name. */
@@ -34,4 +34,13 @@ export function carriedSaid(merge: CarriedMerge, session: number | null): string
   if (!merge.vouched) return `${carried}.${ended}`;
   if (merge.voucher === null) return `${carried}; ${UNKNOWN_CHAT_SAID} vouched for it.${ended}`;
   return `${carried}; the chat ${chatNumberSaid(merge.voucher)} vouched for it.${ended}`;
+}
+
+/** **A branch one chat gave another** (D-04), as its row of the enforcement log says it, and what
+ *  came of the give where that is known. */
+export function givenSaid(given: GivenBranch): string {
+  const named = (chat: string | null) => (chat === null ? UNKNOWN_CHAT_SAID : `\`${chat}\``);
+  const gave = `Gave \`${given.branch}\` from ${named(given.owner)} to ${named(given.receiver)} for ${named(given.giver)}, at \`${given.tip}\`.`;
+  if (given.given === null) return gave;
+  return given.given ? `${gave} Given.` : `${gave} Not given.`;
 }

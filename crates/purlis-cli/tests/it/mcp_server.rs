@@ -184,6 +184,8 @@ fn a_harness_lists_charter_s_tools() {
             "workspace_vision",
             "workspace_section",
             "change_status",
+            // A task's branch given to another task, added on purpose (#10674).
+            "worktree_give",
             // What a chat says of a request's head, added on purpose (#10645).
             "vouch",
             "forge_milestones",
@@ -1535,5 +1537,80 @@ mod a_vouch {
             "Nothing was recorded: only the app that started this chat records a vouch, and none \
              answered. A chat started from purlis's window can vouch."
         );
+    }
+
+    fn a_give(chat: u32) -> Ask {
+        Ask::Give(Box::new(purlis_core::hookwire::GiveAsk {
+            chat,
+            folder: "app/parser-1a2b3c4d".to_owned(),
+            to: "9".to_owned(),
+        }))
+    }
+
+    /// #10674: as the server's own chat, whatever giver or branch the call names, and refused on
+    /// another chat's connection.
+    #[test]
+    fn beside_it_a_give_is_made_as_the_servers_own_chat_whatever_giver_the_call_names() {
+        purlis_core::unsteered!();
+        let p = project();
+        let said = "Gave `work` to `finish it`.";
+        let app = App::answering(Answer::Said {
+            lines: vec![Say::Plain(Markup::new().text(said))],
+            code: 0,
+        });
+        let arguments = json!({
+            "repo": "app", "piece": "parser-1a2b3c4d", "to": "9", "chat": B, "giver": B,
+            "branch": "another",
+        });
+
+        let gave = app
+            .server(p.path(), A, &app.a)
+            .call("worktree_give", arguments.clone());
+        assert_ne!(gave["isError"], true, "{gave}");
+        assert_eq!(text(&gave), said);
+        let forged = app
+            .server(p.path(), B, &app.a)
+            .call("worktree_give", arguments);
+        assert_eq!(forged["isError"], true, "{forged}");
+
+        assert_eq!(*app.asked.lock().unwrap(), [a_give(A)]);
+    }
+
+    /// #10674: `purlis worktree give` in a chat asks the same of the app, and with no app gives nothing.
+    #[test]
+    fn beside_it_a_give_by_the_command_is_the_apps_to_make() {
+        purlis_core::unsteered!();
+        let p = project();
+        let app = App::answering(Answer::No {
+            why: "Give refused: it is not yours.".to_owned(),
+        });
+        let gives = |with: &[(&str, &std::ffi::OsStr)]| {
+            let mut purlis = std::process::Command::new(env!("CARGO_BIN_EXE_purlis"));
+            purlis
+                .args(["worktree", "give", "app/parser-1a2b3c4d", "--to", "9"])
+                .current_dir(p.path())
+                .env_remove(SOCKET_ENV)
+                .env_remove(CHAT_ENV)
+                .env_remove(TOKEN_ENV)
+                .envs(with.iter().copied());
+            let out = purlis.output().expect("purlis runs");
+            let said = String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr);
+            (out.status.code(), said)
+        };
+
+        let chat = A.to_string();
+        let (code, said) = gives(&[
+            (SOCKET_ENV, app.socket.as_os_str()),
+            (CHAT_ENV, chat.as_ref()),
+            (TOKEN_ENV, app.a.expose().as_ref()),
+        ]);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("Give refused: it is not yours."), "{said}");
+        assert_eq!(*app.asked.lock().unwrap(), [a_give(A)]);
+
+        let (code, said) = gives(&[]);
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains("Nothing was given: only the app"), "{said}");
     }
 }

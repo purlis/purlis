@@ -12715,6 +12715,24 @@ export type GitlabShown = {
 	rows: GitlabRow[],
 };
 
+/**
+ *  A branch a chat gave another, as its line of the log names it (#10674). Each chat is by its name,
+ *  `null` where purlis knows none.
+ */
+export type GivenBranch = {
+	branch: string,
+	/**  The chat that gave it. */
+	giver: string | null,
+	/**  The chat that had it before, which had ended. */
+	owner: string | null,
+	/**  The chat it went to. */
+	receiver: string | null,
+	/**  The commit it was at, as it is shown: its first 12 characters. */
+	tip: string,
+	/**  Whether it was given; `null` until that is recorded. */
+	given: boolean | null,
+};
+
 /**  **A row that goes.** */
 export type Going = {
 	/**  [`FolderRow::id`], unique in its workspace. */
@@ -17113,6 +17131,8 @@ export type PolicyLogLine = {
 	host: string | null,
 	/**  The merge it was, where the forge route carried one without the person. */
 	carried: CarriedMerge | null,
+	/**  The give it was, where a chat gave another a branch. */
+	given: GivenBranch | null,
 };
 
 /**  One family the project's `[policy]` sets apart from its template. */
@@ -25472,7 +25492,11 @@ export type UpdateKind =
  */
 "merge-to-check" | 
 /**  A merge a chat made without the person's press, and what the forge answered (#10662). */
-"merge-carried";
+"merge-carried" | 
+/**  A chat gave a branch to another (#10674). */
+"branch-given" | 
+/**  An ended task's folder was taken off its branch for a new task on it (#10674). */
+"branch-freed";
 
 /**  An update the window derived from its source, to be noted. */
 export type UpdateNoted = {

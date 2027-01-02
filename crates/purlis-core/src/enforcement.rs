@@ -2673,6 +2673,10 @@ pub fn log_file(root: &Path, chat: &str) -> Option<PathBuf> {
 /// **A merge the forge route carried without the person** (#10657) is a line too, in every mode of
 /// `guards.merge`: its `host` is the repo as `host/owner/repo`, and it alone has a `request` and a
 /// `head`. An older build reads it without them.
+///
+/// **A branch a chat gave another** (#10674) is a line too ([`RULE_BRANCH_GIVE`]), written before the
+/// give is made: its `host` is the repo, its `head` the commit it is given at, and it alone has a
+/// `branch`, its repo's number, and the chats it goes from and to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Logged {
     /// When, UTC, RFC 3339.
@@ -2699,7 +2703,20 @@ pub struct Logged {
     /// told, with the chat that merged, that the merge queue let it go (#10664).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed_by: Option<String>,
-    /// What came of it, on a line of its own after it, of the same request and head. The first has
+    /// The branch a give gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The forge's own number for the repo of a give.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<u64>,
+    /// The lasting id of the head owner a give takes the branch from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_from: Option<String>,
+    /// The lasting id of the chat a give gives it to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_to: Option<String>,
+    /// What came of it, on a line of its own after it, of the same request and head, or, of a give, of
+    /// the same branch and receiver ([`GIVEN`], [`NOT_GIVEN`]). The first has
     /// none. A queued merge has two: [`QUEUED`], then [`MERGED`] or [`LEFT_THE_QUEUE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ending: Option<String>,
@@ -2711,6 +2728,11 @@ pub const QUEUED: &str = "queued";
 pub const MERGED: &str = "merged";
 /// The last ending of a queued merge the queue let go without merging it.
 pub const LEFT_THE_QUEUE: &str = "left the queue";
+
+/// The ending of a give that was made.
+pub const GIVEN: &str = "given";
+/// The ending of a give that was not.
+pub const NOT_GIVEN: &str = "not given";
 
 /// The most of a rule id or a host a log line keeps, in characters.
 pub const MOST_CHARS: usize = 200;
@@ -2735,6 +2757,8 @@ pub const RULE_VAULT_READ: &str = "A-read";
 pub const RULE_MASK: &str = "mask";
 /// The rule id of the merge hold.
 pub const RULE_MERGE_HOLD: &str = "merge-hold";
+/// The rule id of a branch a chat gives another, which would be refused were its merges held.
+pub const RULE_BRANCH_GIVE: &str = "branch-give";
 /// The rule id of the guard on a branch folder another chat holds.
 pub const RULE_BRANCH_FOLDER: &str = "branch-folder";
 /// The rule id of `forge_milestones`' bound to the chat's own workspace (`guards.forge`).
@@ -2796,7 +2820,7 @@ pub fn known_rule(family: Family, rule: &str) -> bool {
         RULE_HOST_ASK | RULE_SANDBOX_ASK => Some(Family::Asks),
         RULE_NETWORK_UNLISTED => Some(Family::Network),
         RULE_VAULT_READ | RULE_MASK => Some(Family::Secrets),
-        RULE_MERGE_HOLD => Some(Family::GuardsMerge),
+        RULE_MERGE_HOLD | RULE_BRANCH_GIVE => Some(Family::GuardsMerge),
         RULE_BRANCH_FOLDER => Some(Family::GuardsGit),
         RULE_FORGE_WORKSPACE => Some(Family::GuardsForge),
         _ if RULE_FORGE_REFUSALS.contains(&rule) => Some(Family::GuardsForge),
@@ -2936,28 +2960,92 @@ fn write_merge(
     merge: &CarriedMerge<'_>,
     ending: Option<&str>,
 ) -> Result<(), NotLogged> {
+    write_sent(
+        root,
+        Logged {
+            rule: RULE_MERGE_HOLD.to_owned(),
+            chat: chat.to_owned(),
+            host: Some(merge.repo.to_owned()),
+            request: Some(merge.request),
+            head: Some(merge.head.to_owned()),
+            voucher: merge.voucher.map(str::to_owned),
+            pushed_by: merge.pushed_by.map(str::to_owned),
+            ending: ending.map(str::to_owned),
+            ..Logged::default()
+        },
+    )
+}
+
+/// A branch a chat is about to give another (#10674). Each chat is by its lasting id.
+#[derive(Debug, Clone, Copy)]
+pub struct LoggedGive<'a> {
+    /// Its repo, as `host/owner/repo`.
+    pub repo: &'a str,
+    /// The forge's own number for it.
+    pub repo_id: u64,
+    pub branch: &'a str,
+    /// The commit it is given at, whole and in lower case.
+    pub tip: &'a str,
+    /// The head owner it is given from.
+    pub from: &'a str,
+    pub to: &'a str,
+}
+
+/// **The app's write of the line of a give `chat` is about to make**, as [`write_carried`] writes a
+/// merge's: where it is not there, the give is not made.
+pub fn write_give(root: &Path, chat: &str, give: &LoggedGive<'_>) -> Result<(), NotLogged> {
+    write_sent(root, give_line(chat, give, None))
+}
+
+/// **The app's write of what came of that give**: whether it was `given`. It ends the oldest line of a
+/// give of that branch to that chat that has no ending.
+pub fn write_give_ending(
+    root: &Path,
+    chat: &str,
+    give: &LoggedGive<'_>,
+    given: bool,
+) -> Result<(), NotLogged> {
+    write_sent(
+        root,
+        give_line(chat, give, Some(if given { GIVEN } else { NOT_GIVEN })),
+    )
+}
+
+fn give_line(chat: &str, give: &LoggedGive<'_>, ending: Option<&str>) -> Logged {
+    Logged {
+        rule: RULE_BRANCH_GIVE.to_owned(),
+        chat: chat.to_owned(),
+        host: Some(give.repo.to_owned()),
+        head: Some(give.tip.to_owned()),
+        branch: Some(give.branch.to_owned()),
+        repo_id: Some(give.repo_id),
+        given_from: Some(give.from.to_owned()),
+        given_to: Some(give.to.to_owned()),
+        ending: ending.map(str::to_owned),
+        ..Logged::default()
+    }
+}
+
+/// Writes `line`, of `guards.merge` and now, in its chat's log, on the disk before this returns.
+fn write_sent(root: &Path, line: Logged) -> Result<(), NotLogged> {
     let unwritten = |log: &Path, why: &dyn std::fmt::Display| {
-        tracing::warn!("purlis: a carried merge's enforcement log line was not written ({why})");
+        tracing::warn!(
+            "purlis: an enforcement log line of {} was not written ({why})",
+            line.rule
+        );
         NotLogged::Unwritten {
             log: log.strip_prefix(root).unwrap_or(log).to_path_buf(),
         }
     };
-    let Some(path) = log_file(root, chat) else {
+    let Some(path) = log_file(root, &line.chat) else {
         return Err(unwritten(&log_dir(root), &"its chat's id names no file"));
     };
     let line = Logged {
         at: jiff::Timestamp::now()
             .strftime("%Y-%m-%dT%H:%M:%SZ")
             .to_string(),
-        rule: RULE_MERGE_HOLD.to_owned(),
         family: Family::GuardsMerge.key().to_owned(),
-        chat: chat.to_owned(),
-        host: Some(merge.repo.to_owned()),
-        request: Some(merge.request),
-        head: Some(merge.head.to_owned()),
-        voucher: merge.voucher.map(str::to_owned),
-        pushed_by: merge.pushed_by.map(str::to_owned),
-        ending: ending.map(str::to_owned),
+        ..line.clone()
     };
     let written = append(root, &path, &line, true).map_err(|why| unwritten(&path, &why))?;
     written.then_some(()).ok_or(NotLogged::Full)
@@ -3034,11 +3122,18 @@ fn append(root: &Path, path: &Path, line: &Logged, synced: bool) -> std::io::Res
 static COUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<PathBuf, Counted>>> =
     std::sync::LazyLock::new(Default::default);
 
-/// The repo, request and head of a carried merge: what its line and its ending share.
-type MergeOfLine = (Option<String>, Option<u64>, Option<String>);
+/// What a line and its ending share: the repo, and a carried merge's request and head, or a give's
+/// branch and receiver.
+type MergeOfLine = (
+    Option<String>,
+    Option<u64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
 
 /// **The carried merges of a log that have no last ending yet**, the oldest of a repo, request and
-/// head first.
+/// head first, and its gives, the oldest of a repo, branch and receiver first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct OpenMerges(std::collections::HashMap<MergeOfLine, Vec<OpenMerge>>);
 
@@ -3062,10 +3157,16 @@ impl OpenMerges {
     /// (#10664). [`MERGED`] and [`LEFT_THE_QUEUE`] close one that is queued before any other, and
     /// every other ending closes only one that is not.
     fn take(&mut self, line: &Logged, place: usize) -> Result<Option<usize>, EndsNothing> {
-        if line.request.is_none() {
+        if line.request.is_none() && line.branch.is_none() {
             return Ok(None);
         }
-        let merge = (line.host.clone(), line.request, line.head.clone());
+        let merge = (
+            line.host.clone(),
+            line.request,
+            line.head.clone().filter(|_| line.branch.is_none()),
+            line.branch.clone(),
+            line.given_to.clone(),
+        );
         if line.ending.is_none() {
             self.0.entry(merge).or_default().push(OpenMerge {
                 place,

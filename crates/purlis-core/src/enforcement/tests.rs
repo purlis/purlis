@@ -4119,3 +4119,64 @@ fn a_lost_seal_key_is_said_as_one_and_never_as_a_changed_file() {
     assert!(crate::dispatchnever::listed_for_a_new_key(other.path()));
     assert_eq!(crate::secrets::seal::unvouched_list_items_said(), None);
 }
+
+/// R-264: a give's line says who gives which branch from whom to whom and at which commit, on the disk
+/// before the give is made, and its one ending is of the oldest give of that branch to that chat.
+#[test]
+fn a_give_is_a_line_of_its_own_and_its_ending_closes_the_oldest_of_its_branch_and_receiver() {
+    let dir = tempfile::tempdir().unwrap();
+    let tip = "a".repeat(40);
+    let of = |branch, to| LoggedGive {
+        repo: "github.com/acme/app",
+        repo_id: 7,
+        branch,
+        tip: &tip,
+        from: "old-owner",
+        to,
+    };
+    let (one, other) = (of("cut", "receiver"), of("cut", "another"));
+    for give in [&one, &other, &one] {
+        write_give(dir.path(), CHAT, give).unwrap();
+    }
+    let endings = || -> Vec<Option<String>> {
+        let read = read_log(dir.path(), CHAT);
+        read.into_iter().map(|line| line.ending).collect()
+    };
+    assert_eq!(endings(), [None, None, None]);
+    write_give_ending(dir.path(), CHAT, &one, false).unwrap();
+    assert_eq!(endings(), [Some(NOT_GIVEN.to_owned()), None, None]);
+    write_give_ending(dir.path(), CHAT, &one, true).unwrap();
+    let all = [Some(NOT_GIVEN.to_owned()), None, Some(GIVEN.to_owned())];
+    assert_eq!(endings(), all);
+
+    let line = &read_log(dir.path(), CHAT)[0];
+    assert_eq!(
+        (line.rule.as_str(), line.family.as_str()),
+        (RULE_BRANCH_GIVE, "guards.merge")
+    );
+    assert_eq!(line.branch.as_deref(), Some("cut"));
+    assert_eq!(line.given_from.as_deref(), Some("old-owner"));
+    assert_eq!(line.given_to.as_deref(), Some("receiver"));
+    assert_eq!(line.head.as_deref(), Some(tip.as_str()));
+    assert_eq!((line.request, line.repo_id), (None, Some(7)));
+    assert!(known_rule(Family::GuardsMerge, RULE_BRANCH_GIVE));
+}
+
+/// R-264: a log that can't be written says so, so the give is not made.
+#[test]
+fn a_gives_line_that_can_not_be_written_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = log_dir(dir.path());
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, "in the way").unwrap();
+    let tip = "a".repeat(40);
+    let give = LoggedGive {
+        repo: "github.com/acme/app",
+        repo_id: 7,
+        branch: "cut",
+        tip: &tip,
+        from: "old-owner",
+        to: "receiver",
+    };
+    assert!(write_give(dir.path(), CHAT, &give).is_err());
+}

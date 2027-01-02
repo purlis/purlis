@@ -3011,6 +3011,7 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::VaultReadHere(_)
                 | Ask::EndedForMemory(_)
                 | Ask::Vouch(_)
+                | Ask::Give(_)
                 | Ask::VaultValueRead(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
@@ -6072,6 +6073,21 @@ fn a_back_off_sleeps_somewhere_in_the_second_half_of_its_pause_and_not_always_th
         jittered(std::time::Duration::ZERO),
         std::time::Duration::ZERO
     );
+}
+
+#[test]
+fn a_give_crosses_the_wire_unchanged_and_one_that_names_its_giver_is_not_read() {
+    // #10674: who gives is the chat whose token the line carries, never a word of the line.
+    let ask = Ask::Give(Box::new(GiveAsk {
+        chat: 7,
+        folder: "app/parser-1a2b3c4d".to_owned(),
+        to: "9".to_owned(),
+    }));
+    let mut line = serde_json::to_value(&ask).unwrap();
+    assert_eq!(serde_json::from_value::<Ask>(line.clone()).unwrap(), ask);
+    let (_, fields) = line.as_object_mut().unwrap().iter_mut().next().unwrap();
+    fields["giver"] = "another".into();
+    assert!(serde_json::from_value::<Ask>(line).is_err());
 }
 
 #[test]

@@ -254,7 +254,8 @@ pub fn cut_based(
 }
 
 /// A worktree on the remote's branch `on` (its remote and its name), which is there already
-/// ([`worktree::add_on`], #10313), under the same lock as every other cut.
+/// ([`worktree::add_on`], #10313), under the same lock as every other cut. `judges` are what judges its
+/// commit, and what may take the folder that has the branch now off it.
 pub fn cut_on(
     plane: &Path,
     ws: &str,
@@ -262,7 +263,7 @@ pub fn cut_on(
     piece: &str,
     on: (&str, &str),
     base: &str,
-    vet: worktree::Vet<'_>,
+    (vet, frees): (worktree::Vet<'_>, worktree::Frees<'_>),
 ) -> Result<Cut, Refusal> {
     let lock = clone_lock(plane, ws, repo);
     let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -271,7 +272,7 @@ pub fn cut_on(
     } else {
         BranchWas::OnTheRemote
     };
-    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet);
+    let added = worktree::add_on(plane, ws, repo, piece, on, base, vet, frees);
     taken_back_unless_recorded(plane, ws, repo, piece, was, added)
 }
 

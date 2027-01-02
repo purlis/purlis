@@ -540,6 +540,9 @@ pub fn answer(
         // What the chat says of a request's head (#10645): who says it is the chat whose token
         // the line carries, by the app's record of it, never by a word of the line.
         Ask::Vouch(asked) => vouch_answer(held, &asked),
+        // A branch the chat gives another (#10674): who gives it is the chat whose token the line
+        // carries, and the branch is the app's own record of the folder's task.
+        Ask::Give(asked) => give_answer(held, &asked),
         // Where a pool's link stands (#7865, ruling Q8): read from the links this window keeps,
         // typed words and numbers only. No ticket, for the record's reason: it reads.
         Ask::PoolStatus(asked) => pool_status_answer(held, &asked.pool),
@@ -2995,6 +2998,7 @@ fn dispatch_telling(
             attended: &|| attendance(held, from),
             sandboxed: held.chats().runs_sandboxed(from),
             runs_with: asking_as.persona.as_deref(),
+            config_root: held.merge_holds().records_in().as_deref(),
         },
         &|to| crate::restored::refuse_twice(held, from, &asking, to, &wanted.brief),
     )
@@ -3588,7 +3592,17 @@ fn from_the_cut(
             let isolation = crate::gitbroker::isolation();
             // Timed, and named to whoever watches the start (#10245).
             let step = steps::begin(steps::Name::WorktreeCut);
-            let cut = dispatchplace::cut(root, repo, task, id, &isolation)
+            let freed = std::cell::RefCell::new(None);
+            let asker = asking.identity.id.as_deref();
+            let cut = {
+                let frees = crate::branchgiving::frees(held, asker, repo, &isolation, &freed);
+                dispatchplace::cut_freeing(root, repo, task, id, &isolation, &frees)
+            };
+            // Said though the cut then failed: the folder is off its branch all the same.
+            if let (Some(freed), Some(branch)) = (freed.take(), &repo.on) {
+                crate::branchgiving::tell_freed(held, from, (branch, &repo.repo), &freed);
+            }
+            let cut = cut
                 .map_err(said_of_place)
                 // A worktree that could not be cut is a start that did not happen.
                 .map_err(|why| {
@@ -5755,6 +5769,26 @@ fn vouch_answer(held: &Held, asked: &purlis_core::hookwire::VouchAsk) -> Answer 
         },
         Err(why) => no(why),
     }
+}
+
+/// The answer to a chat's give of a branch ([`Ask::Give`], #10674).
+#[cfg(feature = "forge-wiring")]
+fn give_answer(held: &Held, asked: &purlis_core::hookwire::GiveAsk) -> Answer {
+    use purlis_core::forge::branchgive::PUSH_SETTLE_WAIT;
+    use purlis_core::repocmd::Say;
+    use purlis_core::tui::Markup;
+    match crate::forgeroute::giving::give(held, asked, PUSH_SETTLE_WAIT) {
+        Ok(said) => Answer::Said {
+            lines: vec![Say::Plain(Markup::new().text(said))],
+            code: 0,
+        },
+        Err(why) => no(why.to_string()),
+    }
+}
+
+#[cfg(not(feature = "forge-wiring"))]
+fn give_answer(_: &Held, _: &purlis_core::hookwire::GiveAsk) -> Answer {
+    no("Give refused: this chat has no forge route, so it gives no branch.".to_owned())
 }
 
 #[cfg(not(feature = "forge-wiring"))]

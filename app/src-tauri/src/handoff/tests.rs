@@ -4070,6 +4070,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::VaultValueRead(_) => 33,
             Ask::EndedForMemory(_) => 34,
             Ask::Vouch(_) => 35,
+            Ask::Give(_) => 36,
         }
     }
     let asks = vec![
@@ -4279,6 +4280,12 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             told_through: None,
         }),
+        // A branch the chat gives another (#10674): a line of the app's own record.
+        Ask::Give(Box::new(purlis_core::hookwire::GiveAsk {
+            chat,
+            folder: "app/a-piece".to_owned(),
+            to: "2".to_owned(),
+        })),
         // What the chat says of a request's head (#10645): a line of the app's own record.
         Ask::Vouch(Box::new(purlis_core::hookwire::VouchAsk {
             chat,

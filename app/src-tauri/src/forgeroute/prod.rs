@@ -516,6 +516,14 @@ impl<'a> Judged<'a> {
         })
     }
 
+    /// Whether `vouch`, a *ready*, counts for `head` now: its chat's would, and it gave the branch to no
+    /// other chat since it said so (#10674).
+    fn vouch_counts(&self, vouch: &requestvouch::Vouch, head: &HeadToMerge<'_>) -> bool {
+        let pushed = self.pushes.pushers(head.host, head.repo_id, head.branch);
+        pushed.is_ok_and(|pushed| !pushed.voids(&vouch.chat, &vouch.at))
+            && self.counts(&vouch.chat, head)
+    }
+
     /// **Who can vouch for `head`**, as `chat`, which merges it, is told (#10660).
     fn who_can(&self, chat: &str, head: &HeadToMerge<'_>) -> WhoCan {
         let Ok(pushed) = self.pushes.pushers(head.host, head.repo_id, head.branch) else {
@@ -595,7 +603,7 @@ impl ConfirmedRecorded {
         let dispatches = Dispatches::of(project);
         let judged = project_id.map(|id| Judged::by(id, open, &pushes, &dispatches));
         requestvouch::at_merge(&self.config_root, project_id, head, &|one| {
-            judged.as_ref().is_some_and(|by| by.counts(one, head))
+            judged.as_ref().is_some_and(|by| by.vouch_counts(one, head))
         })
     }
 
@@ -621,7 +629,7 @@ impl ConfirmedRecorded {
         });
         let judged = project_id.map(|id| Judged::by(id, open, &pushes, &dispatches));
         let vouched = requestvouch::at_merge(&self.config_root, project_id, head, &|one| {
-            judged.as_ref().is_some_and(|by| by.counts(one, head))
+            judged.as_ref().is_some_and(|by| by.vouch_counts(one, head))
         });
         // Told only of a merge nothing else holds, so asked only of a head the chat may merge.
         let may_merge = !matches!(standing, Standing::Not(_));
@@ -919,7 +927,7 @@ impl Recorded for ConfirmedRecorded {
         said: &Said<'_>,
     ) -> Result<super::vouching::Vouched, NotVouched> {
         use purlis_core::forge::proxy::vouch_comment;
-        use purlis_core::forge::requestvouch::{Vouch, comment::Comment, record};
+        use purlis_core::forge::requestvouch::{Vouch, comment::Comment, record_past};
         // A vouch is for one request into one base: without either it is for nothing.
         let request = head.request.ok_or(NotVouched::NoRequest)?;
         let base = head
@@ -955,7 +963,15 @@ impl Recorded for ConfirmedRecorded {
             verdict: said.verdict,
             at: jiff::Timestamp::now().to_string(),
         };
-        let recorded = record(&self.config_root, &vouch).map_err(NotVouched::NotRecorded)?;
+        // One from before the chat's give of the branch counts for nothing, so this one is written.
+        let pushed = pushes.pushers(head.host, head.repo_id, head.branch).ok();
+        let is_void = |earlier: &Vouch| {
+            pushed
+                .as_ref()
+                .is_some_and(|pushed| pushed.voids(&earlier.chat, &earlier.at))
+        };
+        let recorded =
+            record_past(&self.config_root, &vouch, &is_void).map_err(NotVouched::NotRecorded)?;
         Ok(super::vouching::Vouched { recorded, comment })
     }
 

@@ -1495,12 +1495,22 @@ pub fn readd(
     Ok(path)
 }
 
+/// **What may take a folder off the branch a new one is wanted on** ([`add_on`], #10674): asked with
+/// that folder and the commit the remote has the branch at, once nothing else refuses the cut. An
+/// error says why it was not, and is empty where there is nothing to say.
+pub type Frees<'a> = &'a dyn Fn(&Path, &str) -> Result<(), String>;
+
+/// The [`Frees`] that frees none.
+pub fn frees_none(_: &Path, _: &str) -> Result<(), String> {
+    Err(String::new())
+}
+
 /// **A piece on a branch that is there already** (#10313): branch `branch` as
 /// `refs/remotes/<remote>/<branch>` has it, checked out in a folder of its own. The clone's own
 /// branch of that name is made following it where there is none, and moved forward to it where it
 /// is only behind; one that holds commits the remote's does not is refused and left alone, as is
-/// one checked out in another folder. A folder that had it and is gone lets it go
-/// ([`let_go_where_gone`]). `base` is recorded as what it was cut from where nothing is
+/// one checked out in another folder that `frees` does not take off it. A folder that had it and is
+/// gone lets it go ([`let_go_where_gone`]). `base` is recorded as what it was cut from where nothing is
 /// recorded for it yet. `vet` judges the commit before anything is written.
 pub fn add_on(
     plane: &Path,
@@ -1510,6 +1520,7 @@ pub fn add_on(
     (remote, branch): (&str, &str),
     base: &str,
     vet: Vet<'_>,
+    frees: Frees<'_>,
 ) -> Result<Added, Refusal> {
     let stuck = |why: String| Refusal::Stuck {
         what: "worktree add".to_owned(),
@@ -1525,18 +1536,20 @@ pub fn add_on(
     let short = format!("{remote}/{branch}");
     let theirs = fresh::commit_of(&clone, &tracking)?
         .ok_or_else(|| stuck(format!("{repo} has no {short}")))?;
-    let checked_out = |tree: &Path| {
+    let checked_out = |tree: &Path, why: &str| {
+        let why = if why.is_empty() {
+            String::new()
+        } else {
+            format!(". {why}")
+        };
         stuck(format!(
             "{branch} is checked out in {} already, and git checks a branch out in one folder at \
-             a time",
+             a time{why}",
             tree.display()
         ))
     };
-    if let Some(tree) = fresh::checked_out_in(&clone, branch)?
-        && std::fs::symlink_metadata(&tree).is_ok()
-    {
-        return Err(checked_out(&tree));
-    }
+    let held_by = fresh::checked_out_in(&clone, branch)?
+        .filter(|tree| std::fs::symlink_metadata(tree).is_ok());
     let local_ref = name::as_ref(branch);
     let ours = fresh::commit_of(&clone, &local_ref)?;
     if let Some(ours) = &ours {
@@ -1553,10 +1566,13 @@ pub fn add_on(
         }
     }
     vet(&clone, &theirs, &path).map_err(stuck)?;
+    if let Some(tree) = held_by {
+        frees(&tree, &theirs).map_err(|why| checked_out(&tree, &why))?;
+    }
     // Once nothing else refuses the cut, so that a refused one clears no record.
     let_go_where_gone(plane, ws, repo, branch)?;
     if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
-        return Err(checked_out(&tree));
+        return Err(checked_out(&tree, ""));
     }
 
     // Moved only from the commit it was read at, and made only where there is still none.

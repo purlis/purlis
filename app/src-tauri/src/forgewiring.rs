@@ -1262,7 +1262,8 @@ pub(crate) fn merge_waits_in(
 
 /// What waits on commit `oid` of `repo` on the forge at `host` and `port`, in the project at
 /// `project` (#10670), as [`merge_waits_in`] reads what waits on a request. A list read again after
-/// the person repaired it is watched from here on.
+/// the person repaired it is watched from here on. A branch that is changing hands at that commit
+/// waits whether the project is open or not (#10674).
 pub(crate) fn head_waits_in(
     planes: &crate::planes::Planes,
     project: &Path,
@@ -1271,6 +1272,9 @@ pub(crate) fn head_waits_in(
     repo: &str,
     oid: &str,
 ) -> Option<purlis_core::forge::proxy::HeadWaits> {
+    if planes.moving_heads(project).is_given(host, port, repo, oid) {
+        return Some(purlis_core::forge::proxy::HeadWaits::BeingGiven);
+    }
     let Some(held) = planes.held_at(project) else {
         return planes
             .queued_merges()

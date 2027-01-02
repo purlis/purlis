@@ -45,6 +45,7 @@ export const TWO_LINES: PolicyLog = {
       session: 12,
       host: null,
       carried: null,
+      given: null,
     },
     {
       at: "2026-11-17T10:00:00Z",
@@ -53,6 +54,7 @@ export const TWO_LINES: PolicyLog = {
       session: null,
       host: "example.com:443",
       carried: null,
+      given: null,
     },
   ],
 };
@@ -81,6 +83,7 @@ export const ENDED_MERGES: PolicyLog = {
       voucher: 9,
       ending,
     },
+    given: null,
   })),
 };
 
@@ -100,5 +103,33 @@ export const CARRIED_MERGES: PolicyLog = {
     session: 12,
     host: "github.com/acme/app",
     carried: { repo: "acme/app", request: 7, head: "1234567890ab", ending: null, ...vouch },
+    given: null,
+  })),
+};
+
+const GIVEN: PolicyLog["lines"][number] = {
+  at: "2027-01-02T11:00:00Z",
+  rule: "branch-give",
+  family: "guards.merge",
+  session: 12,
+  host: "github.com/acme/app",
+  carried: null,
+  given: {
+    branch: "add-the-parser",
+    giver: "steward",
+    owner: "add the parser",
+    receiver: "finish the parser",
+    tip: "1234567890ab",
+    given: true,
+  },
+};
+
+/** Branches given (#10674): one that was, one that was not, and one whose end is not known yet. */
+export const GIVEN_BRANCHES: PolicyLog = {
+  count: 3,
+  dropped: 0,
+  lines: [true, false, null].map((given) => ({
+    ...GIVEN,
+    given: GIVEN.given && { ...GIVEN.given, given },
   })),
 };

@@ -21,12 +21,12 @@ use crate::settings::{
 /// The writes are the row's own edits through the settings writer, and the commits are git's. A
 /// test's process can seal no acceptance, so the Accept alone is stood in for
 /// ([`enforcement::merge_lineage_accepted_on_this_thread`]).
-struct FurtherDown<'a> {
+pub(super) struct FurtherDown<'a> {
     root: &'a Path,
 }
 
 impl<'a> FurtherDown<'a> {
-    fn of(root: &'a Path) -> Self {
+    pub(super) fn of(root: &'a Path) -> Self {
         git(root, &["init", "-q", "-b", "main"]);
         let person = Self { root };
         person.commits();
@@ -56,6 +56,13 @@ impl<'a> FurtherDown<'a> {
     fn commits(&self) {
         git(self.root, &["add", purlis_core::plane::MANIFEST]);
         git(self.root, &["commit", "-q", "-m", "the settings"]);
+    }
+
+    /// The switch on, committed and accepted.
+    pub(super) fn allows(&self) {
+        self.turns(true);
+        self.commits();
+        self.accepts();
     }
 
     fn accepts(&self) {
