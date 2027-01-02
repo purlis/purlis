@@ -10,8 +10,9 @@
 # docs/cluster-operator.md installs them. The cluster then shows the plain manifests in deploy/
 # would change nothing, `tests/on_a_kind_cluster.rs` runs, and then the desktop's side: a chat on
 # a cluster runner through the link (crates/purlis-core/tests/, #2056), and a real Claude Code chat
-# held there as the parity job holds one on a Docker runner (#4083). Everything it started is
-# removed when it ends, unless KEEP=1.
+# held there as the parity job holds one on a Docker runner (#4083). Beside all of those, from
+# `tests/on_a_kind_cluster.rs` on, Pool setup's own tests run on clusters of their own
+# (`run_sides`). Everything it started is removed when it ends, unless KEEP=1.
 #
 #   operator/e2e/kind.sh <runner image> <operator image>
 #
@@ -56,11 +57,18 @@ export HELM_CACHE_HOME="$helm_home/cache" HELM_CONFIG_HOME="$helm_home/config" H
 # and the chart, each placeholder replaced by the one tool.
 install=$helm_home/install
 
+# The two sides that run beside each other below: each one's stage, its exit status, and what Pool
+# setup's side says, which is printed whole once it ends, or is ended.
+sides=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-sides.XXXXXX")
+operator_pid=
+setup_pid=
+
 # Each stage says its name, and in a GitHub Actions run a failure names the stage it stopped in
 # as an annotation, beside what it said.
 stage=start
 step() {
   stage=$1
+  if [ -n "${side:-}" ]; then echo "$1" >"$sides/$side.stage"; fi
   echo "--- $1"
   memory
 }
@@ -76,8 +84,89 @@ annotate() {
   fi
 }
 
+# Ends a side: its shell, and everything that shell started and has not ended.
+stop_side() {
+  running=$(ps -A -o pid= -o ppid= | awk -v top="$1" '
+    { parent[$1] = $2 }
+    END {
+      for (pid in parent) {
+        for (up = pid; up in parent && up != top && up > 1; up = parent[up]);
+        if (up == top && pid in parent) print pid
+      }
+    }')
+  # Each may end before its turn comes, and its parent with it.
+  for pid in $running; do kill -TERM "$pid" 2>/dev/null || true; done
+  tries=0
+  for pid in $running; do
+    while [ "$tries" -lt 50 ] && ps -o stat= -p "$pid" 2>/dev/null | grep -qv '^Z'; do
+      tries=$((tries + 1))
+      sleep 0.1
+    done
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  wait "$1" 2>/dev/null || true
+}
+
+say_setup_side() {
+  echo "--- Pool setup's side, beside the operator's: all it said"
+  cat "$sides/setup.log"
+  if [ ! -f "$sides/setup.status" ]; then
+    echo "--- Pool setup's side is ended here, in: $(cat "$sides/setup.stage" 2>/dev/null)"
+  fi
+}
+
+# A side in a shell of its own, which stops at its first failure, its exit status kept in a file.
+in_side() {
+  side=$1
+  began=$(date +%s)
+  set +e
+  (
+    set -e
+    "${side}_side"
+  )
+  code=$?
+  echo "$(($(date +%s) - began))" >"$sides/$side.seconds"
+  echo "$code" >"$sides/$side.code"
+  mv "$sides/$side.code" "$sides/$side.status"
+}
+
+# Both sides at once. The first to fail ends the run with its own exit status, and `end` ends the
+# other one.
+run_sides() {
+  in_side operator &
+  operator_pid=$!
+  in_side setup >"$sides/setup.log" 2>&1 &
+  setup_pid=$!
+  waiting=yes
+  while [ -n "$waiting" ]; do
+    waiting=
+    for one in operator setup; do
+      if [ ! -f "$sides/$one.status" ]; then
+        waiting=yes
+      elif [ "$(cat "$sides/$one.status")" -ne 0 ]; then
+        stage="$(cat "$sides/$one.stage") (the $one side)"
+        exit "$(cat "$sides/$one.status")"
+      fi
+    done
+    [ -z "$waiting" ] || sleep 1
+  done
+  wait
+  say_setup_side
+  operator_pid=
+  setup_pid=
+  echo "the operator's side took $(cat "$sides/operator.seconds") s, and Pool setup's beside it $(cat "$sides/setup.seconds") s"
+}
+
 end() {
   status=$?
+  # A second signal doesn't stop the clean-up.
+  trap '' INT TERM
+  if [ -n "$setup_pid" ]; then
+    # The operator's side says everything as it goes, and Pool setup's before it is ended.
+    stop_side "$operator_pid"
+    say_setup_side
+    stop_side "$setup_pid"
+  fi
   if [ "$status" -ne 0 ]; then
     annotate "operator/e2e/kind.sh stopped with $status" "during: $stage"
     echo "--- what the cluster shows" >&2
@@ -101,13 +190,16 @@ end() {
     kind delete cluster --name "$cluster-older" >/dev/null 2>&1 || true
     docker rm -f "$registry" >/dev/null 2>&1 || true
     rm -f "$KUBECONFIG"
-    rm -rf "$helm_home"
+    rm -rf "$helm_home" "$sides"
   else
-    echo "kept: the cluster $cluster, its registry, KUBECONFIG=$KUBECONFIG and Helm's homes in $helm_home" >&2
+    echo "kept: the cluster $cluster, its registry, KUBECONFIG=$KUBECONFIG and Helm's homes in $helm_home; Pool setup's clusters, KUBECONFIG=$sides/kubeconfig" >&2
   fi
   exit "$status"
 }
 trap end EXIT
+# A cancelled run cleans up too: with no trap of its own, a signal ends sh without the one above.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Every test binary and program the stages below run, compiled before any cluster is made (#10337):
 # purlis-app's tests, compiled beside a running kind cluster, took the runner's memory, and
@@ -284,39 +376,41 @@ step "the policy settles"
 # (SETTLE in src/admission.rs); the tests make theirs at once.
 sleep 32
 
-step "the tests"
-kubectl config use-context "$context" >/dev/null
-PURLIS_RUNNER_IMAGE=$runner cargo test --manifest-path "$here/Cargo.toml" --locked \
-  --test on_a_kind_cluster -- --ignored --test-threads=1 --show-output
+# The operator's side: what runs on the cluster the chart installed.
+operator_side() {
+  step "the tests"
+  kubectl config use-context "$context" >/dev/null
+  PURLIS_RUNNER_IMAGE=$runner cargo test --manifest-path "$here/Cargo.toml" --locked \
+    --test on_a_kind_cluster -- --ignored --test-threads=1 --show-output
 
-step "a vouched runner gets a token, and everyone else a refusal"
-FAKE_GITHUB_PORT=$fake_github_port PURLIS_RUNNER_IMAGE=$runner cargo test --manifest-path "$here/Cargo.toml" --locked \
-  --test minting_on_a_kind_cluster -- --ignored --test-threads=1
+  step "a vouched runner gets a token, and everyone else a refusal"
+  FAKE_GITHUB_PORT=$fake_github_port PURLIS_RUNNER_IMAGE=$runner cargo test --manifest-path "$here/Cargo.toml" --locked \
+    --test minting_on_a_kind_cluster -- --ignored --test-threads=1
 
-step "a chat runs on a cluster runner, through the link"
-# The desktop's side (#2056), from the root workspace: a Claim made as this kubeconfig's user,
-# the operator's statement checked against the key the Pool names, a pairing over kubectl exec
-# that must agree with it, then a link through kubectl exec and a chat on it.
-cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli
-CLUSTER_POOL_TEST_PURLIS=$repo/target/debug/purlis \
-CLUSTER_POOL_TEST_IMAGE=$runner CLUSTER_POOL_TEST_CONTEXT=$context \
-  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
-  --test it -- a_chat_runs_on_a_cluster_runner_through_kubectl_exec:: --ignored --test-threads=1 --nocapture
+  step "a chat runs on a cluster runner, through the link"
+  # The desktop's side (#2056), from the root workspace: a Claim made as this kubeconfig's user,
+  # the operator's statement checked against the key the Pool names, a pairing over kubectl exec
+  # that must agree with it, then a link through kubectl exec and a chat on it.
+  cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli
+  CLUSTER_POOL_TEST_PURLIS=$repo/target/debug/purlis \
+  CLUSTER_POOL_TEST_IMAGE=$runner CLUSTER_POOL_TEST_CONTEXT=$context \
+    "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
+    --test it -- a_chat_runs_on_a_cluster_runner_through_kubectl_exec:: --ignored --test-threads=1 --nocapture
 
-# **No step for "a whole chat on a Pool that mints, with its desktop away"** (ADR 0128 D9): with the
-# one login a runner takes no mint port, so that route is gone from every build that carries the
-# feature, which is every build that ships. Its test, `a_chat_mints_on_a_cluster_runner_with_its_desktop_away`,
-# is built only without it, and this script builds with it.
+  # **No step for "a whole chat on a Pool that mints, with its desktop away"** (ADR 0128 D9): with the
+  # one login a runner takes no mint port, so that route is gone from every build that carries the
+  # feature, which is every build that ships. Its test, `a_chat_mints_on_a_cluster_runner_with_its_desktop_away`,
+  # is built only without it, and this script builds with it.
 
-step "a short task on a runner of its own, and its commits back before its claim goes"
-# The desktop's whole path (#4569), through the app's own chats: this runner image with a stand-in
-# `claude` that signs in and waits, since no model answers here. Before it waits, a chat asks the
-# forge as a person's chat would: `gh api user` and a dry-run push from the workspace's clone
-# `web`, which reach the desktop's stand-in forge through its route (#8734). What they print is
-# not read: the desktop's forge says what reached it.
-harness_image=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-harness.XXXXXX")
-supported=$(cat "$repo/tests/fixtures/harness-versions/claude.txt")
-cat >"$harness_image/claude" <<STAND_IN
+  step "a short task on a runner of its own, and its commits back before its claim goes"
+  # The desktop's whole path (#4569), through the app's own chats: this runner image with a stand-in
+  # `claude` that signs in and waits, since no model answers here. Before it waits, a chat asks the
+  # forge as a person's chat would: `gh api user` and a dry-run push from the workspace's clone
+  # `web`, which reach the desktop's stand-in forge through its route (#8734). What they print is
+  # not read: the desktop's forge says what reached it.
+  harness_image=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-harness.XXXXXX")
+  supported=$(cat "$repo/tests/fixtures/harness-versions/claude.txt")
+  cat >"$harness_image/claude" <<STAND_IN
 #!/bin/sh
 [ "\$1" = --version ] && { echo '$supported'; exit 0; }
 [ "\$1" = auth ] && [ "\$2" = status ] && exit 0
@@ -324,114 +418,121 @@ gh api user >/dev/null 2>&1
 git -C web push --dry-run https://github.com/acme/app.git HEAD:refs/heads/purlis-fresh >/dev/null 2>&1
 exec sleep 3600
 STAND_IN
-chmod 0755 "$harness_image/claude"
-printf 'FROM %s\nUSER 0\nCOPY claude /usr/local/bin/claude\nUSER 10001:10001\n' "$runner_local" \
-  | docker build --quiet --tag purlis-runner-harness:e2e --file - "$harness_image" >/dev/null
-rm -rf "$harness_image"
-mkdir -p "$repo/app/dist"
-CLUSTER_POOL_TEST_HARNESS_IMAGE=$(by_digest purlis-runner-harness:e2e purlis-runner-harness) \
-CLUSTER_POOL_TEST_CONTEXT=$context \
-  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-app \
-  --lib -- behaviour::fresh_runner:: --ignored --test-threads=1 --nocapture
+  chmod 0755 "$harness_image/claude"
+  printf 'FROM %s\nUSER 0\nCOPY claude /usr/local/bin/claude\nUSER 10001:10001\n' "$runner_local" \
+    | docker build --quiet --tag purlis-runner-harness:e2e --file - "$harness_image" >/dev/null
+  rm -rf "$harness_image"
+  mkdir -p "$repo/app/dist"
+  CLUSTER_POOL_TEST_HARNESS_IMAGE=$(by_digest purlis-runner-harness:e2e purlis-runner-harness) \
+  CLUSTER_POOL_TEST_CONTEXT=$context \
+    "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-app \
+    --lib -- behaviour::fresh_runner:: --ignored --test-threads=1 --nocapture
 
-step "a real Claude Code chat on a cluster runner, held as on a Docker runner"
-# The probe the parity job runs on a Docker pool (#4083), on this cluster's runner pod: the parity
-# job's image (tests/parity/runner.Dockerfile) on this runner image, with this build's fake
-# harness and `purlis` at the folder the test's build keeps them in, and the Claude Code purlis
-# supports, from npm with no install scripts run. No model is called, and no credential is used.
-# The image carries this machine's build, so it is made only where that is Linux's.
-if [ "$(uname -s)" != Linux ]; then
-  echo "skipped: the probe's image carries this machine's build, and this is not Linux"
-else
-  probe=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-probe.XXXXXX")
-  cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli --bin purlis -p fake-harness --bin fake-harness
-  cp "$repo/target/debug/purlis" "$repo/target/debug/fake-harness" "$probe/"
-  version=$(sed 's/ .*//' "$repo/tests/fixtures/harness-versions/claude.txt")
-  case $(uname -m) in
-    x86_64 | amd64) cpu=x64 ;;
-    aarch64 | arm64) cpu=arm64 ;;
+  step "a real Claude Code chat on a cluster runner, held as on a Docker runner"
+  # The probe the parity job runs on a Docker pool (#4083), on this cluster's runner pod: the parity
+  # job's image (tests/parity/runner.Dockerfile) on this runner image, with this build's fake
+  # harness and `purlis` at the folder the test's build keeps them in, and the Claude Code purlis
+  # supports, from npm with no install scripts run. No model is called, and no credential is used.
+  # The image carries this machine's build, so it is made only where that is Linux's.
+  if [ "$(uname -s)" != Linux ]; then
+    echo "skipped: the probe's image carries this machine's build, and this is not Linux"
+  else
+    probe=$(mktemp -d "${TMPDIR:-/tmp}/purlis-operator-e2e-probe.XXXXXX")
+    cargo build --manifest-path "$repo/Cargo.toml" --locked -p purlis-cli --bin purlis -p fake-harness --bin fake-harness
+    cp "$repo/target/debug/purlis" "$repo/target/debug/fake-harness" "$probe/"
+    version=$(sed 's/ .*//' "$repo/tests/fixtures/harness-versions/claude.txt")
+    case $(uname -m) in
+      x86_64 | amd64) cpu=x64 ;;
+      aarch64 | arm64) cpu=arm64 ;;
+      *)
+        echo "no Claude Code build for $(uname -m)" >&2
+        exit 1
+        ;;
+    esac
+    package="@anthropic-ai/claude-code-linux-$cpu"
+    # From the committed lockfile, so npm checks the tarball against its integrity; it names the
+    # version claude.txt does, or the step stops here.
+    mkdir -p "$probe/npm"
+    cp "$repo/tests/fixtures/harness-versions/claude-code/package.json" \
+      "$repo/tests/fixtures/harness-versions/claude-code/package-lock.json" "$probe/npm/"
+    locked=$(node -p "require('$probe/npm/package-lock.json').packages['node_modules/$package'].version")
+    if [ "$locked" != "$version" ]; then
+      echo "the lockfile holds $package $locked and claude.txt says $version" >&2
+      exit 1
+    fi
+    (cd "$probe/npm" && npm ci --ignore-scripts --no-audit --no-fund)
+    cp "$probe/npm/node_modules/$package/claude" "$probe/claude-code"
+    rm -rf "$probe/npm"
+    docker build --quiet --file "$repo/tests/parity/runner.Dockerfile" \
+      --build-arg "RUNNER=$runner_local" --build-arg "AT=$repo/target/debug" \
+      --build-arg "ENGINE_NOW=$(node -p "require('$repo/crates/browser-engine/engine-pin.json').issued")" \
+      --tag purlis-runner-probe:e2e "$probe" >/dev/null
+    rm -rf "$probe"
+    CLUSTER_POOL_TEST_PROBE_IMAGE=$(by_digest purlis-runner-probe:e2e purlis-runner-probe) \
+    CLUSTER_POOL_TEST_CONTEXT=$context \
+      "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-app \
+      --lib -- behaviour::on_a_cluster_pool:: --ignored --test-threads=1 --nocapture
+  fi
+
+  step "the guide's pool, its key and a teammate's rights"
+  guide_run pool --value "ghcr.io/purlis/purlis-runner@<runner digest>=$runner"
+  # The key the guide has the admin give their teammates is read from the signing key's Secret, not
+  # from the Pool's status (#4495): it is a key of the form a desktop pins, and the key an honest
+  # operator's Pool names.
+  admins_key=$(guide_run pool-key)
+  case $admins_key in
+    ed25519:????????????????????????????????????????????????????????????????) ;;
     *)
-      echo "no Claude Code build for $(uname -m)" >&2
+      echo "the guide's key is not ed25519: and 64 hex digits: $admins_key" >&2
       exit 1
       ;;
   esac
-  package="@anthropic-ai/claude-code-linux-$cpu"
-  # From the committed lockfile, so npm checks the tarball against its integrity; it names the
-  # version claude.txt does, or the step stops here.
-  mkdir -p "$probe/npm"
-  cp "$repo/tests/fixtures/harness-versions/claude-code/package.json" \
-    "$repo/tests/fixtures/harness-versions/claude-code/package-lock.json" "$probe/npm/"
-  locked=$(node -p "require('$probe/npm/package-lock.json').packages['node_modules/$package'].version")
-  if [ "$locked" != "$version" ]; then
-    echo "the lockfile holds $package $locked and claude.txt says $version" >&2
+  tries=0
+  until [ "$(kubectl --context "$context" get pools.runners.purlis.dev team --output jsonpath='{.status.signingKey}')" = "$admins_key" ]; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ]; then
+      echo "the guide's pool named no key, or another than the Secret's, within a minute" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  guide_run teammate --value "<their name>=guide-teammate@example.com" --value "<their namespace>=guide-teammate"
+  # The teammate's rights stop at their own namespace.
+  if kubectl --context "$context" auth can-i delete claims.runners.purlis.dev --namespace default --as guide-teammate@example.com >/dev/null; then
+    echo "the guide's teammate may delete Claims outside their own namespace" >&2
     exit 1
   fi
-  (cd "$probe/npm" && npm ci --ignore-scripts --no-audit --no-fund)
-  cp "$probe/npm/node_modules/$package/claude" "$probe/claude-code"
-  rm -rf "$probe/npm"
-  docker build --quiet --file "$repo/tests/parity/runner.Dockerfile" \
-    --build-arg "RUNNER=$runner_local" --build-arg "AT=$repo/target/debug" \
-    --build-arg "ENGINE_NOW=$(node -p "require('$repo/crates/browser-engine/engine-pin.json').issued")" \
-    --tag purlis-runner-probe:e2e "$probe" >/dev/null
-  rm -rf "$probe"
-  CLUSTER_POOL_TEST_PROBE_IMAGE=$(by_digest purlis-runner-probe:e2e purlis-runner-probe) \
-  CLUSTER_POOL_TEST_CONTEXT=$context \
-    "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-app \
-    --lib -- behaviour::on_a_cluster_pool:: --ignored --test-threads=1 --nocapture
-fi
 
-step "the guide's pool, its key and a teammate's rights"
-guide_run pool --value "ghcr.io/purlis/purlis-runner@<runner digest>=$runner"
-# The key the guide has the admin give their teammates is read from the signing key's Secret, not
-# from the Pool's status (#4495): it is a key of the form a desktop pins, and the key an honest
-# operator's Pool names.
-admins_key=$(guide_run pool-key)
-case $admins_key in
-  ed25519:????????????????????????????????????????????????????????????????) ;;
-  *)
-    echo "the guide's key is not ed25519: and 64 hex digits: $admins_key" >&2
-    exit 1
-    ;;
-esac
-tries=0
-until [ "$(kubectl --context "$context" get pools.runners.purlis.dev team --output jsonpath='{.status.signingKey}')" = "$admins_key" ]; do
-  tries=$((tries + 1))
-  if [ "$tries" -ge 60 ]; then
-    echo "the guide's pool named no key, or another than the Secret's, within a minute" >&2
-    exit 1
-  fi
-  sleep 1
-done
-guide_run teammate --value "<their name>=guide-teammate@example.com" --value "<their namespace>=guide-teammate"
-# The teammate's rights stop at their own namespace.
-if kubectl --context "$context" auth can-i delete claims.runners.purlis.dev --namespace default --as guide-teammate@example.com >/dev/null; then
-  echo "the guide's teammate may delete Claims outside their own namespace" >&2
-  exit 1
-fi
+  step "uninstalled, the chart leaves the definitions and the policy"
+  helm uninstall purlis-cluster-operator --kube-context "$context" --namespace purlis-system --wait
+  kubectl --context "$context" get crd/pools.runners.purlis.dev crd/claims.runners.purlis.dev \
+    validatingadmissionpolicy/purlis-claims-use-their-pool \
+    validatingadmissionpolicybinding/purlis-claims-use-their-pool \
+    validatingadmissionpolicy/purlis-forge \
+    validatingadmissionpolicybinding/purlis-forge \
+    validatingadmissionpolicy/purlis-operator-writes-only-a-runners-shape \
+    validatingadmissionpolicybinding/purlis-operator-writes-only-a-runners-shape \
+    validatingadmissionpolicy/purlis-operator-writes-what-its-pool-says \
+    validatingadmissionpolicybinding/purlis-operator-writes-what-its-pool-says \
+    validatingadmissionpolicy/purlis-operator-changes-only-a-sandboxs-mode \
+    validatingadmissionpolicybinding/purlis-operator-changes-only-a-sandboxs-mode >/dev/null
+}
 
-step "uninstalled, the chart leaves the definitions and the policy"
-helm uninstall purlis-cluster-operator --kube-context "$context" --namespace purlis-system --wait
-kubectl --context "$context" get crd/pools.runners.purlis.dev crd/claims.runners.purlis.dev \
-  validatingadmissionpolicy/purlis-claims-use-their-pool \
-  validatingadmissionpolicybinding/purlis-claims-use-their-pool \
-  validatingadmissionpolicy/purlis-forge \
-  validatingadmissionpolicybinding/purlis-forge \
-  validatingadmissionpolicy/purlis-operator-writes-only-a-runners-shape \
-  validatingadmissionpolicybinding/purlis-operator-writes-only-a-runners-shape \
-  validatingadmissionpolicy/purlis-operator-writes-what-its-pool-says \
-  validatingadmissionpolicybinding/purlis-operator-writes-what-its-pool-says \
-  validatingadmissionpolicy/purlis-operator-changes-only-a-sandboxs-mode \
-  validatingadmissionpolicybinding/purlis-operator-changes-only-a-sandboxs-mode >/dev/null
+# Pool setup's side, on clusters of its own, and so on a kubeconfig of its own: making a cluster
+# changes the current context, which the operator's tests use. The registry is the one it shares.
+setup_side() {
+  KUBECONFIG=$sides/kubeconfig
+  export KUBECONFIG
 
-step "Pool setup on a bare cluster of its own"
-# Pool setup's cluster path (#4492, #4493, #4494): its state read through kubectl on a second
-# cluster, with nothing of purlis on it, apart from the one the chart installed above, then its
-# Install pressed a part at a time, with the operator's image of this run, then a Pool of this
-# run's runner image made by its Pool step, and a Claim on it ready. Its nodes pull from the same
-# registry. Its kubelet gives every container that names no seccomp profile the runtime's default
-# one (`seccompDefault`), as a hardened cluster's does: upstream's controller names none.
-setup_cluster=$cluster-setup
-kind create cluster --name "$setup_cluster" --image "$node" --wait 120s --config - <<'CONFIG'
+  step "Pool setup on a bare cluster of its own"
+  # Pool setup's cluster path (#4492, #4493, #4494): its state read through kubectl on a second
+  # cluster, with nothing of purlis on it, apart from the one the chart installed above, then its
+  # Install pressed a part at a time, with the operator's image of this run, then a Pool of this
+  # run's runner image made by its Pool step, and a Claim on it ready. Its nodes pull from the same
+  # registry. Its kubelet gives every container that names no seccomp profile the runtime's default
+  # one (`seccompDefault`), as a hardened cluster's does: upstream's controller names none.
+  setup_cluster=$cluster-setup
+  kind create cluster --name "$setup_cluster" --image "$node" --wait 120s --config - <<'CONFIG'
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 kubeadmConfigPatches:
@@ -440,48 +541,53 @@ kubeadmConfigPatches:
     apiVersion: kubelet.config.k8s.io/v1beta1
     seccompDefault: true
 CONFIG
-# Asked of the kubelet itself: a patch kind no longer applies would pass unseen.
-for n in $(kind get nodes --name "$setup_cluster"); do
-  kubelet=$(kubectl --context "kind-$setup_cluster" get --raw "/api/v1/nodes/$n/proxy/configz")
-  case $kubelet in
-    *'"seccompDefault":true'*) ;;
-    *)
-      echo "the kubelet of $n does not give containers the runtime's default seccomp profile" >&2
-      exit 1
-      ;;
-  esac
-done
-for n in $(kind get nodes --name "$setup_cluster"); do
-  docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
-  printf '[host."http://%s:5000"]\n' "$registry" |
-    docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
-done
-POOL_SETUP_TEST_CONTEXT=kind-$setup_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$operator \
-POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
-  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
-  --test it -- pool_setup_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture
+  # Asked of the kubelet itself: a patch kind no longer applies would pass unseen.
+  for n in $(kind get nodes --name "$setup_cluster"); do
+    kubelet=$(kubectl --context "kind-$setup_cluster" get --raw "/api/v1/nodes/$n/proxy/configz")
+    case $kubelet in
+      *'"seccompDefault":true'*) ;;
+      *)
+        echo "the kubelet of $n does not give containers the runtime's default seccomp profile" >&2
+        exit 1
+        ;;
+    esac
+  done
+  for n in $(kind get nodes --name "$setup_cluster"); do
+    docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
+    printf '[host."http://%s:5000"]\n' "$registry" |
+      docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
+  done
+  POOL_SETUP_TEST_CONTEXT=kind-$setup_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$operator \
+  POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
+    "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
+    --test it -- pool_setup_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture
 
-# A push to main runs no more than it did: a pull request, the merge queue and the nightly run
-# this one.
-if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
-  echo "not run on a push: an older cluster operator's update"
-  exit 0
-fi
+  # A push to main runs no more than it did: a pull request, the merge queue and the nightly run
+  # this one.
+  if [ "${GITHUB_EVENT_NAME:-}" = push ]; then
+    echo "not run on a push: an older cluster operator's update"
+    return 0
+  fi
 
-step "an older published cluster operator is updated while a runner of it runs"
-# The operator main published on 2026-11-22, by digest from its public package, on a cluster of its
-# own (operator/e2e/older-operator/), then updated to this run's by Pool setup. The setup cluster
-# goes first, for its memory.
-[ "${KEEP:-}" = 1 ] || kind delete cluster --name "$setup_cluster"
-older_cluster=$cluster-older
-printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\n' |
-  kind create cluster --name "$older_cluster" --image "$node" --wait 120s --config -
-for n in $(kind get nodes --name "$older_cluster"); do
-  docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
-  printf '[host."http://%s:5000"]\n' "$registry" |
-    docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
-done
-OLDER_OPERATOR_TEST_CONTEXT=kind-$older_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$operator \
-POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
-  "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
-  --test it -- an_older_cluster_operator_is_updated_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture
+  step "an older published cluster operator is updated while a runner of it runs"
+  # The operator main published on 2026-11-22, by digest from its public package, on a cluster of its
+  # own (operator/e2e/older-operator/), then updated to this run's by Pool setup. The setup cluster
+  # goes first, for its memory.
+  [ "${KEEP:-}" = 1 ] || kind delete cluster --name "$setup_cluster"
+  older_cluster=$cluster-older
+  printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\n' |
+    kind create cluster --name "$older_cluster" --image "$node" --wait 120s --config -
+  for n in $(kind get nodes --name "$older_cluster"); do
+    docker exec "$n" mkdir -p "/etc/containerd/certs.d/localhost:$port"
+    printf '[host."http://%s:5000"]\n' "$registry" |
+      docker exec -i "$n" cp /dev/stdin "/etc/containerd/certs.d/localhost:$port/hosts.toml"
+  done
+  OLDER_OPERATOR_TEST_CONTEXT=kind-$older_cluster POOL_SETUP_TEST_OPERATOR_IMAGE=$operator \
+  POOL_SETUP_TEST_RUNNER_IMAGE=$runner \
+    "$repo/tools/tests-ran.sh" -- cargo test --manifest-path "$repo/Cargo.toml" --locked -p purlis-core \
+    --test it -- an_older_cluster_operator_is_updated_on_a_kind_cluster:: --ignored --test-threads=1 --nocapture
+}
+
+# The operator's tests mostly wait on the cluster, on a machine with memory to spare, so Pool
+# setup's side runs beside them. Every program either runs was compiled above.
+run_sides
