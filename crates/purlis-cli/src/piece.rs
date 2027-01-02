@@ -166,6 +166,17 @@ pub enum WorktreeCommand {
         #[arg(short = 'w', long = "workspace")]
         workspace: Option<String>,
     },
+    /// Give the branch of a task that has ended to another task that runs: from then on only that
+    /// task pushes there, and it only adds to the branch. Only from a chat above both tasks, where
+    /// the project lets chats give branches (Settings › Project › Policy). Start the other task on
+    /// the branch first, with `--in worktree@<branch>`.
+    Give {
+        /// The branch folder of a task on that branch: its path, or `<repo>/<piece>`.
+        folder: String,
+        /// The chat it goes to, by its number or its id.
+        #[arg(long, value_name = "CHAT")]
+        to: String,
+    },
     /// Remove a piece with `git worktree remove`. Refused, naming what would be lost, while
     /// it holds uncommitted changes or commits no other ref reaches, unless its branch landed
     /// by a squash merge, even if the base changed those files again since (the branch is then
@@ -400,6 +411,16 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
             piece.as_deref(),
             &mut say,
         ),
+        WorktreeCommand::Give { folder, to } => match crate::giving::give(folder, to) {
+            Ok(said) => {
+                say(purlis_core::repocmd::Say::Done(said.into()));
+                0
+            }
+            Err(why) => {
+                say(purlis_core::repocmd::Say::Fail(why.into()));
+                1
+            }
+        },
         WorktreeCommand::Remove {
             repo,
             piece,

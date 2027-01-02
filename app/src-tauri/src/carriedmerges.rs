@@ -425,13 +425,13 @@ fn watched_in(held: &Arc<Held>, chat: &str, on: &OnForge, merge: &CarriedMerge<'
 }
 
 /// A log line's time, in seconds since 1970.
-fn secs_of(at: &str) -> Option<u64> {
+pub(crate) fn secs_of(at: &str) -> Option<u64> {
     let at: jiff::Timestamp = at.parse().ok()?;
     u64::try_from(at.as_second()).ok()
 }
 
 /// What the window calls the chat of lasting id `id`, or called it when it ended or closed.
-fn name_of(held: &Held, id: &str) -> Option<String> {
+pub(crate) fn name_of(held: &Held, id: &str) -> Option<String> {
     use purlis_core::chatlookup::{Found, by_id_in};
     held.chats()
         .shown_name_of(id)

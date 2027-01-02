@@ -358,12 +358,12 @@ describe("what purlis's records say of a held merge", () => {
     expect(drawn({ reason: why }).textContent).toMatch(/^Held whatever .* Into main, opened by /);
   });
 
-  it("names the chat that pushed the head in place of the flag that this chat didn't", () => {
+  it("names the chat that holds the branch in place of the flag that this chat didn't", () => {
     const said = drawn({ pushed_here: false, owner: "`Fix login`" }).textContent;
-    expect(said).toContain("`Fix login` pushed this head.");
+    expect(said).toContain("`Fix login` holds this branch.");
     expect(said).not.toContain("This chat didn't push this head");
     cleanup();
-    expect(drawn({ pushed_here: false }).textContent).not.toContain("pushed this head.");
+    expect(drawn({ pushed_here: false }).textContent).not.toContain("holds this branch.");
   });
 
   it("says it can't read who pushed the head, never that this chat didn't", () => {

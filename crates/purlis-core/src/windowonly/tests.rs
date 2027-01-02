@@ -206,6 +206,7 @@ fn push_asks(root: &Path, session: Option<u32>) -> PushAsks {
         chat: "chat-1".to_owned(),
         session: Box::new(move || session),
         owner_of: Box::new(|_, _, branch| (branch == "owned").then(|| "chat-2".to_owned())),
+        given_away: Box::new(|_| None),
     }
 }
 
@@ -241,6 +242,22 @@ fn an_ask_says_who_owns_the_branch_where_and_that_allow_only_adds_to_its_history
         assert!(one.contains("it can add to the branch's history"), "{one}");
         assert!(!one.contains("replace"), "{one}");
     }
+    project_ended(root.path());
+}
+
+/// R-109: the person is not asked to let a chat push a branch that was given to another.
+#[test]
+fn a_push_of_a_branch_given_to_another_chat_is_told_so_and_raises_no_ask() {
+    use crate::forge::proxy::{BranchAsk, ChatId};
+    let root = tempfile::tempdir().unwrap();
+    let mut asks = push_asks(root.path(), Some(5));
+    asks.given_away = Box::new(|one| (one.branch == "given").then(|| "it was given".to_owned()));
+    let chat = ChatId::new("chat-1");
+    let pushed = [unowned("theirs"), unowned("given")];
+    assert_eq!(asks.ask(&chat, &pushed).as_deref(), Some("it was given"));
+    assert!(every(root.path()).is_empty());
+    asks.ask(&chat, &pushed[..1]).expect("an ask");
+    assert_eq!(every(root.path()).len(), 1);
     project_ended(root.path());
 }
 
@@ -284,6 +301,7 @@ fn push_asks_under(root: &Path, consents: &str) -> PushAsks {
         chat: "chat-1".to_owned(),
         session: Box::new(|| Some(5)),
         owner_of: Box::new(|_, _, _| None),
+        given_away: Box::new(|_| None),
     }
 }
 
@@ -462,6 +480,7 @@ impl KeptProject {
             chat: chat.to_owned(),
             session: Box::new(move || Some(session)),
             owner_of: Box::new(|_, _, _| None),
+            given_away: Box::new(|_| None),
         }
         .ask(&ChatId::new(chat), &[unowned(branch)])
         .expect("the chat is open")

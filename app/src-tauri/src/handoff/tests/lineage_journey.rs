@@ -60,6 +60,8 @@ use crate::mergeholds::journey::OverTheFake;
 
 /// A merge carried without the person always gets its ending (#10664).
 mod completion;
+/// An ended task's branch, given to another task (#10674).
+mod giving;
 /// Journeys L1 to L4, and the base another chat holds on GitLab (#10665, #10671).
 mod landing;
 

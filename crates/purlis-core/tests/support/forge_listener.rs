@@ -621,6 +621,7 @@ impl World {
                 chat: "chat-listener".to_owned(),
                 session: Box::new(|| Some(SESSION)),
                 owner_of: Box::new(|_, _, _| None),
+                given_away: Box::new(|_| None),
             }));
         }
         let proxy = Arc::new(proxy);

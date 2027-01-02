@@ -4197,6 +4197,7 @@ fn asks_to_push(project: &Fake) {
         chat: "chat-four".to_owned(),
         session: Box::new(|| Some(4)),
         owner_of: Box::new(|_, _, _| None),
+        given_away: Box::new(|_| None),
     }
     .ask(
         &ChatId::new("chat-four"),

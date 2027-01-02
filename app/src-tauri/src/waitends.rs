@@ -604,7 +604,7 @@ pub(crate) fn closed_by_the_person(held: &Held, closed: &Closing) {
 
 /// **The open chat that can still merge the request of the task whose id is `task`** once that task
 /// has ended, by the name it is shown under: the nearest above it that the merge rule itself lets
-/// merge the branch purlis cut for it ([`Dispatches::link_on`]), which is its asking chat alone
+/// merge the branch purlis cut for it, or that it was given ([`Dispatches::link_to`]), which is its asking chat alone
 /// unless `[merge_lineage]` is in force. `None` is only the person.
 pub(crate) fn can_merge(held: &Held, task: &str) -> Option<Asked> {
     let root = held.root();
@@ -617,13 +617,21 @@ pub(crate) fn can_merge(held: &Held, task: &str) -> Option<Asked> {
         .worktree?
         .branch?;
     let dispatches = Dispatches::of(root);
+    // A branch it was given was cut for another task, and the merge rule takes the give for it.
+    let given = held.merge_holds().records_in().and_then(|config_root| {
+        let project = purlis_core::scaffold::planefile::id_to_hold_by(root).ok()?;
+        purlis_core::forge::createdbranches::given_to(&config_root, &project, task, &cut)
+    });
+    let link = |above: &str| match &given {
+        Some(owner) => dispatches.link_to(above, owner, &cut),
+        None => dispatches.link_on(above, task, &cut),
+    };
     let above = dispatches.lineage(task, ABOVE_MAX_HOPS).asked_by();
     // One reading of the policy for every chat asked about.
     let can = purlis_core::enforcement::resolved_once(|| {
-        above.into_iter().find(|one| {
-            held.chats().id_is_open(&one.id)
-                && matches!(dispatches.link_on(&one.id, task, &cut), Link::Task(_))
-        })
+        above
+            .into_iter()
+            .find(|one| held.chats().id_is_open(&one.id) && matches!(link(&one.id), Link::Task(_)))
     })?;
     Some(Asked {
         name: held.chats().shown_name_of(&can.id).unwrap_or(can.name),

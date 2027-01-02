@@ -86,6 +86,7 @@ use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -156,6 +157,10 @@ struct Line {
     /// the branch from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pushed_by: Option<String>,
+    /// On a give: when it was made, UTC, RFC 3339. What its giver said of a head until then counts
+    /// for none ([`Pushers::voids`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
 }
 
 /// The give a later push line follows.
@@ -220,7 +225,27 @@ fn given_or_damaged<'de, D: serde::Deserializer<'de>>(
     }))
 }
 
+/// How long a write waits for the one before it.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// **One write of the record at a time**, from what it reads of it to its last line (#10674): a give
+/// and a push confirmed meanwhile each write what they make of who holds the branch. Taken by every
+/// writer, and by no reader.
+fn one_writer(config_root: &Path) -> io::Result<crate::filelock::Held> {
+    crate::filelock::beside(&file_in(config_root), WAIT, "the record of branches")
+}
+
+/// Writes `lines` at the record's end, as its one writer.
 fn append(config_root: &Path, lines: &[Line]) -> io::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let _one = one_writer(config_root)?;
+    append_as_the_writer(config_root, lines)
+}
+
+/// [`append`], by a caller that is the [`one_writer`] already.
+fn append_as_the_writer(config_root: &Path, lines: &[Line]) -> io::Result<()> {
     if lines.is_empty() {
         return Ok(());
     }
@@ -311,6 +336,10 @@ pub fn record_pushed(
     created: &[CreatedBranch],
     takes_up: &dyn Fn(&str, &str) -> bool,
 ) -> io::Result<()> {
+    if created.iter().all(|c| c.repo_id.is_none()) {
+        return Ok(());
+    }
+    let _one = one_writer(config_root)?;
     let mut lines = Vec::new();
     let mut unread = None;
     for c in created {
@@ -354,7 +383,7 @@ pub fn record_pushed(
         };
         lines.push(push_line(project_id, chat, c, via));
     }
-    append(config_root, &lines)?;
+    append_as_the_writer(config_root, &lines)?;
     unread.map_or(Ok(()), Err)
 }
 
@@ -372,13 +401,18 @@ fn push_line(project_id: &str, chat: &str, pushed: &CreatedBranch, via: Option<V
         via,
         since_give: None,
         pushed_by: None,
+        at: None,
     }
 }
 
 /// Records that `given.by` gave `branch`, at its `tip`, to the chat `to` of the project
 /// `project_id`: `to` is the head owner from this line on. **Whether the give may be made is the
-/// caller's to have settled**; this only writes it down. A give that would make no owner (a name
-/// missing, no repo id, a tip that is no commit id) is refused, and writes nothing.
+/// caller's to have settled** ([`super::branchgive::may_give`]); this writes it down.
+///
+/// **Only where the record still says what the give says**, read as the record's one writer: the
+/// branch is `given.from`'s, as its head owner, at that `tip`. So a push confirmed just before is seen,
+/// and one confirmed just after finds the give. A give that is refused, or that would make no owner,
+/// writes nothing; **one whose line is not whole on the disk is an error, and is taken out again**.
 pub fn record_give(
     config_root: &Path,
     project_id: &str,
@@ -388,15 +422,46 @@ pub fn record_give(
 ) -> io::Result<()> {
     let line = Line {
         given: Some(GivenRead::Whole(given.clone())),
+        at: Some(jiff::Timestamp::now().to_string()),
         ..push_line(project_id, to, branch, None)
     };
-    if !given.names_both() || is_damaged_give(&line) {
+    let names_all = given.names_both()
+        && !branch.host.is_empty()
+        && !branch.branch.is_empty()
+        && to != given.by
+        && to != given.from;
+    let repo_id = branch
+        .repo_id
+        .filter(|_| names_all && !is_damaged_give(&line));
+    let Some(repo_id) = repo_id else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "the give names no owner, giver, repo id or commit",
+            "the give names no owner, giver, other receiver, repo, branch or commit",
+        ));
+    };
+    let _one = one_writer(config_root)?;
+    let holds = owner_line_read(config_root, &branch.host, repo_id, &branch.branch)?;
+    if !holds.is_some_and(|owner| {
+        owner.is_head_owner()
+            && owner.project == project_id
+            && owner.chat == given.from
+            && owner.tip.eq_ignore_ascii_case(&branch.tip)
+    }) {
+        return Err(io::Error::other(
+            "the branch is not the one the give says, by purlis's record of pushes",
         ));
     }
-    append(config_root, &[line])
+    let path = file_in(config_root);
+    let was = std::fs::metadata(&path)?.len();
+    append_as_the_writer(config_root, &[line])
+        .and_then(|()| std::fs::File::open(&path)?.sync_data())
+        .inspect_err(|_| {
+            // One that stays torn reads as damage, and then the branch is no chat's.
+            let _ = OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_len(was));
+        })
 }
 
 /// Ends `chat`'s record of each of `gone`, in the project `project_id`: the forge's advertisement,
@@ -669,6 +734,17 @@ pub fn owner_of(
     owner_line(config_root, host, repo_id, branch).map(|o| (o.project, o.chat, o.tip))
 }
 
+/// **The line by which `chat` of the project `project_id` holds a branch `branch` it was given**, in
+/// whichever repo that is: for a reader that knows the chat's folder and not the forge's repo. `None`
+/// where it holds none so, and where the record does not read.
+pub fn given_to(config_root: &Path, project_id: &str, chat: &str, branch: &str) -> Option<Owner> {
+    let text = text_of(config_root).ok()?;
+    standing_of(&text, project_id)
+        .into_iter()
+        .find(|(owner, at)| owner.chat == chat && at.branch == branch && owner.was_given_it())
+        .map(|(owner, _)| owner)
+}
+
 /// The last line for a branch, as [`owner_of`] reads it, with how it was written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owner {
@@ -873,11 +949,21 @@ impl Pushes {
                     Some(GivenRead::Whole(given)) => Some(given.by.clone()),
                     _ => None,
                 },
+                given_at: line.at,
+                given_from: match &line.given {
+                    Some(GivenRead::Whole(given)) => Some(given.from.clone()),
+                    _ => None,
+                },
+                pushed_by: None,
             });
+            let by = line.pushed_by.unwrap_or_else(|| line.chat.clone());
             if line.given.is_some() {
                 receivers.push(line.chat);
             } else {
-                chats.push(line.pushed_by.unwrap_or(line.chat));
+                if let Some(head) = heads.last_mut() {
+                    head.pushed_by = Some(by.clone());
+                }
+                chats.push(by);
             }
         }
         let owner = standing(text, host, repo_id, Some(branch))
@@ -982,8 +1068,13 @@ struct Head {
     tip: String,
     /// The push was checked before a give that stood as it was confirmed.
     checked_before_a_give: bool,
-    /// The chat that gave the branch at this head, where the line is a give.
+    /// The chat that gave the branch at this head, where the line is a give, and when.
     given_by: Option<String>,
+    given_at: Option<String>,
+    /// The chat it was given from, where the line is a give.
+    given_from: Option<String>,
+    /// The chat that pushed it, where the line is a push.
+    pushed_by: Option<String>,
 }
 
 impl Pushers {
@@ -1000,6 +1091,45 @@ impl Pushers {
     /// Whether chat `chat` pushed the branch.
     pub fn pushed(&self, chat: &str) -> bool {
         self.chats.iter().any(|pushed| pushed == chat)
+    }
+
+    /// **The chat that last pushed the head `sha`**, which a chat the branch was given to since did
+    /// not. `None` where no line says.
+    pub fn pusher_of(&self, sha: &str) -> Option<&str> {
+        let of_it = self.heads.iter().rev();
+        of_it
+            .filter(|head| head.tip.eq_ignore_ascii_case(sha))
+            .find_map(|head| head.pushed_by.as_deref())
+    }
+
+    /// **The give that holds the branch now, where `chat` had the branch before it** or before an
+    /// earlier give: the chat that made it, and the one it was made to. `None` where the branch is
+    /// `chat`'s again, by a push, the person's Allow or a give.
+    pub fn given_away_by(&self, chat: &str) -> Option<(&str, &str)> {
+        let owner = self.owner.as_ref()?;
+        let give = owner.given.as_ref()?;
+        let had_it = self
+            .heads
+            .iter()
+            .any(|head| head.given_from.as_deref() == Some(chat));
+        (had_it && owner.chat != chat && give.to != chat)
+            .then_some((give.by.as_str(), give.to.as_str()))
+    }
+
+    /// **Whether what `chat` said of a head at `said_at` is void since its give of the branch**
+    /// (#10674): it was said before the last give `chat` made, or as it was made. So no vouch of a
+    /// giver's from before counts for any head of the receiver's. A time that does not read voids it.
+    pub fn voids(&self, chat: &str, said_at: &str) -> bool {
+        let of_chat = |head: &&Head| head.given_by.as_deref() == Some(chat);
+        let Some(give) = self.heads.iter().rfind(of_chat) else {
+            return false;
+        };
+        let time = |at: &str| at.parse::<jiff::Timestamp>().ok();
+        let gave = give.given_at.as_deref().and_then(time);
+        match (gave, time(said_at)) {
+            (Some(gave), Some(said)) => said <= gave,
+            _ => true,
+        }
     }
 
     /// **Whether `chat` gave the branch and `sha` is no head pushed since** (D4.5): it may not vouch
@@ -2325,7 +2455,9 @@ mod tests {
     fn a_give_makes_its_receiver_the_head_owner_and_neither_the_giver_nor_the_old_owner() {
         let dir = tempfile::tempdir().unwrap();
         a_given_branch(dir.path());
-        let line: serde_json::Value = serde_json::from_str(&last_line(dir.path())).unwrap();
+        let mut line: serde_json::Value = serde_json::from_str(&last_line(dir.path())).unwrap();
+        let at = line.as_object_mut().unwrap().remove("at").unwrap();
+        at.as_str().unwrap().parse::<jiff::Timestamp>().unwrap();
         assert_eq!(
             line,
             serde_json::json!({
@@ -2911,5 +3043,191 @@ mod tests {
             assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
             assert!(!file_in(dir.path()).exists());
         }
+    }
+
+    /// R-103, D-02's review: a give and a push the forge confirmed meanwhile, each of which reads who
+    /// holds the branch and then writes. Whichever is first, the receiver holds it after both.
+    #[test]
+    fn a_give_racing_a_confirmed_push_never_loses_the_branch_to_the_old_owner() {
+        for round in 0..200 {
+            let dir = tempfile::tempdir().unwrap();
+            record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+            let both = std::sync::Barrier::new(2);
+            let given = std::thread::scope(|threads| {
+                let pushes = threads.spawn(|| {
+                    both.wait();
+                    record_via(dir.path(), PROJECT, "old-owner", &[cut_at("b")], ROUTE).unwrap();
+                });
+                both.wait();
+                let given = record_give(dir.path(), PROJECT, "receiver", &by_giver(), &made("cut"));
+                pushes.join().unwrap();
+                given
+            });
+            let owner = cut_owner(dir.path()).unwrap();
+            // The push was first, so the branch was no longer at the give's commit.
+            let holds = if given.is_ok() {
+                "receiver"
+            } else {
+                "old-owner"
+            };
+            assert_eq!(owner.chat, holds, "round {round}");
+            assert_eq!(owner.tip, "b".repeat(40), "round {round}");
+        }
+    }
+
+    /// D-02's review: a give takes the branch from the chat it names, as the record has it now.
+    #[test]
+    fn a_give_of_a_branch_the_record_does_not_hold_as_it_says_is_refused_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = |project: &str, to: &str, from: &str, branch: &CreatedBranch| {
+            let before = std::fs::read_to_string(file_in(dir.path())).unwrap_or_default();
+            let given = Given {
+                by: "giver".into(),
+                from: from.into(),
+            };
+            assert!(
+                record_give(dir.path(), project, to, &given, branch).is_err(),
+                "{project} {to} {from} {branch:?}"
+            );
+            let after = std::fs::read_to_string(file_in(dir.path())).unwrap_or_default();
+            assert_eq!(after, before);
+        };
+        refused(PROJECT, "receiver", "old-owner", &made("cut"));
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        let named = |host: &str, branch: &str| CreatedBranch {
+            host: host.into(),
+            branch: branch.into(),
+            ..made("cut")
+        };
+        refused(OTHER_PROJECT, "receiver", "old-owner", &made("cut"));
+        refused(PROJECT, "receiver", "another", &made("cut"));
+        refused(PROJECT, "old-owner", "old-owner", &made("cut"));
+        refused(PROJECT, "giver", "old-owner", &made("cut"));
+        refused(PROJECT, "receiver", "old-owner", &cut_at("b"));
+        refused(PROJECT, "receiver", "old-owner", &named("", "cut"));
+        refused(PROJECT, "receiver", "old-owner", &named("github.com", ""));
+        // The person's Allow makes no head owner.
+        let allowed = [made("allowed")];
+        record_via(dir.path(), PROJECT, "old-owner", &allowed, Some(Via::Allow)).unwrap();
+        refused(PROJECT, "receiver", "old-owner", &allowed[0]);
+        record_give(dir.path(), PROJECT, "receiver", &by_giver(), &made("cut")).unwrap();
+        refused(PROJECT, "another", "old-owner", &made("cut"));
+    }
+
+    /// R-109: whoever had the branch before the give that holds it now is told of that give, and nobody
+    /// who may push it is.
+    #[test]
+    fn a_heads_pusher_is_the_chat_that_pushed_it_and_not_one_given_the_branch_at_it() {
+        let dir = tempfile::tempdir().unwrap();
+        a_given_branch(dir.path());
+        // In flight at the give, then the receiver's own.
+        record_via(dir.path(), PROJECT, "old-owner", &[cut_at("b")], ROUTE).unwrap();
+        record_via(dir.path(), PROJECT, "receiver", &[cut_at("c")], ROUTE).unwrap();
+        let pushed = Pushes::read(dir.path())
+            .pushers("github.com", REPO_ID, "cut")
+            .unwrap();
+        for (at, by) in [
+            ("a", Some("old-owner")),
+            ("b", Some("old-owner")),
+            ("c", Some("receiver")),
+            ("d", None),
+        ] {
+            assert_eq!(pushed.pusher_of(&at.repeat(40)), by, "{at}");
+        }
+    }
+
+    #[test]
+    fn the_branch_a_chat_was_given_is_found_by_its_name_for_that_chat_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let given = |chat: &str, branch: &str| given_to(dir.path(), PROJECT, chat, branch);
+        assert_eq!(given("receiver", "cut"), None, "no record");
+        a_given_branch(dir.path());
+        assert!(given("receiver", "cut").is_some_and(|owner| owner.was_given_it()));
+        assert_eq!(given("old-owner", "cut"), None);
+        assert_eq!(given("receiver", "another"), None);
+        assert_eq!(given_to(dir.path(), "another", "receiver", "cut"), None);
+    }
+
+    #[test]
+    fn a_chat_that_had_the_branch_before_a_give_finds_who_gave_it_and_to_whom() {
+        let dir = tempfile::tempdir().unwrap();
+        let away = |chat: &str| {
+            let pushed = Pushes::read(dir.path())
+                .pushers("github.com", REPO_ID, "cut")
+                .unwrap();
+            pushed
+                .given_away_by(chat)
+                .map(|(by, to)| (by.to_owned(), to.to_owned()))
+        };
+        let give = |by: &str, to: &str| Some((by.to_owned(), to.to_owned()));
+        record_via(dir.path(), PROJECT, "old-owner", &[made("cut")], ROUTE).unwrap();
+        assert_eq!(away("old-owner"), None, "before any give");
+
+        record_give(dir.path(), PROJECT, "receiver", &by_giver(), &made("cut")).unwrap();
+        for at in ["a", "b"] {
+            if at == "b" {
+                record_via(dir.path(), PROJECT, "receiver", &[cut_at(at)], ROUTE).unwrap();
+            }
+            assert_eq!(away("old-owner"), give("giver", "receiver"), "{at}");
+            for chat in ["giver", "receiver", "reader"] {
+                assert_eq!(away(chat), None, "{at}: {chat}");
+            }
+        }
+
+        // Given on: both who had it are told who has it now.
+        let on = Given {
+            by: "another-giver".into(),
+            from: "receiver".into(),
+        };
+        record_give(dir.path(), PROJECT, "third", &on, &cut_at("b")).unwrap();
+        for chat in ["old-owner", "receiver"] {
+            assert_eq!(away(chat), give("another-giver", "third"), "{chat}");
+        }
+
+        // Given back: it is the old owner's, and its asker's once that one has taken it up.
+        let back = Given {
+            by: "giver".into(),
+            from: "third".into(),
+        };
+        record_give(dir.path(), PROJECT, "old-owner", &back, &cut_at("b")).unwrap();
+        assert_eq!(away("old-owner"), None);
+        assert_eq!(away("third"), give("giver", "old-owner"));
+        let ended = |owner: &str, _: &str| owner == "old-owner";
+        record_pushed(dir.path(), PROJECT, "asker", &[cut_at("c")], &ended).unwrap();
+        assert_eq!(cut_owner(dir.path()).unwrap().chat, "asker");
+        assert_eq!(away("old-owner"), None, "its asker's");
+
+        // The person's Allow makes it the old owner's again.
+        let allowed = [cut_at("b")];
+        record_via(dir.path(), PROJECT, "old-owner", &allowed, Some(Via::Allow)).unwrap();
+        assert_eq!(away("old-owner"), None);
+    }
+
+    /// D-04: a vouch the giver gave before its give counts for no head, not even one the record first
+    /// has after it.
+    #[test]
+    fn a_vouch_given_before_the_give_is_void_and_one_after_it_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let second = jiff::SignedDuration::from_secs(1);
+        let before = (jiff::Timestamp::now() - second).to_string();
+        a_given_branch(dir.path());
+        let after = (jiff::Timestamp::now() + second).to_string();
+        let voids = |chat: &str, at: &str| {
+            Pushes::read(dir.path())
+                .pushers("github.com", REPO_ID, "cut")
+                .unwrap()
+                .voids(chat, at)
+        };
+        assert!(voids("giver", &before));
+        assert!(!voids("giver", &after));
+        assert!(voids("giver", "not a time"));
+        assert!(!voids("reader", &before), "the giver's alone");
+        // A give with no time voids every vouch of its giver's.
+        let text = std::fs::read_to_string(file_in(dir.path())).unwrap();
+        let mut give: serde_json::Value =
+            serde_json::from_str(text.lines().last().unwrap()).unwrap();
+        give.as_object_mut().unwrap().remove("at").unwrap();
+        append_text(dir.path(), &format!("{give}\n"));
+        assert!(voids("giver", &after));
     }
 }

@@ -2328,6 +2328,8 @@ impl Held {
         // that the chats told of it are back (#10664).
         if let Some(held) = self.me.get().and_then(std::sync::Weak::upgrade) {
             crate::carriedmerges::complete_at_launch(&held);
+            // And so is each give it saw no end of (#10674), which no forge is asked about.
+            crate::branchgiving::complete_at_launch(&held);
         }
         // And the push asks the last run left waiting are listed again, each under its chat put
         // back here; one whose chat is not is told as lost (#10507). Where the record of what was

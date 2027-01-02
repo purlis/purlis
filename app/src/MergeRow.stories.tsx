@@ -354,7 +354,7 @@ export const NamesTheChatThatPushedTheHead: Story = {
     ruleset: "protects",
     shown: { pushed_here: false, owner: "`Fix the parser`", vouch: { said: "nobody" } },
   },
-  play: says("`Fix the parser` pushed this head."),
+  play: says("`Fix the parser` holds this branch."),
 };
 
 /** purlis can't read its record of the vouches: its path is drawn inertly (#10656). */

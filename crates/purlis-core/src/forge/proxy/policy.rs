@@ -92,6 +92,8 @@ pub enum Refusal {
     /// [`Refusal::HeadQueued`], from a commit the person's press is merging or queueing at the forge
     /// now (#11202).
     HeadPressed,
+    /// **A write to a branch from a commit it is being given to another chat at** (#10674).
+    HeadBeingGiven,
     /// **A write to a branch with an open request, or that may have one, while purlis's list of
     /// queued requests does not read** (#10670). What the chat is told names the file
     /// ([`super::ForgeProxy::refused_said`]).
@@ -363,6 +365,8 @@ const HEAD_QUEUED_ADVICE: &str = "this branch is at the head of a request in a m
 const HEAD_QUEUE_UNREAD_ADVICE: &str = "this branch was last seen in a merge queue, and the forge doesn't say if it still is, so nothing was sent. The person can let it go in the window.";
 /// What a chat refused [`Refusal::HeadPressed`] is told.
 const HEAD_PRESSED_ADVICE: &str = "the person pressed Merge for this branch's request and the forge has not answered yet, so nothing was sent. Read the request in a minute, and push again if it is still open.";
+/// What a chat refused [`Refusal::HeadBeingGiven`] is told.
+const HEAD_BEING_GIVEN_ADVICE: &str = "this branch is being given to another chat now, so nothing was sent. Push again in a minute if it is still this chat's.";
 /// What a chat refused [`Refusal::QueueListUnread`] is told where the file has no name to give.
 const QUEUE_LIST_UNREAD_ADVICE: &str = "purlis can't read its list of requests in a merge queue, so nothing was sent. Only the person can repair it; tell them so.";
 /// What a chat refused [`Refusal::RetargetWhileListUnread`] is told where the file has no name to
@@ -396,6 +400,7 @@ impl Refusal {
             Self::HeadQueued => Some(HEAD_QUEUED_ADVICE),
             Self::HeadQueueUnread => Some(HEAD_QUEUE_UNREAD_ADVICE),
             Self::HeadPressed => Some(HEAD_PRESSED_ADVICE),
+            Self::HeadBeingGiven => Some(HEAD_BEING_GIVEN_ADVICE),
             Self::QueueListUnread => Some(QUEUE_LIST_UNREAD_ADVICE),
             Self::MilestoneNotCarried => Some(
                 "a milestone is carried only when it is one of the same repo's: name it by its title as `gh api repos/OWNER/REPO/milestones` lists it, or set it by its number through REST, `gh api -X PATCH repos/OWNER/REPO/issues/N -F milestone=NUMBER` (a pull request's milestone is set on its number the same way)",
@@ -1166,6 +1171,8 @@ pub enum HeadWaits {
     /// The person's press of a merge ask at it is at the forge now (#11202). An ask that only waits
     /// does not count: a push moves it or puts it away (ADR 0128, amended 2026-12-05).
     Pressed,
+    /// The branch is being given to another chat at it now (#10674). No merge waits for that.
+    BeingGiven,
     /// The list does not read, so whether it is queued is not known.
     ListUnread,
 }
@@ -2532,6 +2539,7 @@ impl ChatPolicy {
             Some(HeadWaits::Queued) => Err(Refusal::HeadQueued),
             Some(HeadWaits::QueueUnread) => Err(Refusal::HeadQueueUnread),
             Some(HeadWaits::Pressed) => Err(Refusal::HeadPressed),
+            Some(HeadWaits::BeingGiven) => Err(Refusal::HeadBeingGiven),
             Some(HeadWaits::ListUnread) if has_a_request() => Err(Refusal::QueueListUnread),
             Some(HeadWaits::ListUnread) | None => Ok(Some(on_its_way)),
         }

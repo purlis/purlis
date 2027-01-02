@@ -11,7 +11,13 @@ import { SETTLE_MS } from "../noticeSettle";
 import { ReadOnlySaid } from "../ReadOnlyLine";
 import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
 import { forgetPolicies, holdPolicy } from "../projectPolicy";
-import { CARRIED_MERGES, ENDED_MERGES, TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import {
+  CARRIED_MERGES,
+  ENDED_MERGES,
+  GIVEN_BRANCHES,
+  TWO_LINES,
+  WATCH,
+} from "../projectPolicy.fixture";
 import type { LiveSetting } from "./groups";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
 import {
@@ -475,6 +481,43 @@ describe("the project's policy in Settings", () => {
     expect(item.textContent).toContain("vouched for it. It left the merge queue. 2026-12-29");
   });
 
+  it("says a given branch and what came of the give on one row", async () => {
+    core(WATCH, GIVEN_BRANCHES);
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const items = await screen.findAllByRole("listitem");
+    const it =
+      "add-the-parser from add the parser to finish the parser for steward, at 1234567890ab.";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `branch-give Gave ${it} 2027-01-02T11:00:00Z`,
+      `branch-give Could not give ${it} 2027-01-02T11:00:00Z`,
+      `branch-give Started to give ${it} 2027-01-02T11:00:00Z`,
+    ]);
+  });
+
+  it("says a folder taken off its branch on one row, and never that one was where it was not", async () => {
+    const [line] = TWO_LINES.lines;
+    const of = (freed: boolean | null) => ({
+      ...line,
+      rule: "branch-freed",
+      freed: {
+        branch: "add-the-parser",
+        folder: "app/parser-1a2b3c4d",
+        holder: "add the parser",
+        asker: "steward",
+        freed,
+      },
+    });
+    core(WATCH, { count: 3, dropped: 0, lines: [of(true), of(false), of(null)] });
+    render(<PolicyLogList plane={PLANE} ids={{ ...IDS, id: "log" }} />);
+    const items = await screen.findAllByRole("listitem");
+    const it = "the folder app/parser-1a2b3c4d of add the parser off add-the-parser for steward.";
+    expect(items.map((one) => one.textContent)).toEqual([
+      `branch-freed Took ${it} Its commits are kept. ${line.at}`,
+      `branch-freed Could not take ${it} ${line.at}`,
+      `branch-freed Started to take ${it} ${line.at}`,
+    ]);
+  });
+
   it("says how many of the log are shown where it holds more than the window is handed", async () => {
     core(WATCH, { ...TWO_LINES, count: 501 });
     render(<PolicyLogList plane={PLANE} ids={IDS} />);
@@ -612,7 +655,7 @@ describe("Merges from further down", () => {
     expect(drawn()).toContain(
       "Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI.",
     );
-    expect(drawn()).toContain("Giving a branch arrives in a later build.");
+    expect(drawn()).not.toContain("arrives in a later build");
     expect(drawn()).toContain("Chats already running follow from their next call.");
   });
 

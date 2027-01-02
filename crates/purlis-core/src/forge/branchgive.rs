@@ -117,9 +117,25 @@ pub struct Receiver {
 }
 
 /// **Why a branch is not given**: the first condition that does not hold, as the chat that asked is
-/// told it. Nothing was done.
+/// told it, one sentence for each. Nothing was done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GiveRefused {
+    /// The chat that asks runs on a runner or a native host.
+    Elsewhere,
+    NoRoute,
+    /// The folder is none a task of this project was given, on a branch.
+    NoSuchFolder {
+        folder: String,
+    },
+    /// The chat's route serves no repo the folder is of.
+    NotServed {
+        folder: String,
+    },
+    /// No chat of that number is open.
+    NoSuchChat {
+        to: String,
+    },
+    ProjectIdUnread,
     /// `guards.merge` holds the giver's merges for the person.
     MergesHeld,
     LineageDenied,
@@ -134,10 +150,11 @@ pub enum GiveRefused {
     NotAboveReceiver {
         receiver: Option<String>,
     },
-    /// `[merge_lineage]` is not in force.
-    KeyOff {
+    /// `[merge_lineage]` is not in force, and the giver is one step above the head owner.
+    KeyOff,
+    /// `[merge_lineage]` is not in force, and the giver is further above it.
+    MoreThanOneStep {
         owner: Option<String>,
-        one_step: bool,
     },
     /// The head owner is the person's to close.
     ThePersons {
@@ -180,11 +197,29 @@ pub enum GiveRefused {
     Pressed {
         branch: String,
     },
+    /// Another give of it is being made.
+    BeingGiven {
+        branch: String,
+    },
+    /// A push to it is at the forge still, after [`PUSH_SETTLE_WAIT`].
+    InFlight {
+        branch: String,
+    },
+    /// The giver's enforcement log did not take the give's line.
+    LogUnwritten,
+    /// The record of pushes did not take the give.
+    NotRecorded {
+        branch: String,
+    },
     Unread {
         branch: String,
         what: Unread,
     },
 }
+
+/// **The longest a give waits for the pushes to its branch that are on their way** (R-102): past it,
+/// it is refused.
+pub const PUSH_SETTLE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A fact a give rests on that did not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,9 +273,10 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
         });
     }
     if !facts.any_step {
-        return Err(GiveRefused::KeyOff {
-            owner: owner(),
-            one_step: facts.one_step,
+        return Err(if facts.one_step {
+            GiveRefused::KeyOff
+        } else {
+            GiveRefused::MoreThanOneStep { owner: owner() }
         });
     }
     match facts.owner.ok_or(unread(Unread::OpenChats))? {
@@ -302,6 +338,7 @@ pub fn may_give(facts: &GiveFacts) -> Result<(), GiveRefused> {
         None => Ok(()),
         Some(HeadWaits::Queued) => Err(GiveRefused::Queued { branch: branch() }),
         Some(HeadWaits::Pressed) => Err(GiveRefused::Pressed { branch: branch() }),
+        Some(HeadWaits::BeingGiven) => Err(GiveRefused::BeingGiven { branch: branch() }),
         Some(HeadWaits::QueueUnread | HeadWaits::ListUnread) => Err(unread(Unread::Queue)),
     }
 }
@@ -458,10 +495,75 @@ fn any_works_on(
     comes_to
 }
 
+/// What a give says: each chat by its name, where purlis knows one.
+#[derive(Debug, Clone, Copy)]
+pub struct Said<'a> {
+    pub giver: Option<&'a str>,
+    /// The head owner it was given from.
+    pub owner: Option<&'a str>,
+    pub receiver: Option<&'a str>,
+    /// `owner/repo`.
+    pub repo: &'a str,
+    pub branch: &'a str,
+    /// The commit it was given at.
+    pub tip: &'a str,
+}
+
+impl Said<'_> {
+    /// What the chat that gave it is answered.
+    pub fn to_the_giver(&self) -> String {
+        format!(
+            "Gave {} to {}. Only it pushes there now; this chat can't.",
+            quoted(self.branch, LONGEST_NAME),
+            chat_named(self.receiver, "the chat it named")
+        )
+    }
+
+    /// What the chat it was given to is told.
+    pub fn to_the_receiver(&self) -> String {
+        receiver_told(self.giver, self.branch, self.tip)
+    }
+
+    /// The Update the person sees of it, of chat `session`, the giver's, at `at`.
+    pub fn update(&self, session: Option<u32>, at: u64) -> crate::inboxupdates::Update {
+        // What tells it apart comes first: a key is cut at its end.
+        let key = format!("branch-given:{}:{}:{}", self.tip, self.repo, self.branch);
+        crate::inboxupdates::Update {
+            key: key.chars().take(crate::inboxupdates::MOST_KEY).collect(),
+            kind: crate::inboxupdates::Kind::BranchGiven,
+            at,
+            session,
+            chain: self.giver.iter().map(|name| (*name).to_owned()).collect(),
+            says: format!(
+                "{} gave {} of {} to {}, at `{}`. {} had it before.",
+                chat_named(self.giver, "A chat"),
+                quoted(self.branch, LONGEST_NAME),
+                quoted(self.repo, LONGEST_NAME),
+                chat_named(self.receiver, "another chat"),
+                short(self.tip),
+                chat_named(self.owner, "A chat that has ended")
+            ),
+            read: false,
+            dismissed: false,
+            baselined: false,
+        }
+    }
+}
+
+/// What a chat that was given `branch`, at `tip`, by the chat named `giver` is told.
+pub(crate) fn receiver_told(giver: Option<&str>, branch: &str, tip: &str) -> String {
+    format!(
+        "{} gave this chat {}. This chat may push to it, building on `{}`.",
+        chat_named(giver, "A chat"),
+        quoted(branch, LONGEST_NAME),
+        short(tip)
+    )
+}
+
 /// Whether the folder `tree` in workspace `ws` is of `repo`: whether the clone it was cut from is
 /// confirmed at that host and port under the forge's own number for it. A workspace names its
 /// clones as it likes, so a name is never compared. `None` where either side names no repo.
-fn is_of(
+pub fn is_of(
     root: &Path,
     config_root: &Path,
     ws: &str,
@@ -489,12 +591,44 @@ fn in_one_place(owners: &[&Record], receivers: &[&Record]) -> bool {
             .all(|r| place(r).as_ref() == Some(&first))
 }
 
+/// What a chat that had `branch` is told as it pushes to it after the chat named `giver` gave it to
+/// `receiver`.
+pub fn old_owner_told(giver: Option<&str>, branch: &str, receiver: Option<&str>) -> String {
+    format!(
+        "purlis: {} was given to {}, so this chat can't push to it. Tell {} what needs to change.",
+        quoted(branch, LONGEST_NAME),
+        chat_named(receiver, "another chat"),
+        chat_named(giver, "the chat that gave it")
+    )
+}
+
+/// The longest folder a refusal shows, in characters: the asking chat wrote it, as a path or a name.
+const LONGEST_FOLDER: usize = 200;
+
 impl std::fmt::Display for GiveRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let asked = |said: &str| quoted(said, LONGEST_FOLDER);
         let named = |branch: &str| quoted(branch, LONGEST_NAME);
         let owned_by = |owner: &Option<String>| chat_named(owner.as_deref(), "the head owner");
         let given_to = |to: &Option<String>| chat_named(to.as_deref(), "the chat it was to go to");
         let why = match self {
+            Self::Elsewhere => "this chat runs on a runner or a native host, so it gives no \
+                                branch. A chat that runs on the computer purlis's window is on can"
+                .to_owned(),
+            Self::NoRoute => "this chat has no forge route, so it gives no branch".to_owned(),
+            Self::NoSuchFolder { folder } => format!(
+                "{} is no task's branch folder here. Name one on the branch, by its path or as \
+                 `<repo>/<piece>`",
+                asked(folder)
+            ),
+            Self::NotServed { folder } => format!(
+                "this chat's forge route doesn't serve the repo {} is of",
+                asked(folder)
+            ),
+            Self::NoSuchChat { to } => format!("no chat {} is open here", asked(to)),
+            Self::ProjectIdUnread => "purlis can't read this project's id. Only the person can \
+                                      repair it; tell them so"
+                .to_owned(),
             Self::MergesHeld => "`guards.merge` holds this chat's merges for the person, so it \
                                  gives no branch. See Settings › Project › Policy"
                 .to_owned(),
@@ -514,14 +648,11 @@ impl std::fmt::Display for GiveRefused {
                 "this chat didn't start {}, nor did a task it started",
                 given_to(receiver)
             ),
-            Self::KeyOff {
-                owner,
-                one_step: false,
-            } => format!(
+            Self::MoreThanOneStep { owner } => format!(
                 "this chat is above {}, but more than one step. See Settings › Project › Policy",
                 owned_by(owner)
             ),
-            Self::KeyOff { one_step: true, .. } => {
+            Self::KeyOff => {
                 "this project doesn't let chats give branches. See Settings › Project › Policy"
                     .to_owned()
             }
@@ -570,6 +701,22 @@ impl std::fmt::Display for GiveRefused {
             ),
             Self::Pressed { branch } => format!(
                 "the person's merge of {} is on its way to the forge",
+                named(branch)
+            ),
+            Self::BeingGiven { branch } => {
+                format!("{} is being given by another command now", named(branch))
+            }
+            // Two sentences: the first ends here.
+            Self::InFlight { branch } => format!(
+                "a push to {} is still running after {} s. Try again when it has finished",
+                named(branch),
+                PUSH_SETTLE_WAIT.as_secs()
+            ),
+            Self::LogUnwritten => {
+                "purlis can't write its enforcement log, so it gives no branch".to_owned()
+            }
+            Self::NotRecorded { branch } => format!(
+                "purlis could not write down that {} is given, so it is not. Try again",
                 named(branch)
             ),
             Self::Unread { branch, what } => match what {

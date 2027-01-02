@@ -57,6 +57,7 @@ mod autohibernate;
 mod autosave;
 mod awayrunners;
 mod blockedsave;
+mod branchgiving;
 mod branchwatch;
 mod brokered;
 mod browserfiles;

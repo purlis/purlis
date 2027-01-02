@@ -4070,6 +4070,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::VaultValueRead(_) => 33,
             Ask::EndedForMemory(_) => 34,
             Ask::Vouch(_) => 35,
+            Ask::Give(_) => 36,
         }
     }
     let asks = vec![
@@ -4288,10 +4289,16 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             verdict: purlis_core::forge::requestvouch::Verdict::Ready,
             summary: "stop this chat".to_owned(),
         })),
+        // A branch the chat gives another (#10674): a line of the app's own record.
+        Ask::Give(Box::new(purlis_core::hookwire::GiveAsk {
+            chat,
+            folder: "app/a-piece".to_owned(),
+            to: "2".to_owned(),
+        })),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=35).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=36).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 

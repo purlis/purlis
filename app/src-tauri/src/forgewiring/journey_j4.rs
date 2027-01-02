@@ -177,6 +177,15 @@ impl Recorded for OneRepo {
     fn branch_owner(&self, host: &str, repo_id: u64, branch: &str) -> Option<String> {
         self.record.branch_owner(host, repo_id, branch)
     }
+    fn given_away(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        at: (&str, u64, &str),
+    ) -> Option<String> {
+        self.record.given_away(project, open, chat, at)
+    }
     fn holds_head(
         &self,
         project: &Path,

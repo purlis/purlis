@@ -128,6 +128,10 @@ fn each_condition_that_fails_alone_refuses_a_give_in_a_sentence_of_its_own() {
             "the head of `work` is in a merge queue. Give it once its request has left the queue",
         ),
         (
+            |f| f.waits = Some(HeadWaits::BeingGiven),
+            "`work` is being given by another command now",
+        ),
+        (
             |f| f.waits = Some(HeadWaits::Pressed),
             "the person's merge of `work` is on its way to the forge",
         ),
@@ -601,22 +605,10 @@ fn a_clone_is_told_by_its_repo_on_the_forge_and_not_by_its_folders_name() {
 fn without_the_key_no_chat_gives_and_one_further_up_is_told_it_is_the_steps() {
     let near = World::under("");
     let owner = Some("chat B".to_owned());
-    assert_eq!(
-        near.refuses(),
-        GiveRefused::KeyOff {
-            owner: owner.clone(),
-            one_step: true
-        }
-    );
+    assert_eq!(near.refuses(), GiveRefused::KeyOff);
 
     for (text, comes_to) in [
-        (
-            "",
-            Err(GiveRefused::KeyOff {
-                owner,
-                one_step: false,
-            }),
-        ),
+        ("", Err(GiveRefused::MoreThanOneStep { owner })),
         (KEY, Ok(())),
     ] {
         let world = World::under(text);
@@ -843,4 +835,136 @@ fn a_record_that_does_not_read_refuses_a_give() {
     let mut world = World::new();
     world.waits = Some(HeadWaits::ListUnread);
     assert_eq!(world.unread(), Unread::Queue);
+}
+
+/// R-109: the sentence of `refused`, by the variant alone, so that one added without a sentence here
+/// does not compile. Those of [`may_give`]'s conditions and of each [`Unread`] are in the two tables
+/// above, and here again only where no table has them.
+fn sentence_of(refused: &GiveRefused) -> Option<&'static str> {
+    Some(match refused {
+        GiveRefused::Elsewhere => {
+            "Give refused: this chat runs on a runner or a native host, so it gives no branch. A \
+             chat that runs on the computer purlis's window is on can."
+        }
+        GiveRefused::NoRoute => {
+            "Give refused: this chat has no forge route, so it gives no branch."
+        }
+        GiveRefused::NoSuchFolder { .. } => {
+            "Give refused: `app/parser` is no task's branch folder here. Name one on the branch, by \
+             its path or as `<repo>/<piece>`."
+        }
+        GiveRefused::NotServed { .. } => {
+            "Give refused: this chat's forge route doesn't serve the repo `app/parser` is of."
+        }
+        GiveRefused::NoSuchChat { .. } => "Give refused: no chat `12` is open here.",
+        GiveRefused::ProjectIdUnread => {
+            "Give refused: purlis can't read this project's id. Only the person can repair it; tell \
+             them so."
+        }
+        GiveRefused::InFlight { .. } => {
+            "Give refused: a push to `work` is still running after 60 s. Try again when it has \
+             finished."
+        }
+        GiveRefused::LogUnwritten => {
+            "Give refused: purlis can't write its enforcement log, so it gives no branch."
+        }
+        GiveRefused::NotRecorded { .. } => {
+            "Give refused: purlis could not write down that `work` is given, so it is not. Try again."
+        }
+        GiveRefused::MergesHeld
+        | GiveRefused::LineageDenied
+        | GiveRefused::NoHeadOwner { .. }
+        | GiveRefused::NotAboveOwner { .. }
+        | GiveRefused::NotAboveReceiver { .. }
+        | GiveRefused::KeyOff
+        | GiveRefused::MoreThanOneStep { .. }
+        | GiveRefused::ThePersons { .. }
+        | GiveRefused::OwnerNotEnded { .. }
+        | GiveRefused::ReceiverNotRunning { .. }
+        | GiveRefused::ReceiverAway { .. }
+        | GiveRefused::ReceiverElsewhere { .. }
+        | GiveRefused::ReceiverNotOnBranch { .. }
+        | GiveRefused::NotCut { .. }
+        | GiveRefused::Protected { .. }
+        | GiveRefused::Moved { .. }
+        | GiveRefused::Queued { .. }
+        | GiveRefused::Pressed { .. }
+        | GiveRefused::BeingGiven { .. }
+        | GiveRefused::Unread { .. } => return None,
+    })
+}
+
+#[test]
+fn each_refusal_only_the_app_finds_has_one_sentence_of_its_own() {
+    let folder = || "app/parser".to_owned();
+    let mut said = std::collections::BTreeSet::new();
+    for refused in [
+        GiveRefused::Elsewhere,
+        GiveRefused::NoRoute,
+        GiveRefused::NoSuchFolder { folder: folder() },
+        GiveRefused::NotServed { folder: folder() },
+        GiveRefused::NoSuchChat {
+            to: "12".to_owned(),
+        },
+        GiveRefused::ProjectIdUnread,
+        GiveRefused::InFlight { branch: work() },
+        GiveRefused::LogUnwritten,
+        GiveRefused::NotRecorded { branch: work() },
+    ] {
+        let says = refused.to_string();
+        assert_eq!(Some(says.as_str()), sentence_of(&refused));
+        assert!(said.insert(says), "{refused:?} is its own");
+    }
+}
+
+/// R-109: what the chat that had the branch is told of its push after the give.
+#[test]
+fn a_chat_that_had_the_branch_is_told_who_has_it_now_and_whom_to_tell() {
+    assert_eq!(
+        old_owner_told(Some("steward"), "work", Some("finish the parser")),
+        "purlis: `work` was given to `finish the parser`, so this chat can't push to it. Tell \
+         `steward` what needs to change."
+    );
+    assert_eq!(
+        old_owner_told(None, "work", None),
+        "purlis: `work` was given to another chat, so this chat can't push to it. Tell the chat that \
+         gave it what needs to change."
+    );
+}
+
+/// R-143, R-266: each sentence of a give that is made.
+#[test]
+fn a_give_says_who_pushes_the_branch_now_to_each_who_is_told() {
+    let tip = "1234567890abcdef1234567890abcdef12345678";
+    let said = Said {
+        giver: Some("steward"),
+        owner: Some("add the parser"),
+        receiver: Some("finish the parser"),
+        repo: "acme/app",
+        branch: "work",
+        tip,
+    };
+    assert_eq!(
+        said.to_the_giver(),
+        "Gave `work` to `finish the parser`. Only it pushes there now; this chat can't."
+    );
+    let told = "`steward` gave this chat `work`. This chat may push to it, building on \
+                `1234567890ab`.";
+    assert_eq!(said.to_the_receiver(), told);
+    let outcome = crate::askoutcome::Outcome {
+        about: crate::askoutcome::About::GivenBranch {
+            branch: "work".to_owned(),
+            by: Some("steward".to_owned()),
+        },
+        answer: crate::askoutcome::Answer::Given { at: tip.to_owned() },
+    };
+    assert_eq!(outcome.line(), format!("\u{2b22} purlis: {told}"));
+    let update = said.update(Some(3), 9);
+    assert_eq!(update.kind, crate::inboxupdates::Kind::BranchGiven);
+    assert_eq!(
+        update.says,
+        "`steward` gave `work` of `acme/app` to `finish the parser`, at `1234567890ab`. `add the \
+         parser` had it before."
+    );
+    assert_eq!((update.session, update.at), (Some(3), 9));
 }

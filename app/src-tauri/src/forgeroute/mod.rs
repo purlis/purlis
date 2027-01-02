@@ -82,6 +82,7 @@ use purlis_core::secrets::keyring::Secret;
 pub use purlis_core::forge::{runobjects as objects, runprotection as protection};
 
 pub mod forwarded;
+pub mod giving;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
@@ -316,6 +317,19 @@ pub trait Recorded: Send + Sync {
     /// The chat that owns the branch `branch` of the repo with forge id `repo_id` on `host` now,
     /// for the Let this chat push ask to name. Any doubt is none.
     fn branch_owner(&self, _host: &str, _repo_id: u64, _branch: &str) -> Option<String> {
+        None
+    }
+    /// **What `chat` is told of its push to a branch it had and another chat was given since**
+    /// (#10675), `at` being the host, the repo's forge id and the branch: itself, or the chat it was
+    /// resumed from. `open` are the project's chats open now. `None` where it had no such branch, and
+    /// on any doubt.
+    fn given_away(
+        &self,
+        _project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        _chat: &str,
+        _at: (&str, u64, &str),
+    ) -> Option<String> {
         None
     }
     /// **Whether `chat` holds the pull request head `branch` at `oid` in a branch folder of its
@@ -1090,6 +1104,8 @@ struct Live {
     /// with this run's own credential: what a vouch reads a head with ([`vouching`], #10645).
     allowed: Vec<AllowedRepo>,
     lookup: Arc<dyn objects::NodeRepos>,
+    /// How the run's merges go, as its proxy asks it: what a give is held to too ([`giving`]).
+    merges: Arc<dyn purlis_core::forge::mergestance::MergeStance>,
     /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
     /// is still that start's.
     began: Option<u64>,
@@ -1515,9 +1531,10 @@ impl ForgeRoutes {
             repos.clone(),
             (self.seams.protection)(credentials.clone()),
         ));
+        let merges = (self.seams.merges)(project, floors);
         let mut proxy = ForgeProxy::new(Box::new(objects::Shared(credentials)), Box::new(objects))
             .with_pin(pin.clone())
-            .with_merge_stance((self.seams.merges)(project, floors))
+            .with_merge_stance(merges.clone())
             .with_refusals(refusals_counted_in(project.to_owned(), chat.to_owned()))
             .with_forge_rules({
                 let protection = protection.clone();
@@ -1591,12 +1608,20 @@ impl ForgeRoutes {
             };
             let run = run.to_owned();
             let owners = self.seams.recorded.clone();
+            let gives = self.seams.recorded.clone();
+            let held = self.seams.held.clone();
+            let (of_project, of_chat) = (project.to_owned(), chat.to_owned());
             proxy = proxy.with_branch_ask(Box::new(purlis_core::windowonly::PushAsks {
                 root: project.to_owned(),
                 chat: chat.to_owned(),
                 session: Box::new(move || sessions.session(&run).map(|session| session.number())),
                 owner_of: Box::new(move |host, repo_id, branch| {
                     owners.branch_owner(host, repo_id, branch)
+                }),
+                given_away: Box::new(move |one| {
+                    let open = held.open_chats(&of_project).unwrap_or_default();
+                    let at = (one.host.as_str(), one.repo_id, one.branch.as_str());
+                    gives.given_away(&of_project, &open, &of_chat, at)
                 }),
             }));
         }
@@ -1727,6 +1752,7 @@ impl ForgeRoutes {
                 protection,
                 allowed: repos,
                 lookup,
+                merges,
                 began: under_way.starter.began,
             },
         );
@@ -3132,6 +3158,9 @@ fn refusal_words(refusal: Refusal) -> &'static str {
         Refusal::HeadPressed => {
             "the person's press is merging the branch's request at the forge now, so it is not \
              moved from a chat"
+        }
+        Refusal::HeadBeingGiven => {
+            "the branch is being given to another chat now, so it is not moved from a chat"
         }
         Refusal::QueueListUnread => {
             "purlis can't read its list of requests in a merge queue, and the branch has an open \

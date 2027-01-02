@@ -45,7 +45,9 @@ fn read(root: &Path, at: &HeadAt) -> Recorded {
 
 /// [`read`], where a *ready* of `counts`' chats alone counts.
 fn read_where(root: &Path, at: &HeadAt, counts: &dyn Fn(&str) -> bool) -> Recorded {
-    let judged = |head: &HeadToMerge<'_>| requestvouch::at_merge(root, Some(PROJECT), head, counts);
+    let judged = |head: &HeadToMerge<'_>| {
+        requestvouch::at_merge(root, Some(PROJECT), head, &|v| counts(&v.chat))
+    };
     recorded::read(root, Some(PROJECT), HOST, 12, at, Some(&judged))
 }
 

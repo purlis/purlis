@@ -136,6 +136,27 @@ fn a_givers_vouch_is_void_after_its_give_and_one_for_a_later_head_counts() {
     }
 }
 
+/// D-04: what the giver said of a commit before its give is void though the record first has that commit
+/// after it, and the same said again counts.
+#[test]
+fn a_givers_vouch_from_before_its_give_is_void_for_a_head_pushed_after_it_until_it_is_said_again() {
+    let world = before_the_give();
+    let next = next_sha();
+    assert_eq!(world.vouches_at(STEWARD, &next), Ok(()));
+    world.gives();
+    world.confirmed(RECEIVER, &next);
+    for chat in [STEWARD, RECEIVER] {
+        let came = world.merges_at(chat, &Stands::at(&next));
+        assert!(has_no_vouch(&came), "{chat}: {came:?}");
+    }
+
+    assert_eq!(world.vouches_at(STEWARD, &next), Ok(()));
+    for chat in [STEWARD, RECEIVER] {
+        let came = world.merges_at(chat, &Stands::at(&next));
+        assert_eq!(came, Came::Carried, "{chat}: said again");
+    }
+}
+
 /// D4.5: only the giver's vouches are void.
 #[test]
 fn a_vouch_from_another_lineage_still_counts_after_a_give() {
@@ -212,4 +233,62 @@ fn a_damaged_give_never_falls_back_to_the_old_owner() {
         }
         world.confirmed(TASK, &head_sha());
     }
+}
+
+/// R-074: a receiver that has not pushed since the give is not named as the one that did.
+#[test]
+fn the_comment_on_a_given_branchs_head_names_the_chat_that_pushed_that_head() {
+    let world = before_the_give();
+    world.gives();
+    let named = |chat: &str, sha: &str| {
+        let vouched = world.vouched(chat, &head_at(sha), Verdict::Ready, "Read it through.");
+        vouched.expect("it may vouch").comment
+    };
+    let pushed = |chat: &str| format!("The chat that pushed it: `{chat}`. ");
+    let said = named(ANOTHER, &head_sha());
+    assert!(said.contains(&pushed(TASK)), "{said}");
+    world.confirmed(RECEIVER, &next_sha());
+    let said = named(STEWARD, &next_sha());
+    assert!(said.contains(&pushed(RECEIVER)), "{said}");
+}
+
+/// R-109: the first task, and a chat resumed from it, find who gave the branch and who has it now; no
+/// other chat does, and no doubt is said as a give.
+#[test]
+fn a_chat_that_had_a_given_branch_is_told_who_has_it_and_whom_to_tell() {
+    const ON_IT: &str = "01K6R00T00000000000000000H";
+    let world = before_the_give();
+    let named = |id: &str, name: &str| Chat {
+        label: Some(name.to_owned()),
+        ..mine(id)
+    };
+    let open = [
+        named(STEWARD, "steward"),
+        named(RECEIVER, "finish the parser"),
+        resumed(ON_IT, TASK, CarriedRoot::Unknown),
+    ];
+    let away = |chat: &str| {
+        let at = (HOST, REPO_ID, BRANCH);
+        world.route().given_away(&world.project, &open, chat, at)
+    };
+    assert_eq!(away(TASK), None, "before the give");
+
+    world.gives();
+
+    let told = format!(
+        "purlis: `{BRANCH}` was given to `finish the parser`, so this chat can't push to it. Tell \
+         `steward` what needs to change."
+    );
+    for chat in [TASK, ON_IT] {
+        assert_eq!(away(chat).as_deref(), Some(told.as_str()), "{chat}");
+    }
+    for chat in [STEWARD, RECEIVER, ANOTHER] {
+        assert_eq!(away(chat), None, "{chat}");
+    }
+
+    let path = createdbranches::file_in(world.config.path());
+    let mut text = std::fs::read_to_string(&path).expect("the record");
+    text.push_str("{\"given\":{\"by\"\n");
+    std::fs::write(&path, text).expect("a line cut short");
+    assert_eq!(away(TASK), None, "the record doesn't read whole");
 }
