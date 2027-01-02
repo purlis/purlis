@@ -2814,10 +2814,7 @@ pub fn known_rule(family: Family, rule: &str) -> bool {
     if let Some(named) = named {
         return named == family;
     }
-    crate::secretshape::leak_rules()
-        .iter()
-        .any(|(id, _)| *id == rule)
-        && crate::diffscan::family_of(rule) == family
+    crate::secretshape::is_a_rule(rule) && crate::diffscan::family_of(rule) == family
 }
 
 /// **Whether `host` is a `host:port`**: a name or an address, and a port.

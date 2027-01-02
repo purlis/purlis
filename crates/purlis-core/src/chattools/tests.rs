@@ -2038,3 +2038,46 @@ fn a_vouchs_arguments_name_a_request_a_whole_commit_and_a_verdict_and_never_who_
         assert!(with(key, bad.clone()).is_err(), "{key}: {bad}");
     }
 }
+
+/// #10579: a definite finding is refused with nothing written; a guess is written, and said.
+#[test]
+fn a_secret_in_a_memory_or_a_todo_is_refused_when_it_is_certain_and_said_when_it_is_a_guess() {
+    let certain = format!("the deploy\nuses {}", crate::secretshape::escaped::token());
+    let guess = "the deploy\npassword: hunter2is";
+    for (tool, store) in [("memory_add", "memory"), ("todo_add", "todos")] {
+        let project = project(&["alpha"]);
+        let root = project.path();
+        let ask = |text: &str| {
+            call(
+                root,
+                &in_ws("alpha"),
+                tool,
+                &args(json!({"text": text})),
+                at(9, 0),
+            )
+        };
+        let entries = || {
+            std::fs::read_dir(root.join("workspaces/alpha").join(store))
+                .map(|all| {
+                    all.flatten()
+                        .filter(|one| one.file_name() != crate::memstore::INDEX)
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let before = entries();
+
+        let refused = ask(&certain).expect_err("a token is refused");
+        assert!(refused.contains("nothing was written"), "{tool}: {refused}");
+        assert!(refused.contains("line 2"), "{tool}: {refused}");
+        assert!(!refused.contains(&certain[20..]), "{tool}: {refused}");
+        assert_eq!(entries(), before, "{tool}");
+
+        let told = ask(guess).expect("a guess is written");
+        assert!(told.contains("credential assignment"), "{tool}: {told}");
+        assert!(!told.contains("hunter2is"), "{tool}: {told}");
+        assert_eq!(entries(), before + 1, "{tool}");
+
+        assert!(!ask("an ordinary line").unwrap().contains("SECURITY"));
+    }
+}

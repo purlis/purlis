@@ -13,6 +13,7 @@ import { expect, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { MachineProject, ThisMachine } from "../bindings";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
+import { forgetOnPath } from "../terminalPath";
 import { OnItsPage } from "./settingsStory.testkit";
 import { thisMachineGroup } from "./thisMachine";
 
@@ -48,6 +49,7 @@ function theCore(projects: MachineProject[]) {
       if (cmd === "this_machine")
         return { projects, dropped: [], forgetful: null } satisfies ThisMachine;
       if (cmd === "update_channel") return "stable";
+      if (cmd === "cli_on_path") return { found: "/usr/local/bin/purlis", unavailable: null };
       return null;
     },
     { shouldMockEvents: true },
@@ -62,7 +64,10 @@ const meta = {
   component: Page,
   beforeEach: ({ parameters }) => {
     theCore((parameters.projects as MachineProject[] | undefined) ?? PROJECTS);
-    return () => clearMocks();
+    return () => {
+      forgetOnPath();
+      clearMocks();
+    };
   },
 } satisfies Meta<typeof Page>;
 

@@ -482,10 +482,32 @@ fn persona_remember(args: &serde_json::Map<String, serde_json::Value>) -> Result
         shared,
     };
     write.check()?;
+    // Whose memory it is first: an entry of the project's allowlist may be for one persona's.
+    let here = crate::Here::read()?;
+    let shared_memory = purlis_core::contain::SHARED_PERSONA;
+    let owner = if shared {
+        Some(shared_memory.to_owned())
+    } else {
+        here.active_persona(None)
+    };
+    // Before anything is written, by the app or here.
+    let warned = purlis_core::writecheck::before_a_tool_writes(
+        here.plane.root(),
+        purlis_core::enforcement::this_chat().as_deref(),
+        &format!(
+            "personas/{}/memory",
+            owner.as_deref().unwrap_or(shared_memory)
+        ),
+        // The text first, so a line said is the text's own.
+        &[text.as_str(), title.as_deref().unwrap_or_default()].join("\n"),
+    )?;
     let said = |path: &str| {
-        format!(
-            "Remembered ({}persistent) → {path}",
-            if shared { "shared " } else { "" }
+        purlis_core::writecheck::with(
+            format!(
+                "Remembered ({}persistent) → {path}",
+                if shared { "shared " } else { "" }
+            ),
+            warned.clone(),
         )
     };
     match crate::brokered::forwarded(write) {
@@ -498,20 +520,15 @@ fn persona_remember(args: &serde_json::Map<String, serde_json::Value>) -> Result
             not.refusal("purlis persona remember <persona> \"<fact>\"")
         )),
         Forwarded::NotTaken(_) => {
-            let here = crate::Here::read()?;
             let root = here.plane.root();
             if let purlis_core::compat::Compat::ReadOnly(why) = purlis_core::compat::read(root) {
                 return Err(format!("nothing was written: {why}"));
             }
-            let owner = if shared {
-                purlis_core::contain::SHARED_PERSONA.to_owned()
-            } else {
-                here.active_persona(None).ok_or_else(|| {
-                    "this chat runs as no persona, so it has no persona memory of its own: \
-                     remember it with shared, or in its workspace with memory_add"
-                        .to_owned()
-                })?
-            };
+            let owner = owner.ok_or_else(|| {
+                "this chat runs as no persona, so it has no persona memory of its own: \
+                 remember it with shared, or in its workspace with memory_add"
+                    .to_owned()
+            })?;
             let path = purlis_core::brokered::remember_persona(
                 root,
                 &owner,

@@ -31,8 +31,14 @@ export const ASKS_NOTIFIED = "asks-notified";
 /** Where a notification lands: a project's Inbox, at the group of `session`, the first chat
  *  it counted, or of the first of `sessions` (every chat it counted, in order) still waiting.
  *  One about a task that ended (#6005) names its line in Updates, `update`, which opens there
- *  read in place (#5651). */
-export type Landing = { plane: string; session: number; sessions?: number[]; update?: string };
+ *  read in place (#5651). One about a key a save held back (#10580) opens the Saving view. */
+export type Landing = {
+  plane: string;
+  session: number;
+  sessions?: number[];
+  update?: string;
+  saving?: boolean;
+};
 
 const isLanding = (said: unknown): said is Landing => {
   if (typeof said !== "object" || said === null) return false;

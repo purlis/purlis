@@ -10,6 +10,7 @@ import { HARNESS_SETUP, type HarnessSetupAsk } from "./harnessSetup";
 import { STEP_NAMES } from "./guidedSteps";
 import type { Onboarding as Steps } from "./useOnboarding";
 import { type Chose, type Door, Welcome } from "./Welcome";
+import { PurlisOnPathRow } from "./PurlisOnPath";
 import { Button } from "./ui/button/Button";
 
 type WelcomeProps = ComponentProps<typeof Welcome>;
@@ -330,6 +331,7 @@ function HarnessStep({
           )}
         </>
       )}
+      <PurlisOnPathRow />
       <div className="doing">
         <Button isDisabled={!here} onPress={onSkip}>
           Skip for now

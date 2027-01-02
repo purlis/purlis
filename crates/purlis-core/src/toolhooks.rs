@@ -920,9 +920,10 @@ fn mem_cadence_nudge(hook: &Hook, count: u64) -> String {
     )
 }
 
-/// `posttooluse` on `Write`/`Edit`/`MultiEdit`: warn when a memory or ref just written looks
-/// like it holds a secret; otherwise count the change toward the record-memory habit, and on
-/// the first edit in a LIVE workspace's clone say what the workspace flow expects.
+/// `posttooluse` on `Write`/`Edit`/`MultiEdit`: warn when a file the project's save takes looks
+/// like it holds a secret ([`crate::writecheck`]); otherwise count the change toward the
+/// record-memory habit, and on the first edit in a LIVE workspace's clone say what the workspace
+/// flow expects.
 pub fn posttooluse(hook: &Hook) -> Answer {
     if !hook.in_plane {
         return Answer::Nothing;
@@ -950,6 +951,10 @@ pub fn posttooluse(hook: &Hook) -> Answer {
         return secret_scan(hook, input, &fp);
     }
     let count = memnudge_bump(hook);
+    // Before the nudges: a warning is worth more than either.
+    if let Some(warned) = edit_warned(hook, input, &fp) {
+        return say("PostToolUse", &[("additionalContext", warned)]);
+    }
     if let Some(m) = ws_clone().captures(&norm)
         && !matches!(&m[2], "memory" | "refs")
     {
@@ -1077,68 +1082,214 @@ fn theme_draft_said(hook: &Hook, fp: &str) -> Option<Answer> {
     Some(say("PostToolUse", &[("additionalContext", said)]))
 }
 
-/// `_posttooluse_secret_scan`: what was written, and the file as it now stands, checked for a
-/// credential's SHAPE. Named by kind, never by the matched text.
-///
-/// Python's question first, of what was written as its repr and the file joined. Then each of
-/// them on its own as the project save reads the file (#1315): as written and through its
-/// escapes, the file parsed when its name says JSON or TOML
-/// ([`crate::secretshape::kind_as_read`]) — so this warning, the first word on a memory, says
-/// what the save that publishes it will refuse.
-fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
-    let written: Vec<&Value> = ["content", "new_string", "new_str"]
-        .iter()
-        .filter_map(|k| input.get(*k).filter(|v| truthy(Some(v))))
-        .collect();
-    let mut text = ["content", "new_string", "new_str"]
-        .iter()
-        .map(|k| {
-            input
-                .get(*k)
-                .filter(|v| truthy(Some(v)))
-                .map(crate::pyrepr::str_json)
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    // The file is read where the PROCESS stands, as `Path(fp).read_text()` reads it.
-    let on_disk = if Path::new(fp).is_absolute() {
+/// The file a tool named as `fp`, where the PROCESS stands, as `Path(fp).read_text()` reads it.
+fn on_disk(hook: &Hook, fp: &str) -> PathBuf {
+    if Path::new(fp).is_absolute() {
         PathBuf::from(fp)
     } else {
         hook.cwd.join(fp)
+    }
+}
+
+/// The chat this hook runs in, by the app's id for it.
+fn chat_of(hook: &Hook) -> Option<String> {
+    (hook.env)(crate::hookwire::CHAT_ID_ENV).filter(|chat| !chat.is_empty())
+}
+
+/// The longest the check of one edit holds the hook. A check that runs out says nothing: the file
+/// is left to the save, which reads it whatever this did. In this crate's own tests it is longer
+/// than any of them, so none is about how fast its machine is.
+const CHECK_TAKES_AT_MOST: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 600 } else { 3 });
+
+/// What `ask` answers, or `None` once `limit` has passed. The hook is a process of its own, so
+/// what is still running then ends with it.
+fn within<T: Send + 'static>(
+    limit: std::time::Duration,
+    ask: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("write-check".into())
+        .spawn(move || {
+            let _ = answer.send(ask());
+        })
+        .ok()?;
+    answered.recv_timeout(limit).ok()
+}
+
+/// What the tool's own call and answer say it wrote and replaced, under each harness's names.
+fn edit_in(hook: &Hook, input: &Value) -> crate::planegit::Edit {
+    let nested = input
+        .get("edits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let calls: Vec<&Value> = std::iter::once(input).chain(nested).collect();
+    let texts = |keys: &[&str]| -> Vec<String> {
+        calls
+            .iter()
+            .flat_map(|call| keys.iter().filter_map(|key| call.get(*key)))
+            .filter_map(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .collect()
     };
-    let now = crate::memstore::read_text(&on_disk);
-    if let Some(now) = &now {
+    let mut before = texts(&["old_string", "oldString", "old_str"]);
+    before.extend(
+        hook.payload
+            .get("tool_response")
+            .and_then(|response| response.get("originalFile"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    );
+    crate::planegit::Edit {
+        texts: texts(&["content", "new_string", "newString", "new_str"]),
+        before,
+    }
+}
+
+/// [`crate::planegit::written`] of the file a tool named as `fp`, within the check's time.
+fn read_back(hook: &Hook, input: &Value, fp: &str) -> crate::planegit::Written {
+    let (root, file) = (hook.root.to_path_buf(), on_disk(hook, fp));
+    let edit = edit_in(hook, input);
+    within(CHECK_TAKES_AT_MOST, move || {
+        crate::planegit::written(&root, &file, &edit)
+    })
+    .unwrap_or(crate::planegit::Written::Clean)
+}
+
+/// The warning for what an edit added to a file the project's save takes, once for each value.
+fn edit_warned(hook: &Hook, input: &Value, fp: &str) -> Option<String> {
+    if !crate::writecheck::is_on(hook.root) {
+        return None;
+    }
+    match read_back(hook, input, fp) {
+        crate::planegit::Written::Holds { path, found } => warned_once(hook, &path, found),
+        _ => None,
+    }
+}
+
+fn warned_once(
+    hook: &Hook,
+    path: &str,
+    mut found: Vec<crate::secretshape::Sighting>,
+) -> Option<String> {
+    found.retain(|one| first_told(hook, &[path, one.rule, &one.fingerprint]));
+    crate::writecheck::of_an_edit(hook.root, chat_of(hook).as_deref(), path, &found)
+}
+
+/// Whether this chat has not been told of the finding `parts` name, marking it told. It is kept as
+/// a few digits of a digest: enough to know one again, too few to say what the value was. With no
+/// session to keep it for, every finding is a first one.
+fn first_told(hook: &Hook, parts: &[&str]) -> bool {
+    let Some(sid) = hook
+        .session_id()
+        .filter(|sid| !sid.is_empty() && crate::contain::segment_ok(sid))
+    else {
+        return true;
+    };
+    let file = hook.state().sessions().join(format!("{sid}.secretwarn"));
+    let digest = crate::scanallow::fingerprint(&format!("{sid}\0{}", parts.join("\0")));
+    let mark = &digest[digest.len() - 6..];
+    let mut told = hook.state().read_text(&file).unwrap_or_default();
+    if told.lines().any(|line| line == mark) {
+        return false;
+    }
+    told.push_str(mark);
+    told.push('\n');
+    let _ = hook.state().write(&file, told.as_bytes());
+    true
+}
+
+/// `_posttooluse_secret_scan`: a memory or ref just written, checked for a credential's SHAPE.
+/// Named by its line and kind, never by the matched text.
+///
+/// The file is asked as the project's save asks it ([`crate::planegit::written`]), so this
+/// warning, the first word on a memory, says what the save that publishes it will hold back.
+/// One that is not this project's own file, or is not there, is judged by what the tool wrote
+/// and by the file, as one text and each as it reads ([`crate::secretshape::kind_as_read`]).
+fn secret_scan(hook: &Hook, input: &Value, fp: &str) -> Answer {
+    use crate::planegit::Written;
+    if !crate::writecheck::is_on(hook.root) {
+        return Answer::Nothing;
+    }
+    let warned = match read_back(hook, input, fp) {
+        Written::NotRead => news_unread(hook, input, fp).and_then(|(rule, kind)| {
+            let name = Path::new(fp)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let chat = chat_of(hook);
+            crate::writecheck::of_a_memory_unread(hook.root, chat.as_deref(), &name, rule, kind)
+        }),
+        Written::Clean => None,
+        Written::Holds { path, found } => warned_once(hook, &path, found),
+    };
+    match warned {
+        Some(warned) => say("PostToolUse", &[("additionalContext", warned)]),
+        None => Answer::Nothing,
+    }
+}
+
+/// What is news in a file no save of this project reads: the rule and the kind of a value in what a
+/// tool wrote to `fp`, or in the file as it stands, that this chat has not been told of there. A
+/// kind no value could be told of is always news. `None` where the check ran out of its time, as
+/// for a file the save reads.
+fn news_unread(hook: &Hook, input: &Value, fp: &str) -> Option<(&'static str, &'static str)> {
+    let form = crate::secretshape::Structured::of(fp);
+    let (file, input, mut texts) = (on_disk(hook, fp), input.clone(), edit_in(hook, input).texts);
+    let (kind, found) = within(CHECK_TAKES_AT_MOST, move || {
+        let now = crate::memstore::read_text(&file);
+        let kind = kind_written(form, &input, now.as_deref())?;
+        texts.extend(now);
+        let found: Vec<_> = texts
+            .iter()
+            .flat_map(|text| crate::secretshape::sightings(form, text))
+            .collect();
+        Some((kind, found))
+    })??;
+    if found.is_empty() {
+        return Some((crate::writecheck::rule_of(kind), kind));
+    }
+    // Every one is marked told, so none is asked after the first that is news.
+    let news: Vec<_> = found
+        .iter()
+        .filter(|one| first_told(hook, &[fp, one.rule, &one.fingerprint]))
+        .collect();
+    news.iter()
+        .find(|one| one.kind == kind)
+        .or_else(|| news.first())
+        .map(|one| (one.rule, one.kind))
+}
+
+/// The kind of credential in what a tool's `input` says it wrote, or in the file as it stands
+/// (`now`).
+fn kind_written(
+    form: Option<crate::secretshape::Structured>,
+    input: &Value,
+    now: Option<&str>,
+) -> Option<&'static str> {
+    let written: Vec<&Value> = ["content", "new_string", "newString", "new_str"]
+        .iter()
+        .filter_map(|k| input.get(*k).filter(|v| truthy(Some(v))))
+        .collect();
+    let mut text = written
+        .iter()
+        .map(|v| crate::pyrepr::str_json(v))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(now) = now {
         text.push('\n');
         text.push_str(now);
     }
-    let form = crate::secretshape::Structured::of(fp);
-    let as_read = || {
+    crate::secretshape::secret_kind(&text).or_else(|| {
         written
             .iter()
             .filter_map(|v| v.as_str())
-            .chain(now.as_deref())
+            .chain(now)
             .find_map(|one| crate::secretshape::kind_as_read(form, one))
-    };
-    let Some(kind) = crate::secretshape::secret_kind(&text).or_else(as_read) else {
-        return Answer::Nothing;
-    };
-    let name = Path::new(fp)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    say(
-        "PostToolUse",
-        &[(
-            "additionalContext",
-            format!(
-                "⚠ SECURITY: the memory/ref you just wrote ({name}) appears to contain a secret \
-                 ({kind}). Persona AND workspace memory/refs are committed and shared — secrets \
-                 must NEVER go there. Remove it now and store the value in the vault instead \
-                 (`purlis persona secret set <key>` / `purlis vault`)."
-            ),
-        )],
-    )
+    })
 }
 
 /// `posttooluse_skill`: nothing to the harness, and the worker in the payload's `cwd` is alive.

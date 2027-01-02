@@ -2953,7 +2953,8 @@ describe("the palette at fifty chats", () => {
     // 1515 since #10619: Your settings: Phones › What phones aren't shown, a setting of its own.
     // 1516 since #10709: Your settings: Usage data › Weekly count, a setting's row.
     // 1517 since #10671: the project's settings: Policy › Merges from further down.
-    expect(offers).toHaveLength(1517);
+    // 1518 since #10582: Your settings: This machine › purlis in your terminal, a setting's row.
+    expect(offers).toHaveLength(1518);
     // Fifty tabs of one chat each: the palette has their chats' Rename chat rows instead.
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.rename:"))).toHaveLength(0);
     expect(inPalette(offers).filter((row) => row.id.startsWith("tab.closeOthers:"))).toHaveLength(

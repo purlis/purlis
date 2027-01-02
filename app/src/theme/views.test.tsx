@@ -502,6 +502,7 @@ const REPO_SAVING: RepoSaving[] = [
     stage: "off",
     branch: "main",
     changed: 0,
+    held: 0,
     ahead: null,
     pr: null,
     request: "pull request",

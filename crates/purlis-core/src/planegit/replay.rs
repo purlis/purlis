@@ -14,6 +14,12 @@
 //! change `onto` already has (`rev-list --cherry-pick`). A commit with nothing left to change once
 //! replayed is dropped, as git's own rebase drops it.
 //!
+//! **A line that holds a merge is merged, not replayed** (D8.5, #10581). A replay leaves merges
+//! out, and in a plane's saves a merge is where a person settled a conflict
+//! ([`super::resolvefolder`]): leaving it out would lose what they settled and stop on the same
+//! files again. So the whole line and the target become one merge commit, and no commit is
+//! written again.
+//!
 //! Each commit is merged as a save's merge is ([`bringin::plan_between`], #5864): what purlis
 //! generates is rebuilt from its sources, never merged by lines, so a replay needs no `merge=union`
 //! rule for a memory index. Only a conflict in what a person wrote stops the replay, with nothing
@@ -24,6 +30,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{bringin, git, is_object_name, line_of, tail};
+
+/// What the merge that stands in for a replay says ([`merged_whole`]).
+const BROUGHT_IN: &str = "Bring the remote's commits into this machine's saves";
 
 /// Why a replay made no line to move onto. Nothing moved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +49,8 @@ pub(super) enum Unreplayed {
 
 /// **Replay `head`'s own commits onto `onto`**, off to the side, giving up at `deadline`. `head`
 /// and `onto` are anything git reads as a commit. `Ok` is the last commit made, to move onto
-/// (`onto` itself where none was left).
+/// (`onto` itself where none was left). Where the line holds a merge it is one merge commit of
+/// `head` and `onto` ([`merged_whole`]).
 pub(super) fn replay(
     root: &Path,
     head: &str,
@@ -52,6 +62,9 @@ pub(super) fn replay(
     let Some(onto_id) = commit_id(root, onto) else {
         return Err(Unreplayed::Failed(format!("{onto} is not a commit here")));
     };
+    if holds_a_merge(root, head, &onto_id).map_err(Unreplayed::Failed)? {
+        return merged_whole(root, head, &onto_id, sign, deadline);
+    }
     let picks = picked(root, head, &onto_id).map_err(Unreplayed::Failed)?;
     let mut at = onto_id;
     for pick in picks {
@@ -116,6 +129,67 @@ fn picked(root: &Path, head: &str, onto: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Whether a merge is among the commits `head` has and `onto` lacks.
+fn holds_a_merge(root: &Path, head: &str, onto: &str) -> Result<bool, String> {
+    let run = git::run(
+        root,
+        &[
+            "rev-list",
+            "--merges",
+            "--max-count=1",
+            &format!("{onto}..{head}"),
+            "--",
+        ],
+        git::READ,
+    )
+    .map_err(|unavailable| unavailable.to_string())?;
+    if !run.ok() {
+        return Err(tail(&run));
+    }
+    Ok(!run.out.trim().is_empty())
+}
+
+/// `head` and `onto` as one merge commit, made off to the side: every commit of `head` is kept as
+/// it is, a settled conflict among them. `head` itself where it has all of `onto` already.
+fn merged_whole(
+    root: &Path,
+    head: &str,
+    onto: &str,
+    sign: bool,
+    deadline: Duration,
+) -> Result<String, Unreplayed> {
+    let head = commit_id(root, head)
+        .ok_or_else(|| Unreplayed::Failed(format!("{head} is not a commit here")))?;
+    if super::count(root, &format!("{head}..{onto}")) == Some(0) {
+        return Ok(head);
+    }
+    let plan = bringin::plan_between(root, &head, onto, None, bringin::Remote::Theirs)
+        .map_err(Unreplayed::Failed)?;
+    if !plan.person.is_empty() {
+        return Err(Unreplayed::Conflict(plan.person));
+    }
+    let tree = bringin::tree_of(root, &plan).map_err(Unreplayed::Failed)?;
+    bringin::commit_tree_as(
+        root,
+        &tree,
+        &[&head, onto],
+        BROUGHT_IN,
+        sign,
+        None,
+        deadline,
+    )
+    .map_err(unreplayed)
+}
+
+/// A commit that could not be made, as the stop of a replay.
+fn unreplayed(unmade: bringin::Unmade) -> Unreplayed {
+    match unmade {
+        bringin::Unmade::Unsigned(said) => Unreplayed::Unsigned(said),
+        bringin::Unmade::OutOfTime => Unreplayed::OutOfTime,
+        bringin::Unmade::Failed(said) => Unreplayed::Failed(said),
+    }
+}
+
 /// What one commit's merge came to.
 enum Merged {
     Tree(String),
@@ -128,7 +202,7 @@ enum Merged {
 /// tree holds, and the settings file is merged key by key, so only what a person wrote can stop
 /// the replay.
 fn merged(root: &Path, parent: &str, at: &str, pick: &str) -> Result<Merged, String> {
-    let plan = bringin::plan_between(root, at, pick, Some(parent))?;
+    let plan = bringin::plan_between(root, at, pick, Some(parent), bringin::Remote::Ours)?;
     if !plan.person.is_empty() {
         return Ok(Merged::Conflict(plan.person));
     }
@@ -176,11 +250,7 @@ fn written(
         Some(&author),
         deadline,
     )
-    .map_err(|unmade| match unmade {
-        bringin::Unmade::Unsigned(said) => Unreplayed::Unsigned(said),
-        bringin::Unmade::OutOfTime => Unreplayed::OutOfTime,
-        bringin::Unmade::Failed(said) => Unreplayed::Failed(said),
-    })
+    .map_err(unreplayed)
 }
 
 #[cfg(test)]

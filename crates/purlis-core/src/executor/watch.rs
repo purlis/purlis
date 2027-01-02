@@ -16,8 +16,8 @@
 //! - a write that leaves a file's size and modification time as they were;
 //! - anything in a plane with no `.git` of its own at its root — one that is not a repository,
 //!   or one that sits inside a larger repository — where it looks at nothing;
-//! - anything at all when `git status` itself fails, which reads as a plane with nothing
-//!   changed (`planegit::changed_paths` answers an empty list), so nothing is reported.
+//! - anything at all when `git status` itself fails, before or after: there is then nothing to
+//!   compare, so nothing is reported.
 //!
 //! **And it runs for every question**, a view's as much as an action's, since a view that
 //! writes outside what it declared is the same overreach. In a plane where chats are writing,
@@ -45,15 +45,15 @@ pub(crate) struct Before {
 }
 
 impl Before {
-    /// Look at `plane` now, or `None` when it is not a git repository and there is nothing git
-    /// would say about it.
+    /// Look at `plane` now, or `None` when it is not a git repository, or git could not say, and
+    /// there is nothing to compare.
     pub(crate) fn take(plane: &Path) -> Option<Self> {
         if !plane.join(".git").exists() {
             return None;
         }
         Some(Self {
             plane: plane.to_path_buf(),
-            seen: look(plane, crate::planegit::changed_paths(plane)),
+            seen: look(plane, crate::planegit::changed_paths(plane).ok()?),
         })
     }
 
@@ -69,7 +69,10 @@ impl Before {
         writes: &[String],
         may_delete: bool,
     ) -> Option<String> {
-        let now = look(&self.plane, crate::planegit::changed_paths(&self.plane));
+        let now = look(
+            &self.plane,
+            crate::planegit::changed_paths(&self.plane).ok()?,
+        );
         let every: BTreeSet<&String> = self.seen.keys().chain(now.keys()).collect();
         let mut outside = Vec::new();
         let mut deleted = Vec::new();

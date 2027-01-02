@@ -18,7 +18,7 @@ export function LiveRow({ setting }: { setting: LiveSetting }) {
     <SettingRow
       setting={setting.id}
       label={setting.label}
-      help={setting.help}
+      help={setting.helpDrawn ?? setting.help}
       grouped={grouped}
       error={error}
       undo={undo}

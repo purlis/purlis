@@ -53,6 +53,7 @@ function repo(over: Partial<RepoSaving> = {}): RepoSaving {
     stage: "committed",
     branch: "main",
     changed: 0,
+    held: 0,
     ahead: 1,
     pr: null,
     request: "pull request",

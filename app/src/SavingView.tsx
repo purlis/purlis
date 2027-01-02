@@ -24,6 +24,7 @@ import { StatusItem } from "./ui/status/StatusItem";
 import {
   askWayOut,
   behindness,
+  repoFilesToSave,
   repoSavable,
   repoSaveGoesTo,
   repoStageText,
@@ -31,7 +32,11 @@ import {
   requestOf,
   requestWords,
   saveAll,
+  SAVING_SAID,
+  takeSavingSaid,
   takeUpdateAsk,
+  tellSavingSaid,
+  useSavingElsewhere,
   tellSaved,
   UPDATE_ASKED,
   usePlaneSaving,
@@ -44,8 +49,10 @@ import { type SettingsLink } from "./settings/links";
 import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
-import { SaveBlockedBySecret } from "./SaveBlockedBySecret";
-import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
+import { useFocusKept } from "./focusKept";
+import { HeldFiles } from "./HeldFiles";
+import { heldInTheBar, holdsDefinite, stuckInTheBar } from "./heldWords";
+import { saveBringsIn, updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
 import { Button, IconButton } from "./ui/button/Button";
@@ -87,7 +94,9 @@ export function SavingView({
   const [said, setSaid] = useState<string[] | null>(null);
   /** What is under way: one act at a time, a repo's own save by the repo's name. */
   const [doing, setDoing] = useState<Doing>();
-  const busy = doing !== undefined;
+  // A press made from this view goes on when the view closes: one opened again waits for it.
+  const savingElsewhere = useSavingElsewhere(plane);
+  const busy = doing !== undefined || savingElsewhere;
   const [message, setMessage] = useState("");
   /** Why the project is read-only, when it is (#826): its own Save is off with the sentence,
    *  and Save all saves the repos only. A repo is a clone, and a clone is still written. */
@@ -95,10 +104,15 @@ export function SavingView({
   /** Whether the project's own save could do anything here. */
   const planeSavable = (now: PlaneSaving) => readOnly === undefined && savable(now);
 
+  /** The last Update from remote that left the project as it was (qw348): its Notice, until it
+   *  is dismissed or the next save or update is pressed. */
+  const [left, setLeft] = useState<ProjectUpdate | null>(null);
+
   const save = async () => {
     setDoing({ act: "save" });
     setSaid(null);
     setRefused(null);
+    setLeft(null);
     const typed = message.trim();
     try {
       const got = await commands.savePlane(plane, typed === "" ? null : typed);
@@ -116,10 +130,6 @@ export function SavingView({
       tellSaved();
     }
   };
-
-  /** The last Update from remote that left the project as it was (qw348): its Notice, until it
-   *  is dismissed or the next save or update is pressed. */
-  const [left, setLeft] = useState<ProjectUpdate | null>(null);
 
   /** Bring the incoming commits in, after `first` where it is given (the save of *Save, then
    *  update*): what `first` refuses is said, and nothing is then updated. The update's own
@@ -176,6 +186,31 @@ export function SavingView({
     asked.current();
     return () => window.removeEventListener(UPDATE_ASKED, hear);
   }, [plane]);
+
+  /** What a press came to that this view did not make, or did not outlive. */
+  const resultLine = useRef<HTMLPreElement>(null);
+  const [focusResult, setFocusResult] = useState(false);
+  useEffect(() => {
+    const take = () => {
+      const result = takeSavingSaid(plane);
+      if (result === undefined) return;
+      setRefused(null);
+      setSaid(result.lines);
+      setFocusResult(result.focus);
+    };
+    window.addEventListener(SAVING_SAID, take);
+    take();
+    return () => window.removeEventListener(SAVING_SAID, take);
+  }, [plane]);
+  // Once the line is drawn, which waits for the project to have been read.
+  const read = saving !== undefined;
+  useEffect(() => {
+    if (!focusResult || resultLine.current === null) return;
+    resultLine.current.focus();
+    setFocusResult(false);
+  }, [focusResult, said, read]);
+  /** Keeps the keyboard in the view when an answered Notice goes. */
+  const kept = useFocusKept();
 
   /** Save all's confirmation, while it is open: every tree it would save, as read when Save all
    *  was pressed. Held still, so what is saved is exactly what the operator read — the rereads
@@ -255,10 +290,16 @@ export function SavingView({
     }
   };
 
+  /** Whether the project has unsaved work a save could take before an update. */
+  const savesFirst = (now: PlaneSaving) => now.changed.length > 0 && planeSavable(now);
+
+  /** Whether every push waits on a held file. */
+  const stuck = (saving?.waitsOn ?? []).length > 0;
+
   const anyToSave = (now: PlaneSaving) => planeSavable(now) || (repos ?? []).some(repoSavable);
 
   return (
-    <div className="saving" data-testid="saving-view">
+    <div ref={kept} className="saving" data-testid="saving-view">
       {saving === undefined ? (
         <p className="pending" aria-busy="true">
           <LoaderCircle className="node-icon spinning" aria-hidden="true" />
@@ -266,29 +307,38 @@ export function SavingView({
         </p>
       ) : (
         <>
-          <p className={`saving-stage saving-${saving.stage}`}>{stageText(saving)}</p>
+          <p className={`saving-stage saving-${saving.stage}`} tabIndex={-1} data-focus-fallback="">
+            {stageText(saving)}
+          </p>
           <p className="saving-note">{modeText(saving)}</p>
           {saving.live.length > 0 && (
             <p className="saving-note">
               {`Live workspaces, published by every save: ${saving.live.join(", ")}`}
             </p>
           )}
-          {/* A save blocked by what looks like a credential says where and why, and opens the
-              file there: a block is never a line with nothing to press. */}
-          {saving.stage === "blocked" && (saving.secrets ?? []).length > 0 && (
-            <SaveBlockedBySecret
-              plane={plane}
-              secrets={saving.secrets ?? []}
-              busy={busy}
-              onSaveAgain={() => void save()}
-            />
-          )}
-          {(saving.behind ?? 0) > 0 && (
+          {/* A file the save holds back says where and why, and opens there: never a line with
+              nothing to press. */}
+          <HeldFiles
+            plane={plane}
+            secrets={saving.secrets ?? []}
+            saving={saving}
+            stuck={saving.stage === "blocked"}
+            waitsOn={saving.waitsOn ?? []}
+            beside={saving.waitsBeside ?? false}
+            busy={busy}
+            off={readOnly}
+            onSaid={(lines) => {
+              tellSavingSaid(plane, lines);
+              onSaved?.();
+            }}
+          />
+          {/* Where they wait on a held file, Update could only refuse: its Notice is the way. */}
+          {(saving.behind ?? 0) > 0 && !stuck && !(savesFirst(saving) && saveBringsIn(saving)) && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
               updating={doing?.act === "update"}
               busy={busy}
-              saveFirst={saving.changed.length > 0 && planeSavable(saving)}
+              saveFirst={savesFirst(saving)}
               onUpdate={() => void update()}
               onSaveThenUpdate={() => void saveThenUpdate()}
             />
@@ -297,8 +347,10 @@ export function SavingView({
             <UpdateLeftNotice
               left={left}
               busy={busy}
-              canSave={planeSavable(saving)}
+              canSave={savesFirst(saving)}
+              bringsIn={saveBringsIn(saving)}
               onUpdate={() => void update()}
+              onSave={() => void save()}
               onSaveThenUpdate={() => void saveThenUpdate()}
               onTerminal={() => askWayOut(plane, "terminal")}
               onDismiss={() => setLeft(null)}
@@ -311,6 +363,8 @@ export function SavingView({
           )}
           {saving.stage === "blocked" &&
             saving.toResolve == null &&
+            // Held files every push waits on have their own Notices.
+            !stuck &&
             saving.stoppedBy !== "rebase" &&
             saving.stoppedBy !== "merge" &&
             saving.stoppedBy !== "resolve" && (
@@ -501,7 +555,7 @@ export function SavingView({
             </p>
           )}
           {said !== null && (
-            <pre className="saving-said" role="status">
+            <pre ref={resultLine} className="saving-said" role="status" tabIndex={-1}>
               {said.join("\n")}
             </pre>
           )}
@@ -531,7 +585,7 @@ export function SavingView({
  * request it waits on, and its own Save. A table for the reason the bottom bar's is one:
  * "which of these is unsaved" is a column question.
  */
-function RepoRows({
+export function RepoRows({
   workspace,
   repos,
   atWork,
@@ -553,7 +607,9 @@ function RepoRows({
         <TableColumn>Stage</TableColumn>
         <TableColumn>{capitalised(requestOf(repos))}</TableColumn>
         <TableColumn>Mode</TableColumn>
-        <TableColumn>Save goes to</TableColumn>
+        <TableColumn size="fill" minWidth="12rem">
+          Save goes to
+        </TableColumn>
         <TableColumn hideName>Save</TableColumn>
       </TableHeader>
       <TableBody>
@@ -578,7 +634,9 @@ function RepoRows({
               )}
             </TableCell>
             <TableCell>{`${repo.mode} (${repo.modeFrom})${repo.autosave ? " · auto-save" : ""}`}</TableCell>
-            <TableCell data-testid="save-goes-to">{repoSaveGoesTo(repo, workspace)}</TableCell>
+            <TableCell data-testid="save-goes-to" className="saving-goes-to">
+              {repoSaveGoesTo(repo, workspace)}
+            </TableCell>
             <TableCell>
               <IconButton
                 size="sm"
@@ -602,8 +660,8 @@ function RepoRows({
 /**
  * **Save all's confirmation** (ADR 0051, amended 2026-09-25): every tree it would save, each
  * repo with the branch it is on, what it would take, and where its save goes — because a repo
- * is a developer's, and a save commits every file changed in it and may push it. Nothing is
- * saved until the operator says so here.
+ * is a developer's, and a save commits every file changed in it but the scan's allowlist (ADR
+ * 0141), and may push it. Nothing is saved until the operator says so here.
  *
  * The family's `AlertDialog`, as `DeleteWorkspace` is: an action that reaches past this machine is
  * one the operator confirms, and focus starts on Cancel.
@@ -636,8 +694,8 @@ function ConfirmSaveAll({
       title={title}
       description={
         <p className="came-back ui-text-secondary">
-          A repo&apos;s save commits every file changed in it on the branch it is on, then goes as
-          far as its mode says.
+          A repo&apos;s save commits every file changed in it on the branch it is on, except the
+          secret scan&apos;s allowlist, then goes as far as its mode says.
         </p>
       }
       // `danger`: a save commits, and goes as far as each repo's mode says, a push included, and
@@ -666,13 +724,14 @@ function filesSaid(n: number): string {
 function planeTakes(plane: PlaneSaving): string {
   if (plane.changed.length > 0) return filesSaid(plane.changed.length);
   if (plane.stage === "blocked") return "trying its blocked save again";
+  if (plane.stage === "changed") return "trying again what it holds back";
   if (plane.ahead === null) return "a branch never pushed";
   return `${plane.ahead} ${plane.ahead === 1 ? "commit" : "commits"} not pushed`;
 }
 
 /** What a repo's save would take: its changed files, else the commits a push would carry. */
 function repoTakes(repo: RepoSaving): string {
-  if (repo.changed > 0) return filesSaid(repo.changed);
+  if (repoFilesToSave(repo) > 0) return filesSaid(repoFilesToSave(repo));
   if (repo.stage === "blocked") return "trying its blocked save again";
   if (repo.ahead === null) return "a branch never pushed";
   return `${repo.ahead} ${repo.ahead === 1 ? "commit" : "commits"} not pushed`;
@@ -847,14 +906,22 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // A project that could not be fetched while its request is open (#5824 F8) says so in the
   // pill, as its own element the words' cap never cuts, and since when and why in its name and
   // tooltip.
-  const words = back.words;
-  const said = saving.stale != null ? `${back.said} · ${staleSaid(saving.stale)}` : back.said;
+  // While a save runs it says that alone: what was so before the press is being changed.
+  const words = busy ? SAVING_NOW : back.words;
+  const tip = busy ? SAVING_NOW : withStale(back.tip ?? back.said, saving);
+  const name = busy ? SAVING_NOW : `Saving: ${withStale(back.said, saving)}`;
   // A red request is not a block, and it is still something wrong the bar must not draw as
   // "waiting": the mark is the alert, in the failed colour (ADR 0051, amended 2026-10-13).
-  const Mark =
-    stage === "blocked" || red ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
+  const alarm = !busy && (stage === "blocked" || red || holdsDefinite(saving.secrets));
+  const Mark = alarm ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
   // Words stay the pill's; only the mark takes the stage's colour.
-  const tone = stage === "blocked" || red ? "failed" : stage === "saved" ? "success" : "waiting";
+  const tone = alarm ? "failed" : stage === "saved" && !busy ? "success" : "waiting";
+  const waiting = stuckInTheBar(saving.waitsOn)?.waiting;
+  // Where they wait on a held file, Update could only refuse, so the count opens Saving.
+  const bringIn =
+    waiting === undefined
+      ? { said: updateSaid(incoming), press: onUpdate }
+      : { said: `Open Saving: ${incoming} incoming, waiting on ${waiting}`, press: onOpen };
   return (
     <span
       className="save-indicator"
@@ -866,14 +933,20 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
         ref={where}
         variant="pill"
         tone={tone}
-        aria-label={`Saving: ${said}`}
-        tooltip={said}
+        aria-label={name}
+        tooltip={tip}
         onPress={onOpen}
         data-testid="save-indicator-where"
-        icon={<Mark aria-hidden="true" />}
+        icon={
+          busy ? (
+            <LoaderCircle className="spinning" aria-hidden="true" />
+          ) : (
+            <Mark aria-hidden="true" />
+          )
+        }
       >
         <span className="save-indicator-words">{words}</span>
-        {saving.stale != null && (
+        {saving.stale != null && !busy && (
           <span className="save-indicator-stale" aria-hidden="true">
             · stale
           </span>
@@ -891,11 +964,11 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
       {incoming > 0 && onUpdate !== undefined && (
         <StatusItem
           variant="pill"
-          aria-label={updateSaid(incoming)}
-          tooltip={updateSaid(incoming)}
+          aria-label={bringIn.said}
+          tooltip={bringIn.said}
           pending={updating}
           unavailable={busy}
-          onPress={onUpdate}
+          onPress={bringIn.press}
           className="save-indicator-incoming"
         >
           ↓{incoming}
@@ -918,6 +991,9 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   );
 }
 
+/** What the pill says while a save runs. */
+const SAVING_NOW = "Saving…";
+
 /**
  * The furthest-back stage across the plane and its repos (ADR 0051), and how the title bar
  * says it: the plane's own words when the plane is that far back, else how many repos are.
@@ -933,7 +1009,15 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
 export function furthestBack(
   saving: PlaneSaving,
   repos: readonly RepoSaving[],
-): { stage: string; said: string; words: string; incoming: number; red: boolean } {
+): {
+  stage: string;
+  said: string;
+  words: string;
+  incoming: number;
+  red: boolean;
+  /** What the pill's tooltip says, where its words alone do not say what to do. */
+  tip?: string;
+} {
   const incoming = saving.behind ?? 0;
   const counted = repos.filter((repo) => repo.stage !== "off");
   const stage = counted.reduce(
@@ -941,9 +1025,19 @@ export function furthestBack(
     saving.stage,
   );
   if (behindness(saving.stage) <= behindness(stage)) {
-    const words = stageWords(saving);
+    // A block is said first: nothing is saved then. Else a key, in red, before any count.
+    const stuck = stuckInTheBar(saving.waitsOn);
+    const held = saving.stage === "blocked" ? undefined : heldInTheBar(saving.secrets);
+    const words = stuck?.words ?? held?.key ?? withHeld(saving);
     const red = saving.stage === "pr-open" && requestIsRed(saving);
-    return { stage, said: withIncoming(words, incoming), words, incoming, red };
+    return {
+      stage,
+      said: withIncoming(words, incoming),
+      words,
+      incoming,
+      red,
+      tip: stuck?.tip ?? resolveTip(saving) ?? held?.tip,
+    };
   }
   const waiting = counted.filter((repo) => repo.stage === stage);
   const reds = stage === "pr-open" ? waiting.filter(requestIsRed) : [];
@@ -999,12 +1093,14 @@ export function chatMaySettle(saving: PlaneSaving): boolean {
   return saving.toResolve == null && !ONLY_GIT_FINISHES.has(saving.stoppedBy ?? "");
 }
 
-/** Whether pressing Save could do anything: files to commit, a blocked save to try again, or
+/** Whether pressing Save could do anything: files to commit or held back, a blocked save, or
  *  commits a push would carry. Commits on a plane whose save stops at the commit are as far as
  *  a save goes, and a button that could only say "nothing to save" is not offered. */
 export function savable(saving: PlaneSaving): boolean {
   return (
     saving.changed.length > 0 ||
+    // A mended file waits for this press. Every held file counts, one no save takes included.
+    (saving.secrets ?? []).length > 0 ||
     saving.stage === "blocked" ||
     (saving.stage === "committed" && saving.pushes)
   );
@@ -1012,7 +1108,18 @@ export function savable(saving: PlaneSaving): boolean {
 
 /** The stage, as the view and the title bar say it, and what came in and was not pulled. */
 export function stageText(saving: PlaneSaving): string {
-  return withIncoming(stageWords(saving), saving.behind ?? 0);
+  return withIncoming(withHeld(saving), saving.behind ?? 0);
+}
+
+/** A stage's words and how many files the save holds back, which no stage counts. */
+function withHeld(saving: PlaneSaving): string {
+  const held = saving.secrets?.length ?? 0;
+  if (held === 0 || (saving.waitsOn ?? []).length > 0) return stageWords(saving);
+  const words = `${held} held back`;
+  // Held files alone: nothing else is changed to count.
+  return saving.stage === "changed" && saving.changed.length === 0
+    ? `Saved · ${words}`
+    : `${stageWords(saving)} · ${words}`;
 }
 
 /** A stage's words and what came in, as one sentence: the one place "N incoming" is phrased. */
@@ -1020,9 +1127,38 @@ function withIncoming(words: string, incoming: number): string {
   return incoming > 0 ? `${words} · ${incoming} incoming` : words;
 }
 
+/** `words`, and since when the project could not be fetched, where it could not. */
+const withStale = (words: string, saving: PlaneSaving) =>
+  saving.stale != null ? `${words} · ${staleSaid(saving.stale)}` : words;
+
+/** "2 files conflict", as a sentence says it. */
+const conflicting = (n: number) => (n === 1 ? "1 file conflicts" : `${n} files conflict`);
+
+/** Whether a resolve is offered for files the window can name: its folder not made yet. */
+const resolveWaits = (saving: PlaneSaving) =>
+  saving.stage === "blocked" && saving.toResolve != null && saving.conflicts.length > 0;
+
+/** The title bar's tooltip while saves wait on a resolve: that none reaches the team, and where
+ *  to go. */
+function resolveTip(saving: PlaneSaving): string | undefined {
+  if (saving.stage !== "blocked") return undefined;
+  if (saving.stoppedBy === "resolve")
+    return "Every save of this project waits, so none reaches the team. Open Saving to finish the resolve or abort it.";
+  if (!resolveWaits(saving)) return undefined;
+  const n = saving.conflicts.length;
+  return `This project's saves are not reaching the team: ${conflicting(n)} with ${saving.branch}. Open Saving to resolve ${n === 1 ? "it" : "them"}.`;
+}
+
 function stageWords(saving: PlaneSaving): string {
   switch (saving.stage) {
     case "blocked":
+      if ((saving.waitsOn ?? []).length > 0)
+        return "Blocked: this project's saves are not reaching the team";
+      if (saving.stoppedBy === "resolve") return "Blocked: a resolve is open";
+      if (resolveWaits(saving)) {
+        const n = saving.conflicts.length;
+        return `Resolve: ${n === 1 ? "1 file" : `${n} files`}`;
+      }
       return `Blocked: ${saving.blocked ?? "the last save could not finish"}`;
     case "changed":
       return `${saving.changed.length} changed`;
@@ -1056,7 +1192,8 @@ function entryText(one: SaveEntry): string {
   const commit = one.commit === null ? "" : ` · ${one.commit.slice(0, 7)}`;
   const detail = one.detail === "" ? "" : ` — ${one.detail}`;
   const files = one.files === 1 ? "1 file" : `${one.files} files`;
-  return `${when} · ${one.trigger} · ${one.outcome} · ${files}${commit}${detail}`;
+  const outcome = one.outcome === "held" ? "held back" : one.outcome;
+  return `${when} · ${one.trigger} · ${outcome} · ${files}${commit}${detail}`;
 }
 
 /**
@@ -1068,7 +1205,7 @@ export function unsavedOf(
   saving: PlaneSaving | undefined,
 ): { blocked: boolean; says: string } | undefined {
   if (saving === undefined) return undefined;
-  const blocked = saving.stage === "blocked";
+  const blocked = saving.stage === "blocked" || holdsDefinite(saving.secrets);
   if (!blocked && !savable(saving)) return undefined;
   return { blocked, says: stageText(saving) };
 }

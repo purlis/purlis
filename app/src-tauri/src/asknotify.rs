@@ -168,6 +168,9 @@ pub struct Landing {
     /// window opens that line in place (#5651) rather than an ask.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
+    /// Whether it told of a key a save held back (#10580): the window opens the Saving view.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saving: bool,
 }
 
 /// One read of a project's asks, as [`Rules::heard`] takes it.
@@ -1984,6 +1987,7 @@ pub fn landings(notice: &Notice) -> Vec<Landing> {
                 session: *session,
                 sessions: vec![*session],
                 update: notice.update.clone(),
+                saving: false,
             }),
         }
     }
@@ -2003,6 +2007,62 @@ fn send(app: &tauri::AppHandle, act: Act) {
     for landing in landings {
         crate::windows::emit_for_plane(app, &landing.plane.clone(), NOTIFIED, &landing);
     }
+}
+
+/// **A key a save of `plane` held back** (ADR 0141, #10580): one notification, whose click opens
+/// the Saving view. Answers whether it is told: sent, or seen, since a window of purlis has the
+/// keyboard and its title bar turned red. While it is Quiet it is neither.
+pub(crate) fn key_held_back(app: &tauri::AppHandle, plane: &PlaneId, body: String) -> bool {
+    let notifier = app.try_state::<Notifier>();
+    let quiet = notifier.as_ref().map(|notifier| {
+        notifier
+            .sources()
+            .is_quiet(scheduled().is_some_and(covers_now), Instant::now())
+    });
+    key_told(away(app), quiet, || {
+        let Some(notifier) = notifier.as_ref() else {
+            return false;
+        };
+        let notice = Notice {
+            id: key_id(plane),
+            replaces: false,
+            news: true,
+            chats: Vec::new(),
+            title: format!("{}: a key was held back", project_name(plane)),
+            body,
+            update: None,
+            sound: false,
+        };
+        if center::act(&*center::here(app), Act::Show(notice)).is_none() {
+            return false;
+        }
+        notifier.latest.sent(plane);
+        let landing = Landing {
+            plane: plane.clone(),
+            session: 0,
+            sessions: Vec::new(),
+            update: None,
+            saving: true,
+        };
+        crate::windows::emit_for_plane(app, plane, NOTIFIED, &landing);
+        true
+    })
+}
+
+/// Whether a held key is told. `quiet` is `None` where nothing can send one; `send` sends it and
+/// answers whether it was shown. What is not shown is not told, so the next look tries again.
+fn key_told(away: bool, quiet: Option<bool>, send: impl FnOnce() -> bool) -> bool {
+    !away || (quiet == Some(false) && send())
+}
+
+/// The id of `plane`'s held-key notification: below zero, where [`Rules`] numbers none.
+fn key_id(plane: &PlaneId) -> i32 {
+    use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+    let mut hash = DefaultHasher::new();
+    plane.hash(&mut hash);
+    #[allow(clippy::cast_possible_truncation)]
+    let low = (hash.finish() % 1_000_000) as i32;
+    -1 - low
 }
 
 #[path = "asknotify_center.rs"]

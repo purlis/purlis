@@ -1149,17 +1149,20 @@ pub fn without_trailers(message: &str) -> String {
         .join("\n")
 }
 
-/// What a chat's `purlis save --pull` is told: a save for a chat brings nothing in.
-pub const SAVE_PULL_FOR_A_CHAT: &str = "Not saved: a save the app makes for a chat brings \
-     nothing of the remote's in. Run `purlis worktree update` first, then `purlis save` without \
-     --pull.";
+/// What a chat's `purlis save --pull` is told: a save for a chat brings nothing in. The person
+/// may have typed it themselves after a `!`, which runs with the chat's permissions, so it says
+/// so and names the button that does the whole job (#10582).
+pub const SAVE_PULL_FOR_A_CHAT: &str = "Not saved: a line you start with ! has the chat's \
+     permissions, and a chat cannot bring in the remote's commits. Press Save at the top of the \
+     purlis window: it does the whole job. From this chat, run `purlis worktree update`, then \
+     `purlis save` without --pull.";
 
 /// [`SAVE_PULL_FOR_A_CHAT`] where the project saves through a pull request: a chat's own update
-/// is refused there (#3831), so the way on is the person's Update in the window.
-pub const SAVE_PULL_FOR_A_CHAT_BY_REQUEST: &str = "Not saved: a save the app makes for a chat \
-     brings nothing of the remote's in, and this project saves through a pull request, so the \
-     person brings it up to date. Ask them to use Update in the window, then run `purlis save` \
-     without --pull.";
+/// is refused there (#3831), so only the save without `--pull` is left to the chat.
+pub const SAVE_PULL_FOR_A_CHAT_BY_REQUEST: &str = "Not saved: a line you start with ! has the \
+     chat's permissions, and a chat cannot bring in the remote's commits. Press Save at the top \
+     of the purlis window: it does the whole job. From this chat, run `purlis save` without \
+     --pull.";
 
 /// The paths below `root` of `unreadable`, relative to it with `/` between their parts: what a
 /// save the app makes for a chat leaves unstaged. Each is held whole, whatever its reach.

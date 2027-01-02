@@ -42,6 +42,7 @@ fn a_folder_that_did_not_read_says_why_beside_its_unknown_count() {
         behind: 0,
         tracked: 2,
         untracked: 1,
+        allowlist: 0,
     }));
     assert_eq!(read, (Some(3), None));
 }

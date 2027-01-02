@@ -289,7 +289,7 @@ describe("the title bar's Update while a pool's sign-in runs (#10789)", () => {
     );
     await settled(asked);
     expect(cover()).toBeNull();
-    await screen.findByRole("button", { name: "Save, then update" });
+    await screen.findByRole("button", { name: "Save" });
     expect(ran).toBe(0);
 
     // Pressed there, it runs, and the bar says so.

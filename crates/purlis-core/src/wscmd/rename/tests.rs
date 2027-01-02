@@ -465,6 +465,59 @@ fn a_workspace_is_renamed_and_everything_that_names_it_follows() {
     everything_follows(&plane);
 }
 
+/// A file held back for a value that is no text any more is known by its name alone, so it is known
+/// by its new one after the rename.
+#[test]
+fn a_file_held_back_stays_held_back_under_the_workspaces_new_name() {
+    let plane = a_plane();
+    let (old, new) = (
+        "workspaces/alpha/work/run.log",
+        "workspaces/beta/work/run.log",
+    );
+    let held = || -> Vec<String> {
+        crate::planegit::standing(&plane.root)
+            .held
+            .into_iter()
+            .map(|one| one.path)
+            .collect()
+    };
+    let text = "the deploy\n\npassword: hunter2is\n";
+    let file = plane.root.join(old);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    assert_eq!(held(), [old], "the premise");
+    std::fs::write(&file, [b"\0\0\x01".as_slice(), text.as_bytes()].concat()).unwrap();
+
+    let (code, said) = run(&plane, "alpha", "beta");
+
+    assert_eq!(code, 0, "{said:?}");
+    assert_eq!(git(&plane.root, &["ls-files", new]), "", "{said:?}");
+    assert_eq!(held(), [new]);
+}
+
+/// The list follows by itself too, for a workspace the rename does not save.
+#[test]
+fn what_is_remembered_of_a_held_file_follows_the_rename_of_its_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = crate::plane::state_dir(dir.path()).join("held-files.json");
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    let naming = |ws: &str| {
+        serde_json::json!({
+            "version": 1,
+            "files": [
+                { "path": "workspaces/alphabet/a.log", "reason": "value" },
+                { "path": format!("workspaces/{ws}/a.log"), "reason": "unreadable", "later": 1 },
+            ],
+        })
+    };
+    std::fs::write(&list, naming("alpha").to_string()).unwrap();
+
+    rename_state(dir.path(), "alpha", "beta");
+
+    let now: serde_json::Value = serde_json::from_slice(&std::fs::read(&list).unwrap()).unwrap();
+    assert_eq!(now, naming("beta"));
+}
+
 #[test]
 fn running_it_again_changes_nothing_and_says_there_is_no_alpha() {
     let plane = a_plane();

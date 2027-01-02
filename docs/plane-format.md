@@ -343,6 +343,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`sessions/<sid>.gate` — "a ceiling was taken for this session"](#sessionssidgate--a-ceiling-was-taken-for-this-session)
   - [`sessions/<sid>.usage` — token/cache trend ring buffer](#sessionssidusage--tokencache-trend-ring-buffer)
   - [`sessions/<sid>.memnudge`](#sessionssidmemnudge)
+  - [`sessions/<sid>.secretwarn`](#sessionssidsecretwarn)
   - [`sessions/<sid>.configver`](#sessionssidconfigver)
   - [`sessions/<sid>.<tool_use_id>.<kind>.ask-pending`](#sessionssidtool_use_idkindask-pending)
   - [`sessions/<sid>.route-pending`](#sessionssidroute-pending)
@@ -392,6 +393,9 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`plane-push.json`](#plane-pushjson)
   - [`save-branch.json`](#save-branchjson)
   - [`save-journal.jsonl`](#save-journaljsonl)
+  - [`not-a-secret.json`](#not-a-secretjson)
+  - [`keys-told.json`](#keys-toldjson)
+  - [`held-files.json`](#held-filesjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -878,7 +882,7 @@ Paths derived from the root (all in `derive`, `charter/config.py:661`) that land
 | `[plane].branch` | str | optional; default the branch the plane has checked out | **purlis only.** The *target* branch the plane is saved into. A save whose plane has another branch checked out commits and does not push: pushing would rebase that branch onto this one (ADR 0051). | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/planegit.rs` |
 | `[plane].save_branch` | str | optional; default `purlis/save/<host>-<clone>` (`charter/save/<host>-<clone>` before the rename, which a clone whose PR is still open from it keeps using until a save sees that PR merged or closed, V93j): `<host>` is the machine's short hostname, by the rule the dispatch log used before FD-25 (`dispatch::host`); a branch name is something the operator reads, so it stays a name (ADR 0066), `<clone>` the first six hex digits of the SHA-256 of the plane's absolute path, so two clones, or two machines with one name, never share one | **charter-app only.** The one rolling branch per clone that `pr`/`pr-merge` push to; one PR from it is kept open and updated by every save. Replaces the per-push `purlis/<sha>` branch (`charter/<sha>` before the rename, still advanced while its request waits) for the request modes. Only this branch is ever force-pushed, with `--force-with-lease` against the commit this clone last pushed there (`save-branch.json`); with none kept it is leased as absent, and an existing branch is pushed over only when its tip is already in HEAD's history — otherwise the plane is blocked. Must not be the target branch (a config error, and the plane is blocked). A value shared in `charter.toml` is one branch for every clone, and the lease then blocks all but the first. | stable | ADR 0051; `crates/purlis-core/src/planegit/prsave.rs` (charter-app#298) |
 | `[plane].sign` | bool | optional; default `false` | **purlis only.** Sign save commits. (ADR 0051 also has a push refused for an unsigned commit tell the operator to set this; that hint is not built.) | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/planegit.rs` |
-| `[plane].autosave` | bool | optional; default `true` | **purlis only.** Save by itself: after `autosave_after` of quiet, when a session ends, and when the app quits (the push gets about five seconds; the next launch pushes what was left). Also fast-forwards a clean tree from the remote every five minutes and on window focus; with `false`, incoming commits are shown, not pulled. | stable | ADR 0051; `crates/purlis-core/src/autosave.rs`, `app/src-tauri/src/autosave.rs` |
+| `[plane].autosave` | bool | optional; default `true` | **purlis only.** Save by itself: after `autosave_after` of quiet, when a session ends, and when the app quits (the push gets about five seconds; the next launch pushes what was left). Also fast-forwards a tree with nothing unsaved but files held back (ADR 0141) from the remote every five minutes and on window focus, up to the first commit that changes one of those; with `false`, incoming commits are shown, not pulled. | stable | ADR 0051; `crates/purlis-core/src/autosave.rs`, `app/src-tauri/src/autosave.rs` |
 | `[plane].autosave_after` | str | optional; default `"30s"`; a whole number followed by `s` or `m` | **purlis only.** The quiet period after the last change before an auto-save. | stable | ADR 0051; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/autosave.rs` |
 | `[plane].assisted_by` | str | optional; default `"full"`; one of `full`, `llm`, in any case; a `[repos.<name>]` that does not set it follows this one | How a commit an agent run made spells its `Assisted-by` trailer: `full` is `<harness>:<model>`, `llm` is the kernel's bare `LLM`. See *Provenance trailers* below. | stable | V67; `crates/purlis-core/src/planesave.rs`, `crates/purlis-core/src/provenance.rs` |
 | `[repos.<name>]` | table | optional, one per repo | **charter-app only.** How a workspace repo is saved. `<name>` is the repo's `name` in `inventory/repos.json`, so one table governs every workspace's clone of it. Takes the same keys as `[plane]` (`mode`, `branch`, `sign`, `autosave`, `autosave_after`, `assisted_by`) except `save_branch`, with the defaults `mode = "off"` (charter never commits, pushes or opens a PR for a repo until its mode says how — ADR 0051, amended 2026-09-25) and `autosave = false`. A save commits on the branch the clone is on and `pr` opens its PR from that branch into `branch` (default: the repo's `default_branch`); on that default branch, a request mode first creates `purlis/<workspace>/<short-sha>`, or carries on a `charter/<workspace>/…` branch an earlier save made, while HEAD descends from it. It never runs while a session in that workspace is mid-turn. | stable | ADR 0051; `crates/purlis-core/src/reposave.rs` |
@@ -1279,7 +1283,7 @@ key refuses.
   - `charter/commands.py:1116` `_ensure_gitignore` (from `cmd_init`): writes
     `_GITIGNORE_BASELINE` verbatim when the file is absent (`charter/commands.py:1129`),
     otherwise appends only the missing whole lines through the one shared appender.
-  - `charter/util.py:472` `append_gitignore` — the single writer for additions
+  - `charter/util.py:472` `append_gitignore` — the single writer for purlis's own lines
     (`crates/purlis-core/src/scaffold/mod.rs` `append_gitignore` / `with_appended`). It appends
     only the lines git does not already read in the file: a line counts as present as git reads
     it (split on `\n`, one `\r` before it and trailing spaces taken off, leading whitespace
@@ -1291,6 +1295,11 @@ key refuses.
     (`charter/commands.py:1792`), ``added by `purlis reinit` — harness profiles stay on this machine``
     (`charter/commands.py:1821`), ``added by `purlis doctor --fix live-skills` — local skills
     stay on this machine`` (the `live-skills` fix, #2875; purlis's own).
+  - **Ignore**, on a new file a save holds back for its size — **purlis only** (ADR 0141, #10577;
+    `planegit::heldacts::ignore`): one line that names that file and no other, `/<path>` with
+    git's pattern marks escaped, as the last line. No blank line and no header go before it, and
+    it ends in `\n` whatever the lines above end in. It is committed alone, as the committed file
+    and that line.
   - `charter/workspace.py:1408` `_write_live_block` rewrites the managed live-workspace block
     (markers `charter/workspace.py:1338`, `charter/workspace.py:1339`) — **workspaces area**,
     noted here only because it splices at the `!/workspaces/.gitkeep` anchor.
@@ -1323,7 +1332,8 @@ key refuses.
     the plane's `.gitignore` (`init`, `reinit`, the LIVE block) is a temp file beside it and
     one rename, under the same `flock` on the plane root as `charter.toml`; a `.gitignore`
     that cannot be read as UTF-8 text is refused rather than rewritten from nothing. The
-    same holds for `.gitattributes`.
+    same holds for `.gitattributes`. **Ignore** writes the same way, under the save's own claim,
+    and keeps the file's other bytes as they are.
 
 #### The LIVE block's saved entries — Save with the project
 
@@ -4032,15 +4042,20 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
     all of them, and a line is never *added* over an untracked file of the operator's in a
     sibling tree (`charter/workspace.py:3718`–`3734`).
 
-### `.charter-scan-allow.toml` — the commit scan's allowlist (any repository)
+### `.charter-scan-allow.toml` — the secret scans' allowlist (any repository)
 
 - **Format:** TOML at the top of a repository.
   - `[[allow]]` tables. Each has a required `reason`, and either:
     - a `rule`, an id `purlis scan --explain` prints (`email`, `forge-token`, …), with
       `paths`. `paths` is a list of globs from the repository's top: `*` stays within one
       directory and `**` crosses them. It is required for a rule entry; the whole repository is
-      `paths = ["**"]`.
+      `paths = ["**"]`. Two more ids name what only a project's save, its standing and the
+      write-time check look for, and `purlis scan` does not: `credential-assignment` (a name
+      such as `password` with a value) and `jwt`.
     - a `fingerprint`: `sha256:` and the hex SHA-256 of one key's value, with optional `paths`.
+      A private key's is made from its key material, without its header, line breaks or
+      indentation, and is the same in every scan. One made from a header line alone matches
+      nothing.
       Personal data is never let through by fingerprint, because the value can be recovered
       from its hash by guessing. Those rules take `paths`. They are `email`, `card-number`,
       `us-ssn`, `iban`, `uk-nino`, `ca-sin`, `in-aadhaar`, `de-steuer-id`, `es-dni`,
@@ -4061,10 +4076,26 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
 - **Status:** **stable** (SQ-17, ADR 0074 as amended).
 - **Tier:** Plane — committed, in a plane. In any other repository it is committed to that
   repository and reviewed like its code, and that repository as a whole stays tier None.
-- **Written by:** the operator, by hand, in a commit made outside a chat. purlis never writes
-  it. `purlis scan --explain` prints the entry that would let a finding through.
-- **Read by:** `purlis_core::diffscan::checked` and `purlis scan`, **as it is at `HEAD`**
-  (`git show HEAD:.charter-scan-allow.toml`), never from the working tree or the index.
+- **Written by:** the operator, by hand, in a commit made outside a chat, or by purlis when the
+  person marks one value in one file *Not a secret* in the Saving view (ADR 0141,
+  `purlis_core::planegit::heldacts`): that adds a
+  `fingerprint` entry with that file as its `paths` and `marked not a secret in purlis` as its
+  `reason`, and the person can have that entry taken out again. Each is a commit of the committed file
+  with that one entry added or removed, never of the working copy, and is the person's own act.
+  purlis writes it for nothing else, and no chat can ask for it. `purlis scan --explain` prints the entry
+  that would let a finding through.
+- **Read by:** `purlis_core::diffscan::checked`, `purlis scan`, a project's save and its
+  standing, **as it is at `HEAD`** (`git show HEAD:.charter-scan-allow.toml`), never
+  from the working tree or the index. A chat's `pre-push` reads the remote's copy (ADR 0074). Each
+  value found in a file is asked about on its own, so an allowed one never answers for another.
+- **Saved by:** no save, of the project or of a repo. Every save, the window's Save included, holds a
+  change to it back, names it and saves the rest: an edit, a new file, its removal and a move, under
+  either name. The person commits an edit of their own with git, from their own terminal. A change
+  that arrives in the remote's commits comes in with them.
+- **Merged:** as a set of entries. A save that brings in the remote's changes keeps what either side
+  has, less what either took out, so two machines that each add an entry have nothing to settle.
+  Where both changed `[builtin]`, the remote's stands; a side that is not TOML gives way to the
+  other. It is never settled by hand in a resolve folder.
 - **Git:** committed. A chat's `pre-commit` refuses a commit that changes it, including a move
   (`--no-renames`). The Bash guard refuses a chat's `git revert` of a commit that changed it, and
   `git merge --ff-only` onto one. A merge commit may bring it as it was committed elsewhere.
@@ -7010,12 +7041,20 @@ always does. Two differences show (#1413):
 ### `<git dir>/purlis-resolve.json`
 
 - **Format:** JSON object: `target` (the branch the plane saves into), `ours` and `theirs` (the
-  commits merged: the plane's HEAD when Resolve was pressed, and the remote's target), `tree`
+  commits merged: the plane's HEAD when Resolve was pressed, and the remote's target, or the
+  settled merge where a save made meanwhile changed what was settled), `tree`
   (the tree the [resolve folder](#resolve--a-saves-resolve-folder) was cut with, conflict
   markers included), `conflicted` (every path left in conflict, sorted), `by_hand` (those git
   could not mark), `keys` (for a settings file, `charter.toml`, whose keys both sides changed
   each their own way: the path, then each key's dotted name with this machine's value and the
-  remote's, as TOML; empty otherwise) and `at` (epoch seconds).
+  remote's, as TOML; empty otherwise) and `at` (epoch seconds: when the person opened it). Since
+  #10581 also `made` (each conflicted path with the SHA-256 of the file as purlis left it),
+  `remade` (epoch seconds: when purlis last made the folder again, or `null`) and `waits_on` (the
+  held-back paths that stopped the last Continue), and `chats` (the lasting ids of the chats started
+  to settle it that are still open: while there is one, the folder is not made again), and
+  `settled` (whether `theirs` is what the person settled and `ours` a save made here since: Skip
+  is then refused). A record without them reads as before: with no `made`, the folder is never
+  made again.
 - **Status:** **internal** — what the window's Resolve holds about the resolve folder it cut
   (#5824 F7, D2). Written once the folder is ready, read by the standing, Continue, Skip and
   Abort, and removed with the folder. It is what lets a resolve outlive a quit: the next look
@@ -7213,6 +7252,15 @@ under [Every store has a tier](#every-store-has-a-tier)).
 - **Tier:** Clone state, transient
 - **Written by:** `charter/hooks.py:7689` (`_memnudge_set`), bumped `charter/hooks.py:7698`
 - **Read by:** `charter/hooks.py:7680`
+- **Git:** gitignored
+
+### `sessions/<sid>.secretwarn`
+- **Format:** plain text, one line of 6 hex digits for each value a chat was warned of: the end of
+  a SHA-256 over the session id, the file's path, the rule and the value's fingerprint
+- **Status:** **internal**, purlis only: what keeps one value from being warned of twice in a chat.
+  Too short to say what the value was. Deleted ⇒ the chat is warned of it once more.
+- **Tier:** Clone state, transient
+- **Written and read by:** `crates/purlis-core/src/toolhooks.rs` (`first_told`)
 - **Git:** gitignored
 
 ### `sessions/<sid>.configver`
@@ -10245,6 +10293,32 @@ rewritten.
   state folder or where `$PURLIS_HOME` puts it (`skills::KEPT_IN_STATE`).
 - **Git:** gitignored, under the state directory.
 
+### `not-a-secret.json`
+- **Format:** a JSON array, the oldest first, capped at the newest 100: `path` (the file, from the
+  top of the project), `id` (the first 16 bytes, in hex, of the SHA-256 of that path, a zero byte
+  and the value's fingerprint), `at` (epoch seconds) and `saved` (whether a commit has been seen
+  to hold the value in that file; until then the window says the entry is saved and the file is
+  not). Never the value.
+- **Status:** **internal**. The values this clone's person marked *Not a secret* (ADR 0141,
+  #10580), so the window can say what a press did and offer *Remove the entry*. The entry itself is
+  in the project's committed allowlist, and one that is gone from there is not shown. Deleted ⇒
+  the window no longer offers *Remove the entry* for earlier presses; nothing saved changes.
+- **Tier:** Clone state — what was pressed here, not what the team agreed.
+- **Written by:** `crates/purlis-core/src/planegit/heldacts.rs`, on the person's press in the
+  window, with `rewrite::replace`.
+- **Git:** gitignored (under `/.charter/`).
+
+### `keys-told.json`
+- **Format:** a JSON array of the held keys the person was told of: `path` (the file, from the top
+  of the project), `kind` (what kind of key, in words) and `nth` (which one of that kind in the
+  file, from 1). Never the value, nor a hash of it.
+- **Status:** **internal**. A key a save holds back is told once while it is held (ADR 0141, #10580),
+  restarts included. One no longer held is taken out, so held again it is told again. Deleted ⇒ each
+  key still held is told once more.
+- **Tier:** Clone state — what this machine was told.
+- **Written by:** `app/src-tauri/src/heldkeys.rs`, with `rewrite::replace`.
+- **Git:** gitignored (under `/.charter/`).
+
 ### `save-journal.jsonl`
 - **Format:** JSON Lines, one object per save attempt, appended. Capped at the newest 500
   lines.
@@ -10278,9 +10352,43 @@ rewritten.
     `merge` line carries it on unchanged, so the wait for a commit's checks is never
     measured from a look; null otherwise
   - `ms`: the duration
-  - `outcome`: one of `saved`, `committed`, `pushed`, `pr-open`, `blocked`, `offline`,
+  - `outcome`: one of `saved`, `committed`, `pushed`, `pr-open`, `held`, `blocked`, `offline`,
     `skipped`, `failed`
-  - `detail`: git's or the forge's own words
+  - `detail`: git's or the forge's own words. `every changed file is held back` where a plane's
+    save was `held`: it had nothing else to commit, and nothing failed
+  - `held`: for the plane, the files the save held back (ADR 0141), one object each: `path`,
+    `reason` (`value`, `allowlist`, `link`, `outside`, `unreadable` or `large`), `was` (the name it
+    is still committed under, where it was moved, or null) and `found`, every value in it that looks
+    like a secret, each with its `line` (a number, or null), `kind` (the scan's words) and
+    `certainty` (`definite` or `guess`). Never the value. A `large` one, a new file over 10 MiB, has
+    its `size` in bytes too. A save of named files alone carries on the entries of the files it did
+    not look at. Null on a line whose save stopped before it looked. An empty list when none; absent
+    on a line an older build wrote
+
+### `held-files.json`
+
+- **Format:** one JSON object, `{"version": 1, "files": [{"path": …, "reason": …}]}`, rewritten whole
+  and only when it changes.
+- **Status:** **internal**. The files purlis holds back from a save for a value in them (ADR 0141),
+  from when one is first seen: `path` from the top of the project, and `reason`, `value` or
+  `unreadable`. Never the value, a line of the file or anything made from either. A file here that
+  can no longer be read as text stays held, and so does one of the same file name where the file
+  here is gone, so a move does not let it go. `purlis workspace rename` moves its entries to the
+  workspace's new name. A file leaves the list once a look read it and found nothing the allowlist
+  does not let through, or once it is gone. An allowlist entry does not clear one that cannot be
+  read, and a read that failed clears nothing: a binary that belongs in the project is committed
+  from the person's own terminal.
+- **Compatibility:** a key this build does not know is kept, on the file and on each entry. A file of
+  a newer `version` is read and never written. One that is not JSON of this shape is written again
+  from the journal's list and what is held now.
+- **Tier:** Clone state — rebuilt from the files as they are, except for one that can no longer be
+  read. Deleted ⇒ the newest `held` list of [`save-journal.jsonl`](#save-journaljsonl) stands in.
+- **Written by:** `crates/purlis-core/src/planegit/heldbefore.rs`, from every look at the project's
+  standing, every save and a workspace's rename, under the state folder's lock and from what is
+  there then. A look takes out only what was there when it began.
+- **Read by:** the standing, a save, and Continue in a resolve folder.
+- **Git:** gitignored (under `/.charter/`). No save stages it, nor counts it as unsaved work, where a
+  project's `.gitignore` lacks that line.
 
 ### `resolve/` — a save's resolve folder
 
@@ -10300,7 +10408,13 @@ rewritten.
   folder. Abort removes it and changes nothing at the root. A quit at any point leaves the
   root untouched, and the folder is found again on the next start. Chats go on writing at the
   root meanwhile; `reset --keep` refuses rather than overwrite a file one changed, and says
-  which.
+  which. It would write over a file git ignores, so purlis looks for one first and moves nothing
+  where one is in the way. When a fetch finds the remote has moved, purlis makes the folder again in place while
+  nothing in it was edited and no chat started to settle it is open; otherwise the folder is kept
+  as it is, and Continue commits
+  that work before it brings the newer commits in (ADR 0141, #10581). Where a save made at the
+  root meanwhile changes the lines that were settled, Continue makes the folder again from that
+  save and the settled merge (ADR 0051, noted 2026-12-28).
 - **Tier:** Clone state, transient — exists only while a resolve is open; deleted by hand ⇒
   that resolve is gone (the next Resolve cuts a new one), and nothing at the plane root
   changes. A save never stages it.

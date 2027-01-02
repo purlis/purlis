@@ -32,7 +32,7 @@ each is wired to.
 | `pretooluse-read` on `Read`/`Grep` | the vault guard on those tools (*Vault read*, below) |
 | `pretooluse-edit` on `Write`/`Edit`/`MultiEdit` | the state-directory guard (*A hand-written state file*, below); in a sandboxed Claude Code chat, an edit of purlis's own configuration handed to the app as a proposed change, and the tool refused (#1975, `toolhooks::pretooluse_edit_proposing`); in any Claude Code chat, an edit of a plane skill's file handed over the same way and kept as a draft skill (#2772) |
 | `pretooluse-dispatch` on `Task`/`Agent` and on purlis's `dispatch` tools | refuses a sub-agent call whose type is a persona, and names the dispatch route (*A sub-agent named for a persona*, below), and refuses purlis's `dispatch` and `dispatch_report` tools to a sub-agent (*A dispatch from a sub-agent*, below) |
-| `posttooluse` on `Write`/`Edit`/`MultiEdit`, in a plane | warns when a memory or ref just written looks like it holds a secret; says what the workspace flow expects on the first edit in a LIVE workspace's clone; and every twelfth change without a memory, reminds the session to record one |
+| `posttooluse` on `Write`/`Edit`/`MultiEdit`, in a plane | warns when a file the project's save takes looks like it holds a secret (*A line that looks like a secret*, below); says what the workspace flow expects on the first edit in a LIVE workspace's clone; and every twelfth change without a memory, reminds the session to record one |
 | `posttooluse-skill`, in a plane | logs which skill the active persona used |
 | `posttooluse-dispatch` on `Task`/`Agent` | tells the harness nothing: it logged a persona sent out as a sub-agent, which a persona never is now. The app hears that a helper came back, which ends "waiting on a helper" in the chat's line of what it is doing |
 | `permissiondenied`, Claude Code only | answers nothing, so the refusal stands, and tells the app that Claude Code's own check (its auto-mode classifier among them) refused a call, on the line every tool hook sends: the tool by Claude Code's name for it and the digest of its arguments. The app writes it as a block by the harness's own check (`stop.block`, source `harness_check`, R-094). The check's `reason` is never sent nor written. An event of its own, so a Claude Code that does not know `PermissionDenied` drops this hook alone and keeps every other (2.1.323 says of an event it does not know "entry ignored at runtime"; measured on claude 2.1.323 only, and no version from before the event has been run with this file yet). Codex fires no such hook and is not armed with it |
@@ -818,13 +818,53 @@ without anyone reading it ([secrets.md](secrets.md)).
 
 ## A line that looks like a secret, in memory or a brief
 
-A second guard reads text rather than commands. Three places ask it the same question:
-`purlis save` before it commits a memory or ref file, `purlis handoff` before it sends a
-brief, and the `PostToolUse` hook after a memory or ref is written, which warns rather than
-refuses. Each answer is a **kind**, never the text it matched: an AgentMail key, a
+A second guard reads text rather than commands. These places ask it the same question:
+
+- `purlis save`, of every file it would commit: it holds back the ones that look like they hold a
+  secret, and saves the rest;
+- `purlis handoff`, before it sends a brief;
+- the `PostToolUse` hook, after an edit tool wrote a file the project's save takes. It warns and
+  never refuses, names the file, the line and the kind, and reads the save's own rules and the
+  allowlist in `HEAD`. It speaks once in a chat of each value in each file, only of what that edit
+  added, and before the reminders to record a memory. A check that takes over 3 seconds says
+  nothing. Nor is anything said of a file in a workspace's clone or a branch folder, one git
+  ignores, or one over 1 MiB, which is left to the save. Memory and refs are read whatever their
+  size. Claude Code and opencode report their edits to it. **What opencode's `write` tool replaced
+  is not known to the hook**, so that write is judged against `HEAD` alone: a value that was in the
+  file before it, unsaved, is warned of as if the write had added it. Codex reports no edits, and
+  nothing reads after a shell command: the project's standing finds what those wrote;
+- `memory_add`, `persona_remember`, `todo_add` and `todo_done`, before they write: a definite
+  finding is refused, and a guess is written with a warning.
+
+The hook and the tools run as `[policy] guards.credential` does: enforced they speak, logged they
+leave a line in the chat's enforcement log, off they do nothing.
+
+Each answer is a **kind**, never the text it matched: an AgentMail key, a
 JWT, a PEM private key, an AWS access key, or a **credential assignment**, which is a
 `password`, `passwd`, `api_key`, `apikey`, `secret` or `token` followed by `:` or `=` and six
-non-blank characters.
+non-blank characters. A kind with a format of its own (all but the assignment) is a **definite**
+finding, and an assignment is a **guess**.
+
+**What is written like a secret and is none is let through** (ADR 0141):
+
+- hyphenated words behind `sk-`, as a page's name may be (`sk-11-org.md` and longer). A key behind `sk-`
+  holds a random run, and is refused;
+- a PEM header quoted in prose. A header is a private key when key material follows it, or when
+  it ends the text;
+- after `token` or `secret`, a plain word, a colour's name or code, or prose
+  (`token:"comment"`, `token: rotated every week`). After `password`, `passwd`, `api_key` and
+  `apikey` a word is still refused, since people choose words as passwords;
+- after any of those names, Markdown's own punctuation (`` `token:`/`password=` ``) and a
+  placeholder, which is a form no real value has: `<your password>`, `${NAME}`, `{{ name }}`,
+  a row of stars or of `x`, and the marks `UNVERIFIED` and `REDACTED` in capitals. `changeme` and
+  `example` are words, so they are refused after `password`.
+
+A value let through does not speak for the next one: where the key after it is `value`, `val`,
+`data`, `content` or `text`, that key's value is asked as the first key's
+(`token: "none", value: "…"`).
+
+What only hides a secret, on a phone's screen, in the app's log or in a report, still hides all
+of these.
 
 **Naming where a credential lives is not a credential assignment.** The brief refusal tells
 you to do exactly that, and the rule used to refuse the answer whenever it was one word:
@@ -901,11 +941,12 @@ It has a ceiling too: a password that is itself capitals and underscores around 
 words reads as a name and passes, and so does a short word of letters alone written after a
 name on the same line. The four other kinds are checked on the whole text as before.
 
-**Where a blocked save is, in the window.** The Saving view names each file the next save
-would refuse: its path, the line, the kind, and what the rule matched with the value hidden
-(`token = ********` for an assignment, a masked head for a key), each with **Open the file**,
-which starts your editor there, and **Save again**. The title bar and the Inbox name the
-first file and line. No value is sent to the window.
+**Where a held-back file is, in the window.** A project's save leaves out each file it flags and
+saves the rest. The Saving view names each one: its path, the line, the kind, and what the rule
+matched with the value hidden (`token = ********` for an assignment, a masked head for a key), with
+**Open the file**, which starts your editor there, and **Not a secret** for each value. The Inbox
+has an entry for each file, and the title bar names the file of a key. No value is sent to the
+window.
 
 ## When a guard is wrong
 

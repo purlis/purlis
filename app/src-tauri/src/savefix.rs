@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use purlis_core::engine::Size;
 use purlis_core::forge::Caller;
@@ -117,6 +118,11 @@ pub async fn resolve_save_in_a_chat(
 fn resolve_request(held: &Arc<Held>, size: Size) -> Result<Fixing, String> {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let root = held.root().to_path_buf();
+    // Held until the chat is noted: a fetch may not make the folder again under it.
+    let claim = planegit::Claim::within(&root, CLAIM_WITHIN).ok_or(
+        "A save of this project is running. Wait for it to finish, then press Resolve in a chat \
+         again.",
+    )?;
     let found = planegit::resolve::conflicts(&root);
     if found.marked.is_empty() && found.by_hand.is_empty() {
         return Err(
@@ -150,11 +156,34 @@ fn resolve_request(held: &Arc<Held>, size: Size) -> Result<Fixing, String> {
         .unwrap_or_else(|_| folder.display().to_string());
     let what = format!("conflict {}", found.marked.join("\0"));
     let files = found.marked;
-    fix_with(held, &what, &root, size, || {
+    let fixing = fix_with(held, &what, &root, size, || {
         Ok(purlis_core::savefix::conflict(
             &relative, &files, &remote, &own,
         ))
-    })
+    })?;
+    if let Some(chat) = held.chats().logged_id_of(fixing.session)
+        && let Err(why) = planegit::resolve::given_to(&claim, &root, &chat)
+    {
+        tracing::warn!("purlis could not note which chat settles the resolve: {why}");
+    }
+    Ok(fixing)
+}
+
+/// How long a press waits for a running save or fetch, and a closed chat for the same.
+const CLAIM_WITHIN: Duration = Duration::from_secs(10);
+
+/// The chat of the lasting id `chat` closed: a resolve it was started to settle follows the remote
+/// again. On a thread of its own, since a close waits on no save and no git.
+pub(crate) fn chat_closed(root: &Path, chat: &str) {
+    let (root, chat) = (root.to_path_buf(), chat.to_owned());
+    // Asked again for as long as a save holds the project, or the folder would never follow the
+    // remote again.
+    std::thread::spawn(move || let_go(&root, &chat, CLAIM_WITHIN));
+}
+
+/// Lets go of the resolve `chat` was started to settle, waiting `within` for each try.
+fn let_go(root: &Path, chat: &str, within: Duration) {
+    while !planegit::resolve::let_go_by(root, chat, within) {}
 }
 
 /// [`fix_save_request`], without a runtime.

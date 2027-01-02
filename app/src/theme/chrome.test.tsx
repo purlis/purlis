@@ -126,6 +126,7 @@ import { ExportDialog } from "../SkillPublish";
 import { LeaveQuestion } from "../UnsavedWorkQuestion";
 import { SkillCopy } from "../SkillCopy";
 import { RequestMerge } from "../SavingMerge";
+import { HeldFiles } from "../HeldFiles";
 import { SavingView } from "../SavingView";
 import { StartChat } from "../StartChat";
 import { ChatsSection } from "../ChatsSection";
@@ -2463,6 +2464,42 @@ const DIALOGS: Opened[] = [
     name: "the theme specimen's dialog",
     file: "specimen/Specimen.tsx",
     open: async () => render(<SpecimenDialog />),
+  },
+  {
+    name: "Not a secret, for a key (#10580)",
+    file: "HeldFiles.tsx",
+    open: async () => {
+      const key = {
+        line: 3,
+        kind: "AWS access key",
+        certainty: "definite",
+        shown: "AKIA********",
+        mark: "mark-3",
+        random: false,
+      } as const;
+      render(
+        <HeldFiles
+          plane={PLANE}
+          secrets={[
+            {
+              path: "config/deploy.env",
+              reason: "value",
+              why: "it looks like it holds a secret",
+              was: null,
+              since: null,
+              findings: [key],
+            },
+          ]}
+          saving={{ mode: "push", pushes: true, branch: "main", request: "pull request" }}
+          stuck={false}
+          waitsOn={[]}
+          beside={false}
+          busy={false}
+          onSaid={nothing}
+        />,
+      );
+      await userEvent.click(await screen.findByRole("button", { name: "Not a secret…" }));
+    },
   },
   {
     name: "Save all",

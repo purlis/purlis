@@ -4,7 +4,7 @@
 //! Resolving off to the side, against real git: two clones of one plane whose words conflict.
 
 use super::*;
-use crate::planegit::tests::twoclones::{Two, commit, read, run, write};
+use crate::planegit::tests::twoclones::{Two, commit, made_in_the_indexs_second, read, run, write};
 
 const SHARED: &str = "one\ntwo\nthree\n";
 
@@ -505,4 +505,704 @@ fn a_resolve_folder_whose_gitfile_is_repointed_is_refused_and_the_root_is_untouc
             .count(),
         1
     );
+}
+
+/// Continue asks of the settled files what a save asks of the project's, and what may pass is
+/// what both sides committed, never what the folder holds.
+#[test]
+fn a_settled_file_that_holds_a_secret_is_refused_and_named_and_nothing_moves() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    let settled = "one, both\npassword: hunter2is\nthree\n";
+    write(&folder, "shared.md", settled);
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("`shared.md`, line 2"), "{why}");
+    assert!(!why.contains("hunter2is"), "{why}");
+    root_is_as_it_was(&two, &before);
+    assert_eq!(
+        crate::gitstate::unmerged(&folder),
+        vec!["shared.md".to_owned()],
+        "nothing was staged"
+    );
+
+    // An allowlist written in the folder lets nothing through: it is not a file in conflict.
+    write(
+        &folder,
+        crate::scanallow::NEW_FILE,
+        &crate::scanallow::with_entry(
+            None,
+            "shared.md",
+            &crate::scanallow::fingerprint("hunter2is"),
+        ),
+    );
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+    assert!(matches!(refused, Settled::Refused(_)), "{refused:?}");
+    root_is_as_it_was(&two, &before);
+    std::fs::remove_file(folder.join(crate::scanallow::NEW_FILE)).unwrap();
+
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+}
+
+/// A conflict git could not mark is settled in a terminal there, and asked the same question.
+#[test]
+fn a_file_settled_by_hand_that_holds_a_secret_is_refused_and_named() {
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let secret = "words\npassword: hunter2is\n";
+    for settled in [secret.as_bytes().to_vec(), wide(secret)] {
+        let two = Two::new(&[("notes.md", "seed\n"), ("shared.md", SHARED)]);
+        write(&two.mine, "notes.md", "mine\n");
+        write(&two.mine, "shared.md", &SHARED.replace("one", "one, mine"));
+        commit(&two.mine, "mine");
+        std::fs::remove_file(two.theirs.join("notes.md")).unwrap();
+        two.land_theirs("theirs");
+        let before = two.head();
+        cut(&two.mine, "release").unwrap();
+        let folder = folder(&two.mine);
+        assert_eq!(
+            conflicts(&two.mine).unwrap().by_hand,
+            vec!["notes.md".to_owned()]
+        );
+        std::fs::write(folder.join("notes.md"), settled).unwrap();
+        run(&folder, &["add", "--", "notes.md"]);
+
+        let refused = carry_on(&two.mine, &[], &[], &mut said);
+
+        let Settled::Refused(why) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.contains("`notes.md`, line 2"), "{why}");
+        root_is_as_it_was(&two, &before);
+    }
+}
+
+/// The remote moved once more after the folder was cut: `change` is what the other machine did.
+fn remote_moves(two: &Two, change: impl FnOnce(&Path)) {
+    change(&two.theirs);
+    two.land_theirs("theirs, later");
+}
+
+/// **Continue on an out-of-date resolve keeps the resolution** (D8.5, #10581): where the project
+/// pushes directly, the newer commits come in by a merge. A replay leaves merges out, so it
+/// dropped the one that settled the conflict and stopped on the same files again.
+#[test]
+fn continue_on_an_out_of_date_resolve_keeps_the_resolution() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    // What the push after it does once the remote refused it: bring the newer commits in.
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+    assert_eq!(
+        crate::planegit::count(&two.mine, "HEAD..refs/remotes/origin/release"),
+        Some(0),
+        "the remote takes the push"
+    );
+}
+
+#[test]
+fn a_newer_commit_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resolution_in_it() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    remote_moves(&two, |theirs| {
+        write(
+            theirs,
+            "shared.md",
+            &SHARED.replace("one", "one, theirs again"),
+        );
+    });
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(
+        start_fetched(&two.mine, &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+
+    let marked = read(&folder(&two.mine), "shared.md");
+    assert!(marked.contains("one, both"), "{marked}");
+    assert!(marked.contains("one, theirs again"), "{marked}");
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+}
+
+/// What was settled is never thrown away for a save made here meanwhile: a file the save held
+/// back, which Continue asked to settle first, is such a save.
+#[test]
+fn a_save_here_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resolution_in_it() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    given_to(&Claim::of(&two.mine).unwrap(), &two.mine, "chat-a").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(
+        &two.mine,
+        "shared.md",
+        &SHARED.replace("one", "one, mine again"),
+    );
+    commit(&two.mine, "later");
+    let later = two.head();
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+
+    assert_eq!(two.head(), later, "the root did not move");
+    let marked = read(&folder(&two.mine), "shared.md");
+    assert!(marked.contains("one, both"), "{marked}");
+    assert!(marked.contains("one, mine again"), "{marked}");
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-a"]);
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
+
+    // The remote moves before anybody edits it: what was settled is still in it.
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    assert_eq!(read(&folder(&two.mine), "shared.md"), marked);
+    assert_eq!(newer(&two.mine), 1);
+
+    write(&folder(&two.mine), "shared.md", "one, all\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "shared.md"), "one, all\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "shared.md"), "one, all\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+#[test]
+fn a_resolve_folder_nobody_edited_is_made_again_when_the_remote_moves() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let opened = resolving(&two.mine).unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "newer.md", "newer\n");
+        std::fs::remove_file(theirs.join("theirs.md")).unwrap();
+    });
+    assert_eq!(newer(&two.mine), 1);
+
+    follow(&two.mine);
+
+    let made = resolving(&two.mine).expect("still open");
+    assert_ne!(made.theirs, opened.theirs);
+    assert_eq!(
+        made.theirs,
+        run(&two.mine, &["rev-parse", "origin/release"])
+    );
+    assert_eq!(made.at, opened.at, "it is still open since the first press");
+    assert!(made.remade.is_some());
+    assert_eq!(newer(&two.mine), 0);
+    let folder = folder(&two.mine);
+    assert_eq!(read(&folder, "newer.md"), "newer\n");
+    assert!(!folder.join("theirs.md").exists());
+    assert!(read(&folder, "shared.md").contains("<<<<<<<"));
+    root_is_as_it_was(&two, &before);
+
+    // It is the folder a first press would have cut, so Continue goes on from it.
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+/// A chat reads the files before it writes any, so an open one keeps the folder it was handed.
+#[test]
+fn a_resolve_folder_a_chat_was_started_for_is_kept_until_that_chat_closes() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    for chat in ["chat-a", "chat-b", "chat-a"] {
+        let claim = Claim::of(&two.mine).unwrap();
+        given_to(&claim, &two.mine, chat).unwrap();
+    }
+    let given = resolving(&two.mine).unwrap();
+    assert_eq!(given.chats, ["chat-a", "chat-b"]);
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine).unwrap(), given);
+    assert!(!folder(&two.mine).join("newer.md").exists());
+    assert_eq!(newer(&two.mine), 1, "and it is said to be out of date");
+
+    // One of the two is still at it, and a chat it was not given to changes nothing.
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert!(let_go_by(&two.mine, "chat-c", Duration::ZERO));
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-b"]);
+    assert_eq!(newer(&two.mine), 1);
+
+    assert!(let_go_by(&two.mine, "chat-b", Duration::ZERO));
+    follow(&two.mine);
+    assert_eq!(read(&folder(&two.mine), "newer.md"), "newer\n");
+    assert_eq!(newer(&two.mine), 0);
+}
+
+/// With the chat still open, Continue brings the newer commits in after what it settled.
+#[test]
+fn a_folder_kept_for_its_chat_still_continues_with_the_newer_commits() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    given_to(&Claim::of(&two.mine).unwrap(), &two.mine, "chat-a").unwrap();
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+/// A save that runs on is no reason to leave the chat noted for good.
+#[test]
+fn a_chat_that_closes_while_a_save_runs_is_asked_about_again() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let claim = Claim::of(&two.mine).unwrap();
+    given_to(&claim, &two.mine, "chat-a").unwrap();
+
+    assert!(!let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert_eq!(resolving(&two.mine).unwrap().chats, ["chat-a"]);
+
+    drop(claim);
+    assert!(let_go_by(&two.mine, "chat-a", Duration::ZERO));
+    assert!(resolving(&two.mine).unwrap().chats.is_empty());
+}
+
+/// The second resolve has the person's own settled value on one side: taking it everywhere keeps
+/// the save made since in the history, and Skip, which would drop that save, is refused.
+#[test]
+fn a_resolve_against_what_was_settled_never_drops_the_save_made_since() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    assert!(!resolving(&two.mine).unwrap().settled);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(
+        &two.mine,
+        "shared.md",
+        &SHARED.replace("one", "one, mine again"),
+    );
+    commit(&two.mine, "later");
+    let later = two.head();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+    assert!(resolving(&two.mine).unwrap().settled);
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    assert!(matches!(skip(&two.mine), Settled::Refused(why) if why.contains("drop")));
+    assert_eq!(two.head(), later);
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    let range = format!("HEAD..{later}");
+    assert_eq!(crate::planegit::count(&two.mine, &range), Some(0));
+}
+
+/// A folder git cannot answer for is kept, and is not said to hold anyone's edits.
+#[test]
+fn a_git_failure_in_the_resolve_folder_is_not_an_edit_of_the_persons() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let opened = resolving(&two.mine).unwrap();
+    let folder = folder(&two.mine);
+    assert!(!edited(&two.mine));
+    assert!(!kept_edited(&two.mine));
+
+    let index = crate::testgit::run(&folder, &["rev-parse", "--git-path", "index"]).out;
+    std::fs::write(folder.join(index.trim()), "not an index").unwrap();
+
+    assert!(!edited(&two.mine));
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    assert_eq!(resolving(&two.mine), Some(opened), "kept");
+}
+
+/// Any trace of work keeps the folder: a settled line, a file staged, a file added, a file purlis
+/// was not asked about, a commit made there.
+#[test]
+fn a_resolve_folder_somebody_edited_is_kept_and_said_to_be_out_of_date() {
+    type Edit = fn(&Path);
+    let edits: [(&str, Edit); 5] = [
+        ("a line settled", |folder| {
+            write(folder, "shared.md", "one, both\ntwo\nthree\n");
+        }),
+        ("a file staged as it was cut", |folder| {
+            run(folder, &["add", "shared.md"]);
+        }),
+        ("a file added", |folder| write(folder, "notes.md", "why\n")),
+        ("another file changed", |folder| {
+            write(folder, "other.md", "changed\n");
+        }),
+        ("a side taken", |folder| {
+            run(folder, &["checkout", "--ours", "--", "shared.md"]);
+        }),
+    ];
+    for (what, edit) in edits {
+        let two = conflicting();
+        cut(&two.mine, "release").unwrap();
+        let opened = resolving(&two.mine).unwrap();
+        let folder = folder(&two.mine);
+        edit(&folder);
+        let shared = read(&folder, "shared.md");
+        remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+        follow(&two.mine);
+
+        assert_eq!(resolving(&two.mine), Some(opened), "{what}");
+        assert_eq!(read(&folder, "shared.md"), shared, "{what}");
+        assert!(!folder.join("newer.md").exists(), "{what}");
+        assert_eq!(newer(&two.mine), 1, "{what}");
+    }
+}
+
+#[test]
+fn a_record_from_before_the_folder_was_fingerprinted_is_never_made_again() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let record = two.mine.join(".git").join(RECORD);
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    held.as_object_mut().unwrap().remove("made");
+    std::fs::write(&record, held.to_string()).unwrap();
+    let opened = resolving(&two.mine).expect("an older record is still read");
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    follow(&two.mine);
+
+    assert_eq!(resolving(&two.mine), Some(opened));
+}
+
+/// The remote took this machine's line: nothing is left to settle, so no folder is kept open.
+#[test]
+fn a_resolve_the_newer_commits_settle_is_closed_when_nobody_edited_it() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "shared.md", &SHARED.replace("one", "one, mine"));
+    });
+
+    follow(&two.mine);
+
+    assert!(resolving(&two.mine).is_none());
+    assert!(!folder(&two.mine).exists());
+    root_is_as_it_was(&two, &before);
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+}
+
+/// Working the newer merge out takes a while: an edit begun then keeps the folder, though the
+/// newer commits leave nothing to settle.
+#[test]
+fn an_edit_made_while_the_newer_merge_is_worked_out_keeps_the_folder() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "shared.md", &SHARED.replace("one", "one, mine"));
+    });
+
+    crate::planegit::tests::doing_at(
+        &crate::planegit::tests::ONCE_THE_FOLLOWED_MERGE_IS_KNOWN,
+        |root| write(&folder(root), "shared.md", "one, both\ntwo\nthree\n"),
+        || follow(&two.mine),
+    );
+
+    assert!(resolving(&two.mine).is_some());
+    assert_eq!(
+        read(&folder(&two.mine), "shared.md"),
+        "one, both\ntwo\nthree\n"
+    );
+}
+
+/// Ruling 18 (#10573): a file a save holds back stops Continue where the merge changes it too,
+/// and what is said names it as held back, never as something to save.
+#[test]
+fn continue_stopped_by_a_held_file_says_to_settle_that_file_first() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(&two.mine, "theirs.md", "password: hunter2is\n");
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Waits(
+            "Continue stopped, and nothing moved: `theirs.md` is held back, and the result \
+             changes it too. Settle that file first, then press Continue. The resolve folder \
+             and your edits are kept."
+                .into()
+        )
+    );
+    assert_eq!(two.head(), before);
+    let kept = resolving(&two.mine).expect("the folder is kept");
+    assert_eq!(kept.waits_on, vec!["theirs.md".to_owned()]);
+
+    std::fs::remove_file(two.mine.join("theirs.md")).unwrap();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+}
+
+/// Has git ignore `pattern` in the clone at `root` alone, by the clone's own list.
+fn ignored_here(root: &Path, pattern: &str) {
+    let list = run(root, &["rev-parse", "--git-path", "info/exclude"]);
+    let list = root.join(list.trim());
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(list, format!("{pattern}\n")).unwrap();
+}
+
+/// git writes over an ignored file without a word, so Continue looks for one before it moves.
+#[test]
+fn continue_stops_at_an_ignored_file_in_the_way_and_goes_on_once_it_is_moved() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    ignored_here(&two.mine, "theirs.md");
+    write(&two.mine, "theirs.md", "mine, ignored\n");
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Refused(
+            "Continue stopped, and nothing moved: `theirs.md` is ignored by git here, and the \
+             result writes over it. Move or rename it first, then press Continue. The resolve \
+             folder and your edits are kept."
+                .into()
+        )
+    );
+    assert_eq!(read(&two.mine, "theirs.md"), "mine, ignored\n");
+    root_is_as_it_was(&two, &before);
+    assert!(resolving(&two.mine).is_some(), "the folder is kept");
+    assert_eq!(
+        read(&folder(&two.mine), "shared.md"),
+        "one, both\ntwo\nthree\n"
+    );
+
+    std::fs::rename(two.mine.join("theirs.md"), two.mine.join("kept.md")).unwrap();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    assert_eq!(read(&two.mine, "kept.md"), "mine, ignored\n");
+}
+
+#[test]
+fn resolve_starts_nothing_where_an_ignored_file_is_in_the_way() {
+    let two = Two::new(&[("shared.md", SHARED)]);
+    write(&two.mine, "mine.md", "mine\n");
+    commit(&two.mine, "mine");
+    write(&two.theirs, "theirs.md", "theirs\n");
+    two.land_theirs("theirs");
+    ignored_here(&two.mine, "theirs.md");
+    write(&two.mine, "theirs.md", "mine, ignored\n");
+    let before = two.head();
+
+    let refused = start_fetched(&two.mine, &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Refused(
+            "Nothing was started: `theirs.md` is ignored by git here, and the remote's commits \
+             write over it. Move or rename it first, then press Resolve again."
+                .into()
+        )
+    );
+    assert_eq!(two.head(), before);
+    assert_eq!(read(&two.mine, "theirs.md"), "mine, ignored\n");
+
+    std::fs::rename(two.mine.join("theirs.md"), two.mine.join("kept.md")).unwrap();
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+}
+
+/// What is committed is asked, not what was looked at: a file staged again while the others are being
+/// staged is refused as one that held it from the start.
+#[test]
+fn a_file_staged_again_while_continue_works_is_asked_as_it_is_committed() {
+    use crate::planegit::tests::{BEFORE_THE_ADD, doing_at};
+    let two = Two::new(&[("notes.md", "seed\n"), ("shared.md", SHARED)]);
+    write(&two.mine, "notes.md", "mine\n");
+    write(&two.mine, "shared.md", &SHARED.replace("one", "one, mine"));
+    commit(&two.mine, "mine");
+    std::fs::remove_file(two.theirs.join("notes.md")).unwrap();
+    write(
+        &two.theirs,
+        "shared.md",
+        &SHARED.replace("one", "one, theirs"),
+    );
+    two.land_theirs("theirs");
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    write(&folder, "notes.md", "settled\n");
+    run(&folder, &["add", "--", "notes.md"]);
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+
+    let refused = doing_at(
+        &BEFORE_THE_ADD,
+        |folder| {
+            write(folder, "notes.md", "words\npassword: hunter2is\n");
+            run(folder, &["add", "--", "notes.md"]);
+        },
+        || carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+    );
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("`notes.md`, line 2"), "{why}");
+    assert!(!why.contains("hunter2is"), "{why}");
+    root_is_as_it_was(&two, &before);
+}
+
+/// A file of the tree that git cannot give is not one Continue commits unread.
+#[test]
+fn a_settled_file_that_cannot_be_read_back_from_git_is_refused_and_nothing_moves() {
+    use crate::planegit::tests::{BEFORE_THE_TREE_IS_READ, doing_at};
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+
+    let refused = doing_at(
+        &BEFORE_THE_TREE_IS_READ,
+        |folder| {
+            let object = run(folder, &["hash-object", "shared.md"]);
+            let git_dir = run(
+                folder,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            );
+            let (dir, name) = object.trim().split_at(2);
+            let objects = Path::new(git_dir.trim()).join("objects");
+            std::fs::remove_file(objects.join(dir).join(name)).unwrap();
+        },
+        || carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+    );
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(
+        why.contains("could not read what is settled for `shared.md`"),
+        "{why}"
+    );
+    root_is_as_it_was(&two, &before);
+}
+
+/// The text a tree has under a name git could take for a pattern is that file's.
+#[cfg(unix)]
+#[test]
+fn a_file_whose_name_reads_as_a_pattern_is_read_from_the_tree() {
+    let two = Two::new(&[("a.md", "the plain one\n")]);
+    let names = [":a.md", ":!a.md", ":(x)a.md"];
+    for name in names {
+        write(&two.mine, name, name);
+    }
+    commit(&two.mine, "names");
+    for name in names {
+        assert_eq!(
+            blob_in(&two.mine, "HEAD", name),
+            Ok(Some(name.as_bytes().to_vec())),
+            "{name}"
+        );
+    }
+}
+
+/// An index purlis writes again is not refused for a line this machine's own commit has: nobody
+/// could take it out in the folder.
+#[test]
+fn a_memory_index_written_again_is_not_refused_for_a_line_already_committed_here() {
+    let store = "personas/_shared/memory";
+    let (index, x, y) = (
+        format!("{store}/MEMORY.md"),
+        format!("{store}/x.md"),
+        format!("{store}/y.md"),
+    );
+    let two = Two::new(&[(&index, "# Memory\n\n- [Y](y.md)\n"), (&y, "seed\n")]);
+    let line = "- [X](x.md): the login is password: hunter2is\n";
+    let found = crate::planegit::found_in(&index, line.as_bytes()).unwrap();
+    assert!(!found.is_empty(), "the premise: the scan stops at it");
+    write(&two.mine, &x, "a fact\n");
+    write(&two.mine, &y, "mine\n");
+    write(
+        &two.mine,
+        &index,
+        &format!("# Memory\n\n- [Y again](y.md)\n{line}"),
+    );
+    commit(&two.mine, "mine");
+    std::fs::remove_file(two.theirs.join(&y)).unwrap();
+    write(&two.theirs, &index, "# Memory\n\n");
+    two.land_theirs("theirs");
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    assert_eq!(conflicts(&two.mine).unwrap().by_hand, vec![y.clone()]);
+    let as_cut = read(&folder, &index);
+    assert!(as_cut.contains("y.md"), "the premise: {as_cut}");
+    run(&folder, &["rm", "-q", "-f", "--", &y]);
+
+    let settled = carry_on(&two.mine, &[], &[], &mut said);
+
+    assert_eq!(settled, Settled::Replayed);
+    let written = read(&two.mine, &index);
+    assert!(written.contains(line), "{written}");
+    assert!(!written.contains("y.md"), "written again: {written}");
+}
+
+/// git's untracked cache is built again once Continue has moved the project, so a file made in the
+/// second the last one was written is still seen.
+#[test]
+fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_continue() {
+    let two = conflicting();
+    write(&two.mine, "notes/kept.md", "kept\n");
+    commit(&two.mine, "notes");
+    assert_eq!(cut(&two.mine, "release"), Ok(vec!["shared.md".to_owned()]));
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    made_in_the_indexs_second(&two.mine, "notes/unsaved.md", "unsaved\n");
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    let seen = crate::planegit::changed_paths(&two.mine).unwrap();
+    assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
 }

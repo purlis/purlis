@@ -1,9 +1,8 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
-import { commands, type PlaneId } from "./bindings";
-import { seenElsewhereOnThisMachine, useSeenOnThisMachine } from "./dismissals";
+import type { PlaneId } from "./bindings";
+import { useSeenOnThisMachine, useUnseenOnThisMachine } from "./dismissals";
 import { Notice } from "./Notice";
 import { useHeldPolicy } from "./projectPolicy";
 import { showSettingsLink } from "./settings/show";
@@ -36,7 +35,7 @@ export function PolicyWatchAnnounced({ plane }: { plane: PlaneId }) {
   // Where this machine's acceptance does not hold, every family is enforced: blocks are not
   // off, so nothing is said and the once is not spent.
   const owed = policy?.template_default === true && !policy.unsealed && !seen;
-  const unseen = useUnseen(owed);
+  const unseen = useUnseenOnThisMachine(POLICY_WATCH_ANNOUNCED, owed);
   if (!owed || unseen !== true) return null;
   return (
     <Notice
@@ -56,30 +55,4 @@ export function PolicyWatchAnnounced({ plane }: { plane: PlaneId }) {
       <p>{POLICY_WATCH_SAID}</p>
     </Notice>
   );
-}
-
-/**
- * Whether the layout file still says it was not seen on this machine, asked once it is owed:
- * another window may have seen it since this one launched (then it is held as seen here too).
- * `undefined` until the file answers; anything but a plain no is seen.
- */
-function useUnseen(owed: boolean): boolean | undefined {
-  const [unseen, setUnseen] = useState<boolean>();
-  useEffect(() => {
-    if (!owed) return;
-    let current = true;
-    void commands
-      .seenOnThisMachine(POLICY_WATCH_ANNOUNCED)
-      .then((answer) => {
-        const no = answer.status === "ok" && answer.data === false;
-        if (answer.status === "ok" && answer.data === true)
-          seenElsewhereOnThisMachine(POLICY_WATCH_ANNOUNCED);
-        if (current) setUnseen(no);
-      })
-      .catch(() => current && setUnseen(false));
-    return () => {
-      current = false;
-    };
-  }, [owed]);
-  return unseen;
 }

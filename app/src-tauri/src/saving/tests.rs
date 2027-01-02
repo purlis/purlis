@@ -194,6 +194,21 @@ fn each_repo_in_the_workspace_is_a_row_with_its_mode_and_stage() {
 }
 
 #[test]
+fn a_repo_row_counts_an_allowlist_edit_as_held_among_its_changed_files() {
+    let allowlist = ".purlis-scan-allow.toml";
+    let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"commit\"\n");
+    std::fs::write(clone.join(allowlist), "# none\n").unwrap();
+    let row = &repos_saving(dir.path(), "alpha").unwrap()[0];
+    assert_eq!((row.changed, row.held), (1, 1));
+
+    let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"commit\"\n");
+    std::fs::write(clone.join(allowlist), "# none\n").unwrap();
+    std::fs::write(clone.join("a.md"), "a").unwrap();
+    let row = &repos_saving(dir.path(), "alpha").unwrap()[0];
+    assert_eq!((row.changed, row.held), (2, 1));
+}
+
+#[test]
 fn a_pr_mode_row_says_where_its_pull_request_goes_and_whether_it_needs_a_branch_of_its_own() {
     // On `main`, the PR's base: the save would cut `charter/alpha/…` rather than push main.
     let (dir, clone) = plane_with_a_repo("[repos.widget]\nmode = \"pr\"\nbranch = \"main\"\n");
@@ -353,5 +368,30 @@ fn a_conflicts_step_is_one_of_three_and_none_runs_where_no_resolve_is_open() {
             "{step}: {}",
             got.said
         );
+    }
+}
+
+/// A push that stopped on a conflict has put nothing on the remote.
+#[test]
+fn a_conflicted_push_is_never_said_to_be_on_the_remote() {
+    let said = push_said(Some((planegit::Outcome::Conflict, "shared.md")));
+
+    assert!(said.contains("committed here only"), "{said}");
+    assert!(!said.contains("on the remote's"), "{said}");
+    assert!(said.ends_with(": shared.md"), "{said}");
+}
+
+#[test]
+fn a_second_resolve_that_is_refused_says_why_after_the_push() {
+    use planegit::resolve::Settled;
+    for again in [
+        Settled::Refused("An ignored file is in the way.".to_owned()),
+        Settled::Waits("An ignored file is in the way.".to_owned()),
+    ] {
+        let (outcome, said, files) = not_replayed_again(again, "Committed here.".to_owned());
+
+        assert_eq!(outcome, "saved");
+        assert_eq!(said, "Committed here. An ignored file is in the way.");
+        assert!(files.is_empty());
     }
 }

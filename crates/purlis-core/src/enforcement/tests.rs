@@ -1272,6 +1272,10 @@ fn the_rules_of_the_nine_families_are_known_to_their_own_family_alone() {
         (Family::Limits, "dispatch.running-per-chat"),
         (Family::GuardsPlane, "A3"),
         (Family::GuardsShape, "caps"),
+        // What the check of a write logs (#10579): the rules only a project save asks, too.
+        (Family::GuardsCredential, "credential-assignment"),
+        (Family::GuardsCredential, "jwt"),
+        (Family::GuardsCredential, "forge-token"),
     ] {
         assert!(known_rule(family, rule), "{} {rule}", family.key());
         assert!(!known_rule(Family::Dispatch, rule), "{rule}");

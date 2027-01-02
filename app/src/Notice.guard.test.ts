@@ -566,6 +566,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 1,
     why: WARNING,
   },
+  "PurlisOnPath.tsx": {
+    count: 1,
+    why:
+      ACTION +
+      ": what installing the command came to, or that macOS is asked, under the button that " +
+      "asked for it (#10582)",
+  },
   "QuitWarning.tsx": {
     // A chat mid-turn, and one waiting on its own work (#5748): each a loss the answer causes.
     count: 2,
