@@ -18,3 +18,8 @@
 #   id = "e2e/specs/thing.e2e.ts"               # wdio: the spec file, from app/
 #   ticket = 7001                               # the flake's ticket
 #   added = "2026-11-21"                        # the day it went in
+
+[[test]]
+id = "src/PaneCrumbs.test.tsx > a pane's breadcrumb > is at rest again once the name the keyboard is on becomes the one shown, by {Enter}"
+ticket = 11174
+added = "2027-01-02"
