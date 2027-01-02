@@ -1595,9 +1595,21 @@ mod pr_saves {
         plane.their_commit("theirs.md", "theirs");
         the_settle_wait_is_over(&plane);
 
+        // What an earlier save met and could not move past.
+        let kept = purlis_core::plane::state_dir(&plane.root).join("save-branch.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+        doc["waiting"] = serde_json::json!("`notes.md` is in the way");
+        std::fs::write(&kept, doc.to_string()).unwrap();
+
         looked(&plane, &head, "BLOCKED", &[SUCCESS]);
         look(&plane);
         assert_eq!(plane.head(), head, "a request still able to merge is left");
+        assert_eq!(
+            plane.standing().waiting.as_deref(),
+            Some("`notes.md` is in the way"),
+            "the remote's commits are still not in"
+        );
 
         // Once by the look, and once by the push it makes.
         looked(&plane, &head, "DIRTY", &[SUCCESS]);

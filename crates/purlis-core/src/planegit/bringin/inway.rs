@@ -45,6 +45,19 @@ struct Held {
 /// **Move the root from HEAD onto `onto`**, keeping all uncommitted work. `Err` is why not, as
 /// a sentence for the person; nothing has moved then.
 pub(in crate::planegit) fn move_onto(root: &Path, onto: &str, target: &str) -> Result<(), String> {
+    // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
+    move_with(root, onto, target, &mut || {
+        git::run_untimed(root, &["reset", "-q", "--keep", onto])
+    })
+}
+
+/// [`move_onto`], with `reset` as the step that moves the root: what a test interrupts.
+pub(super) fn move_with(
+    root: &Path,
+    onto: &str,
+    target: &str,
+    reset: &mut dyn FnMut() -> Result<git::Run, git::GitUnavailable>,
+) -> Result<(), String> {
     let mut refused = String::new();
     for _ in 0..TRIES {
         let held = match held_in_the_way(root, onto, target) {
@@ -59,8 +72,7 @@ pub(in crate::planegit) fn move_onto(root: &Path, onto: &str, target: &str) -> R
             refused = why;
             continue;
         }
-        // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
-        match git::run_untimed(root, &["reset", "-q", "--keep", onto]) {
+        match reset() {
             Ok(run) if run.ok() => {
                 rebuild(root, &held);
                 return Ok(());

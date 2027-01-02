@@ -1082,3 +1082,308 @@ fn words_a_person_added_under_the_sessions_line_wait_and_are_named() {
         "\n### Notes\n\nKept by hand.",
     );
 }
+
+// ---- no line is lost, whatever happens to the move ------------------------------------------
+
+use crate::worktree::git;
+
+const MEMORIES: &str = "workspaces/alpha/memory/MEMORY.md";
+const CHARTER_PATH: &str = "workspaces/alpha/workspace.md";
+const SESSIONS: &str = "workspaces/alpha/sessions/index.md";
+
+/// [`unsaved_against_a_moved_target`], fetched, with what `move_with` is asked to move onto.
+fn fetched() -> Two {
+    let two = unsaved_against_a_moved_target();
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    two
+}
+
+const ONTO: &str = "refs/remotes/origin/release";
+
+/// `fetched` again, as one commit the plane can move onto: nothing of this machine's own.
+fn behind_only() -> Two {
+    let two = with_a_workspace();
+    record(&two.mine, 0);
+    memory(&two.mine, "seed.md", "seed");
+    commit(&two.mine, "seed the records");
+    run(&two.mine, &["push", "-q", "origin", "release"]);
+    run(&two.theirs, &["pull", "-q", "origin", "release"]);
+    record(&two.theirs, 1);
+    memory(&two.theirs, "theirs.md", "theirs");
+    two.land_theirs("theirs");
+    record(&two.mine, 2);
+    memory(&two.mine, "unsaved.md", "unsaved");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    two
+}
+
+fn reset(dir: &Path) -> Result<git::Run, git::GitUnavailable> {
+    git::run_untimed(dir, &["reset", "-q", "--keep", ONTO])
+}
+
+fn moved(dir: &Path) -> Result<(), String> {
+    inway::move_onto(dir, ONTO, "release")
+}
+
+fn holds(dir: &Path, path: &str, wanted: &[&str]) {
+    let text = read(dir, path);
+    for one in wanted {
+        assert!(text.contains(one), "{one} is not in {path}:\n{text}");
+    }
+}
+
+const ALL_MEMORIES: [&str; 2] = ["- [seed](seed.md)", "- [unsaved](unsaved.md)"];
+
+#[test]
+fn a_move_tried_again_keeps_the_lines_the_first_try_held() {
+    let two = behind_only();
+    let mine = two.mine.clone();
+    let mut tries = 0;
+
+    let came = inway::move_with(&mine, ONTO, "release", &mut || {
+        tries += 1;
+        if tries == 1 {
+            // A chat writes a memory as the first try runs, so git refuses it.
+            memory(&mine, "meanwhile.md", "meanwhile");
+        }
+        reset(&mine)
+    });
+
+    assert_eq!(came, Ok(()));
+    holds(&mine, MEMORIES, &ALL_MEMORIES);
+    holds(
+        &mine,
+        MEMORIES,
+        &["- [meanwhile](meanwhile.md)", "- [theirs](theirs.md)"],
+    );
+}
+
+#[test]
+fn a_move_git_refuses_every_time_leaves_every_byte() {
+    let two = behind_only();
+    let before = [MEMORIES, CHARTER_PATH, SESSIONS].map(|path| read(&two.mine, path));
+    let head = two.head();
+
+    let came = inway::move_with(&two.mine, "no-such-commit", "release", &mut || {
+        git::run_untimed(&two.mine, &["reset", "-q", "--keep", "no-such-commit"])
+    });
+
+    assert!(came.is_err(), "{came:?}");
+    let came = inway::move_with(&two.mine, ONTO, "release", &mut || {
+        git::run_untimed(&two.mine, &["reset", "-q", "--keep", "no-such-commit"])
+    });
+    assert!(came.is_err(), "{came:?}");
+    assert_eq!(two.head(), head);
+    assert_eq!(
+        [MEMORIES, CHARTER_PATH, SESSIONS].map(|path| read(&two.mine, path)),
+        before
+    );
+}
+
+#[test]
+fn a_set_aside_git_cannot_finish_leaves_every_byte() {
+    let two = behind_only();
+    let before = [MEMORIES, CHARTER_PATH, SESSIONS].map(|path| read(&two.mine, path));
+    std::fs::write(two.mine.join(".git/index.lock"), "").unwrap();
+
+    let came = moved(&two.mine);
+
+    std::fs::remove_file(two.mine.join(".git/index.lock")).unwrap();
+    assert!(came.is_err(), "{came:?}");
+    assert_eq!(
+        [MEMORIES, CHARTER_PATH, SESSIONS].map(|path| read(&two.mine, path)),
+        before
+    );
+}
+
+/// A move that dies as its reset runs, before it or after it.
+fn a_quit_loses_nothing(after: bool) {
+    let two = behind_only();
+    let mine = two.mine.clone();
+
+    let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        inway::move_with(&mine, ONTO, "release", &mut || {
+            if after {
+                let _ = reset(&mine);
+            }
+            panic!("quit")
+        })
+    }));
+    assert!(died.is_err());
+
+    // The next look: whether or not there is still anything to move.
+    assert!(matches!(
+        bring_in(&mine, "release", false, When::Moved),
+        BroughtIn::Moved(_) | BroughtIn::Nothing
+    ));
+
+    holds(&mine, MEMORIES, &ALL_MEMORIES);
+    holds(&mine, MEMORIES, &["- [theirs](theirs.md)"]);
+    holds(&mine, SESSIONS, &["[unsaved]", "[theirs]"]);
+    holds(&mine, CHARTER_PATH, &["3 session records"]);
+}
+
+#[test]
+fn a_quit_before_the_reset_loses_nothing() {
+    a_quit_loses_nothing(false);
+}
+
+#[test]
+fn a_quit_after_the_reset_loses_nothing() {
+    a_quit_loses_nothing(true);
+}
+
+#[test]
+fn a_file_that_cannot_be_written_back_is_said_and_given_back_later() {
+    let two = behind_only();
+    let mine = two.mine.clone();
+    let index = mine.join(MEMORIES);
+
+    let came = inway::move_with(&mine, ONTO, "release", &mut || {
+        let run = reset(&mine);
+        // Nothing can be written over a folder.
+        std::fs::remove_file(&index).unwrap();
+        std::fs::create_dir(&index).unwrap();
+        run
+    });
+
+    let why = came.expect_err("the write is said");
+    assert!(why.contains(MEMORIES), "{why}");
+    std::fs::remove_dir(&index).unwrap();
+    assert!(matches!(
+        bring_in(&mine, "release", false, When::Moved),
+        BroughtIn::Nothing
+    ));
+    holds(&mine, MEMORIES, &ALL_MEMORIES);
+}
+
+#[test]
+fn words_the_remote_wrote_under_the_sessions_line_stay_when_only_the_index_is_unsaved() {
+    let two = behind_only();
+    let path = format!("{CHARTER_PATH}");
+    write(
+        &two.theirs,
+        &path,
+        &format!("{}\n### Notes\n\nKept by hand.\n", read(&two.theirs, &path)),
+    );
+    two.land_theirs("notes");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+
+    assert_eq!(moved(&two.mine), Ok(()));
+
+    holds(
+        &two.mine,
+        CHARTER_PATH,
+        &["### Notes", "Kept by hand.", "3 session records"],
+    );
+}
+
+/// `path` written as `text` makes it: the move waits, naming it, and touches nothing.
+fn waits_on(path: &str, text: impl Fn(String) -> String) {
+    let two = behind_only();
+    let mine = text(read(&two.mine, path));
+    write(&two.mine, path, &mine);
+    let head = two.head();
+
+    let why = moved(&two.mine).expect_err("it waits");
+
+    assert!(why.contains(&format!("`{path}`")), "{why}");
+    assert_eq!(two.head(), head);
+    assert_eq!(read(&two.mine, path), mine);
+}
+
+#[test]
+fn a_line_written_by_hand_in_a_sessions_index_waits() {
+    waits_on(SESSIONS, |text| format!("{text}\nA line by hand.\n"));
+}
+
+#[test]
+fn a_line_taken_out_of_a_sessions_index_waits() {
+    waits_on(SESSIONS, |text| {
+        text.lines()
+            .filter(|line| !line.contains("[seed]"))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    });
+}
+
+#[test]
+fn a_memory_line_linking_no_file_waits() {
+    waits_on(MEMORIES, |text| {
+        format!("{text}- [gone](no-such-file.md)\n")
+    });
+}
+
+#[test]
+fn a_memory_listed_twice_waits() {
+    waits_on(MEMORIES, |text| format!("{text}- [seed, again](seed.md)\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_mode_change_waits_and_names_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let two = behind_only();
+    // Only the charter's mode: its text is as HEAD has it.
+    run(&two.mine, &["checkout", "--", CHARTER_PATH]);
+    let file = two.mine.join(CHARTER_PATH);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let head = two.head();
+
+    let why = moved(&two.mine).expect_err("it waits");
+
+    assert!(why.contains(&format!("`{CHARTER_PATH}`")), "{why}");
+    assert_eq!(two.head(), head);
+}
+
+#[test]
+fn what_is_staged_and_not_on_disk_waits() {
+    let two = behind_only();
+    let on_disk = read(&two.mine, MEMORIES);
+    write(&two.mine, "workspaces/alpha/memory/staged.md", "# staged\n");
+    write(
+        &two.mine,
+        MEMORIES,
+        &format!("{on_disk}- [staged](staged.md)\n"),
+    );
+    run(&two.mine, &["add", MEMORIES]);
+    write(&two.mine, MEMORIES, &on_disk);
+
+    let why = moved(&two.mine).expect_err("it waits");
+
+    assert!(why.contains(&format!("`{MEMORIES}`")), "{why}");
+    assert!(run(&two.mine, &["show", &format!(":{MEMORIES}")]).contains("[staged]"));
+}
+
+#[test]
+fn what_is_staged_and_on_disk_moves() {
+    let two = behind_only();
+    run(&two.mine, &["add", "-A"]);
+
+    assert_eq!(moved(&two.mine), Ok(()));
+
+    holds(&two.mine, MEMORIES, &ALL_MEMORIES);
+}
+
+#[test]
+fn the_files_in_the_way_are_named_within_what_the_standing_keeps() {
+    let long = "a-name-that-goes-on-".repeat(6);
+    let files: Vec<String> = (0..7).map(|n| format!("notes/{long}{n}.md")).collect();
+    let two = with_a_workspace();
+    for path in &files {
+        write(&two.theirs, path, "theirs\n");
+    }
+    two.land_theirs("theirs");
+    run(&two.mine, &["fetch", "-q", "origin"]);
+    for path in &files {
+        write(&two.mine, path, "mine\n");
+    }
+
+    let why = moved(&two.mine).expect_err("it waits");
+    let kept = crate::planegit::merging::bounded(&why);
+
+    assert_eq!(kept, why, "nothing is cut off");
+    assert!(kept.contains(&format!("`{}`", files[0])), "{kept}");
+    assert!(kept.contains("more"), "{kept}");
+    assert!(kept.contains("set the changes aside"), "{kept}");
+}
