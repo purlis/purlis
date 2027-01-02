@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798863793959,
+  "lastUpdate": 1798871297858,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -97272,6 +97272,48 @@ window.BENCHMARK_DATA = {
             "value": 102.29136500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.931, 102.231, 102.291, 102.743, 102.838 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9757686490c4ed0d127cee8bd849067680e6b404",
+          "message": "A restored folder gets its base, upstream and claims back, and New folder re-cuts a gone one (#8153) (#11259)\n\n* A removal's mark keeps what the branch follows on the remote (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A claim after a removal starts a new life in the claims log (R-179, R-595, #8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A restored folder is whole again, and New folder cuts a gone one, on the sweeper's thread (R-177, R-178, R-181, R-315, R-525, #8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* folder_restore and folder_recut, the person's alone (R-315, #8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Restore's plan answers only whether it makes the branch: the tip is read once the folder is there (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The restore tests compile, and the copy check's pattern is formatted (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sweeper names this machine without reading a store a test did not pin, and a test makes its exclude folder (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The app passes Restore and New folder on to its sweeper, and the restore tests say what the broker does (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Tests: another gone folder's commits stay, an upstream is a pair, a kept branch and a hand-deleted folder (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A gone folder's own commits stay, an upstream is a pair, and a hand-deleted folder starts a new life (#8153)\n\nRestore and New folder clear git's record of a gone folder only where a branch, a remote's branch or\na hidden ref holds its commit. A kept branch gets no base or upstream back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The expiry tests' marks name no upstream (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The hidden refs are read only where they are named (#8153)\n\nWhether a ref keeps a commit moves to standing.rs, which alone names their namespace (R-165).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* DO NOT MERGE: mutations (#8153)\n\nEach rule of this PR broken once, to see its test go red. Reverted next, to the tree before it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Revert the mutations: the tree of 9c86840b3 again (#8153)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2027-01-02T05:34:22Z",
+          "tree_id": "0917cd07b9a3a4da5d20ffa6fb1c636fc6ff5639",
+          "url": "https://github.com/purlis/purlis/commit/9757686490c4ed0d127cee8bd849067680e6b404"
+        },
+        "date": 1798871272564,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3694015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.344, 0.361, 0.369, 0.385, 0.403 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.39344,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.244, 16.302, 16.393, 16.430, 16.776 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6931085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.520, 101.303, 101.693, 101.913, 102.673 ms"
           }
         ]
       }
