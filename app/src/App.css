@@ -5792,19 +5792,12 @@ nav.piece-files-head {
   color: var(--text-muted);
 }
 
-/* An automatic read that lasts says so over the comparison under it, and moves nothing (#11280). */
+/* Where an automatic read that lasts says so: kept in the file's toolbar while it is empty, so
+   saying it moves and covers nothing (#11280). */
 .piece-file-again {
-  position: relative;
-  z-index: 1;
-  height: 0;
-}
-
-.piece-file-again > p {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: var(--space-5);
-  padding: var(--space-2) var(--space-3);
-  background: var(--surface-raised);
+  min-inline-size: 18ch;
+  white-space: nowrap;
+  color: var(--text-muted);
 }
 
 /* A branch's check results (ADR 0117): beside the comparison, and never taking all its room. */

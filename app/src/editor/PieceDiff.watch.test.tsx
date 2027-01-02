@@ -154,17 +154,25 @@ function changing() {
   let reads = 0;
   const waiting: (() => void)[] = [];
   const discarded: unknown[] = [];
+  let refusing = false;
+  /** What a discard answers, once `release` lets it; `undefined` finds the file stale at once. */
+  let done: WhatChanged | undefined;
   mockIPC(
     (cmd, args) => {
       if (cmd === "what_changed") {
         reads += 1;
+        if (refusing) throw "the folder is gone";
         const now = shown;
         if (slow) return new Promise((done) => waiting.push(() => done(now)));
         return now;
       }
       if (cmd === "discard_hunk") {
         discarded.push(args);
-        return { kind: "stale" };
+        const now = done;
+        if (now === undefined) return { kind: "stale" };
+        return new Promise((answer) =>
+          waiting.push(() => answer({ kind: "discarded", now, unrecorded: null, untold: [] })),
+        );
       }
       return null;
     },
@@ -176,6 +184,8 @@ function changing() {
     write: (head: string) =>
       (shown = { ...SHOWN, stamp: head, diff: { ...SHOWN.diff, head } as WhatChanged["diff"] }),
     hold: () => (slow = true),
+    refuse: () => (refusing = true),
+    discards: (now: WhatChanged) => (done = now),
     release: () => act(async () => waiting.splice(0).forEach((done) => done())),
   };
 }
@@ -185,9 +195,12 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 describe("a comparison read again by itself", () => {
   it("says nothing of a read that is quickly over, and speaks of one that lasts", async () => {
     const core = changing();
-    render(<PieceDiffTab plane={PLANE} cut={CUT} path="src/lib.rs" />);
+    const { container } = render(<PieceDiffTab plane={PLANE} cut={CUT} path="src/lib.rs" />);
     await screen.findByTestId("merge-viewer");
     vi.useFakeTimers();
+    // Its place is in the file's toolbar and always there, so it moves and covers nothing.
+    const place = container.querySelector(".piece-files-head .piece-file-again");
+    expect(place).toBeEmptyDOMElement();
 
     core.hold();
     await moved();
@@ -195,9 +208,8 @@ describe("a comparison read again by itself", () => {
     expect(screen.queryByText(/again…/)).toBeNull();
 
     await wait(600);
-    const said = screen.getByText("Comparing src/lib.rs again…");
-    // Over the comparison, so nothing under it moves, and not a line a reader is told of.
-    expect(said.parentElement).toHaveClass("piece-file-again");
+    expect(screen.getByText("Comparing again…")).toBe(place);
+    // Not a line a reader is told of.
     expect(screen.queryByRole("status")).toBeNull();
 
     await core.release();
@@ -237,5 +249,36 @@ describe("the question of a file that changed on disk", () => {
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.getByText(/nothing was discarded/)).toBeInTheDocument();
     expect(core.discarded).toHaveLength(1);
+  });
+
+  it("closes when the comparison cannot be read again", async () => {
+    const core = changing();
+    render(<PieceDiffTab plane={PLANE} cut={CUT} path="src/lib.rs" />);
+    await ask();
+
+    core.refuse();
+    await moved();
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByText(/nothing was discarded/)).toBeInTheDocument();
+  });
+});
+
+describe("a discard answered after the branch was read again", () => {
+  it("does not leave the comparison marked as being read again", async () => {
+    const core = changing();
+    const { container } = render(<PieceDiffTab plane={PLANE} cut={CUT} path="src/lib.rs" />);
+    await screen.findByTestId("merge-viewer");
+    core.discards(core.write("done\n"));
+
+    await userEvent.click(screen.getByRole("button", { name: "Discard the change at line 1" }));
+    await moved();
+    await waitFor(() => expect(core.reads()).toBe(2));
+    await settle();
+    await core.release();
+    await settle();
+
+    expect(container.querySelector(".piece-file")).toHaveAttribute("aria-busy", "false");
+    expect(core.reads()).toBe(2);
   });
 });

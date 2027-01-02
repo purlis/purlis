@@ -111,7 +111,7 @@ function drawnAs({ base, diff, stamp }: WhatChanged): string {
 /**
  * One file of a branch against the branch's base. *Compare again* reads it again, from
  * *Comparing…*; the branch moving reads it again behind the comparison drawn, and says so only of
- * a read that lasts, over the comparison. The tab has its own branch listened to, whether or not
+ * a read that lasts, in the file's toolbar. The tab has its own branch listened to, whether or not
  * the explorer shows it. A warning asked over a comparison closes when another is drawn.
  */
 export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place; path: string }) {
@@ -235,11 +235,14 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
   }, [again]);
   // **What is written is what is drawn**: a warning's answer sends what was pressed, so the
   // question goes when another comparison is drawn under it, and the press is made again.
-  if (warning !== undefined && now.kind === "read" && drawnAs(now.shown) !== warning.over) {
+  // A comparison that could not be read again is no longer the one pressed over either.
+  if (warning !== undefined && (now.kind !== "read" || drawnAs(now.shown) !== warning.over)) {
     setWarning(undefined);
     setTrouble(
-      `${path} changed and is drawn again, so nothing was discarded. ` +
-        "Press Discard on the change as it is drawn now.",
+      now.kind === "read"
+        ? `${path} changed and is drawn again, so nothing was discarded. ` +
+            "Press Discard on the change as it is drawn now."
+        : `purlis could not compare ${path} again, so nothing was discarded.`,
     );
   }
   /** The turn drawn, which a discard puts a hunk back as its start had it; `null` on the base. */
@@ -273,9 +276,17 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
         if (told.kind === "busy") setWarning({ ...ask, over, kind: "busy", chats: told.chats });
         else if (told.kind === "stale") setWarning({ ...ask, over, kind: "stale" });
         else {
-          if (told.now !== null)
-            setRead({ asked, moved, comparedTo, pick, read: { kind: "read", shown: told.now } });
-          else setAsked((n) => n + 1);
+          if (told.now !== null) {
+            const shown = told.now;
+            // A move read while this was on its way stays read: the press's count is older.
+            setRead((was) => ({
+              asked,
+              moved: was?.moved ?? moved,
+              comparedTo,
+              pick,
+              read: { kind: "read", shown },
+            }));
+          } else setAsked((n) => n + 1);
           if (told.unrecorded !== null)
             setTrouble(`Discarded, but it is not in the chat's history: ${told.unrecorded}`);
           setUntold(notTold(told.untold));
@@ -325,6 +336,9 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
         {now.kind === "read" && now.shown.sinceTurnEnded && (
           <span>You changed this file since the turn ended.</span>
         )}
+        {/* Always there, so what it says moves and covers no control. No live region: it would
+            be told on every read of a busy branch. */}
+        <span className="piece-file-again">{again && lasting && "Comparing again…"}</span>
         <span className="piece-files-actions">
           <DiffAgainst value={comparedTo} onChange={compareTo} />
           {comparedTo === "turn" && ofTurn !== undefined && (
@@ -352,13 +366,6 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           </Button>
         </span>
       </header>
-      {again && lasting && (
-        // Over the comparison, so nothing under it moves; no live region, as it would be told on
-        // every read of a busy branch.
-        <div className="piece-file-again">
-          <p className="piece-files-trouble">{`Comparing ${path} again…`}</p>
-        </div>
-      )}
       {trouble !== undefined && (
         <Notice
           cause={`discard-trouble:${path}`}

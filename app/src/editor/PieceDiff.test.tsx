@@ -678,7 +678,7 @@ describe("what changed, read again when the branch moves (#1189)", () => {
 
     await waitFor(() => expect(core.asks()).toBe(2));
     expect(
-      await screen.findByText("Comparing src/lib.rs again…", undefined, { timeout: 3_000 }),
+      await screen.findByText("Comparing again…", undefined, { timeout: 3_000 }),
     ).toBeInTheDocument();
     expect(container.querySelector(".piece-file")).toHaveAttribute("aria-busy", "true");
     // D-1189-3: the old comparison's line buttons stay usable while it is read again.
