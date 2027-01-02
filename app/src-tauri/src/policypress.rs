@@ -241,7 +241,7 @@ pub(crate) fn given_as_purlis_writes(line: &enforcement::Logged) -> bool {
         && (line.head.as_deref())
             .is_some_and(|head| purlis_core::forge::pr::whole_commit(head).is_some())
         && (line.branch.as_deref())
-            .is_some_and(|branch| purlis_core::worktree::name::branch_name_ok(branch).is_ok())
+            .is_some_and(|branch| purlis_core::worktree::name::plain_branch(branch))
         && [&line.given_from, &line.given_to].into_iter().all(|chat| {
             (chat.as_deref()).is_some_and(|chat| purlis_core::contain::mintable(chat).is_ok())
         })

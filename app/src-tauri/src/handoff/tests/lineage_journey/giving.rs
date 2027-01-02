@@ -89,9 +89,8 @@ impl Lineage {
     fn asks_for_a_task_on(&self, asking: u32, branch: &str) -> Answer {
         let clone = self.clone_dir();
         let bare = self.fake.bare().display().to_string();
-        let rewrite = format!("url.{bare}.insteadOf");
-        let origin = format!("https://{}/{}.git", self.at.host, self.at.path);
-        git(&clone, &["config", &rewrite, &origin]);
+        let origin = git(&clone, &["remote", "get-url", "origin"]);
+        git(&clone, &["remote", "set-url", "origin", &bare]);
         let (said, _) = dispatch_in(
             &self.held,
             &self.id,
@@ -100,7 +99,7 @@ impl Lineage {
             (None, "finish the parser"),
             &format!("worktree:{CLONE}@{branch}"),
         );
-        git(&clone, &["config", "--unset", &rewrite]);
+        git(&clone, &["remote", "set-url", "origin", &origin]);
         said
     }
 

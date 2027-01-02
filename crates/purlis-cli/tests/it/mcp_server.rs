@@ -1585,13 +1585,10 @@ mod a_vouch {
             why: "Give refused: it is not yours.".to_owned(),
         });
         let gives = |with: &[(&str, &std::ffi::OsStr)]| {
-            let mut purlis = std::process::Command::new(env!("CARGO_BIN_EXE_purlis"));
-            purlis
+            let mut purlis = support::purlis();
+            support::at_a_terminal(&mut purlis)
                 .args(["worktree", "give", "app/parser-1a2b3c4d", "--to", "9"])
                 .current_dir(p.path())
-                .env_remove(SOCKET_ENV)
-                .env_remove(CHAT_ENV)
-                .env_remove(TOKEN_ENV)
                 .envs(with.iter().copied());
             let out = purlis.output().expect("purlis runs");
             let said = String::from_utf8_lossy(&out.stdout).into_owned()

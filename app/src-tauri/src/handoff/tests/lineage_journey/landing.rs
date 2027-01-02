@@ -27,6 +27,10 @@ pub(super) struct FurtherDown<'a> {
 
 impl<'a> FurtherDown<'a> {
     pub(super) fn of(root: &'a Path) -> Self {
+        // As purlis's own project has it: git would carry the file otherwise, and its profiles are
+        // refused.
+        let ignored = format!("{}\n", purlis_core::profiles::LOCAL_FILE);
+        std::fs::write(root.join(".gitignore"), ignored).expect("what git ignores");
         git(root, &["init", "-q", "-b", "main"]);
         let person = Self { root };
         person.commits();
